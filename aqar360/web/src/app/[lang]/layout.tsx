@@ -50,11 +50,11 @@ export default async function LangLayout({ children, params }: { children: React
         <Header lang={lang} dict={dict} brand={companyName} />
         <main id="main">{children}</main>
         <Footer lang={lang} dict={dict} brand={companyName} contact={contact} />
-        {contact.whatsapp && (
-          <a className={chat ? "wa with-chat" : "wa"} href={`https://wa.me/${contact.whatsapp}`} target="_blank" rel="noopener noreferrer" aria-label={dict.nav.whatsapp}>
-            <Icon name="whatsapp" size={22} /><span>{dict.nav.whatsapp}</span>
-          </a>
-        )}
+        {/* Floating WhatsApp button on every page (client feedback point 16). Until a number is set in Admin → Settings it opens the contact page. */}
+        <a className={chat ? "wa with-chat" : "wa"} href={contact.whatsapp ? `https://wa.me/${contact.whatsapp}` : `/${lang}/contact`}
+          {...(contact.whatsapp ? { target: "_blank", rel: "noopener noreferrer" } : {})} aria-label={dict.nav.whatsapp}>
+          <Icon name="whatsapp" size={22} /><span>{dict.nav.whatsapp}</span>
+        </a>
         {chat && <ChatWidget lang={lang} t={dict.chat} />}
         <Analytics gtmId={gtmId} dict={dict.consent} />
       </body>
