@@ -8,7 +8,7 @@ type IntegText = { name: string; icon: string; link: string; purpose: string; st
   fields: Record<string, string>; help: Record<string, string>; options: Record<string, string> };
 
 const en = {
-  appName: "Aqar 360 Admin",
+  appName: "AQAR Admin",
   nav: { today: "Today", requests: "Requests", customers: "Customers", listings: "Properties & projects", invoices: "Invoices", expenses: "Expenses", finance: "Finance", hr: "Team (HR)", hiring: "Hiring & suppliers", site: "Website content", messages: "Messages", reports: "Reports", settings: "Settings", crm: "CRM", erp: "ERP", hrApp: "HR", overview: "Overview", apps: "Apps", setup: "Setup", payMethods: "Payment methods", invoiceDesign: "Invoice design", jobs: "Service jobs", people: "People", leave: "Leave", payroll: "Payroll", renewals: "Renewals", account: "My account", claims: "My expense claims", notifications: "Notifications", approvals: "Approvals", recurring: "Recurring expenses", kb: "Knowledge base", search: "Search everything…", newEntry: "New customer / request", whatsapp: "WhatsApp", market: "Market intelligence", assistant: "AI assistant", field: "Field (mobile)", users: "Staff", integrations: "Integrations", calendar: "Calendar", reviews: "Reviews & referrals", agreements: "Agreements", performance: "Performance", plots: "Plots map", website: "Open website", signOut: "Sign out", language: "العربية",
     allApps: "All apps", daily: "Daily work", propsSite: "Properties & website", insights: "Insights", money: "Finance & operations",
     team: "Team", general: "General", admin: "Admin", newShort: "New", jump: "Search or jump to…", menu: "Menu", theme: "Light / dark",
@@ -589,7 +589,7 @@ const en = {
     providers: {
       resend: { name: "Email (Resend)", icon: "✉️", link: "https://resend.com/api-keys",
         purpose: "Automatic emails to customers: request received, property suggestions, viewing reminders, invoices.",
-        steps: "Create an account at resend.com (the free plan is enough to start).|Domains → Add domain → add the DNS records it shows at your domain provider and wait for “Verified”.|API Keys → Create API key (permission: Sending access) → paste it below.|“Send from” must use the verified domain, e.g. Aqar 360 <noreply@yourdomain.om>.",
+        steps: "Create an account at resend.com (the free plan is enough to start).|Domains → Add domain → add the DNS records it shows at your domain provider and wait for “Verified”.|API Keys → Create API key (permission: Sending access) → paste it below.|“Send from” must use the verified domain, e.g. AQAR <noreply@yourdomain.om>.",
         test: "The test sends one email to your own address.",
         fields: { apiKey: "API key", from: "Send from" }, help: {}, options: {} },
       thawani: { name: "Thawani Pay", icon: "💳", link: "https://thawani.om",
@@ -633,7 +633,7 @@ const en = {
 };
 
 const ar: typeof en = {
-  appName: "إدارة عقار 360",
+  appName: "إدارة عقار",
   nav: { today: "اليوم", requests: "الطلبات", customers: "العملاء", listings: "العقارات والمشاريع", invoices: "الفواتير", expenses: "المصروفات", finance: "المالية", hr: "الفريق", hiring: "التوظيف والموردون", site: "محتوى الموقع", messages: "الرسائل", reports: "التقارير", settings: "الإعدادات", crm: "CRM", erp: "ERP", hrApp: "HR", overview: "نظرة عامة", apps: "التطبيقات", setup: "الإعداد", payMethods: "طرق الدفع", invoiceDesign: "تصميم الفاتورة", jobs: "أعمال الخدمات", people: "الموظفون", leave: "الإجازات", payroll: "الرواتب", renewals: "التجديدات", account: "حسابي", claims: "مطالبات مصروفاتي", notifications: "الإشعارات", approvals: "الموافقات", recurring: "المصروفات المتكررة", kb: "دليل العمل", search: "ابحث في كل شيء…", newEntry: "عميل / طلب جديد", whatsapp: "واتساب", market: "ذكاء السوق", assistant: "المساعد الذكي", field: "الميدان (الجوال)", users: "حسابات الموظفين", integrations: "الربط بالخدمات", calendar: "التقويم", reviews: "التقييمات والإحالات", agreements: "الاتفاقيات", performance: "الأداء", plots: "خريطة القطع", website: "فتح الموقع", signOut: "تسجيل الخروج", language: "English",
     allApps: "كل التطبيقات", daily: "العمل اليومي", propsSite: "العقارات والموقع", insights: "التحليل", money: "المال والعمليات",
     team: "الفريق", general: "عام", admin: "لوحة الإدارة", newShort: "جديد", jump: "ابحث أو انتقل إلى…", menu: "القائمة", theme: "فاتح / داكن",
@@ -1212,7 +1212,7 @@ const ar: typeof en = {
     providers: {
       resend: { name: "البريد الإلكتروني (Resend)", icon: "✉️", link: "https://resend.com/api-keys",
         purpose: "رسائل بريد تلقائية للعملاء: استلام الطلب، اقتراح العقارات، تذكير المعاينة، الفواتير.",
-        steps: "أنشئ حسابا في resend.com (الخطة المجانية تكفي للبداية).|Domains ← Add domain ← أضف سجلات DNS الظاهرة عند مزود النطاق وانتظر «Verified».|API Keys ← Create API key (الصلاحية: Sending access) ← الصقه بالأسفل.|«الإرسال من» يجب أن يستخدم النطاق الموثق، مثل: Aqar 360 <noreply@yourdomain.om>.",
+        steps: "أنشئ حسابا في resend.com (الخطة المجانية تكفي للبداية).|Domains ← Add domain ← أضف سجلات DNS الظاهرة عند مزود النطاق وانتظر «Verified».|API Keys ← Create API key (الصلاحية: Sending access) ← الصقه بالأسفل.|«الإرسال من» يجب أن يستخدم النطاق الموثق، مثل: AQAR <noreply@yourdomain.om>.",
         test: "الاختبار يرسل رسالة واحدة إلى بريدك أنت.",
         fields: { apiKey: "مفتاح API", from: "الإرسال من" }, help: {}, options: {} },
       thawani: { name: "ثواني", icon: "💳", link: "https://thawani.om",

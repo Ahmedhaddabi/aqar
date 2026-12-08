@@ -45,8 +45,8 @@ async function General({ t, p }: { t: T; p: ReturnType<typeof adminDict>["pay"] 
     <form action={saveSettings} className="a-form a-listing-form">
       <Section title={t.company}>
         <div className="a-grid-fields">
-          {text("companyNameAr", t.nameAr, "rtl", "عقار 360")}
-          {text("companyNameEn", t.nameEn, "ltr", "Aqar 360")}
+          {text("companyNameAr", t.nameAr, "rtl", "عقار")}
+          {text("companyNameEn", t.nameEn, "ltr", "AQAR")}
           {text("companyAddress", t.address)}
           {text("companyPhone", t.phone, "ltr", "", "tel")}
           {text("companyEmail", t.email, "ltr", "", "email")}

@@ -90,7 +90,7 @@ async function drawCard(canvas: HTMLCanvasElement, c: ListingCard) {
   ctx.textAlign = "left";
   ctx.fillStyle = "#ffffff";
   ctx.font = `700 44px ${font}`;
-  ctx.fillText("Aqar 360 · عقار 360", 56, H - 60);
+  ctx.fillText("AQAR · عقار", 56, H - 60);
 }
 
 export function MarketingKit({ t, card, ai }: { t: T; card: ListingCard; ai: boolean }) {

@@ -24,7 +24,7 @@ export const AI_MODELS = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-
 export const FIELDS: Record<IntegrationId, FieldDef[]> = {
   resend: [
     { name: "apiKey", env: "RESEND_API_KEY", secret: true, required: true, placeholder: "re_…" },
-    { name: "from", env: "MAIL_FROM", required: true, placeholder: "Aqar 360 <noreply@yourdomain.om>" },
+    { name: "from", env: "MAIL_FROM", required: true, placeholder: "AQAR <noreply@yourdomain.om>" },
   ],
   thawani: [
     { name: "mode", env: "THAWANI_MODE", options: ["test", "live"], default: "test" },
@@ -227,7 +227,7 @@ const CHECKS: Record<IntegrationId, (v: Record<string, string>, ctx: { email: st
   async resend(v, ctx) {
     const res = await fetch("https://api.resend.com/emails", { method: "POST", cache: "no-store", signal: timeout(),
       headers: { Authorization: `Bearer ${v.apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ from: v.from, to: [ctx.email], subject: "Aqar 360: test email", text: "Email sending from Aqar 360 works." }) });
+      body: JSON.stringify({ from: v.from, to: [ctx.email], subject: "AQAR: test email", text: "Email sending from AQAR works." }) });
     const json = await res.json().catch(() => ({}));
     return res.ok ? { ok: true, message: `sent:${ctx.email}` } : { ok: false, message: reason(res.status, json, "message", "name") };
   },
@@ -244,7 +244,7 @@ const CHECKS: Record<IntegrationId, (v: Record<string, string>, ctx: { email: st
     const res = await fetch(`${v.baseUrl.replace(/\/$/, "")}/v1/intention/`, { method: "POST", cache: "no-store", signal: timeout(),
       headers: { "Content-Type": "application/json", Authorization: `Token ${v.secretKey}` },
       body: JSON.stringify({ amount: factor, currency: v.currency, payment_methods: ids,
-        items: [{ name: "Aqar 360 connection test", amount: factor, description: "Connection test, not a payment", quantity: 1 }],
+        items: [{ name: "AQAR connection test", amount: factor, description: "Connection test, not a payment", quantity: 1 }],
         billing_data: { first_name: "Test", last_name: "NA", email: "na@example.com", phone_number: "NA", apartment: "NA", floor: "NA",
           street: "NA", building: "NA", city: "Muscat", state: "NA", country: "OM", postal_code: "NA" },
         special_reference: `aqar-test-${randomBytes(4).toString("hex")}` }) });

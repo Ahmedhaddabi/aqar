@@ -69,12 +69,12 @@ export async function weeklyReport(now = new Date()) {
 export type WeeklyReport = Awaited<ReturnType<typeof weeklyReport>>;
 
 const L = {
-  en: { subject: "Aqar 360 weekly report", period: "Week", requests: "New requests", search: "searches", listing: "owner listings", consulting: "consulting",
+  en: { subject: "AQAR weekly report", period: "Week", requests: "New requests", search: "searches", listing: "owner listings", consulting: "consulting",
     unassigned: "not assigned", sources: "Where they came from", reply: "First reply", avg: "average", hours: "hours", late: "late (target {h} h)",
     viewings: "Viewings done", interested: "interested", online: "booked online this week", offers: "Offers", won: "Deals won",
     money: "Money", income: "Income (our share)", spent: "Expenses", overdue: "Overdue invoices", receivable: "Customers owe in total",
     people: "By person (open · new · late replies · viewings)", none: "No activity.", open: "Open the report in the admin" },
-  ar: { subject: "التقرير الأسبوعي لعقار 360", period: "الأسبوع", requests: "طلبات جديدة", search: "بحث", listing: "عروض ملاك", consulting: "استشارات",
+  ar: { subject: "التقرير الأسبوعي لعقار", period: "الأسبوع", requests: "طلبات جديدة", search: "بحث", listing: "عروض ملاك", consulting: "استشارات",
     unassigned: "غير مُسندة", sources: "مصادر الطلبات", reply: "الرد الأول", avg: "المتوسط", hours: "ساعة", late: "متأخرة (الهدف {h} ساعة)",
     viewings: "معاينات تمت", interested: "مهتمون", online: "محجوزة عبر الإنترنت هذا الأسبوع", offers: "عروض شراء/إيجار", won: "صفقات ناجحة",
     money: "المال", income: "الدخل (حصتنا)", spent: "المصروفات", overdue: "فواتير متأخرة", receivable: "إجمالي المستحق على العملاء",

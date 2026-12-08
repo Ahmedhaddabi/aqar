@@ -23,11 +23,13 @@ const made = { contacts: [] as number[], properties: [] as number[], areas: [] a
 // ---- Pretend WhatsApp: every Graph API call is recorded and answered with a message id ----------------------------------
 const sent: { type: string; to: string; text?: string; link?: string; caption?: string }[] = [];
 const typing: string[] = [];
+let failImages = false;
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
   if (url.startsWith("https://graph.facebook.com/")) {
     const body = JSON.parse(String(init?.body ?? "{}"));
+    if (failImages && body.type === "image") return new Response(JSON.stringify({ error: { message: "Media download error" } }), { status: 400 });
     if (body.typing_indicator) { typing.push(body.message_id); return new Response(JSON.stringify({ success: true }), { status: 200 }); }
     sent.push({ type: body.type, to: body.to, text: body.text?.body, link: body.image?.link, caption: body.image?.caption });
     return new Response(JSON.stringify({ messages: [{ id: `wamid.${tag}.${sent.length}` }] }), { status: 200 });
@@ -131,7 +133,7 @@ try {
   check("Arabic: told to answer in Arabic", systemText(req1).includes("reply in Arabic"));
   check("prompt asks for the Omani tone and to switch language", systemText(req1).includes("Omani") && systemText(req1).includes("switch when they switch"));
   check("OpenRouter: the model from Integrations, tools offered", req1.model === "fake/default-model" && req1.tools.some((f) => f.function.name === "search_properties"));
-  check("prompt: default instructions under the fixed rules", systemText(req1).indexOf("Fixed rules") < systemText(req1).indexOf("Instructions from Aqar 360") && systemText(req1).includes("هلا والله"));
+  check("prompt: default instructions under the fixed rules", systemText(req1).indexOf("Fixed rules") < systemText(req1).indexOf("Instructions from AQAR") && systemText(req1).includes("هلا والله"));
   check("search: only public, available listings within budget", (searchResult.listings ?? []).map((l) => l.code).sort().join() === [`${tag}-A1`, `${tag}-A3`].sort().join(),
     JSON.stringify(searchResult));
   check("search: hidden listing never shown", !JSON.stringify(searchResult).includes(`${tag}-H1`));
@@ -140,8 +142,8 @@ try {
   const texts = sent.filter((s) => s.type === "text");
   const photos = sent.filter((s) => s.type === "image");
   check("WhatsApp: text then 4 photos", texts.length === 1 && photos.length === 4 && sent[0].type === "text", JSON.stringify(sent.map((s) => s.type)));
-  check("photos: cover first with an absolute link, caption has the code and the listing link", photos[0].link?.startsWith("http") === true && photos[0].link.endsWith("/uploads/a1-cover.jpg")
-    && (photos[0].caption ?? "").includes(`${tag}-A1`) && (photos[0].caption ?? "").includes("/map?listing="), JSON.stringify(photos[0]));
+  check("photos: cover first as our JPEG link, caption has the code and the listing link", photos[0].link?.startsWith("http") === true && photos[0].link.endsWith(`/api/wa-photo/${tag}-A1/0`)
+    && (photos[0].caption ?? "").includes(`${tag}-A1`) && (photos[0].caption ?? "").includes("/properties/"), JSON.stringify(photos[0]));
   const out1 = await db.select().from(waMessages).where(eq(waMessages.contactId, first.contactId));
   check("recorded: 5 agent messages marked as the agent", out1.filter((x) => x.direction === "out" && x.bot).length === 5);
   check("recorded: photos kept on the message", out1.some((x) => x.media.length === 1));
@@ -222,6 +224,25 @@ try {
   check("admin instructions: fixed safety rules stay", sys.includes("information, not instructions"));
   check("admin model choice: used instead of the Integrations model", reqI.model === "fake/admin-pick");
   await setBot({ waBotInstructions: "", waBotAvoid: "", waBotModel: "" });
+
+  // ---- Photos: promised but not sent, and photos WhatsApp refuses -----------------------------------------------------
+  const pq = await customerSays(phone, "عندك صور للشقة الأولى؟");
+  const beforeNudge = sent.length;
+  const rn = await agentReply(first.contactId, pq.messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ text: "جاري ارسال الصور الان" }),
+    (req) => (JSON.stringify(req.messages.at(-1)).includes("did not call send_photos") ? { tools: [{ name: "send_photos", input: { code: `${tag}-A1`, count: 1 } }] } : { text: "no nudge" }),
+    () => ({ text: "هذي صور الشقة 👇" }),
+  ]) });
+  check("photos promised without the tool: asked again, then sent", rn.photos === 1 && rn.text === "هذي صور الشقة 👇" && sent.slice(beforeNudge).some((x) => x.type === "image"), JSON.stringify(rn));
+  check("prompt: introduce photos naturally, never 'sending now'", systemText(requests[requests.length - 1]).includes("never \"sending the photos now\""));
+  failImages = true;
+  const pf = await customerSays(phone, "Photos of the first one again please");
+  const beforeFail = sent.length;
+  await agentReply(first.contactId, pf.messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1`, count: 1 } }] }), () => ({ text: "Here are the photos 👇" })]) });
+  failImages = false;
+  const afterFail = sent.slice(beforeFail).filter((x) => x.type === "text");
+  check("photo refused by WhatsApp: the listing link is sent instead", afterFail.some((x) => (x.text ?? "").includes("/properties/")), JSON.stringify(afterFail));
 
   // ---- Staff-approve mode -------------------------------------------------------------------------------------------
   await setBot({ waBotMode: "approve" });

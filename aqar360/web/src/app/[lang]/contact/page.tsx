@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { Icon } from "@/components/Icon";
 import { home, PageHead } from "@/components/PageHead";
 import { TrackedLink } from "@/components/TrackedLink";
 import { getDictionary } from "@/i18n/dictionaries";
-import { getContact } from "@/lib/content";
+import { getContact, getJobs } from "@/lib/content";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
 
@@ -16,38 +17,44 @@ export async function generateMetadata({ params }: LangParams): Promise<Metadata
   return pageMetadata(lang, PATH, t.title, t.description);
 }
 
+/** Contact (client feedback 2026-12-08): call, WhatsApp and email live here only, with careers below. */
 export default async function ContactPage({ params }: LangParams) {
   const lang = await langOf(params);
   const dict = getDictionary(lang);
   const t = dict.pages.contact;
-  const contact = await getContact();
+  const [contact, jobs] = await Promise.all([getContact(), getJobs(lang)]);
   const any = contact.phone || contact.whatsapp || contact.email;
   return (
     <>
-      <PageHead lang={lang} title={t.title} crumbs={[home(lang, dict.nav.home), { name: t.title, path: `/${lang}${PATH}` }]} />
+      <PageHead lang={lang} title={t.title} summary={dict.site.contact.summary} compact
+        crumbs={[home(lang, dict.nav.home), { name: t.title, path: `/${lang}${PATH}` }]} />
       <section className="container section">
         {!any && <p className="notice">{t.notYet}</p>}
-        <div className="grid three">
+        <div className="ccards">
           {contact.whatsapp && (
-            <div className="card"><h2 style={{ fontSize: "1.1rem" }}>{t.whatsapp}</h2>
-              <TrackedLink className="btn primary" href={`https://wa.me/${contact.whatsapp}`} event="whatsapp_click">
-                +{contact.whatsapp}</TrackedLink></div>
+            <TrackedLink className="ccard" href={`https://wa.me/${contact.whatsapp}`} event="whatsapp_click">
+              <span className="tic"><Icon name="whatsapp" /></span><span className="tl">{t.whatsapp}</span><span className="tv" dir="ltr">+{contact.whatsapp}</span>
+            </TrackedLink>
           )}
           {contact.phone && (
-            <div className="card"><h2 style={{ fontSize: "1.1rem" }}>{t.phone}</h2>
-              <TrackedLink className="btn secondary" href={`tel:${contact.phone}`} event="call_click">
-                <span dir="ltr">{contact.phone}</span></TrackedLink></div>
+            <TrackedLink className="ccard" href={`tel:${contact.phone.replace(/\s/g, "")}`} event="call_click">
+              <span className="tic"><Icon name="phone" /></span><span className="tl">{t.phone}</span><span className="tv" dir="ltr">{contact.phone}</span>
+            </TrackedLink>
           )}
           {contact.email && (
-            <div className="card"><h2 style={{ fontSize: "1.1rem" }}>{t.email}</h2>
-              <a href={`mailto:${contact.email}`}>{contact.email}</a></div>
+            <a className="ccard" href={`mailto:${contact.email}`}>
+              <span className="tic"><Icon name="mail" /></span><span className="tl">{t.email}</span><span className="tv" dir="ltr">{contact.email}</span>
+            </a>
           )}
         </div>
-        <div className="actions" style={{ marginTop: 24 }}>
-          <Link className="btn secondary" href={`/${lang}/find-me-a-property`}>{dict.nav.find}</Link>
-          <Link className="btn secondary" href={`/${lang}/market-my-property`}>{dict.nav.marketProperty}</Link>
-          <Link className="btn secondary" href={`/${lang}/consulting`}>{dict.nav.consulting}</Link>
-        </div>
+      </section>
+      <section className="container section" id="careers">
+        <h2>{dict.site.contact.careersTitle}</h2>
+        <p className="muted">{jobs.length ? dict.pages.careers.summary : dict.pages.careers.none}</p>
+        {jobs.length > 0 && (
+          <ul className="joblist">{jobs.map((j) => <li key={j.name}><strong>{j.job_title}</strong>{j.location && <span className="muted"> · {j.location}</span>}</li>)}</ul>
+        )}
+        <Link className="btn secondary" href={`/${lang}/careers`}>{jobs.length ? dict.pages.careers.apply : dict.nav.careers}</Link>
       </section>
     </>
   );

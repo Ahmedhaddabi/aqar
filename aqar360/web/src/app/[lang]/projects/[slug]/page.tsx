@@ -7,7 +7,7 @@ import { LocationMap } from "@/components/projects/LocationMap";
 import { ProjectGallery } from "@/components/projects/ProjectGallery";
 import { UnitList } from "@/components/projects/UnitList";
 import { getDictionary } from "@/i18n/dictionaries";
-import { isLocale, type Locale } from "@/lib/config";
+import { features, isLocale, type Locale } from "@/lib/config";
 import { getProject } from "@/lib/content";
 import { fill, formatters, interestHref, unitTypeLabel } from "@/lib/format";
 import { breadcrumbLd, pageMetadata, placeLd } from "@/lib/seo";
@@ -149,7 +149,7 @@ export default async function ProjectPage({ params }: Props) {
             <LocationMap lang={lang} point={p.point} label={`${t.location}: ${p.title}`} loadingText={m.loading} />
             <div className="actions" style={{ marginTop: 12 }}>
               <Link className="btn secondary" href={`/${lang}/map?listing=${encodeURIComponent(p.id)}`}>{t.viewOnMap}</Link>
-              {p.area?.guide_slug && <Link className="btn secondary" href={`/${lang}/areas/${p.area.guide_slug}`}>{t.areaGuide}</Link>}
+              {features.guides && p.area?.guide_slug && <Link className="btn secondary" href={`/${lang}/areas/${p.area.guide_slug}`}>{t.areaGuide}</Link>}
             </div>
           </section>
         )}

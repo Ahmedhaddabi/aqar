@@ -87,7 +87,7 @@ export async function getTemplate(key: TemplateKey, lang: "ar" | "en") {
 
 async function companyName(lang: "ar" | "en") {
   const [row] = await db.select().from(settings).where(eq(settings.key, lang === "ar" ? "companyNameAr" : "companyNameEn"));
-  return String(row?.value ?? (lang === "ar" ? "عقار 360" : "Aqar 360"));
+  return String(row?.value ?? (lang === "ar" ? "عقار" : "AQAR"));
 }
 
 /** Latest permission for a purpose on a channel ("all" rows count for every channel). */

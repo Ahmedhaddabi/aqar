@@ -66,7 +66,7 @@ export function Nav({ modules, personal, unread, t, lang, userName, roleLabel, n
       <aside className={open ? "a-side open" : "a-side"} aria-label={t.menu}>
         <Link href="/admin/apps" className="a-brand-row">
           <span className="a-mark">360</span>
-          <span><b>{lang === "ar" ? "عقار 360" : "Aqar 360"}</b><small>{t.admin}</small></span>
+          <span><b>{lang === "ar" ? "عقار" : "AQAR"}</b><small>{t.admin}</small></span>
         </Link>
         {modules.length > 1 && (
           <nav className="a-switch" aria-label={t.apps}>

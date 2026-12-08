@@ -80,7 +80,7 @@ async function runTool(name: string, input: Record<string, unknown>, ctx: Ctx) {
         ...(typeof input.min_bedrooms === "number" ? [gte(properties.bedrooms, input.min_bedrooms)] : [])))
       .limit(8);
     return rows.map(({ p, a }) => ({ code: p.code, type: p.kind, bedrooms: p.bedrooms, sizeSqm: p.sizeSqm, area: a ? (ctx.lang === "ar" ? a.nameAr : a.nameEn) : null,
-      priceOMR: rent ? p.rentPrice : p.salePrice, perMonth: rent, link: `${siteUrl}/${ctx.lang}/map?listing=${encodeURIComponent(p.code)}` }));
+      priceOMR: rent ? p.rentPrice : p.salePrice, perMonth: rent, link: `${siteUrl}/${ctx.lang}/properties/${encodeURIComponent(p.code)}` }));
   }
   if (name === "search_projects") {
     const areaIds = ids(input.area_ids);
@@ -110,7 +110,7 @@ async function runTool(name: string, input: Record<string, unknown>, ctx: Ctx) {
 export async function chatReply(history: ChatTurn[], ctx: Ctx): Promise<string> {
   const areaRows = await db.select({ id: areas.id, en: areas.nameEn, ar: areas.nameAr, wilayat: wilayats.nameEn }).from(areas)
     .leftJoin(wilayats, eq(areas.wilayatId, wilayats.id)).where(eq(areas.active, true));
-  const system = `You are the website assistant of Aqar 360, a real estate marketing and services company in Oman (${siteUrl}).
+  const system = `You are the website assistant of AQAR, a real estate marketing and services company in Oman (${siteUrl}).
 Reply in ${ctx.lang === "ar" ? "Arabic" : "English"} unless the visitor writes in the other language; keep replies short (2-5 sentences), friendly and practical, plain text with links written out.
 You help visitors find property to buy or rent, owners who want to sell or let, and people asking about our services (marketing, photos and video, consulting).
 Facts: only state listings, prices and projects returned by your tools. Never invent availability, prices, discounts, legal or financing promises. For questions you cannot answer, offer to have the team call them.

@@ -43,7 +43,7 @@ const SERVICES: [string, string, string, number | null, string, string, boolean]
     "جولة تعديل إضافية بعد الجولات المشمولة.", false],
 ];
 const SETTINGS: Record<string, unknown> = {
-  companyNameAr: "عقار 360", companyNameEn: "Aqar 360",
+  companyNameAr: "عقار", companyNameEn: "AQAR",
   firstResponseHours: 2, followUpDays: 14, requestValidDays: 90,
   workDays: ["Sun", "Mon", "Tue", "Wed", "Thu"], workStart: "08:00", workEnd: "17:00",
 };

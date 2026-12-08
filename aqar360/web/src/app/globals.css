@@ -329,7 +329,7 @@ textarea { min-height: 96px; resize: vertical; }
 
 .gallery { display: grid; gap: 10px; outline: none; }
 .gallery:focus-visible .gallery-main { outline: 3px solid rgb(14 124 123 / 35%); }
-.gallery-empty { aspect-ratio: 16 / 10; border-radius: var(--radius); }
+.gallery-empty { aspect-ratio: 16 / 10; border-radius: var(--radius); width: 100%; }
 .gallery-main { position: relative; margin: 0; border-radius: var(--radius); overflow: hidden; background: var(--navy); }
 .gallery-main img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
 .gallery-main figcaption { position: absolute; inset-inline-start: 12px; bottom: 12px; background: rgb(16 47 76 / 78%); color: #fff;

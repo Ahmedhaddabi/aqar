@@ -1,4 +1,4 @@
-// Starter knowledge-base articles taken from the Aqar 360 strategy (V10). Runs only when the knowledge base is empty;
+// Starter knowledge-base articles taken from the AQAR strategy (V10). Runs only when the knowledge base is empty;
 // every article stays editable in Admin → Knowledge base. Usage: npm run db:seed-kb
 import { count } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/postgres-js";

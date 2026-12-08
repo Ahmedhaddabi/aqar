@@ -30,19 +30,19 @@ check("nothing saved yet", before.every((r) => r.source !== "app"));
 
 try {
   // Encryption at rest and keep / clear of secret fields.
-  await saveIntegration("resend", { apiKey: "re_fake_key_ABCD1234", from: "Aqar 360 <noreply@example.com>" }, [], true);
+  await saveIntegration("resend", { apiKey: "re_fake_key_ABCD1234", from: "AQAR <noreply@example.com>" }, [], true);
   const [raw] = await db.select().from(settings).where(eq(settings.key, "integration:resend"));
   const rawText = JSON.stringify(raw.value);
   check("secret is encrypted in the database", !rawText.includes("re_fake_key_ABCD1234") && rawText.includes("enc:"));
   check("plain field stored as text", rawText.includes("noreply@example.com"));
   check("saved keys are used", (await integrationConfig("resend"))?.apiKey === "re_fake_key_ABCD1234");
-  await saveIntegration("resend", { apiKey: "", from: "Aqar 360 <noreply@example.com>" }, [], true);
+  await saveIntegration("resend", { apiKey: "", from: "AQAR <noreply@example.com>" }, [], true);
   check("empty secret keeps the saved one", (await integrationConfig("resend"))?.apiKey === "re_fake_key_ABCD1234");
   const overview = (await integrationOverview()).find((r) => r.id === "resend")!;
   check("page sees only the last 4 characters", overview.hints.apiKey === "••••1234" && !JSON.stringify(overview).includes("re_fake_key"));
-  await saveIntegration("resend", { apiKey: "", from: "Aqar 360 <noreply@example.com>" }, [], false);
+  await saveIntegration("resend", { apiKey: "", from: "AQAR <noreply@example.com>" }, [], false);
   check("switched off: feature hidden", (await integrationConfig("resend")) === null);
-  await saveIntegration("resend", { apiKey: "", from: "Aqar 360 <noreply@example.com>" }, ["apiKey"], true);
+  await saveIntegration("resend", { apiKey: "", from: "AQAR <noreply@example.com>" }, ["apiKey"], true);
   check("cleared secret: feature hidden", (await integrationConfig("resend")) === null);
   check("invalid option ignored", (await saveIntegration("thawani", { mode: "hacker", secretKey: "x", publishableKey: "y" }, [], true)).values.mode === "test");
 
@@ -86,7 +86,7 @@ try {
   check("ai on with saved key", await aiReady());
 
   // Each provider must reject fake keys (real network calls, nothing is sent or charged).
-  await saveIntegration("resend", { apiKey: "re_fake_key_ABCD1234", from: "Aqar 360 <noreply@example.com>" }, [], true);
+  await saveIntegration("resend", { apiKey: "re_fake_key_ABCD1234", from: "AQAR <noreply@example.com>" }, [], true);
   await saveIntegration("openrouter", { apiKey: "sk-or-v1-FakeKeyForTestingOnly0000", model: "openrouter/free" }, [], true);
   for (const id of INTEGRATIONS) {
     const r = await testIntegration(id, { email: "nobody@example.com" });

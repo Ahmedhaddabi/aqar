@@ -1,11 +1,12 @@
 import type { MetadataRoute } from "next";
 
-import { locales, siteUrl } from "@/lib/config";
+import { features, locales, siteUrl } from "@/lib/config";
 import { getSitemapEntries } from "@/lib/content";
 
 // Public, indexable pages only; private pages (my-request) and unapproved policies are excluded (§15.4).
-const STATIC = ["", "/find-me-a-property", "/market-my-property", "/market-my-project", "/content-services",
-  "/consulting", "/map", "/projects", "/areas", "/insights", "/careers", "/partners-suppliers", "/about", "/contact", "/calculators"];
+const STATIC = ["", "/find-me-a-property", "/market-my-property", "/map", "/projects", "/careers", "/partners-suppliers", "/about",
+  "/contact", "/calculators", ...(features.consulting ? ["/consulting"] : []), ...(features.marketProject ? ["/market-my-project"] : []),
+  ...(features.guides ? ["/areas", "/insights"] : [])];
 
 export const revalidate = 3600;
 
@@ -15,6 +16,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     lastModified: lastModified ? new Date(lastModified) : undefined,
     alternates: { languages: Object.fromEntries(locales.map((l) => [l, `${siteUrl}/${l}${path}`])) },
   });
-  const content = (await getSitemapEntries()).map((p) => entry(`/${p.section}/${p.slug}`, p.modified));
+  const content = (await getSitemapEntries()).filter((p) => features.guides || !["areas", "insights"].includes(p.section)).map((p) => entry(`/${p.section}/${p.slug}`, p.modified));
   return [...STATIC.map((path) => entry(path)), ...content];
 }

@@ -8,7 +8,7 @@ import type { ExpressionSpecification, LngLatBoundsLike, Map as MlMap, Marker } 
 
 import { type Dictionary, optionLabel } from "@/i18n/dictionaries";
 import { track } from "@/lib/analytics";
-import { type Locale, mapStyleUrl } from "@/lib/config";
+import { features, type Locale, mapStyleUrl } from "@/lib/config";
 import type { MapArea, MapData, MapListing, MapUnit, Point } from "@/lib/content";
 import { fill, formatters, interestHref as requestHref, loadMapLibre, unitTypeLabel } from "@/lib/format";
 import type { NearbyPlace } from "@/lib/nearby";
@@ -514,6 +514,9 @@ export function PropertyMap({ lang, dict, data }: { lang: Locale; dict: Dictiona
               <div className="actions">
                 <Link className="btn primary" href={interestHref(selected)}>{t.registerInterest}</Link>
                 {selected.slug && <Link className="btn secondary" href={`/${lang}/projects/${selected.slug}`}>{t.projectPage}</Link>}
+                {selected.type === "property" && (
+                  <Link className="btn secondary" href={`/${lang}/properties/${encodeURIComponent(selected.id)}`}>{dict.site.property.details}</Link>
+                )}
               </div>
             </article>
           ) : (
@@ -525,7 +528,7 @@ export function PropertyMap({ lang, dict, data }: { lang: Locale; dict: Dictiona
                   {area.wilayat && <p className="muted">{area.wilayat}</p>}
                   <AreaInsights listings={data.listings.filter((l) => l.area === area.id)} demand={area.demand} t={t.extras} fmt={fmt} currency={t.currency} />
                   <div className="actions">
-                    {area.guide_slug && <Link className="btn secondary" href={`/${lang}/areas/${area.guide_slug}`}>{t.readGuide}</Link>}
+                    {features.guides && area.guide_slug && <Link className="btn secondary" href={`/${lang}/areas/${area.guide_slug}`}>{t.readGuide}</Link>}
                     <Link className="btn secondary" href={`/${lang}/find-me-a-property?areas=${encodeURIComponent(area.id)}${purpose !== "all" ? `&purpose=${purpose === "Rent" ? "Rent" : "Buy"}` : ""}${budget ? `&budget_max=${purpose === "Rent" ? budget.monthly : budget.maxSale}` : ""}`}>🔔 {t.extras.alertMe}</Link>
                   </div>
                   <p className="map-count">{count(t.areaResults, inScope.length)}</p>

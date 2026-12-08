@@ -99,8 +99,7 @@ export async function Payroll({ lang, t, today }: { lang: "ar" | "en"; t: T; tod
   return (
     <>
       <section className="a-panel">
-        <p className="a-muted">{t.payrollIntro}</p>
-        <form action={prepareRun} className="a-inline" style={{ marginTop: 12 }}>
+        <form action={prepareRun} className="a-inline">
           <input type="month" name="month" defaultValue={today.slice(0, 7)} required aria-label={t.month} />
           <button className="a-btn primary">{t.prepare}</button>
         </form>
@@ -131,7 +130,6 @@ export async function Renewals({ lang, t, today }: { lang: "ar" | "en"; t: T; to
   return (
     <>
       <section className="a-panel">
-        <p className="a-muted">{t.renewalsIntro}</p>
         <form action={addRenewal} className="a-form a-grid">
           <label className="a-field"><span>{t.renewalTitle}</span><input name="title" required dir="auto" /></label>
           <label className="a-field"><span>{t.category}</span>

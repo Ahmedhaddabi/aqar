@@ -17,6 +17,8 @@ const SPEC: Spec = {
   description: "text", accuracy_declaration: "bool",
 };
 
+const PREFILL = ["request_type", "description"]; // a content package chosen on the page fills the description
+
 /** "Market my property" (sell / let / content only) and "Market my project" (fixed request type). */
 export function PropertyIntakeForm({ lang, dict, config, project }: {
   lang: Locale; dict: Dictionary; config: FormConfig; project?: boolean;
@@ -27,7 +29,7 @@ export function PropertyIntakeForm({ lang, dict, config, project }: {
   const ref = useRef<HTMLFormElement>(null);
   const { state, errors, onSubmit, onStart } = useIntakeForm("property", SPEC, f,
     { request_type: project ? "project" : "property" });
-  usePrefill(ref, ["request_type"]);
+  usePrefill(ref, PREFILL);
 
   if (state.status === "done") return <FormSuccess lang={lang} dict={dict} result={state.result} />;
   const types = options.request_type.filter((t) => (project ? t === "Market Project" : t !== "Market Project"));

@@ -64,7 +64,7 @@ export async function ViewingsAndSuggestions({ p, done }: { p: Portal; done?: st
                     <form action={toggleSavedForm}><PortalFields p={p} /><input type="hidden" name="match" value={x.matchId} />
                       <button className={`a-btn small${x.saved ? " p-saved" : ""}`} aria-pressed={x.saved}>{x.saved ? "❤ محفوظ · Saved" : "♡ احفظ · Save"}</button></form>
                     {x.property.public && x.property.verified && (
-                      <a className="a-btn small" href={`${siteUrl}/ar/map?listing=${encodeURIComponent(x.property.code)}`} target="_blank" rel="noreferrer">الموقع · Map ↗</a>
+                      <a className="a-btn small" href={`${siteUrl}/ar/properties/${encodeURIComponent(x.property.code)}`} target="_blank" rel="noreferrer">الموقع · Map ↗</a>
                     )}
                   </div>
                 </div>

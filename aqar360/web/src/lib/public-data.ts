@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { areas, images, jobs, pages, plots, projects, projectUnitTypes, properties, requests, services, settings, wilayats } from "@/db/schema";
 
 import { contact as envContact, type Locale } from "./config";
+import { governorateOf } from "./governorates";
 import type {
   Area, ContentPage, Job, MapArea, MapData, MapListing, PageCard, Point, ProjectCard, ProjectPage, ProjectUnit, Service,
 } from "./content";
@@ -70,13 +71,14 @@ export async function listServices(lang: Locale): Promise<Service[]> {
 }
 
 export async function sitemapEntries() {
-  const [pageRows, projectRows] = await Promise.all([
+  const [pageRows, projectRows, propertyList] = await Promise.all([
     db.select({ slug: pages.slug, type: pages.type, modified: pages.updatedAt }).from(pages).where(eq(pages.published, true)),
-    publicProjects(),
+    publicProjects(), propertyRows(),
   ]);
   return [
     ...pageRows.map((p) => ({ slug: p.slug, section: p.type === "Area Guide" ? "areas" : "insights", modified: p.modified.toISOString() })),
     ...projectRows.map((p) => ({ slug: p.slug, section: "projects", modified: p.updatedAt.toISOString() })),
+    ...propertyList.map(({ p }) => ({ slug: encodeURIComponent(p.code), section: "properties", modified: p.updatedAt.toISOString() })),
   ];
 }
 
@@ -196,6 +198,53 @@ export async function getMapData(lang: Locale): Promise<MapData> {
     }),
   ];
   return { areas: mapAreas, listings };
+}
+
+// ---- Properties (stand-alone listings) ---------------------------------------------------------------------------
+export type PropertyCard = {
+  code: string; kind: string; purpose: "sale" | "rent" | "sale_or_rent"; sale_price: number | null; rent_price: number | null;
+  bedrooms: number | null; bathrooms: number | null; size_sqm: number | null; furnished: string | null; image: string | null;
+  area: string | null; wilayat: string | null; governorate: string | null; updated: string;
+};
+export type PropertyPage = PropertyCard & {
+  description: string; gallery: string[]; point: Point | null; exact: boolean;
+};
+
+/** Public, verified, available stand-alone properties (project units are shown on their project), newest first. */
+async function propertyRows(code?: string) {
+  return db.select({ p: properties, area: areas, wilayat: wilayats }).from(properties)
+    .leftJoin(areas, eq(properties.areaId, areas.id)).leftJoin(wilayats, eq(areas.wilayatId, wilayats.id))
+    .where(and(eq(properties.public, true), eq(properties.verified, true), eq(properties.status, "available"), isNull(properties.projectId),
+      code ? eq(properties.code, code) : undefined))
+    .orderBy(desc(properties.updatedAt));
+}
+
+function propertyCard(lang: Locale, { p, area, wilayat }: Awaited<ReturnType<typeof propertyRows>>[number]): PropertyCard {
+  return {
+    code: p.code, kind: p.kind, purpose: p.purpose, sale_price: p.salePrice, rent_price: p.rentPrice, bedrooms: p.bedrooms,
+    bathrooms: p.bathrooms, size_sqm: p.sizeSqm, furnished: p.furnished, image: p.coverImage,
+    area: area ? pick(lang, area.nameAr, area.nameEn) : null, wilayat: wilayat ? pick(lang, wilayat.nameAr, wilayat.nameEn) : null,
+    governorate: governorateOf(wilayat?.governorateEn)?.slug ?? null, updated: p.updatedAt.toISOString(),
+  };
+}
+
+export async function listProperties(lang: Locale): Promise<PropertyCard[]> {
+  return (await propertyRows()).map((row) => propertyCard(lang, row));
+}
+
+export async function getProperty(lang: Locale, code: string): Promise<PropertyPage | null> {
+  const [row] = await propertyRows(code);
+  if (!row) return null;
+  const { p, area } = row;
+  const photos = await db.select({ url: images.url }).from(images)
+    .where(and(eq(images.ownerType, "property"), eq(images.ownerId, p.id))).orderBy(asc(images.sort));
+  const urls = [...new Set([p.coverImage, ...photos.map((i) => i.url)].filter((u): u is string => !!u))];
+  // The exact place only with the owner's permission; otherwise the area's centre, shown as approximate.
+  const exact = p.showExactLocation && !!point(p.lat, p.lng);
+  return {
+    ...propertyCard(lang, row), description: pick(lang, p.descriptionAr, p.descriptionEn), gallery: urls,
+    point: exact ? point(p.lat, p.lng) : area ? point(area.lat, area.lng) : null, exact,
+  };
 }
 
 // ---- Careers -----------------------------------------------------------------------------------------------------

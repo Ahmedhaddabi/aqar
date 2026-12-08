@@ -45,7 +45,7 @@ export function verifyCode(secret: string, given: string, now = Date.now()) {
   return [-1, 0, 1].some((d) => timingSafeEqual(Buffer.from(code(secret, step + d)), Buffer.from(clean)));
 }
 
-export const otpauthUri = (secret: string, account: string, issuer = "Aqar 360") =>
+export const otpauthUri = (secret: string, account: string, issuer = "AQAR") =>
   `otpauth://totp/${encodeURIComponent(`${issuer}:${account}`)}?secret=${secret}&issuer=${encodeURIComponent(issuer)}&algorithm=SHA1&digits=6&period=30`;
 
 const key = () => {

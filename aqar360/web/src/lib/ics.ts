@@ -30,7 +30,7 @@ export type CalendarEvent = { uid: string; start: Date; minutes: number; title: 
 
 export function toIcs(name: string, events: CalendarEvent[]) {
   const now = stamp(new Date());
-  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Aqar 360//Staff calendar//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//AQAR//Staff calendar//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH",
     `X-WR-CALNAME:${esc(name)}`, "X-WR-TIMEZONE:Asia/Muscat", "REFRESH-INTERVAL;VALUE=DURATION:PT1H", "X-PUBLISHED-TTL:PT1H"];
   for (const e of events) {
     lines.push("BEGIN:VEVENT", `UID:${e.uid}@aqar360`, `DTSTAMP:${now}`, `DTSTART:${stamp(e.start)}`,
@@ -62,5 +62,5 @@ export async function calendarFor(key: string) {
     ...jobs.map((j) => ({ uid: `job-${j.id}`, start: j.scheduledAt!, minutes: 120, title: `Job · عمل: ${j.title}`, description: j.number,
       url: `${siteUrl}/admin/jobs/${j.id}`, cancelled: j.status === "cancelled" })),
   ];
-  return toIcs(`Aqar 360 · ${u.name}`, events);
+  return toIcs(`AQAR · ${u.name}`, events);
 }

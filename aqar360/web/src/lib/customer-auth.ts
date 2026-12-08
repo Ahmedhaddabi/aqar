@@ -105,12 +105,12 @@ export async function logIn(identifier: string, password: string, keep: boolean)
 // ---- one-time codes ------------------------------------------------------------------------------------------------
 const TEXT = {
   verify_email: {
-    ar: { subject: "عقار 360: رمز تأكيد البريد", body: "رمز تأكيد بريدك الإلكتروني: {code}\nصالح لمدة 15 دقيقة. إذا لم تطلبه فتجاهل هذه الرسالة." },
-    en: { subject: "Aqar 360: your email code", body: "Your email confirmation code: {code}\nIt is valid for 15 minutes. If you did not ask for it, ignore this message." },
+    ar: { subject: "عقار: رمز تأكيد البريد", body: "رمز تأكيد بريدك الإلكتروني: {code}\nصالح لمدة 15 دقيقة. إذا لم تطلبه فتجاهل هذه الرسالة." },
+    en: { subject: "AQAR: your email code", body: "Your email confirmation code: {code}\nIt is valid for 15 minutes. If you did not ask for it, ignore this message." },
   },
   reset_password: {
-    ar: { subject: "عقار 360: رمز إعادة تعيين كلمة المرور", body: "رمز إعادة تعيين كلمة المرور: {code}\nصالح لمدة 15 دقيقة. إذا لم تطلبه فتجاهل هذه الرسالة." },
-    en: { subject: "Aqar 360: password reset code", body: "Your password reset code: {code}\nIt is valid for 15 minutes. If you did not ask for it, ignore this message." },
+    ar: { subject: "عقار: رمز إعادة تعيين كلمة المرور", body: "رمز إعادة تعيين كلمة المرور: {code}\nصالح لمدة 15 دقيقة. إذا لم تطلبه فتجاهل هذه الرسالة." },
+    en: { subject: "AQAR: password reset code", body: "Your password reset code: {code}\nIt is valid for 15 minutes. If you did not ask for it, ignore this message." },
   },
 } as const;
 

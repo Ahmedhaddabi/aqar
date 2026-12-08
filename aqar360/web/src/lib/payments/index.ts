@@ -43,7 +43,7 @@ export async function startPayment(invoiceId: number, provider: PaymentProvider,
   if (recent?.checkoutUrl) return { ok: true, url: recent.checkoutUrl };
 
   const reference = `${row.inv.number}-${randomBytes(4).toString("hex")}`;
-  const title = `${row.inv.number} Aqar 360`;
+  const title = `${row.inv.number} AQAR`;
   const back = (state: string) => `${siteUrl}/api/pay/return/${provider}?ref=${encodeURIComponent(reference)}&state=${state}`;
   const live = provider === "thawani" ? (await thawaniConfig()).live : (await paymobConfig()).live;
   const [attempt] = await db.insert(onlinePayments).values({ invoiceId, provider, reference, amount: balance, live }).returning();

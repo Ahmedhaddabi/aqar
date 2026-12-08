@@ -15,7 +15,7 @@ export async function listingCard(propertyId: number) {
   return {
     id: p.id, code: p.code, kind: p.kind, bedrooms: p.bedrooms, bathrooms: p.bathrooms, sizeSqm: p.sizeSqm, furnished: p.furnished,
     purpose: p.purpose, rent, price: rent ? p.rentPrice : p.salePrice, areaEn: a?.nameEn ?? "", areaAr: a?.nameAr ?? "", project: pr?.nameEn ?? null,
-    hasPhoto: !!p.coverImage, link: `${siteUrl}/ar/map?listing=${encodeURIComponent(p.code)}`, isPublic: p.public && p.verified,
+    hasPhoto: !!p.coverImage, link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}`, isPublic: p.public && p.verified,
     descriptionEn: p.descriptionEn.slice(0, 1200), descriptionAr: p.descriptionAr.slice(0, 1200),
   };
 }

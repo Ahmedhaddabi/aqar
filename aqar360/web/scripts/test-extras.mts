@@ -48,7 +48,7 @@ try {
   await db.insert(activities).values({ requestId: r.id, contactId: c.id, userId: agent.id, type: "viewing", dueAt: new Date(Date.now() + 86_400_000) });
   const key = await calendarKey(agent.id);
   const feed = await calendarFor(key);
-  check("person's feed lists their viewing", !!feed && feed.includes(`Cal Customer ${tag}`) && feed.includes("X-WR-CALNAME:Aqar 360 · Cal"));
+  check("person's feed lists their viewing", !!feed && feed.includes(`Cal Customer ${tag}`) && feed.includes("X-WR-CALNAME:AQAR · Cal"));
   const renewed = await calendarKey(agent.id, true);
   check("a new link revokes the old one", renewed !== key && (await calendarFor(key)) === null && !!(await calendarFor(renewed)));
 

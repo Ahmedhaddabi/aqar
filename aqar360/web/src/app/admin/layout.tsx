@@ -13,8 +13,8 @@ const latin = Instrument_Sans({ subsets: ["latin"], weight: ["400", "500", "600"
 const arabic = Tajawal({ subsets: ["arabic", "latin"], weight: ["400", "500", "700"], display: "swap", variable: "--font-arabic" });
 
 export const metadata: Metadata = {
-  title: "Aqar 360 Admin", robots: { index: false, follow: false }, manifest: "/admin/manifest.webmanifest",
-  appleWebApp: { capable: true, title: "Aqar 360", statusBarStyle: "black-translucent" },
+  title: "AQAR Admin", robots: { index: false, follow: false }, manifest: "/admin/manifest.webmanifest",
+  appleWebApp: { capable: true, title: "AQAR", statusBarStyle: "black-translucent" },
   icons: { apple: "/admin/app-icon/180", icon: "/admin/app-icon/192" },
 };
 export const viewport: Viewport = { themeColor: "#1020F0", width: "device-width", initialScale: 1 };

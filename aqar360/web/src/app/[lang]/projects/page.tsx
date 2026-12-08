@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { home, PageHead } from "@/components/PageHead";
+import { PinsMap } from "@/components/site/PinsMap";
+import { Faq } from "@/components/site/PropertyCards";
 import { getDictionary } from "@/i18n/dictionaries";
 import { getProjects } from "@/lib/content";
 import { formatters } from "@/lib/format";
@@ -12,21 +14,24 @@ const PATH = "/projects";
 
 export async function generateMetadata({ params }: LangParams): Promise<Metadata> {
   const lang = await langOf(params);
-  const t = getDictionary(lang).pages.projects;
-  return pageMetadata(lang, PATH, t.title, t.description);
+  const dict = getDictionary(lang);
+  return pageMetadata(lang, PATH, dict.site.projects.title, dict.pages.projects.description);
 }
 
+/** "Available projects": the projects first, then a map of where they are (the map left the top menu). */
 export default async function ProjectsPage({ params }: LangParams) {
   const lang = await langOf(params);
   const dict = getDictionary(lang);
   const t = dict.pages.projects;
+  const s = dict.site.projects;
   const m = dict.pages.map;
   const fmt = formatters(lang);
   const projects = await getProjects(lang);
+  const pins = projects.filter((p) => p.point).map((p) => ({ point: p.point!, label: p.title ?? "", href: `/${lang}/projects/${p.slug}` }));
   return (
     <>
-      <PageHead lang={lang} title={t.title} summary={t.summary}
-        crumbs={[home(lang, dict.nav.home), { name: t.title, path: `/${lang}${PATH}` }]} />
+      <PageHead lang={lang} title={s.title} summary={s.summary} compact
+        crumbs={[home(lang, dict.nav.home), { name: s.title, path: `/${lang}${PATH}` }]} />
       <section className="container section">
         {projects.length === 0 ? <p>{t.empty}</p> : (
           <ul className="project-grid">
@@ -48,6 +53,13 @@ export default async function ProjectsPage({ params }: LangParams) {
           </ul>
         )}
       </section>
+      {pins.length > 0 && (
+        <section className="container section">
+          <h2>{s.mapTitle}</h2>
+          <PinsMap lang={lang} pins={pins} label={s.mapTitle} loadingText={m.loading} />
+        </section>
+      )}
+      <Faq title={dict.site.faqTitle} items={dict.site.faq.projects} />
     </>
   );
 }

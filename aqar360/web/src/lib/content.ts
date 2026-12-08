@@ -108,4 +108,9 @@ export type ProjectPage = Omit<MapListing, "area"> & {
 };
 
 export const getProjects = (lang: Locale) => safe(projectsCached(lang), []);
+export type { PropertyCard, PropertyPage } from "./public-data";
+const propertiesCached = cached("properties", data.listProperties);
+const propertyCached = cached("property", data.getProperty);
+export const getProperties = (lang: Locale) => safe(propertiesCached(lang), []);
+export const getProperty = (lang: Locale, code: string) => safe(propertyCached(lang, code), null);
 export const getProject = (lang: Locale, slug: string) => safe(projectCached(lang, slug), null);

@@ -29,7 +29,7 @@ export async function serviceChoices() {
 export async function companyDetails() {
   const rows = await db.select().from(settings);
   const get = (key: string) => String(rows.find((r) => r.key === key)?.value ?? "");
-  return { nameAr: get("companyNameAr") || "عقار 360", nameEn: get("companyNameEn") || "Aqar 360", address: get("companyAddress"),
+  return { nameAr: get("companyNameAr") || "عقار", nameEn: get("companyNameEn") || "AQAR", address: get("companyAddress"),
     phone: get("companyPhone"), email: get("companyEmail"), cr: get("companyCr"), vat: get("companyVat") };
 }
 
