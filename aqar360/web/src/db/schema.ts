@@ -176,6 +176,7 @@ export const properties = pgTable("properties", {
   descriptionEn: text("description_en").notNull().default(""),
   descriptionAr: text("description_ar").notNull().default(""),
   coverImage: text("cover_image"),
+  mediaLinks: text("media_links").notNull().default(""), // Instagram / YouTube links, one per line, shown on the property page
   createdAt: created(),
   updatedAt: updated(),
 }, (t) => [index("properties_project_idx").on(t.projectId), index("properties_area_idx").on(t.areaId)]);

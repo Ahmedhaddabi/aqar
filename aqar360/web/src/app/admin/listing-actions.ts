@@ -80,12 +80,12 @@ export async function saveProject(_prev: FormState, form: FormData): Promise<For
 
 const propertySchema = z.object({
   id: z.coerce.number().int().positive().optional(), title: optText(120),
-  kind: z.enum(["Apartment", "Villa", "Land", "Building", "Shop", "Office", "Warehouse", "Showroom", "Commercial", "Other"]),
+  kind: z.enum(["Apartment", "Villa", "Land", "Building", "Shop", "Office", "Warehouse", "Showroom", "Room", "Commercial", "Other"]),
   purpose: z.enum(["sale", "rent", "sale_or_rent"]), salePrice: optNum, rentPrice: optNum, bedrooms: optInt, bathrooms: optInt,
   sizeSqm: optNum, furnished: z.preprocess((v) => (v ? v : null), z.enum(["Furnished", "Unfurnished"]).nullable()),
   areaId: z.preprocess((v) => (v ? v : null), z.coerce.number().int().positive().nullable()), lat: coord(90), lng: coord(180),
   showExactLocation: check, status: z.enum(PROPERTY_STATUS), public: check, verified: check, ownerName: optText(120),
-  ownerPhone: optText(30), descriptionEn: optText(5000), descriptionAr: optText(5000),
+  ownerPhone: optText(30), descriptionEn: optText(5000), descriptionAr: optText(5000), mediaLinks: optText(3000),
 });
 
 export async function saveProperty(_prev: FormState, form: FormData): Promise<FormState> {

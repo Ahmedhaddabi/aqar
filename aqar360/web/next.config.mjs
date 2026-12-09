@@ -12,7 +12,7 @@ const csp = [
   "font-src 'self'",
   `connect-src 'self' ${mapOrigin}${gtm}`,
   "worker-src 'self' blob:",
-  `frame-src 'self' https://www.youtube-nocookie.com${turnstile}${gtm}`,
+  `frame-src 'self' https://www.youtube-nocookie.com https://www.instagram.com${turnstile}${gtm}`,
   "frame-ancestors 'none'",
   "base-uri 'self'",
   // The "Pay online" form is redirected to the gateways' hosted checkout pages.

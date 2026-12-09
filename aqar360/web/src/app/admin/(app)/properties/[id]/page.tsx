@@ -19,7 +19,7 @@ import { requireApp } from "@/lib/auth";
 import { listingCard } from "@/lib/marketing";
 import { htmlToText } from "@/lib/text";
 
-const KINDS = ["Apartment", "Villa", "Land", "Building", "Shop", "Office", "Warehouse", "Showroom", "Commercial", "Other"];
+const KINDS = ["Apartment", "Villa", "Land", "Building", "Shop", "Office", "Warehouse", "Showroom", "Room", "Commercial", "Other"];
 const s = (v: number | null | undefined) => (v == null ? "" : String(v));
 
 export default async function PropertyEditor({ params, searchParams }: {
@@ -87,6 +87,8 @@ export default async function PropertyEditor({ params, searchParams }: {
           {ai && <div className="a-grid-fields wide"><DescribeButton t={T.ai} /></div>}
           <Field label={t.descriptionAr} wide><textarea name="descriptionAr" rows={4} defaultValue={htmlToText(p?.descriptionAr ?? "")} dir="rtl" /></Field>
           <Field label={t.descriptionEn} wide><textarea name="descriptionEn" rows={4} defaultValue={htmlToText(p?.descriptionEn ?? "")} dir="ltr" /></Field>
+          <Field label={t.mediaLinks} help={t.mediaLinksHelp} wide><textarea name="mediaLinks" rows={3} defaultValue={p?.mediaLinks ?? ""} dir="ltr"
+            placeholder="https://www.instagram.com/reel/…" /></Field>
         </Section>
         <Section title={t.sections.owner}>
           <Field label={t.ownerName}><input name="ownerName" defaultValue={p?.ownerName ?? ""} dir="auto" /></Field>

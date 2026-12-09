@@ -6,6 +6,8 @@ import { areas, images, jobs, pages, plots, projects, projectUnitTypes, properti
 
 import { contact as envContact, type Locale } from "./config";
 import { governorateOf } from "./governorates";
+import { mediaEmbeds, type MediaEmbed } from "./media";
+import { htmlToText } from "./text";
 import type {
   Area, ContentPage, Job, MapArea, MapData, MapListing, PageCard, Point, ProjectCard, ProjectPage, ProjectUnit, Service,
 } from "./content";
@@ -208,7 +210,7 @@ export type PropertyCard = {
   /** Exact only with the owner's permission (exact = true); otherwise the area's centre. */
   point: Point | null; exact: boolean;
 };
-export type PropertyPage = PropertyCard & { description: string; gallery: string[] };
+export type PropertyPage = PropertyCard & { description: string; gallery: string[]; media: MediaEmbed[] };
 
 /** Public, verified, available stand-alone properties (project units are shown on their project), newest first. */
 async function propertyRows(code?: string) {
@@ -241,7 +243,9 @@ export async function getProperty(lang: Locale, code: string): Promise<PropertyP
   const photos = await db.select({ url: images.url }).from(images)
     .where(and(eq(images.ownerType, "property"), eq(images.ownerId, p.id))).orderBy(asc(images.sort));
   const urls = [...new Set([p.coverImage, ...photos.map((i) => i.url)].filter((u): u is string => !!u))];
-  return { ...propertyCard(lang, row), description: pick(lang, p.descriptionAr, p.descriptionEn), gallery: urls };
+  // Descriptions saved in the admin are stored as safe HTML paragraphs; the page renders plain text.
+  return { ...propertyCard(lang, row), description: htmlToText(pick(lang, p.descriptionAr, p.descriptionEn)), gallery: urls,
+    media: mediaEmbeds(p.mediaLinks) };
 }
 
 // ---- Careers -----------------------------------------------------------------------------------------------------

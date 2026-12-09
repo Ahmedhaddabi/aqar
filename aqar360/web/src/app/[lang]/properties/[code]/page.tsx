@@ -78,6 +78,16 @@ export default async function PropertyPage({ params }: Props) {
           <div className="dprose" dir="auto">{p.description.split(/\n{2,}/).map((para, i) => <p key={i}>{para}</p>)}</div></div>
       )}
 
+      {p.media.length > 0 && (
+        <div className="dsec"><h2>{u.videos}</h2>
+          <div className="embeds">{p.media.map((m) => (
+            <div key={m.src} className={`embed ${m.kind}${m.tall ? " tall" : ""}`}>
+              <iframe src={m.src} title={title} loading="lazy" allowFullScreen
+                allow="autoplay; encrypted-media; picture-in-picture; clipboard-write" />
+            </div>))}
+          </div></div>
+      )}
+
       {p.point && (
         <div className="dsec">
           <h2>{t.location}</h2>
