@@ -21,7 +21,7 @@ import { GOVERNORATES, governorateOf } from "./governorates";
 import { afterRequestReceived } from "./messages";
 
 // Option lists offered by the website forms (labels live in i18n/dictionaries.ts → options).
-const PROPERTY_TYPES = ["Apartment", "Villa", "Land", "Building", "Shop", "Office", "Warehouse", "Showroom", "Project",
+const PROPERTY_TYPES = ["Apartment", "Villa", "Land", "Building", "Shop", "Office", "Warehouse", "Showroom", "Room", "Project",
   "Commercial", "Other"] as const;
 const TIMING = ["Immediately", "Within 1 Month", "1-3 Months", "3-6 Months", "Not Urgent"] as const;
 export const FORM_OPTIONS = {

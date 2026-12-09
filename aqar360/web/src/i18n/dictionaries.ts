@@ -276,7 +276,7 @@ const en = {
   },
   options: {
     Buy: "Buy", Rent: "Rent", Apartment: "Apartment", Villa: "Villa", Land: "Land", Building: "Building", Shop: "Shop",
-    Office: "Office", Warehouse: "Warehouse", Showroom: "Showroom", Project: "Project", Commercial: "Commercial", Other: "Other",
+    Office: "Office", Warehouse: "Warehouse", Showroom: "Showroom", Project: "Project", Commercial: "Commercial space", Room: "Room", Other: "Other",
     Immediately: "Immediately", "Within 1 Month": "Within 1 month", "1-3 Months": "1–3 months", "3-6 Months": "3–6 months",
     "Not Urgent": "Not urgent", Email: "Email", WhatsApp: "WhatsApp", Phone: "Phone call", Any: "Any",
     Furnished: "Furnished", Unfurnished: "Unfurnished", Standard: "Personal", Corporate: "Company / several units",
@@ -681,7 +681,7 @@ const ar: Dictionary = {
   },
   options: {
     Buy: "شراء", Rent: "استئجار", Apartment: "شقة", Villa: "فيلا", Land: "أرض", Building: "بناية", Shop: "محل",
-    Office: "مكتب", Warehouse: "مخزن", Showroom: "معرض", Project: "مشروع", Commercial: "تجاري", Other: "أخرى",
+    Office: "مكتب", Warehouse: "مخزن", Showroom: "معرض", Project: "مشروع", Commercial: "مساحة تجارية", Room: "غرفة", Other: "أخرى",
     Immediately: "فورا", "Within 1 Month": "خلال شهر", "1-3 Months": "1–3 أشهر", "3-6 Months": "3–6 أشهر",
     "Not Urgent": "غير مستعجل", Email: "البريد الإلكتروني", WhatsApp: "واتساب", Phone: "اتصال هاتفي", Any: "أي",
     Furnished: "مفروش", Unfurnished: "غير مفروش", Standard: "شخصي", Corporate: "شركة / عدة وحدات",
