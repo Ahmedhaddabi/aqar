@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { IBM_Plex_Sans_Arabic, Inter } from "next/font/google";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
@@ -18,6 +18,8 @@ import "../aqar.css";
 
 // Design (client-approved 2026-12-09): the Apple system font where there is one, otherwise Inter; the same for both languages.
 const inter = Inter({ subsets: ["latin"], weight: ["400", "500", "600", "700"], display: "swap", variable: "--font-inter" });
+// Inter has no Arabic letters, so without this each device fell back to its own Arabic font (uneven on Windows and Android).
+const arabic = IBM_Plex_Sans_Arabic({ subsets: ["arabic"], weight: ["400", "500", "600", "700"], display: "swap", variable: "--font-arabic" });
 
 export const revalidate = 300;
 
@@ -44,7 +46,7 @@ export default async function LangLayout({ children, params }: { children: React
   const [chat, contact] = await Promise.all([chatAvailable().catch(() => false), getContact()]);
   return (
     <html lang={lang} dir={dir(lang)}>
-      <body className={inter.variable}>
+      <body className={`${inter.variable} ${arabic.variable}`}>
         <Header lang={lang} dict={dict} brand={companyName} />
         <main id="main">{children}</main>
         <Footer lang={lang} dict={dict} brand={companyName} contact={contact} />
