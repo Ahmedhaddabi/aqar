@@ -264,6 +264,8 @@ export async function siteContact() {
   const rows = await db.select().from(settings).where(inArray(settings.key, ["contactPhone", "contactWhatsapp", "contactEmail", "instagramUrl", "facebookUrl", "threadsUrl"]));
   const get = (key: string) => String(rows.find((r) => r.key === key)?.value ?? "").trim();
   const link = (key: string) => (/^https:\/\/\S+$/.test(get(key)) ? get(key) : ""); // social links: https only
-  return { phone: get("contactPhone") || envContact.phone, whatsapp: get("contactWhatsapp").replace(/[^\d]/g, "") || envContact.whatsapp,
+  // wa.me needs the full international number: an 8-digit Omani number gets 968 in front.
+  const wa = (get("contactWhatsapp").replace(/[^\d]/g, "") || envContact.whatsapp).replace(/^00/, "");
+  return { phone: get("contactPhone") || envContact.phone, whatsapp: /^\d{8}$/.test(wa) ? `968${wa}` : wa,
     email: get("contactEmail") || envContact.email, instagram: link("instagramUrl"), facebook: link("facebookUrl"), threads: link("threadsUrl") };
 }
