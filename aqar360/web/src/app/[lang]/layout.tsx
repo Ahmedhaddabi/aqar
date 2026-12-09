@@ -8,6 +8,7 @@ import { ChatWidget } from "@/components/ChatWidget";
 import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
 import { WaLogo } from "@/components/site/art";
+import { WaDesktop } from "@/components/site/WaDesktop";
 import { getDictionary } from "@/i18n/dictionaries";
 import { chatAvailable } from "@/lib/chat";
 import { getContact } from "@/lib/content";
@@ -55,6 +56,7 @@ export default async function LangLayout({ children, params }: { children: React
           {...(contact.whatsapp ? { target: "_blank", rel: "noopener noreferrer" } : {})} aria-label={dict.nav.whatsapp}>
           <WaLogo size={30} />
         </a>
+        <WaDesktop />
         {chat && <ChatWidget lang={lang} t={dict.chat} />}
         <Analytics gtmId={gtmId} dict={dict.consent} />
       </body>
