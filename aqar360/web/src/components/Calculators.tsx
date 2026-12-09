@@ -26,18 +26,20 @@ export function loanFor(payment: number, yearlyRatePct: number, years: number) {
 
 const num = (v: string) => (Number.isFinite(Number(v)) ? Math.max(0, Number(v)) : 0);
 
-function Field({ label, value, onChange, step = "any", suffix }: { label: string; value: string; onChange: (v: string) => void; step?: string; suffix?: string }) {
+function Field({ label, value, onChange, step = "any", suffix }: { label: string; value: string; onChange: (v: string) => void; step?: string; suffix: string }) {
   return (
-    <label className="calc-field">
-      <span>{label}</span>
-      <span className="calc-input"><input type="number" inputMode="decimal" min={0} step={step} value={value} onChange={(e) => onChange(e.target.value)} dir="ltr" />
-        {suffix && <small>{suffix}</small>}</span>
+    <label className="lbl">{label}
+      <div className="u"><input className="in" type="number" inputMode="decimal" min={0} step={step} value={value} dir="ltr"
+        onChange={(e) => onChange(e.target.value)} /><em>{suffix}</em></div>
     </label>
   );
 }
 
-export function Calculators({ lang, t }: { lang: Locale; t: T }) {
+/** Three calculators as a timeline (approved design): what can I afford, the monthly mortgage, the rental yield. */
+export function Calculators({ lang, t, u }: { lang: Locale; t: T; u: Dictionary["ui"] }) {
   const fmt = (v: number, digits = 0) => new Intl.NumberFormat(lang === "ar" ? "ar-OM" : "en-GB", { maximumFractionDigits: digits }).format(v);
+  const omr = lang === "ar" ? "ر.ع." : "OMR";
+  const money = (v: number) => (lang === "ar" ? `${fmt(v)} ${omr}` : `${fmt(v)} OMR`);
   // Mortgage
   const [price, setPrice] = useState("120000");
   const [downPct, setDownPct] = useState("20");
@@ -60,60 +62,54 @@ export function Calculators({ lang, t }: { lang: Locale; t: T }) {
   const [costs, setCosts] = useState("600");
   const [empty, setEmpty] = useState("1");
   const gross = num(yPrice) ? ((num(rent) * 12) / num(yPrice)) * 100 : 0;
-  const net = num(yPrice) ? ((num(rent) * Math.max(0, 12 - Math.min(num(empty), 12)) - num(costs)) / num(yPrice)) * 100 : 0;
-  const find = (budget: number, purpose = "Buy") => `/${lang}/find-me-a-property?purpose=${purpose}&budget_max=${Math.round(budget)}`;
+  const income2 = num(rent) * Math.max(0, 12 - Math.min(num(empty), 12)) - num(costs);
+  const net = num(yPrice) ? (income2 / num(yPrice)) * 100 : 0;
+  const find = (budget: number) => `/${lang}/find-me-a-property?purpose=Buy&budget_max=${Math.round(budget)}`;
+  const findText = (v: number) => t.findAt.replace("{v}", fmt(v)).replace(" OMR", lang === "ar" ? "" : " OMR");
+
+  const step = (n: number, title: string, lede: string, fields: React.ReactNode, result: React.ReactNode) => (
+    <div className="step">
+      <span className="dot">{fmt(n)}</span>
+      <div className="when">{u.calcWhen[n - 1]}</div>
+      <h3>{title}</h3>
+      <p className="lede">{lede}</p>
+      <div className="sc"><div className="cfields">{fields}</div><div className="res" aria-live="polite">{result}</div></div>
+    </div>
+  );
 
   return (
-    <div className="calc-grid">
-      <section className="card calc">
-        <h2>🏦 {t.mortgage}</h2>
-        <p className="muted">{t.mortgageIntro}</p>
-        <div className="calc-fields">
-          <Field label={t.price} value={price} onChange={setPrice} suffix="OMR" />
-          <Field label={t.downPayment} value={downPct} onChange={setDownPct} suffix="%" />
-          <Field label={t.rate} value={rate} onChange={setRate} suffix="%" />
-          <Field label={t.years} value={years} onChange={setYears} step="1" />
-        </div>
-        <div className="calc-result" aria-live="polite">
-          <p>{t.monthly}</p><strong dir="ltr">{fmt(pay)} OMR</strong>
-          <small>{t.loanAmount}: {fmt(loan)} OMR · {t.totalInterest}: {fmt(totalInterest)} OMR</small>
-        </div>
-        <Link className="btn secondary" href={find(num(price))}>{t.findAt.replace("{v}", fmt(num(price)))}</Link>
-      </section>
-
-      <section className="card calc">
-        <h2>💼 {t.afford}</h2>
-        <p className="muted">{t.affordIntro}</p>
-        <div className="calc-fields">
-          <Field label={t.income} value={income} onChange={setIncome} suffix="OMR" />
-          <Field label={t.debts} value={debts} onChange={setDebts} suffix="OMR" />
-          <Field label={t.share} value={share} onChange={setShare} suffix="%" />
-          <Field label={t.savings} value={savings} onChange={setSavings} suffix="OMR" />
-        </div>
-        <p className="muted">{t.usesRate.replace("{rate}", fmt(num(rate), 2)).replace("{years}", fmt(num(years)))}</p>
-        <div className="calc-result" aria-live="polite">
-          <p>{t.maxPrice}</p><strong dir="ltr">{fmt(maxPrice)} OMR</strong>
-          <small>{t.maxLoan}: {fmt(maxLoan)} OMR · {t.payment}: {fmt(room)} OMR</small>
-        </div>
-        <Link className="btn secondary" href={find(maxPrice)}>{t.findAt.replace("{v}", fmt(maxPrice))}</Link>
-      </section>
-
-      <section className="card calc">
-        <h2>📈 {t.yieldTitle}</h2>
-        <p className="muted">{t.yieldIntro}</p>
-        <div className="calc-fields">
-          <Field label={t.price} value={yPrice} onChange={setYPrice} suffix="OMR" />
-          <Field label={t.rent} value={rent} onChange={setRent} suffix="OMR" />
-          <Field label={t.costs} value={costs} onChange={setCosts} suffix="OMR" />
-          <Field label={t.empty} value={empty} onChange={setEmpty} step="1" />
-        </div>
-        <div className="calc-result" aria-live="polite">
-          <p>{t.netYield}</p><strong dir="ltr">{fmt(net, 1)}%</strong>
-          <small>{t.grossYield}: {fmt(gross, 1)}% · {t.yearlyIncome}: {fmt(num(rent) * Math.max(0, 12 - Math.min(num(empty), 12)) - num(costs))} OMR</small>
-        </div>
-        <Link className="btn secondary" href={`/${lang}/market-my-property?request_type=Let`}>{t.letIt}</Link>
-      </section>
-      <p className="muted calc-note">{t.note}</p>
+    <div className="tl">
+      {step(1, t.afford, t.affordIntro, <>
+        <Field label={t.income} value={income} onChange={setIncome} suffix={omr} />
+        <Field label={t.debts} value={debts} onChange={setDebts} suffix={omr} />
+        <Field label={t.share} value={share} onChange={setShare} suffix="%" />
+        <Field label={t.savings} value={savings} onChange={setSavings} suffix={omr} />
+      </>, <>
+        <small>{t.maxPrice}</small><b dir="ltr">{money(maxPrice)}</b>
+        <span>{t.maxLoan} {money(maxLoan)} · {t.payment} {money(room)}</span>
+        <span className="note2">{t.usesRate.replace("{rate}", fmt(num(rate), 2)).replace("{years}", fmt(num(years)))}</span>
+        <Link className="more" href={find(maxPrice)}>{findText(maxPrice)}</Link>
+      </>)}
+      {step(2, t.mortgage, t.mortgageIntro, <>
+        <Field label={t.price} value={price} onChange={setPrice} suffix={omr} />
+        <Field label={t.downPayment} value={downPct} onChange={setDownPct} suffix="%" />
+        <Field label={t.rate} value={rate} onChange={setRate} suffix="%" />
+        <Field label={t.years} value={years} onChange={setYears} step="1" suffix={u.years} />
+      </>, <>
+        <small>{t.monthly}</small><b dir="ltr">{money(pay)}</b>
+        <span>{t.loanAmount} {money(loan)} · {t.totalInterest} {money(totalInterest)}</span>
+        <Link className="more" href={find(num(price))}>{findText(num(price))}</Link>
+      </>)}
+      {step(3, t.yieldTitle, t.yieldIntro, <>
+        <Field label={t.price} value={yPrice} onChange={setYPrice} suffix={omr} />
+        <Field label={t.rent} value={rent} onChange={setRent} suffix={omr} />
+        <Field label={t.costs} value={costs} onChange={setCosts} suffix={omr} />
+        <Field label={t.empty} value={empty} onChange={setEmpty} step="1" suffix={u.months} />
+      </>, <>
+        <small>{t.netYield}</small><b dir="ltr">{fmt(net, 1)}%</b>
+        <span>{t.grossYield} {fmt(gross, 1)}% · {t.yearlyIncome} {money(income2)}</span>
+        <Link className="more" href={`/${lang}/market-my-property?request_type=Let`}>{t.letIt}</Link>
+      </>)}
     </div>
   );
 }

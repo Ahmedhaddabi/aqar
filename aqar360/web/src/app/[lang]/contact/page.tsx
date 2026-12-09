@@ -3,9 +3,11 @@ import Link from "next/link";
 
 import { Icon } from "@/components/Icon";
 import { home, PageHead } from "@/components/PageHead";
+import { WaLogo } from "@/components/site/art";
 import { TrackedLink } from "@/components/TrackedLink";
 import { getDictionary } from "@/i18n/dictionaries";
 import { getContact, getJobs } from "@/lib/content";
+import { formatters } from "@/lib/format";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
 
@@ -17,45 +19,47 @@ export async function generateMetadata({ params }: LangParams): Promise<Metadata
   return pageMetadata(lang, PATH, t.title, t.description);
 }
 
-/** Contact (client feedback 2026-12-08): call, WhatsApp and email live here only, with careers below. */
+/** Contact (approved design): WhatsApp, call and email tiles (from Admin → Settings), then careers. */
 export default async function ContactPage({ params }: LangParams) {
   const lang = await langOf(params);
   const dict = getDictionary(lang);
   const t = dict.pages.contact;
+  const u = dict.ui;
   const [contact, jobs] = await Promise.all([getContact(), getJobs(lang)]);
   const any = contact.phone || contact.whatsapp || contact.email;
+  const waShown = contact.whatsapp.startsWith("968") ? `+968 ${contact.whatsapp.slice(3, 7)} ${contact.whatsapp.slice(7)}` : `+${contact.whatsapp}`;
   return (
     <>
-      <PageHead lang={lang} title={t.title} summary={dict.site.contact.summary} compact
+      <PageHead lang={lang} title={u.contactTitle} summary={u.contactSummary}
         crumbs={[home(lang, dict.nav.home), { name: t.title, path: `/${lang}${PATH}` }]} />
-      <section className="container section">
-        {!any && <p className="notice">{t.notYet}</p>}
-        <div className="ccards">
+      <div className="wrap">
+        {!any && <p className="notice" style={{ textAlign: "center" }}>{t.notYet}</p>}
+        <div className="tiles">
           {contact.whatsapp && (
-            <TrackedLink className="ccard" href={`https://wa.me/${contact.whatsapp}`} event="whatsapp_click">
-              <span className="tic"><Icon name="whatsapp" /></span><span className="tl">{t.whatsapp}</span><span className="tv" dir="ltr">+{contact.whatsapp}</span>
+            <TrackedLink href={`https://wa.me/${contact.whatsapp}`} event="whatsapp_click">
+              <div className="ic"><WaLogo /></div><h3>{t.whatsapp}</h3><p dir="ltr">{waShown}</p>
             </TrackedLink>
           )}
           {contact.phone && (
-            <TrackedLink className="ccard" href={`tel:${contact.phone.replace(/\s/g, "")}`} event="call_click">
-              <span className="tic"><Icon name="phone" /></span><span className="tl">{t.phone}</span><span className="tv" dir="ltr">{contact.phone}</span>
+            <TrackedLink href={`tel:${contact.phone.replace(/\s/g, "")}`} event="call_click">
+              <div className="ic"><Icon name="phone" size={22} /></div><h3>{u.call}</h3><p dir="ltr">{contact.phone}</p>
             </TrackedLink>
           )}
           {contact.email && (
-            <a className="ccard" href={`mailto:${contact.email}`}>
-              <span className="tic"><Icon name="mail" /></span><span className="tl">{t.email}</span><span className="tv" dir="ltr">{contact.email}</span>
+            <a href={`mailto:${contact.email}`}>
+              <div className="ic"><Icon name="mail" size={22} /></div><h3>{t.email}</h3><p dir="ltr">{contact.email}</p>
             </a>
           )}
         </div>
-      </section>
-      <section className="container section" id="careers">
-        <h2>{dict.site.contact.careersTitle}</h2>
-        <p className="muted">{jobs.length ? dict.pages.careers.summary : dict.pages.careers.none}</p>
-        {jobs.length > 0 && (
-          <ul className="joblist">{jobs.map((j) => <li key={j.name}><strong>{j.job_title}</strong>{j.location && <span className="muted"> · {j.location}</span>}</li>)}</ul>
-        )}
-        <Link className="btn secondary" href={`/${lang}/careers`}>{jobs.length ? dict.pages.careers.apply : dict.nav.careers}</Link>
-      </section>
+        <div className="cta">
+          <h2>{u.careersTitle}</h2>
+          <p>{jobs.length ? formatters(lang).count(u.careersSome, jobs.length) : u.careersNone}</p>
+          <div className="pkacts">
+            {jobs.length > 0 && <Link className="btn" href={`/${lang}/careers`}>{u.seeJobs}</Link>}
+            <Link className="btn ghost" href={`/${lang}/partners-suppliers`}>{u.joinNetwork}</Link>
+          </div>
+        </div>
+      </div>
     </>
   );
 }

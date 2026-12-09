@@ -17,6 +17,7 @@ import { autoAssign } from "./assign";
 import { creditReferral } from "./reviews";
 import { notify } from "./notify";
 import { matchRequest } from "./matching";
+import { GOVERNORATES, governorateOf } from "./governorates";
 import { afterRequestReceived } from "./messages";
 
 // Option lists offered by the website forms (labels live in i18n/dictionaries.ts → options).
@@ -95,10 +96,12 @@ const L = FORM_OPTIONS["Aqar Opportunity Intake"];
 const C = FORM_OPTIONS["Aqar Consultation Request"];
 const SCHEMAS = {
   search: z.object({
-    ...common, purpose: oneOf(S.purpose), property_type: oneOf(S.property_type), areas: z.array(z.string()).min(1).max(20),
-    budget_min: num.optional(), budget_max: num.positive(), strict_budget: z.boolean().optional(),
-    bedrooms_min: z.coerce.number().int().min(0).max(20).optional(), timing: oneOf(S.timing), notes: optionalText(1000),
-    preferred_channel: oneOf(S.preferred_channel), match_alerts: z.boolean().optional(),
+    ...common, purpose: oneOf(S.purpose), property_type: oneOf(S.property_type), areas: z.array(z.string()).max(20).default([]),
+    // The website asks for a governorate (approved design 2026-12-09); older clients still send areas.
+    governorate: z.enum(GOVERNORATES.map((g) => g.slug) as [string, ...string[]]).optional(),
+    budget_min: num.optional(), budget_max: num.positive().optional(), strict_budget: z.boolean().optional(),
+    bedrooms_min: z.coerce.number().int().min(0).max(20).optional(), timing: oneOf(S.timing).optional(), notes: optionalText(1000),
+    preferred_channel: oneOf(S.preferred_channel).optional(), match_alerts: z.boolean().optional(),
     request_kind: oneOf(S.request_kind).optional(), company_name: optionalText(140),
     units_needed: z.coerce.number().int().min(1).max(500).optional(), investment_goal: oneOf(S.investment_goal).optional(),
     foreign_ownership_required: z.boolean().optional(),
@@ -106,7 +109,7 @@ const SCHEMAS = {
     source_page: optionalText(300),
   }),
   property: z.object({
-    ...common, request_type: oneOf(L.request_type), property_type: oneOf(L.property_type), area: z.string().min(1),
+    ...common, request_type: oneOf(L.request_type), property_type: oneOf(L.property_type), area: optionalText(20), governorate: z.enum(GOVERNORATES.map((g) => g.slug) as [string, ...string[]]).optional(),
     location_details: optionalText(300), size_sqm: num.optional(), bedrooms: z.coerce.number().int().min(0).max(50).optional(),
     bathrooms: z.coerce.number().int().min(0).max(50).optional(), asking_price: num.optional(),
     property_condition: oneOf(L.property_condition).optional(), readiness: oneOf(L.readiness).optional(),
@@ -200,7 +203,10 @@ export async function submitForm(kind: FormKind, payload: unknown, ip?: string, 
     return { ok: false, error: { status: 400, code: "validation_error", message: msg.invalid, fields } };
   }
   const data = parsed.data as z.infer<(typeof SCHEMAS)["search"]> & z.infer<(typeof SCHEMAS)["property"]> & z.infer<(typeof SCHEMAS)["consultation"]>;
-  if (kind === "search" && data.budget_min && data.budget_min > data.budget_max) {
+  if (kind === "property" && !data.area && !data.governorate) {
+    return { ok: false, error: { status: 400, code: "validation_error", message: msg.invalid, fields: { governorate: msg.required } } };
+  }
+  if (kind === "search" && data.budget_min && data.budget_max && data.budget_min > data.budget_max) {
     return { ok: false, error: { status: 400, code: "validation_error", message: msg.invalid, fields: { budget_min: msg.budget } } };
   }
   if (kind === "search" && data.request_kind === "Corporate" && !data.company_name) {
@@ -223,8 +229,14 @@ export async function submitForm(kind: FormKind, payload: unknown, ip?: string, 
   const contact = await findOrCreateContact(data.full_name, data.phone, data.email, lang);
   const validDays = await setting<number>("requestValidDays", 90);
   const token = randomBytes(24).toString("base64url");
-  const areaIds = kind === "search" ? data.areas.map(Number).filter(Number.isInteger)
+  let areaIds = kind === "search" ? data.areas.map(Number).filter(Number.isInteger)
     : data.area && Number.isInteger(Number(data.area)) ? [Number(data.area)] : [];
+  // A governorate without areas: every area in it, so matching still works.
+  if (!areaIds.length && data.governorate && kind === "search") {
+    const rows = await db.select({ id: areas.id, gov: wilayats.governorateEn }).from(areas).innerJoin(wilayats, eq(areas.wilayatId, wilayats.id))
+      .where(eq(areas.active, true));
+    areaIds = rows.filter((r) => governorateOf(r.gov)?.slug === data.governorate).map((r) => r.id).slice(0, 200);
+  }
   const knownAreas = areaIds.length ? (await db.select({ id: areas.id }).from(areas).where(inArray(areas.id, areaIds))).map((a) => a.id) : [];
   const details = Object.fromEntries(Object.entries(data).filter(([key, value]) => value !== undefined && !(key in common)
     && !["areas", "area", "purpose", "property_type", "budget_min", "budget_max", "bedrooms_min", "timing", "notes",

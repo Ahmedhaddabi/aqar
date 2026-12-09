@@ -204,11 +204,11 @@ export async function getMapData(lang: Locale): Promise<MapData> {
 export type PropertyCard = {
   code: string; kind: string; purpose: "sale" | "rent" | "sale_or_rent"; sale_price: number | null; rent_price: number | null;
   bedrooms: number | null; bathrooms: number | null; size_sqm: number | null; furnished: string | null; image: string | null;
-  area: string | null; wilayat: string | null; governorate: string | null; updated: string;
+  area: string | null; wilayat: string | null; wilayat_en: string | null; governorate: string | null; updated: string;
+  /** Exact only with the owner's permission (exact = true); otherwise the area's centre. */
+  point: Point | null; exact: boolean;
 };
-export type PropertyPage = PropertyCard & {
-  description: string; gallery: string[]; point: Point | null; exact: boolean;
-};
+export type PropertyPage = PropertyCard & { description: string; gallery: string[] };
 
 /** Public, verified, available stand-alone properties (project units are shown on their project), newest first. */
 async function propertyRows(code?: string) {
@@ -220,11 +220,13 @@ async function propertyRows(code?: string) {
 }
 
 function propertyCard(lang: Locale, { p, area, wilayat }: Awaited<ReturnType<typeof propertyRows>>[number]): PropertyCard {
+  const exact = p.showExactLocation && !!point(p.lat, p.lng);
   return {
     code: p.code, kind: p.kind, purpose: p.purpose, sale_price: p.salePrice, rent_price: p.rentPrice, bedrooms: p.bedrooms,
     bathrooms: p.bathrooms, size_sqm: p.sizeSqm, furnished: p.furnished, image: p.coverImage,
     area: area ? pick(lang, area.nameAr, area.nameEn) : null, wilayat: wilayat ? pick(lang, wilayat.nameAr, wilayat.nameEn) : null,
-    governorate: governorateOf(wilayat?.governorateEn)?.slug ?? null, updated: p.updatedAt.toISOString(),
+    wilayat_en: wilayat?.nameEn ?? null, governorate: governorateOf(wilayat?.governorateEn)?.slug ?? null, updated: p.updatedAt.toISOString(),
+    point: exact ? point(p.lat, p.lng) : area ? point(area.lat, area.lng) : null, exact,
   };
 }
 
@@ -235,16 +237,11 @@ export async function listProperties(lang: Locale): Promise<PropertyCard[]> {
 export async function getProperty(lang: Locale, code: string): Promise<PropertyPage | null> {
   const [row] = await propertyRows(code);
   if (!row) return null;
-  const { p, area } = row;
+  const { p } = row;
   const photos = await db.select({ url: images.url }).from(images)
     .where(and(eq(images.ownerType, "property"), eq(images.ownerId, p.id))).orderBy(asc(images.sort));
   const urls = [...new Set([p.coverImage, ...photos.map((i) => i.url)].filter((u): u is string => !!u))];
-  // The exact place only with the owner's permission; otherwise the area's centre, shown as approximate.
-  const exact = p.showExactLocation && !!point(p.lat, p.lng);
-  return {
-    ...propertyCard(lang, row), description: pick(lang, p.descriptionAr, p.descriptionEn), gallery: urls,
-    point: exact ? point(p.lat, p.lng) : area ? point(area.lat, area.lng) : null, exact,
-  };
+  return { ...propertyCard(lang, row), description: pick(lang, p.descriptionAr, p.descriptionEn), gallery: urls };
 }
 
 // ---- Careers -----------------------------------------------------------------------------------------------------

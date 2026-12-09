@@ -31,9 +31,9 @@ export function LocationMap({ lang, point, label, loadingText }: {
           attributionControl: { compact: true } });
         map.addControl(new ml.NavigationControl({ showCompass: false }), lang === "ar" ? "bottom-left" : "bottom-right");
         const pin = document.createElement("div");
-        pin.className = "map-pin project active";
-        pin.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 21V5l7-3v19M11 21V9l9 3v9M2 21h20M7 8h1M7 12h1M7 16h1M14 14h2M14 17h2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
-        new ml.Marker({ element: pin, anchor: "bottom" }).setLngLat(point).addTo(map);
+        pin.className = "mpin";
+        pin.innerHTML = '<span class="dot" style="background:#1020f0;box-shadow:0 0 0 18px rgba(16,32,240,.12)"></span>';
+        new ml.Marker({ element: pin, anchor: "center" }).setLngLat(point).addTo(map);
         map.on("load", () => setReady(true));
       } catch {
         /* the "view on the property map" link and the area name remain */
@@ -48,9 +48,9 @@ export function LocationMap({ lang, point, label, loadingText }: {
   }, [lang, point]);
 
   return (
-    <div className="location-map">
-      <div ref={container} className="location-canvas" role="region" aria-label={label} />
-      {!ready && <p className="map-status">{loadingText}</p>}
+    <div className="mapwrap">
+      <div ref={container} className="mlcanvas" role="region" aria-label={label} />
+      {!ready && <p className="mstatus">{loadingText}</p>}
     </div>
   );
 }

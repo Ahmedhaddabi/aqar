@@ -5,6 +5,7 @@ import { useRef } from "react";
 import { type Dictionary, optionLabel } from "@/i18n/dictionaries";
 import type { Locale } from "@/lib/config";
 import type { FormConfig } from "@/lib/content";
+import { GOVERNORATES } from "@/lib/governorates";
 
 import { CONTACT_SPEC, ContactAndConsent } from "./ContactAndConsent";
 import { Check, Choices, SelectInput, TextArea, TextInput } from "./fields";
@@ -12,7 +13,7 @@ import { FormSuccess } from "./FormStates";
 import { type Spec, useIntakeForm, usePrefill } from "./useIntakeForm";
 
 const SPEC: Spec = {
-  ...CONTACT_SPEC, request_type: "text", property_type: "text", area: "text", location_details: "text", size_sqm: "number",
+  ...CONTACT_SPEC, request_type: "text", property_type: "text", area: "text", governorate: "text", location_details: "text", size_sqm: "number",
   bedrooms: "number", bathrooms: "number", asking_price: "number", property_condition: "text", readiness: "text",
   description: "text", accuracy_declaration: "bool",
 };
@@ -49,19 +50,13 @@ export function PropertyIntakeForm({ lang, dict, config, project }: {
           <SelectInput name="property_type" label={f.propertyType} errors={errors} required labelOf={label}
             options={project ? ["Project", ...options.property_type.filter((t) => t !== "Project")] : options.property_type}
             placeholder={f.select} />
-          <SelectInput name="area" label={f.area} errors={errors} required placeholder={f.select}
-            options={config.areas.map((a) => a.id)} labelOf={(id) => config.areas.find((a) => a.id === id)?.name ?? id} />
-          <TextInput name="asking_price" label={f.askingPrice} errors={errors} type="number" inputMode="decimal" min={0} />
+          <SelectInput name="governorate" label={dict.site.search.governorate} errors={errors} required placeholder={f.select}
+            options={GOVERNORATES.map((g) => g.slug)} labelOf={(slug) => GOVERNORATES.find((g) => g.slug === slug)?.[lang] ?? slug} />
         </div>
-        <TextInput name="location_details" label={f.locationDetails} errors={errors} />
         <div className="fields">
+          <TextInput name="asking_price" label={f.askingPrice} errors={errors} type="number" inputMode="decimal" min={0} />
           <TextInput name="size_sqm" label={f.size} errors={errors} type="number" inputMode="numeric" min={0} />
-          <TextInput name="bedrooms" label={f.bedrooms} errors={errors} type="number" inputMode="numeric" min={0} />
-          <TextInput name="bathrooms" label={f.bathrooms} errors={errors} type="number" inputMode="numeric" min={0} />
-          <SelectInput name="property_condition" label={f.condition} errors={errors} labelOf={label} placeholder={f.select}
-            options={options.property_condition.filter(Boolean)} />
-          <SelectInput name="readiness" label={f.readiness} errors={errors} labelOf={label} placeholder={f.select}
-            options={options.readiness.filter(Boolean)} />
+          <TextInput name="bedrooms" label={dict.site.card.beds} errors={errors} type="number" inputMode="numeric" min={0} />
         </div>
         <TextArea name="description" label={f.description} errors={errors} />
       </fieldset>

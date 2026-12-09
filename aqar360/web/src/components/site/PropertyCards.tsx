@@ -4,8 +4,9 @@ import { type Dictionary, optionLabel } from "@/i18n/dictionaries";
 import type { Locale } from "@/lib/config";
 import type { PropertyCard } from "@/lib/content";
 import { formatters } from "@/lib/format";
+import { GOVERNORATES } from "@/lib/governorates";
 
-import { Icon } from "../Icon";
+import { Art, houseArt } from "./art";
 
 type Card = Dictionary["site"]["card"];
 
@@ -21,34 +22,44 @@ export function propertyPrice(lang: Locale, t: Card, p: Pick<PropertyCard, "purp
 export const propertyTitle = (dict: Dictionary, p: Pick<PropertyCard, "kind" | "area">) =>
   [optionLabel(dict, p.kind), p.area && `${dict.site.card.in} ${p.area}`].filter(Boolean).join(" ");
 
+export const governorateName = (lang: Locale, slug: string | null) => GOVERNORATES.find((g) => g.slug === slug)?.[lang] ?? null;
+
+/** "3 bedrooms · 160 m² · Muscat" */
+export function propertyMeta(lang: Locale, dict: Dictionary, p: PropertyCard) {
+  const fmt = formatters(lang);
+  const beds = p.bedrooms ? fmt.count(dict.pages.map.bedroomsCount, p.bedrooms) : null;
+  return [beds, p.size_sqm ? `${fmt.amount(p.size_sqm)} ${dict.site.card.sqm}` : null, governorateName(lang, p.governorate)]
+    .filter(Boolean).join(" · ");
+}
+
+/** Property card of the approved design: photo (or a drawing until photos arrive), for rent / for sale, title, price, facts. */
 export function PropertyCardLink({ lang, dict, p, only }: { lang: Locale; dict: Dictionary; p: PropertyCard; only?: "sale" | "rent" }) {
   const t = dict.site.card;
-  const tag = p.purpose === "rent" ? t.forRent : p.purpose === "sale" ? t.forSale : t.saleOrRent;
+  const rent = only ? only === "rent" : p.purpose === "rent";
   return (
-    <Link className="pcard" href={`/${lang}/properties/${encodeURIComponent(p.code)}`}>
-      <span className="ph" style={p.image ? { backgroundImage: `url(${p.image})` } : undefined}>
-        {!only && <span className="ltag">{tag}</span>}
-      </span>
-      <span className="pbody">
-        <span className="pprice">{propertyPrice(lang, t, p, only)}</span>
+    <Link className="pc" href={`/${lang}/properties/${encodeURIComponent(p.code)}`} draggable={false}>
+      <div className="im">
+        {p.image ? <img src={p.image} alt="" loading="lazy" draggable={false} /> : <Art svg={houseArt(p.kind, rent, p.code)} />}
+        <span className={rent ? "badge r" : "badge s"}>{rent ? t.forRent : p.purpose === "sale_or_rent" && !only ? t.saleOrRent : t.forSale}</span>
+      </div>
+      <div className="bd">
         <h3>{propertyTitle(dict, p)}</h3>
-        <span className="pfacts muted">
-          {p.bedrooms ? <span><Icon name="bed" size={15} />{p.bedrooms}</span> : null}
-          {p.bathrooms ? <span><Icon name="bath" size={15} />{p.bathrooms}</span> : null}
-          {p.size_sqm ? <span dir="ltr">{formatters(lang).amount(p.size_sqm)} {t.sqm}</span> : null}
-          {p.wilayat && <span><Icon name="pin" size={15} />{p.wilayat}</span>}
-        </span>
-      </span>
+        <div className="pr">{propertyPrice(lang, t, p, only)}</div>
+        <div className="mt">{propertyMeta(lang, dict, p)}</div>
+      </div>
     </Link>
   );
 }
 
-export function Faq({ title, items }: { title: string; items: { q: string; a: string }[] }) {
+/** Questions for one page, in the design's plus/close list. */
+export function Faq({ title, items, grey }: { title: string; items: { q: string; a: string }[]; grey?: boolean }) {
   return (
-    <section className="container section faqmini">
-      <h2>{title}</h2>
-      <div className="qas">
-        {items.map((f) => <details className="qa" key={f.q}><summary>{f.q}</summary><p>{f.a}</p></details>)}
+    <section className={grey ? "sec grey" : "sec"}>
+      <div className="wrap">
+        <h2 style={{ fontSize: "clamp(28px,4vw,40px)", marginBottom: 16 }}>{title}</h2>
+        <div className="faq">
+          {items.map((f) => <details key={f.q}><summary>{f.q}</summary><p>{f.a}</p></details>)}
+        </div>
       </div>
     </section>
   );

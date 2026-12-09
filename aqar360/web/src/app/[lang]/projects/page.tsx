@@ -2,11 +2,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { home, PageHead } from "@/components/PageHead";
-import { PinsMap } from "@/components/site/PinsMap";
-import { Faq } from "@/components/site/PropertyCards";
+import { Art, skyArt } from "@/components/site/art";
+import { type MapItem, ProjectsMap } from "@/components/site/ProjectsMap";
+import { Faq, propertyPrice, propertyTitle } from "@/components/site/PropertyCards";
+import { ScrollButton } from "@/components/site/ScrollButton";
 import { getDictionary } from "@/i18n/dictionaries";
-import { getProjects } from "@/lib/content";
-import { formatters } from "@/lib/format";
+import { getProjects, getProperties } from "@/lib/content";
+import { fill, formatters } from "@/lib/format";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
 
@@ -18,48 +20,66 @@ export async function generateMetadata({ params }: LangParams): Promise<Metadata
   return pageMetadata(lang, PATH, dict.site.projects.title, dict.pages.projects.description);
 }
 
-/** "Available projects": the projects first, then a map of where they are (the map left the top menu). */
+/** "Available projects" (approved design): the floor-plan hero, the projects, then one map of projects and
+ *  properties ("Where they are", which replaced the separate map page), then questions. */
 export default async function ProjectsPage({ params }: LangParams) {
   const lang = await langOf(params);
   const dict = getDictionary(lang);
-  const t = dict.pages.projects;
-  const s = dict.site.projects;
+  const u = dict.ui;
   const m = dict.pages.map;
+  const c = dict.site.card;
   const fmt = formatters(lang);
-  const projects = await getProjects(lang);
-  const pins = projects.filter((p) => p.point).map((p) => ({ point: p.point!, label: p.title ?? "", href: `/${lang}/projects/${p.slug}` }));
+  const [projects, properties] = await Promise.all([getProjects(lang), getProperties(lang)]);
+  const from = (n: number) => `${u.from} ${fmt.amount(n)} ${c.omr}`;
+  const k = (n: number) => (n >= 1000 ? `${fmt.amount(Math.round(n / 1000))}K` : fmt.amount(n));
+  const items: MapItem[] = [
+    ...projects.filter((p) => p.point).map((p): MapItem => ({ key: `p-${p.id}`, kind: "project", label: p.title ?? "", area: p.area_name ?? "",
+      sub: p.price_from ? from(p.price_from) : m.priceOnRequest, short: "", href: `/${lang}/projects/${p.slug}`, point: p.point! })),
+    ...properties.filter((p) => p.point).map((p): MapItem => {
+      const rent = p.purpose === "rent";
+      const price = rent ? p.rent_price : p.sale_price;
+      return { key: `r-${p.code}`, kind: rent ? "rent" : "sale", label: propertyTitle(dict, p), area: p.area ?? "",
+        sub: propertyPrice(lang, c, p, rent ? "rent" : "sale"), short: price ? `${k(price)} ${c.omr}${rent ? ` ${c.perMonth}` : ""}` : c.priceOnRequest,
+        href: `/${lang}/properties/${encodeURIComponent(p.code)}`, point: p.point! };
+    }),
+  ];
   return (
-    <>
-      <PageHead lang={lang} title={s.title} summary={s.summary} compact
-        crumbs={[home(lang, dict.nav.home), { name: s.title, path: `/${lang}${PATH}` }]} />
-      <section className="container section">
-        {projects.length === 0 ? <p>{t.empty}</p> : (
-          <ul className="project-grid">
-            {projects.map((p) => (
-              <li key={p.id}>
-                <Link className="project-card" href={`/${lang}/projects/${p.slug}`}>
-                  {p.image ? <img src={p.image} alt="" loading="lazy" /> : <span className="project-card-image" aria-hidden="true" />}
-                  <span className="project-card-body">
-                    {p.construction_status && <span className="tag">{m.statuses[p.construction_status] || p.construction_status}</span>}
-                    <strong>{p.title}</strong>
-                    <span className="muted">{[p.area_name, p.developer].filter(Boolean).join(" · ")}</span>
-                    <span className="price">{p.price_from ? `${m.from} ${fmt.amount(p.price_from)} ${m.currency}` : m.priceOnRequest}</span>
-                    {p.available_units ? <span className="muted">{fmt.count(m.unitsAvailable, p.available_units)}</span> : null}
-                    <span className="project-card-link">{t.viewProject}</span>
-                  </span>
+    <div className="prjpage">
+      <PageHead lang={lang} title={u.projectsTitle} summary={dict.site.projects.summary}
+        crumbs={[home(lang, dict.nav.home), { name: dict.site.projects.title, path: `/${lang}${PATH}` }]}>
+        <div className="phacts">
+          <ScrollButton className="btn" target="prjSec">{u.browse}</ScrollButton>
+          <a className="more" href="#projects-map">{u.seeOnMap}</a>
+        </div>
+        <img className="phimg" src="/img/floorplan.webp" width={1400} height={698}
+          alt={lang === "ar" ? "مخطط مفروش لمنزل عصري يضم صالة ومطبخًا وغرف نوم وتراسًا" : "A furnished floor plan of a modern home with living area, kitchen, bedrooms and terrace"} />
+      </PageHead>
+      <section className="sec grey" id="prjSec">
+        <div className="wrap">
+          <div className="mhead"><h2>{u.ourProjects}</h2><span className="cnt">{fmt.count(u.projectsCount, projects.length)}</span></div>
+          {projects.length === 0 ? <p className="muted">{dict.pages.projects.empty}</p> : (
+            <div className="grid3 two">
+              {projects.map((p) => (
+                <Link key={p.id} className="prj" href={`/${lang}/projects/${p.slug}`}>
+                  <div className="im">{p.image ? <img src={p.image} alt="" loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <Art svg={skyArt(p.id)} />}</div>
+                  <div className="bd">
+                    {p.construction_status && <div className="k">{m.statuses[p.construction_status] || p.construction_status}</div>}
+                    <h3>{p.title}</h3>
+                    <div className="m">{[p.area_name, p.developer].filter(Boolean).join(" · ")}</div>
+                    <div className="fr">{[p.price_from ? from(p.price_from) : m.priceOnRequest,
+                      p.available_units ? fill(u.unitsAvailable, { n: fmt.amount(p.available_units) }) : null].filter(Boolean).join(" · ")}</div>
+                    <span className="more">{u.viewProject}</span>
+                  </div>
                 </Link>
-              </li>
-            ))}
-          </ul>
-        )}
+              ))}
+            </div>
+          )}
+        </div>
       </section>
-      {pins.length > 0 && (
-        <section className="container section">
-          <h2>{s.mapTitle}</h2>
-          <PinsMap lang={lang} pins={pins} label={s.mapTitle} loadingText={m.loading} />
-        </section>
-      )}
-      <Faq title={dict.site.faqTitle} items={dict.site.faq.projects} />
-    </>
+      <section className="sec" id="projects-map">
+        <div className="wrap"><ProjectsMap lang={lang} dict={dict} items={items} /></div>
+      </section>
+      <Faq title={dict.site.faqTitle} items={dict.site.faq.projects} grey />
+    </div>
   );
 }

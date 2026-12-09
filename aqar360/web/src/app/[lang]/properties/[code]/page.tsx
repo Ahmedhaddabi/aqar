@@ -2,16 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { Icon } from "@/components/Icon";
 import { JsonLd } from "@/components/JsonLd";
 import { LocationMap } from "@/components/projects/LocationMap";
-import { ProjectGallery } from "@/components/projects/ProjectGallery";
-import { propertyPrice, propertyTitle } from "@/components/site/PropertyCards";
+import { houseArt, WaLogo } from "@/components/site/art";
+import { Gallery } from "@/components/site/Gallery";
+import { governorateName, propertyPrice, propertyTitle } from "@/components/site/PropertyCards";
 import { getDictionary, optionLabel } from "@/i18n/dictionaries";
 import { isLocale, type Locale, siteUrl } from "@/lib/config";
 import { getContact, getProperty } from "@/lib/content";
 import { fill, formatters } from "@/lib/format";
-import { GOVERNORATES } from "@/lib/governorates";
 import { breadcrumbLd, pageMetadata, placeLd } from "@/lib/seo";
 
 type Props = { params: Promise<{ lang: string; code: string }> };
@@ -31,97 +30,66 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return pageMetadata(lang, `/properties/${encodeURIComponent(p.code)}`, propertyTitle(dict, p), text || dict.meta.description);
 }
 
-/** One property: photos, price, the facts, the exact area and governorate, a map, and WhatsApp / call to ask about it. */
+/** One property (approved design): title block with price and WhatsApp, photos, details, description and the map. */
 export default async function PropertyPage({ params }: Props) {
   const { lang, property: p } = await load(params);
   const dict = getDictionary(lang);
   const t = dict.site.property;
   const c = dict.site.card;
+  const u = dict.ui;
   const fmt = formatters(lang);
   const contact = await getContact();
   const title = propertyTitle(dict, p);
   const path = `/${lang}/properties/${encodeURIComponent(p.code)}`;
   const only = p.purpose === "sale_or_rent" ? undefined : p.purpose;
-  const price = propertyPrice(lang, c, p, only);
-  const governorate = GOVERNORATES.find((g) => g.slug === p.governorate)?.[lang];
+  const governorate = governorateName(lang, p.governorate);
+  const C = lang === "ar" ? "، " : ", ";
   const wa = contact.whatsapp
     ? `https://wa.me/${contact.whatsapp}?text=${encodeURIComponent(fill(t.whatsappText, { code: p.code, url: `${siteUrl}${path}` }))}` : null;
   const crumbs = [{ name: dict.nav.home, path: `/${lang}` }, { name: dict.site.results.title, path: `/${lang}/find-me-a-property` }, { name: title, path }];
   const facts = [
-    [t.type, optionLabel(dict, p.kind)],
-    [t.area, [p.area, p.wilayat].filter(Boolean).join(lang === "ar" ? "، " : ", ") || null],
-    [t.governorate, governorate ?? null],
-    [c.beds, p.bedrooms ? String(p.bedrooms) : null],
-    [c.baths, p.bathrooms ? String(p.bathrooms) : null],
-    [t.size, p.size_sqm ? `${fmt.amount(p.size_sqm)} ${c.sqm}` : null],
-    [t.furnished, p.furnished ? optionLabel(dict, p.furnished) : null],
-    [t.ref, p.code],
+    [t.type, optionLabel(dict, p.kind)], [t.governorate, governorate], [t.area, [p.area, p.wilayat].filter(Boolean).join(C) || null],
+    [c.beds, p.bedrooms ? fmt.amount(p.bedrooms) : null], [c.baths, p.bathrooms ? fmt.amount(p.bathrooms) : null],
+    [t.size, p.size_sqm ? `${fmt.amount(p.size_sqm)} ${c.sqm}` : null], [t.furnished, p.furnished ? optionLabel(dict, p.furnished) : null],
+    [u.reference, p.code],
   ].filter(([, v]) => v) as [string, string][];
-  const actions = (
-    <>
-      {wa && <a className="btn primary" href={wa} target="_blank" rel="noopener noreferrer"><Icon name="whatsapp" size={18} /> {t.askWhatsapp}</a>}
-      {contact.phone && <a className="btn secondary" href={`tel:${contact.phone.replace(/\s/g, "")}`}><Icon name="phone" size={18} /> {t.call}</a>}
-    </>
-  );
 
   return (
-    <>
-      <section className="project-hero">
-        <div className="container">
-          <nav className="breadcrumbs" aria-label="breadcrumbs">
-            {crumbs.map((cr, i) => (
-              <span key={cr.path}>{i > 0 && " / "}{i < crumbs.length - 1 ? <Link href={cr.path}>{cr.name}</Link> : cr.name}</span>
-            ))}
-          </nav>
-          <div className="project-top">
-            <ProjectGallery dict={dict} title={title} images={p.gallery.map((image) => ({ image, caption: null }))} />
-            <aside className="project-summary card">
-              <span className="tag">{p.purpose === "rent" ? c.forRent : p.purpose === "sale" ? c.forSale : c.saleOrRent}</span>
-              <h1>{title}</h1>
-              <p className="muted">{[p.area, p.wilayat, governorate].filter(Boolean).join(lang === "ar" ? "، " : ", ")}</p>
-              <p className="price">{price}</p>
-              <div className="project-actions">{actions}</div>
-            </aside>
-          </div>
+    <div className="wrap">
+      <div className="dh">
+        <div className="crumb"><Link href={`/${lang}/find-me-a-property`}>{dict.site.nav.find}</Link> {lang === "ar" ? "‹" : "›"} {title}</div>
+        <div className="k">{p.purpose === "rent" ? c.forRent : p.purpose === "sale" ? c.forSale : c.saleOrRent}</div>
+        <h1>{title}</h1>
+        <div className="loc">{[[p.area, p.wilayat].filter(Boolean).join(C), governorate].filter(Boolean).join(" · ")}</div>
+        <div className="pr">{propertyPrice(lang, c, p, only)}</div>
+        <div className="acts">
+          {wa && <a className="btn" href={wa} target="_blank" rel="noopener noreferrer"><WaLogo size={18} /> {t.askWhatsapp}</a>}
+          <Link className="btn ghost" href={`/${lang}/contact`}>{dict.site.nav.contact}</Link>
         </div>
-      </section>
-
-      <div className="container project-body">
-        <section>
-          <h2>{t.details}</h2>
-          <dl className="project-facts">
-            {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
-          </dl>
-        </section>
-
-        {p.description && (
-          <section>
-            <h2>{t.description}</h2>
-            <div className="prose" dir="auto">{p.description.split(/\n{2,}/).map((para, i) => <p key={i}>{para}</p>)}</div>
-          </section>
-        )}
-
-        {p.point && (
-          <section>
-            <h2>{t.location}</h2>
-            <LocationMap lang={lang} point={p.point} label={`${t.location}: ${title}`} loadingText={t.loadingMap} />
-            {!p.exact && <p className="muted" style={{ marginTop: 10 }}>{t.approx}</p>}
-          </section>
-        )}
-
-        <p><Link className="link" href={`/${lang}/find-me-a-property?purpose=${p.purpose === "rent" ? "Rent" : "Buy"}`}>← {t.back}</Link></p>
       </div>
 
-      {/* Phones: the main action stays reachable while scrolling. */}
-      {wa && (
-        <div className="project-sticky">
-          <span><strong>{title}</strong><span>{price}</span></span>
-          <a className="btn primary" href={wa} target="_blank" rel="noopener noreferrer">{t.askWhatsapp}</a>
+      <Gallery images={p.gallery} title={title} fallback={[houseArt(p.kind, p.purpose === "rent", p.code)]}
+        illustration={u.illustration} photoLabel={t.photos} />
+
+      <div className="dsec"><h2>{u.details}</h2><div className="specs">{facts.map(([k, v]) => <div key={k}><small>{k}</small><b>{v}</b></div>)}</div></div>
+
+      {p.description && (
+        <div className="dsec"><h2>{t.description}</h2>
+          <div className="dprose" dir="auto">{p.description.split(/\n{2,}/).map((para, i) => <p key={i}>{para}</p>)}</div></div>
+      )}
+
+      {p.point && (
+        <div className="dsec">
+          <h2>{t.location}</h2>
+          <LocationMap lang={lang} point={p.point} label={`${t.location}: ${title}`} loadingText={t.loadingMap} />
+          {!p.exact && <p className="fine" style={{ marginTop: 10 }}>{t.approx}</p>}
         </div>
       )}
 
+      <p style={{ margin: "40px 0 96px" }}><Link className="more" href={`/${lang}/find-me-a-property`}>{u.allProperties}</Link></p>
+
       <JsonLd data={breadcrumbLd(crumbs)} />
       <JsonLd data={placeLd(path, title, p.description.slice(0, 200), p.area, p.exact ? p.point : null, p.gallery[0])} />
-    </>
+    </div>
   );
 }
