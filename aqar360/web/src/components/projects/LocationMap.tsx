@@ -5,6 +5,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
 
 import type { Locale } from "@/lib/config";
+import { addPlaces } from "@/components/map/places";
 import { mapStyleUrl } from "@/lib/config";
 import type { Point } from "@/lib/content";
 import { loadMapLibre } from "@/lib/format";
@@ -34,6 +35,7 @@ export function LocationMap({ lang, point, label, loadingText }: {
         pin.className = "mpin";
         pin.innerHTML = '<span class="dot" style="background:#1020f0;box-shadow:0 0 0 18px rgba(16,32,240,.12)"></span>';
         new ml.Marker({ element: pin, anchor: "center" }).setLngLat(point).addTo(map);
+        addPlaces(map, lang);
         map.on("load", () => setReady(true));
       } catch {
         /* the "view on the property map" link and the area name remain */

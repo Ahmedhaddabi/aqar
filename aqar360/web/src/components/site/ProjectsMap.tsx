@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { Dictionary } from "@/i18n/dictionaries";
 import type { Locale } from "@/lib/config";
+import { addPlaces } from "@/components/map/places";
 import { mapStyleUrl } from "@/lib/config";
 import type { Point } from "@/lib/content";
 import { fill, loadMapLibre } from "@/lib/format";
@@ -59,6 +60,7 @@ export function ProjectsMap({ lang, dict, items }: { lang: Locale; dict: Diction
           bounds.extend(i.point);
         }
         if (items.length > 1) map.fitBounds(bounds, { padding: 70, maxZoom: 13, duration: 0 });
+        addPlaces(map, lang);
         map.on("load", () => setReady(true));
       } catch {
         /* the list below remains */
