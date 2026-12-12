@@ -9,7 +9,7 @@ import { and, eq, inArray, like } from "drizzle-orm";
 import { db } from "@/db";
 import { activities, agentKnowledge, agentQuestions, areas, chatUsage, contacts, images, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
-import { adminMessage, agentReply, botSettings, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
+import { adminMessage, agentReply, botSettings, forWhatsApp, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
 import { handleWebhook } from "@/lib/whatsapp";
 
 let failures = 0;
@@ -419,6 +419,14 @@ try {
   const dists = none2.nearestElsewhere.map((x) => x.distanceKm ?? 999);
   check("nothing in the area: nearest real listings elsewhere, nearest first, with distance", none2.count === 0 && none2.nearestElsewhere.length > 0
     && dists.every((d, i) => i === 0 || d >= dists[i - 1]) && none2.nearestElsewhere.every((x) => !x.code.endsWith("-H1")) && none2.note.includes("nearest"), JSON.stringify(none2).slice(0, 300));
+  check("WhatsApp formatting: markdown links and bold converted", forWhatsApp("**Villa** [View Details](https://x.com/p/1)\n## Hi") === "*Villa* View Details: https://x.com/p/1\nHi");
+  const ph = await waIn(phone2, { type: "text", text: { body: "Zayn, arsil li sura" } });
+  const rph = await agentReply(voiceIn.contactId, ph.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }),
+    () => ({ text: "Here is the list again: A1, A3" }),
+    () => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1`, count: 1 } }] }),
+    () => ({ text: "Here you go 👇" })]) });
+  check("photos asked but not sent: asked again, then sent", rph.photos === 1 && rph.text === "Here you go 👇", JSON.stringify(rph));
   const rv2 = await waIn(phone2, { type: "text", text: { body: `I want to see ${tag}-A1 on Sunday evening` } });
   const sentBeforeRv = sent.length;
   await agentReply(voiceIn.contactId, rv2.inbound[0].messageId, { waitMs: 0, chat: fakeAi([

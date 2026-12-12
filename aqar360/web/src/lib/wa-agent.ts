@@ -585,6 +585,14 @@ const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|ب�
 /** A customer message about property, prices, availability or viewings: the agent must check the data before replying. */
 const NEEDS_DATA = /(عقار|شق[ةه]|شقق|فيل[اه]|فلل|بيت|منزل|محل|ارض|أرض|غرف[ةه]|ايجار|إيجار|للإيجار|للايجار|شراء|اشتري|أشتري|سعر|اسعار|أسعار|(^|\s)كم(\s|$)|متوفر|متاح|زيار[ةه]|معاين[ةه]|احجز|أحجز|حجز|موعد|صور|\b(flat|apartment|villa|house|shop|land|room|rent|buy|price|cost|available|viewing|visit|book|photos?)\b|\b[A-Z]{2,5}-\d)/i;
 
+/** A customer asking for photos (Arabic, English, or Arabic written in Latin letters). */
+const ASKS_PHOTOS = /(صور|صوره|صورة|تصوير|\b(photos?|pictures?|pics?|images?|sura|sowar|suwar)\b)/i;
+
+/** WhatsApp formatting: markdown links become "text: link", **bold** becomes *bold*, headings lose their #. */
+export const forWhatsApp = (t: string) => t
+  .replace(/\[([^\]]{1,80})\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) => (label.trim() === url ? url : `${label.trim()}: ${url}`))
+  .replace(/\*\*([^*\n]+)\*\*/g, "*$1*").replace(/__([^_\n]+)__/g, "_$1_").replace(/^#{1,6}\s+/gm, "");
+
 /** A reply saying a viewing is booked or confirmed. */
 const CLAIMS_BOOKING = /(تم\s*(حجز|تسجيل)\s*(موعد|المعاينة|الزيارة|زيارة)|حجزت\s*لك|موعدك\s*مؤكد|\b(is|been|have|has)\s+booked\b|\bbooked (it|your|a|the)\b|viewing is confirmed)/i;
 /** Play-acting a search or a check instead of calling a tool: "(جاري البحث…)", "(searching…)". */
@@ -670,6 +678,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
   try {
     let nudged = false;
     let checks = 0;
+    let photoAsk = false;
     for (let step = 0; step < 7; step++) {
       // Some models (e.g. DeepSeek) answer property questions from imagination: when the customer asks about property,
       // prices, availability or a viewing, the first step must use a tool.
@@ -686,6 +695,12 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
         if (!ctx.photos.length && PROMISES_PHOTOS.test(text) && !nudged && step < 5) {
           nudged = true;
           messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) Your reply mentions sending photos but you did not call send_photos. Call send_photos now for the listing you mean, then reply again; if there are no photos, reply without mentioning them." });
+          continue;
+        }
+        // The customer asked for photos but none were sent: one more turn to send them.
+        if (!ctx.photos.length && ASKS_PHOTOS.test(lastIn.body) && !photoAsk && step < 5) {
+          photoAsk = true;
+          messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) The customer asked for photos. Call send_photos for the listing(s) you are talking about (search first if needed), then reply briefly; do not repeat the whole list. If a listing has no photos, give its link." });
           continue;
         }
         // Claimed a booking, or acted out a search, without using the tools: ask again (twice at most), then a person takes over.
@@ -726,6 +741,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
     await tellStaff(ctx, "wa_handover", `${contact.name} needs a person: ${ctx.handedOver}`.slice(0, 200), `wa_hand:${lastIn.id}`);
     if (!text) text = lang === "ar" ? "شكرًا لك، سيتواصل معك أحد أعضاء فريق عقار قريبًا." : "Thanks! One of our team will reply to you shortly.";
   }
+  text = forWhatsApp(text);
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
   if (s.mode === "approve") {
@@ -790,7 +806,7 @@ async function listen(mediaId: string, model: string): Promise<{ text: string } 
       const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(45_000),
         headers: { Authorization: `Bearer ${ai.apiKey}`, "Content-Type": "application/json", "X-Title": "AQAR WhatsApp voice notes" },
         body: JSON.stringify({ model: m, temperature: 0, max_tokens: 1000, messages: [{ role: "user", content: [
-          { type: "text", text: "Transcribe this WhatsApp voice note word for word, in the language actually spoken, each in its own script: English in Latin letters, Arabic in Arabic letters, Hindi in Devanagari, and so on. Never transliterate (do not write English words in Arabic letters). Reply with the transcript only. If there is no clear speech, reply exactly: [unclear]" },
+          { type: "text", text: "Transcribe this WhatsApp voice note word for word. First decide which language is spoken, then write it in that language's own script: Arabic speech (any dialect, including Omani and Gulf) in Arabic letters; English speech in English letters; Hindi in Devanagari; Urdu in Urdu script; and so on. Never transliterate: never write Arabic in Latin letters and never write English in Arabic letters. Reply with the transcript only. If there is no clear speech, reply exactly: [unclear]" },
           { type: "input_audio", input_audio: { data: file.data.toString("base64"), format } }] }] }) });
       const json = (await res.json().catch(() => ({}))) as ChatResponse;
       const text = (json.choices?.[0]?.message?.content ?? "").trim();
