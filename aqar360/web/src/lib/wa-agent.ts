@@ -716,25 +716,31 @@ export async function draftsWaiting() {
 // ---- Voice notes ----------------------------------------------------------------------------------------------------
 const AUDIO_FORMATS: Record<string, string> = { "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/aac": "aac", "audio/amr": "amr", "audio/wav": "wav" };
 
-/** Listens to a voice note with an OpenRouter model that takes audio; returns the words, or null. */
-async function listen(mediaId: string, model: string): Promise<string | null> {
+/** Listens to a voice note with an OpenRouter model that takes audio (then fallbacks); returns the words, or why it failed. */
+async function listen(mediaId: string, model: string): Promise<{ text: string } | { error: string }> {
   const ai = await integrationConfig("openrouter");
-  if (!ai?.apiKey) return null;
+  if (!ai?.apiKey) return { error: "no OpenRouter key" };
   const file = await downloadMedia(mediaId);
-  if (!file) return null;
+  if (!file) return { error: "could not download the voice note from WhatsApp" };
   const format = AUDIO_FORMATS[file.mime.split(";")[0].trim()] ?? "ogg";
-  try {
-    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(60_000),
-      headers: { Authorization: `Bearer ${ai.apiKey}`, "Content-Type": "application/json", "X-Title": "AQAR WhatsApp voice notes" },
-      body: JSON.stringify({ model, temperature: 0, max_tokens: 1000, messages: [{ role: "user", content: [
-        { type: "text", text: "Transcribe this WhatsApp voice note word for word, in the language it is spoken (Arabic in Arabic script). Reply with the transcript only. If there is no clear speech, reply exactly: [unclear]" },
-        { type: "input_audio", input_audio: { data: file.data.toString("base64"), format } }] }] }) });
-    const json = (await res.json().catch(() => ({}))) as ChatResponse;
-    const text = (json.choices?.[0]?.message?.content ?? "").trim();
-    return res.ok && text && text !== "[unclear]" ? text.slice(0, 3000) : null;
-  } catch {
-    return null;
+  const errors: string[] = [];
+  for (const m of [...new Set([model, DEFAULT_VOICE_MODEL, "google/gemini-2.0-flash-001"])]) {
+    try {
+      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(45_000),
+        headers: { Authorization: `Bearer ${ai.apiKey}`, "Content-Type": "application/json", "X-Title": "AQAR WhatsApp voice notes" },
+        body: JSON.stringify({ model: m, temperature: 0, max_tokens: 1000, messages: [{ role: "user", content: [
+          { type: "text", text: "Transcribe this WhatsApp voice note word for word, in the language it is spoken (Arabic in Arabic script). Reply with the transcript only. If there is no clear speech, reply exactly: [unclear]" },
+          { type: "input_audio", input_audio: { data: file.data.toString("base64"), format } }] }] }) });
+      const json = (await res.json().catch(() => ({}))) as ChatResponse;
+      const text = (json.choices?.[0]?.message?.content ?? "").trim();
+      if (res.ok && !json.error && text && text !== "[unclear]") return { text: text.slice(0, 3000) };
+      errors.push(`${m}: ${json.error ? `${json.error.code ?? res.status} ${json.error.message ?? ""}` : text === "[unclear]" ? "no clear speech" : `${res.status} empty`}`.slice(0, 200));
+      if (text === "[unclear]") break;
+    } catch (error) {
+      errors.push(`${m}: ${(error as Error).message}`.slice(0, 200));
+    }
   }
+  return { error: `${format} ${file.mime} ${file.data.length}B · ${errors.join(" | ")}`.slice(0, 600) };
 }
 
 /** Writes out this chat's voice notes that are still placeholders: "🎤 <the words>". */
@@ -744,9 +750,11 @@ export async function transcribeVoices(contactId: number, s: Pick<BotSettings, "
   for (const m of rows) {
     const id = m.media[0]?.url?.startsWith(VOICE_URL) ? m.media[0].url.slice(VOICE_URL.length) : null;
     if (!id) continue;
-    const words = await (deps.transcribe ? deps.transcribe(id) : listen(id, s.voiceModel)).catch(() => null);
+    const heard = deps.transcribe ? { text: (await deps.transcribe(id).catch(() => null)) ?? "", error: "not understood" } : await listen(id, s.voiceModel);
+    const words = "text" in heard && heard.text ? heard.text : null;
+    if (!words) console.error("voice note not transcribed:", "error" in heard ? heard.error : "");
     const body = words ? `🎤 ${words}` : "🎤 [voice note that could not be understood: kindly ask them to send it again or type it]";
-    await db.update(waMessages).set({ body }).where(eq(waMessages.id, m.id));
+    await db.update(waMessages).set({ body, error: words ? null : ("error" in heard ? heard.error : "not understood").slice(0, 600) }).where(eq(waMessages.id, m.id));
     await db.update(activities).set({ body: `⬅ ${body}` }).where(and(eq(activities.contactId, contactId), eq(activities.body, `⬅ ${VOICE_BODY}`)));
   }
 }
