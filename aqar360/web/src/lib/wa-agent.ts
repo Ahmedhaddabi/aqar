@@ -17,7 +17,7 @@ import {
 } from "@/db/schema";
 
 import { siteUrl } from "./config";
-import { integrationConfig } from "./integrations";
+import { integrationConfig, openRouterAudioModels } from "./integrations";
 import { FORM_OPTIONS, submitForm } from "./intake";
 import { nearbyPlaces } from "./nearby";
 import { notify } from "./notify";
@@ -29,8 +29,8 @@ import { adminPhone, downloadMedia, recordOut, sendImage, sendText, showTyping, 
 // ---- Settings -------------------------------------------------------------------------------------------------------
 export const BOT_KEYS = ["waBotEnabled", "waBotMode", "waBotHours", "waBotDailyCap", "waBotDelay", "waBotModel", "waBotInstructions", "waBotAvoid",
   "waAdminPhone", "waBotVoiceModel"] as const;
-/** Listens to voice notes (OpenRouter model that takes audio) unless the admin picks another. */
-export const DEFAULT_VOICE_MODEL = "google/gemini-2.5-flash";
+/** Voice notes: the admin's model if set, else whichever OpenRouter models can listen to audio today (models get retired). */
+export const DEFAULT_VOICE_MODEL = "";
 export type BotMode = "auto" | "approve";
 export type BotHours = "always" | "after_hours";
 export type BotSettings = { enabled: boolean; mode: BotMode; hours: BotHours; dailyCap: number; /** Seconds to wait before answering (several quick messages get one reply). */ delay: number; model: string; instructions: string; avoid: string;
@@ -755,7 +755,9 @@ async function listen(mediaId: string, model: string): Promise<{ text: string } 
   if (!file) return { error: "could not download the voice note from WhatsApp" };
   const format = AUDIO_FORMATS[file.mime.split(";")[0].trim()] ?? "ogg";
   const errors: string[] = [];
-  for (const m of [...new Set([model, DEFAULT_VOICE_MODEL, "google/gemini-2.0-flash-001"])]) {
+  const candidates = [...new Set([model, ...(await openRouterAudioModels()).slice(0, 3)].filter(Boolean))];
+  if (!candidates.length) return { error: "no OpenRouter model that takes audio was found" };
+  for (const m of candidates.slice(0, 3)) {
     try {
       const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(45_000),
         headers: { Authorization: `Bearer ${ai.apiKey}`, "Content-Type": "application/json", "X-Title": "AQAR WhatsApp voice notes" },

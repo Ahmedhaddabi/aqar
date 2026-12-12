@@ -216,6 +216,19 @@ export async function openRouterModels(need: "json" | "tools" = "json"): Promise
   }
   return modelCache ? usableModels(modelCache.raw, need) : [];
 }
+
+/** Models on OpenRouter today that can listen to audio and answer in text (for voice notes): Gemini Flash first, then cheapest. */
+export function audioModels(json: unknown): string[] {
+  const price = (m: RawModel) => Number(m.pricing?.prompt ?? 1) || 0;
+  const rank = (m: RawModel) => (/gemini/i.test(m.id) && /flash/i.test(m.id) ? 0 : /gemini/i.test(m.id) ? 1 : 2);
+  return ((json as { data?: RawModel[] }).data ?? [])
+    .filter((m) => m.architecture?.input_modalities?.includes("audio") && m.architecture.output_modalities?.includes("text") && !/:free$/.test(m.id))
+    .sort((a, b) => rank(a) - rank(b) || price(a) - price(b)).map((m) => m.id);
+}
+export async function openRouterAudioModels() {
+  await openRouterModels();
+  return modelCache ? audioModels(modelCache.raw) : [];
+}
 const reason = (status: number, json: Record<string, unknown>, ...paths: string[]) => {
   const pick = paths.map((p) => p.split(".").reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), json))
     .find((v) => typeof v === "string" && v);
