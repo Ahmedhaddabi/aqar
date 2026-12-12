@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { AqarLogo } from "@/components/site/art";
 import type { Dictionary } from "@/i18n/dictionaries";
 import type { Locale } from "@/lib/config";
 
@@ -17,7 +18,7 @@ export function Header({ lang, dict }: { lang: Locale; dict: Dictionary; brand?:
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [pathname]);
   const items: [string, string][] = [
-    ["/find-me-a-property", n.find], ["/market-my-property", n.market], ["/projects", n.projects],
+    ["/find-me-a-property", n.find], ["/market-my-property", n.market], // projects hidden for now (final design 2026-12-12)
     ["/calculators", n.calculators], ["/contact", n.contact],
   ];
   const current = (href: string) => pathname.startsWith(href)
@@ -27,7 +28,7 @@ export function Header({ lang, dict }: { lang: Locale; dict: Dictionary; brand?:
     <header className="gnav">
       <a className="skip" href="#main">{lang === "ar" ? "انتقل إلى المحتوى" : "Skip to content"}</a>
       <div className="wrap">
-        <Link className="logo" href={`/${lang}`} aria-label={dict.ui.home}>AQAR <i>–</i> <b lang="ar">عقار</b></Link>
+        <Link className="logo" href={`/${lang}`} aria-label={dict.ui.home}><AqarLogo /></Link>
         <button type="button" className="burger" aria-expanded={open} aria-controls="top-nav" aria-label={dict.ui.menu}
           onClick={() => setOpen(!open)}><i /></button>
         <nav id="top-nav" className={open ? "links open" : "links"} aria-label={dict.ui.menu}>

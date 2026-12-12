@@ -4,6 +4,7 @@ import type { Dictionary } from "@/i18n/dictionaries";
 import type { Locale } from "@/lib/config";
 
 import { Icon } from "./Icon";
+import { AqarLogo } from "./site/art";
 
 export type SiteContact = { phone: string; whatsapp: string; email: string; instagram: string; facebook: string; threads: string };
 
@@ -21,7 +22,7 @@ export function Footer({ lang, dict, contact }: { lang: Locale; dict: Dictionary
     <footer className="foot">
       <div className="wrap">
         <div className="top">
-          <Link className="logo" href={`/${lang}`}>AQAR <i>–</i> <b lang="ar">عقار</b></Link>
+          <Link className="logo" href={`/${lang}`} aria-label={dict.ui.home}><AqarLogo /></Link>
           <nav aria-label={dict.footer.legal}>
             {links.map(([path, label]) => <Link key={path} href={`/${lang}${path}`}>{label}</Link>)}
           </nav>

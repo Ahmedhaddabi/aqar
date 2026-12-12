@@ -52,7 +52,7 @@ export function usePrefill(ref: React.RefObject<HTMLFormElement | null>, keys: s
 
 export function useIntakeForm(kind: "search" | "property" | "consultation", spec: Spec, messages: {
   error: string; unknownError: string; rateLimited: string;
-}, analytics: { request_type: string }) {
+}, analytics: { request_type: string }, transform?: (payload: Record<string, unknown>, form: HTMLFormElement) => Record<string, unknown>) {
   const idempotencyKey = useRef<string>("");
   const started = useRef(false);
   const [state, setState] = useState<State>({ status: "idle" });
@@ -70,8 +70,9 @@ export function useIntakeForm(kind: "search" | "property" | "consultation", spec
     idempotencyKey.current ||= crypto.randomUUID();
     const attribution = readAttribution();
     const captcha = new FormData(form).get("cf-turnstile-response");
+    const fields = collect(form, spec);
     const payload = {
-      ...collect(form, spec),
+      ...(transform ? transform(fields, form) : fields),
       ...attribution,
       source_channel: sourceChannel(attribution),
       idempotency_key: idempotencyKey.current,

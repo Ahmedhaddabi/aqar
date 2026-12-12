@@ -5,6 +5,7 @@ import { useState } from "react";
 
 import type { Dictionary } from "@/i18n/dictionaries";
 import type { Locale } from "@/lib/config";
+import { RialSign } from "@/components/site/art";
 
 type T = Dictionary["pages"]["calculators"];
 
@@ -26,7 +27,7 @@ export function loanFor(payment: number, yearlyRatePct: number, years: number) {
 
 const num = (v: string) => (Number.isFinite(Number(v)) ? Math.max(0, Number(v)) : 0);
 
-function Field({ label, value, onChange, step = "any", suffix }: { label: string; value: string; onChange: (v: string) => void; step?: string; suffix: string }) {
+function Field({ label, value, onChange, step = "any", suffix }: { label: string; value: string; onChange: (v: string) => void; step?: string; suffix: React.ReactNode }) {
   return (
     <label className="lbl">{label}
       <div className="u"><input className="in" type="number" inputMode="decimal" min={0} step={step} value={value} dir="ltr"
@@ -38,8 +39,9 @@ function Field({ label, value, onChange, step = "any", suffix }: { label: string
 /** Three calculators as a timeline (approved design): what can I afford, the monthly mortgage, the rental yield. */
 export function Calculators({ lang, t, u }: { lang: Locale; t: T; u: Dictionary["ui"] }) {
   const fmt = (v: number, digits = 0) => new Intl.NumberFormat(lang === "ar" ? "ar-OM" : "en-GB", { maximumFractionDigits: digits }).format(v);
-  const omr = lang === "ar" ? "ر.ع." : "OMR";
-  const money = (v: number) => (lang === "ar" ? `${fmt(v)} ${omr}` : `${fmt(v)} OMR`);
+  const omrLabel = lang === "ar" ? "ريال عماني" : "Omani rial";
+  const omr = <RialSign label={omrLabel} />;
+  const money = (v: number) => <span className="cur"><RialSign label={omrLabel} />{fmt(v)}</span>;
   // Mortgage
   const [price, setPrice] = useState("120000");
   const [downPct, setDownPct] = useState("20");

@@ -17,7 +17,7 @@ export async function generateMetadata({ params }: LangParams): Promise<Metadata
 }
 
 /** Home (approved design): the slogan, the villa and the search card; what is available now for rent, then for sale;
- *  then the map. Nothing else. */
+ *  nothing else (final design 2026-12-12 dropped the map band). */
 export default async function HomePage({ params }: LangParams) {
   const lang = await langOf(params);
   const dict = getDictionary(lang);
@@ -54,18 +54,6 @@ export default async function HomePage({ params }: LangParams) {
       {row(t.rentTitle, rent, "rent", `${base}/find-me-a-property?purpose=Rent`)}
       {row(t.saleTitle, sale, "sale", `${base}/find-me-a-property?purpose=Buy`, true)}
 
-      <section className="sec">
-        <div className="wrap">
-          <div className="mapband">
-            <div>
-              <h2>{dict.ui.mapTitle}</h2>
-              <p>{t.mapText}</p>
-              <Link className="btn" href={`${base}/projects#projects-map`}>{dict.ui.openMap}</Link>
-            </div>
-            <svg viewBox="0 0 420 260" aria-hidden="true"><rect width="420" height="260" fill="#e9e8e4" /><path d="M0 0h420v70c-60 10-120 40-200 38S60 80 0 96z" fill="#c9d6dd" /><path d="M0 190C120 170 260 200 420 160" stroke="#fff" strokeWidth="10" fill="none" /><path d="M150 260 230 110" stroke="#fff" strokeWidth="6" /><g fill="#1020f0" stroke="#fff" strokeWidth="3"><circle cx="96" cy="150" r="9" /><circle cx="210" cy="140" r="9" /><circle cx="300" cy="172" r="9" /><circle cx="356" cy="128" r="9" /></g></svg>
-          </div>
-        </div>
-      </section>
       <JsonLd data={organizationLd(lang)} />
     </>
   );

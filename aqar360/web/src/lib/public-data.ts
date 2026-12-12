@@ -206,6 +206,8 @@ export async function getMapData(lang: Locale): Promise<MapData> {
 export type PropertyCard = {
   code: string; kind: string; purpose: "sale" | "rent" | "sale_or_rent"; sale_price: number | null; rent_price: number | null;
   bedrooms: number | null; bathrooms: number | null; size_sqm: number | null; furnished: string | null; image: string | null;
+  /** Up to 6 photos for the card's swipe strip (cover first); empty until photos are added. */
+  images: string[];
   area: string | null; wilayat: string | null; wilayat_en: string | null; governorate: string | null; updated: string;
   /** Exact only with the owner's permission (exact = true); otherwise the area's centre. */
   point: Point | null; exact: boolean;
@@ -225,7 +227,7 @@ function propertyCard(lang: Locale, { p, area, wilayat }: Awaited<ReturnType<typ
   const exact = p.showExactLocation && !!point(p.lat, p.lng);
   return {
     code: p.code, kind: p.kind, purpose: p.purpose, sale_price: p.salePrice, rent_price: p.rentPrice, bedrooms: p.bedrooms,
-    bathrooms: p.bathrooms, size_sqm: p.sizeSqm, furnished: p.furnished, image: p.coverImage,
+    bathrooms: p.bathrooms, size_sqm: p.sizeSqm, furnished: p.furnished, image: p.coverImage, images: p.coverImage ? [p.coverImage] : [],
     area: area ? pick(lang, area.nameAr, area.nameEn) : null, wilayat: wilayat ? pick(lang, wilayat.nameAr, wilayat.nameEn) : null,
     wilayat_en: wilayat?.nameEn ?? null, governorate: governorateOf(wilayat?.governorateEn)?.slug ?? null, updated: p.updatedAt.toISOString(),
     point: exact ? point(p.lat, p.lng) : area ? point(area.lat, area.lng) : null, exact,
@@ -233,7 +235,15 @@ function propertyCard(lang: Locale, { p, area, wilayat }: Awaited<ReturnType<typ
 }
 
 export async function listProperties(lang: Locale): Promise<PropertyCard[]> {
-  return (await propertyRows()).map((row) => propertyCard(lang, row));
+  const rows = await propertyRows();
+  const ids = rows.map((r) => r.p.id);
+  const photos = ids.length ? await db.select({ ownerId: images.ownerId, url: images.url }).from(images)
+    .where(and(eq(images.ownerType, "property"), inArray(images.ownerId, ids))).orderBy(asc(images.sort), asc(images.id)) : [];
+  return rows.map((row) => {
+    const card = propertyCard(lang, row);
+    const urls = [...new Set([row.p.coverImage, ...photos.filter((i) => i.ownerId === row.p.id).map((i) => i.url)].filter((u): u is string => !!u))];
+    return { ...card, images: urls.slice(0, 6) };
+  });
 }
 
 export async function getProperty(lang: Locale, code: string): Promise<PropertyPage | null> {
@@ -244,7 +254,7 @@ export async function getProperty(lang: Locale, code: string): Promise<PropertyP
     .where(and(eq(images.ownerType, "property"), eq(images.ownerId, p.id))).orderBy(asc(images.sort));
   const urls = [...new Set([p.coverImage, ...photos.map((i) => i.url)].filter((u): u is string => !!u))];
   // Descriptions saved in the admin are stored as safe HTML paragraphs; the page renders plain text.
-  return { ...propertyCard(lang, row), description: htmlToText(pick(lang, p.descriptionAr, p.descriptionEn)), gallery: urls,
+  return { ...propertyCard(lang, row), description: htmlToText(pick(lang, p.descriptionAr, p.descriptionEn)), gallery: urls, images: urls,
     media: mediaEmbeds(p.mediaLinks) };
 }
 

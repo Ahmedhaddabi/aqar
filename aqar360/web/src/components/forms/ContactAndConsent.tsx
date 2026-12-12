@@ -17,20 +17,20 @@ export const CONTACT_SPEC = {
   marketing_consent: "bool", marketing_terms_version: "text",
 } as const;
 
-export function ContactAndConsent({ lang, dict, config, errors, children }: {
-  lang: Locale; dict: Dictionary; config: FormConfig; errors: Errors; children?: React.ReactNode;
+export function ContactAndConsent({ lang, dict, config, errors, children, noEmail, legend }: {
+  lang: Locale; dict: Dictionary; config: FormConfig; errors: Errors; children?: React.ReactNode; noEmail?: boolean; legend?: React.ReactNode;
 }) {
   const f = dict.form;
   const { privacy_policy: privacy, marketing_consent: marketing } = config.terms;
   return (
     <>
       <fieldset>
-        <legend>{f.contactSection}</legend>
+        <legend>{legend ?? f.contactSection}</legend>
         <div className="fields">
           <TextInput name="full_name" label={f.fullName} errors={errors} required autoComplete="name" />
           <TextInput name="phone" label={f.phone} errors={errors} required type="tel" inputMode="tel" autoComplete="tel"
             hint={f.phoneHint} dir="ltr" />
-          <TextInput name="email" label={f.email} errors={errors} type="email" autoComplete="email" hint={f.emailHint} dir="ltr" />
+          {!noEmail && <TextInput name="email" label={f.email} errors={errors} type="email" autoComplete="email" hint={f.emailHint} dir="ltr" />}
         </div>
         <input type="hidden" name="language" value={lang} />
       </fieldset>

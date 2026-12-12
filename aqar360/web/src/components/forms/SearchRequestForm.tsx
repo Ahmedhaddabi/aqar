@@ -5,11 +5,12 @@ import { useRef } from "react";
 import { type Dictionary, optionLabel } from "@/i18n/dictionaries";
 import type { Locale } from "@/lib/config";
 import type { FormConfig } from "@/lib/content";
-import { GOVERNORATES } from "@/lib/governorates";
+import { RialSign } from "@/components/site/art";
 
 import { CONTACT_SPEC, ContactAndConsent } from "./ContactAndConsent";
-import { Check, Choices, SelectInput, TextArea, TextInput } from "./fields";
+import { Check, Choices, Field, SelectInput, TextArea } from "./fields";
 import { FormSuccess } from "./FormStates";
+import { Place, wilayatOf } from "./MarketForms";
 import { type Spec, useIntakeForm, usePrefill } from "./useIntakeForm";
 
 const SPEC: Spec = {
@@ -28,7 +29,11 @@ export function SearchRequestForm({ lang, dict, config }: { lang: Locale; dict: 
   const options = config.options["Aqar Search Request"];
   const label = (v: string) => optionLabel(dict, v);
   const ref = useRef<HTMLFormElement>(null);
-  const { state, errors, onSubmit, onStart } = useIntakeForm("search", SPEC, f, { request_type: "search" });
+  const { state, errors, onSubmit, onStart } = useIntakeForm("search", SPEC, f, { request_type: "search" }, (p, form) => {
+    // The design asks for the wilayat too; the team reads it in the notes.
+    const w = wilayatOf(form);
+    return w ? { ...p, notes: [`${dict.site.mk.wilayat}: ${w}`, p.notes].filter(Boolean).join("\n") } : p;
+  });
   usePrefill(ref, PREFILL);
 
   if (state.status === "done") return <FormSuccess lang={lang} dict={dict} result={state.result} />;
@@ -45,16 +50,19 @@ export function SearchRequestForm({ lang, dict, config }: { lang: Locale; dict: 
         <div className="fields">
           <SelectInput name="property_type" label={f.propertyType} errors={errors} required options={options.property_type}
             labelOf={label} placeholder={f.select} />
-          <SelectInput name="governorate" label={dict.site.search.governorate} errors={errors} placeholder={dict.site.search.anyGovernorate}
-            options={GOVERNORATES.map((g) => g.slug)} labelOf={(slug) => GOVERNORATES.find((g) => g.slug === slug)?.[lang] ?? slug} />
+        </div>
+        <div className="fields">
+          <Place lang={lang} dict={dict} errors={errors} required={false} anyLabel={dict.site.search.anyGovernorate} />
         </div>
         <div className="fields">
           <SelectInput name="timing" label={f.timing} errors={errors} options={options.timing} labelOf={label} placeholder={f.select} />
-          <TextInput name="budget_max" label={f.budgetMax} errors={errors} type="number" inputMode="numeric" min={0} />
+          <Field name="budget_max" label={f.budgetMax.replace(/\s*\((OMR|ر\.ع)\)/, "")} errors={errors}>
+            <div className="u"><input id="budget_max" name="budget_max" type="number" inputMode="numeric" min={0} /><em><RialSign label={dict.site.card.omr} /></em></div>
+          </Field>
         </div>
         <TextArea name="notes" label={f.notes} errors={errors} />
       </fieldset>
-      <ContactAndConsent lang={lang} dict={dict} config={config} errors={errors}>
+      <ContactAndConsent lang={lang} dict={dict} config={config} errors={errors} noEmail>
         <div className="fields">
           <SelectInput name="preferred_channel" label={f.preferredChannel} errors={errors}
             options={options.preferred_channel} labelOf={label} placeholder={f.select} />
