@@ -532,7 +532,7 @@ export function toTurns(rows: (typeof waMessages.$inferSelect)[]): { role: "user
 // OpenRouter's chat completions (OpenAI-style): the parts the agent uses.
 type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 export type ChatMessage = { role: "system" | "user" | "assistant" | "tool"; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string };
-export type ChatRequest = { model: string; messages: ChatMessage[]; tools: typeof FUNCTIONS; tool_choice: "auto"; max_tokens: number; temperature: number;
+export type ChatRequest = { model: string; messages: ChatMessage[]; tools?: typeof FUNCTIONS; tool_choice?: "auto" | "required"; max_tokens: number; temperature: number;
   provider: { require_parameters: boolean } };
 export type ChatResponse = { choices?: { finish_reason?: string; message?: { content?: string | null; tool_calls?: ToolCall[] } }[]; error?: { code?: number | string; message?: string } };
 
@@ -557,6 +557,9 @@ export type AgentDeps = {
 };
 /** A reply that talks about sending photos, in Arabic or English. */
 const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|بأرسل|بطرش|اطرش|أطرش)[^.\n]{0,25}(صور|الصور)|(صور|الصور)[^.\n]{0,20}(👇|تحت)|\b(send|sending|sent)\b[^.\n]{0,25}\b(photos?|pictures?|images?)\b|\b(photos?|pictures?)\b[^.\n]{0,15}(below|👇)/i;
+
+/** A customer message about property, prices, availability or viewings: the agent must check the data before replying. */
+const NEEDS_DATA = /(عقار|شق[ةه]|شقق|فيل[اه]|فلل|بيت|منزل|محل|ارض|أرض|غرف[ةه]|ايجار|إيجار|للإيجار|للايجار|شراء|اشتري|أشتري|سعر|اسعار|أسعار|كم|متوفر|متاح|زيار[ةه]|معاين[ةه]|احجز|أحجز|حجز|موعد|صور|\b(flat|apartment|villa|house|shop|land|room|rent|buy|price|cost|available|viewing|visit|book|photos?)\b|\b[A-Z]{2,5}-\d)/i;
 
 /** A reply saying a viewing is booked or confirmed. */
 const CLAIMS_BOOKING = /(تم\s*(حجز|تسجيل)\s*(موعد|المعاينة|الزيارة|زيارة)|حجزت\s*لك|موعدك\s*مؤكد|\b(is|been|have|has)\s+booked\b|\bbooked (it|your|a|the)\b|viewing is confirmed)/i;
@@ -644,7 +647,10 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
     let nudged = false;
     let checks = 0;
     for (let step = 0; step < 7; step++) {
-      const res = await ask({ model, messages, tools: functionsFor(s.mode), tool_choice: "auto", max_tokens: 1500, temperature: 0.4, provider: { require_parameters: true } });
+      // Some models (e.g. DeepSeek) answer property questions from imagination: when the customer asks about property,
+      // prices, availability or a viewing, the first step must use a tool.
+      const mustCheck = step === 0 && NEEDS_DATA.test(lastIn.body);
+      const res = await ask({ model, messages, tools: functionsFor(s.mode), tool_choice: mustCheck ? "required" : "auto", max_tokens: 1500, temperature: 0.4, provider: { require_parameters: true } });
       const choice = res.choices?.[0];
       const calls = choice?.message?.tool_calls ?? [];
       if (!calls.length) {
@@ -822,7 +828,7 @@ async function customerReply(q: Question, answer: string, deps: Pick<AgentDeps, 
     .orderBy(desc(waMessages.id)).limit(3)).reverse().map((m) => m.body).join("\n");
   const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
   try {
-    const res = await ask({ model, tools: [], tool_choice: "auto", max_tokens: 600, temperature: 0.3, provider: { require_parameters: false }, messages: [
+    const res = await ask({ model, max_tokens: 600, temperature: 0.3, provider: { require_parameters: false }, messages: [
       { role: "system", content: "You write AQAR's WhatsApp replies. The team answered a customer's question. Write the reply to the customer: short, warm and clear, in the same language as the customer's messages (neutral Arabic if Arabic). Give only what the team's answer says; add nothing, promise nothing, leave out internal notes. Reply with the message text only." },
       { role: "user", content: `Customer's recent messages:\n${recent}\n\nTheir question: ${q.question}${q.propertyCode ? ` (property ${q.propertyCode})` : ""}\n\nThe team's answer: ${answer}` }] });
     return (res.choices?.[0]?.message?.content ?? "").trim() || answer;

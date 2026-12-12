@@ -399,6 +399,7 @@ try {
     () => ({ text: "لحظة (جاري البحث عن أفضل الخيارات) إليك شقة في القرم بـ 500 ر.ع" }),
     () => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }),
     () => ({ text: "عندي شقة في الخوض بـ 380 ر.ع." })]) });
+  check("property question: the first step must use a tool", requests[requests.length - 3]?.tool_choice === "required" && requests[requests.length - 2]?.tool_choice === "auto");
   check("acted-out search: made to really search, then answers from the results", rfs.status === "sent" && rfs.text === "عندي شقة في الخوض بـ 380 ر.ع.", JSON.stringify(rfs));
   const rv2 = await waIn(phone2, { type: "text", text: { body: `I want to see ${tag}-A1 on Sunday evening` } });
   const sentBeforeRv = sent.length;
