@@ -125,7 +125,7 @@ async function areaMedian(p: typeof properties.$inferSelect, purpose: "buy" | "r
 // ---- Tools ----------------------------------------------------------------------------------------------------------
 const S = FORM_OPTIONS["Aqar Search Request"];
 const PURPOSE = { type: "string", enum: ["buy", "rent"] } as const;
-const SEARCH_PURPOSE = { type: "string", enum: ["buy", "rent", "any"], description: "any = the customer is open to renting or buying" } as const;
+const SEARCH_PURPOSE = { type: "string", enum: ["buy", "rent", "any"], description: "exactly what the customer asked: rent only, buy only, or any = they said either is fine" } as const;
 
 type ToolDef = { name: string; description: string; input_schema: Record<string, unknown> };
 const TOOLS: ToolDef[] = [
@@ -249,7 +249,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
 
   if (name === "search_properties") {
     // "any": rent or buy. No purpose filter; a budget can't be compared across rent and sale, so price filters are skipped.
-    const any = input.purpose === "any" || input.purpose === undefined;
+    const any = input.purpose === "any";
     const purpose = input.purpose === "rent" ? "rent" : "buy";
     const want = any ? undefined : purpose;
     const purposeFilter = any ? [] : [forPurpose(purpose)];
@@ -501,7 +501,7 @@ export const DEFAULT_INSTRUCTIONS = `من نحن:
 - اعرض أفضل 5 خيارات كحد أقصى مع رابط كل عقار وفرقه عن الطلب. إذا توجد نتائج أخرى اسأل: «هل ترغب في الاطلاع على خيارات إضافية؟» ثم أرسل الخمسة التالية دون تكرار.
 - إذا لم يوجد مطابق: اعرض بدائل قريبة بمرونة حتى 30% في السعر أو المساحة أو عدد الغرف (5 غرف ← 4 مقبول، 3 لا)، ووضّح الفرق. لا تتجاوز حدًا قال العميل إنه صارم ولا منطقة رفضها. لا تختلق بدائل.
 - إذا لا يوجد شيء في المنطقة المطلوبة: قل ذلك في سطر، ثم اعرض أقرب العقارات المتوفرة فعلًا من نتيجة البحث (nearestElsewhere) مع المنطقة والمسافة التقريبية، مثل: «لا يوجد حاليًا في القرم، لكن لدينا شقة في الموالح على بعد 10 كم تقريبًا، هل ترغب في التفاصيل؟» لا تذكر مناطق ليس لدينا فيها عقارات.
-- إذا قال العميل إيجار أو بيع (مثل «سواء إيجار أو للبيع») ابحث بـ purpose = any حتى تظهر كل الخيارات.
+- التزم بما طلبه العميل: إيجار فقط ← اعرض الإيجار فقط (purpose = rent)، بيع فقط ← اعرض البيع فقط (purpose = buy)، وإذا قال الاثنين (مثل «سواء إيجار أو للبيع») ← purpose = any واعرض الاثنين مع توضيح أيهما للإيجار وأيهما للبيع. لا تخلط بينهما ولا تغيّر طلبه من نفسك.
 - إذا طلب العميل أن نبلغه عند توفر شيء («سجل رقمي وبلغني») فهذه موافقة: سجّل طلبه فورًا (save_request) بما تعرفه، ثم أكد له التسجيل.
 - إذا لا يوجد شيء مناسب: «لا يوجد موعد محدد للتوفر حاليًا. يمكننا إبلاغك عند توفر خيار يناسب طلبك.» واعرض تسجيل طلبه (save_request) بعد موافقته. يمكنك دعوته لمتابعة حساباتنا مرة واحدة، لا في كل رد.
 - عقار مؤجر أو مباع: قل ذلك بوضوح («هذا العقار تم تأجيره ولم يعد متاحًا» / «تم بيعه») واعرض خيارات مشابهة.
