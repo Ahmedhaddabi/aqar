@@ -9,6 +9,7 @@ import { activities, agentRuns, agentSources, agentSuggestions, areas, marketLis
 
 import { connectedReader, type FoundListing, type Fetcher, guessArea, htmlToText, listingsFromReader, listingsFromStructuredData, openPage, type PageReader } from "./agent-web";
 import { integrationConfig } from "./integrations";
+import { areaForText } from "./oman-places";
 import { projectFindings, projectsFromText, radarMessage, saveProjects, socialKind, socialPosts } from "./radar";
 import { evaluate, matchRequest } from "./matching";
 import { notify } from "./notify";
@@ -33,7 +34,7 @@ async function saveListings(sourceId: number, found: FoundListing[], areaRows: {
   const now = new Date();
   let added = 0;
   for (const l of found) {
-    const areaId = guessArea(l.areaText, areaRows)?.id ?? null;
+    const areaId = await areaForText(`${l.areaText} ${l.title}`, areaRows, guessArea);
     const [old] = await db.select().from(marketListings).where(eq(marketListings.url, l.url));
     if (!old) {
       await db.insert(marketListings).values({ sourceId, url: l.url, title: l.title, kind: l.kind, purpose: l.purpose, areaId, price: l.price, bedrooms: l.bedrooms, sizeSqm: l.sizeSqm });
@@ -56,6 +57,11 @@ export async function collect(deps: AgentDeps = {}) {
   const reader = deps.reader !== undefined ? deps.reader : await connectedReader(deps.fetcher);
   const apifyToken = deps.apifyToken !== undefined ? deps.apifyToken : (await integrationConfig("apify"))?.token ?? null;
   const stats = { pages: 0, ads: 0, added: 0, refused: 0, projects: 0, newProjects: 0 };
+  // Ads saved before a place was known get one: the area list grows as ads name new places.
+  for (const ad of await db.select().from(marketListings).where(isNull(marketListings.areaId)).limit(300)) {
+    const areaId = await areaForText(ad.title, areaRows, guessArea);
+    if (areaId) await db.update(marketListings).set({ areaId }).where(eq(marketListings.id, ad.id));
+  }
   for (const [i, source] of sources.entries()) {
     if (Date.now() - started > TIME_BUDGET_MS) break;
     if (i > 0) await sleep(deps.pauseMs ?? 2000);

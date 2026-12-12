@@ -9,6 +9,7 @@ import { activities, agentQuestions, agentSources, agentSuggestions, areas, mark
 
 import { answerJson, type Fetcher, guessArea, PROJECTS_PROMPT, type PageReader, scrubPersonal } from "./agent-web";
 import { integrationConfig } from "./integrations";
+import { areaForText } from "./oman-places";
 
 export const STAGES = ["concept", "announced", "approved", "off_plan", "construction", "completed", "paused", "cancelled", "unknown"] as const;
 const STAGE_AR: Record<string, string> = { concept: "فكرة", announced: "معلن عنه", approved: "معتمد", off_plan: "بيع على الخارطة", construction: "قيد الإنشاء",
@@ -64,7 +65,7 @@ export async function saveProjects(found: FoundProject[], from: { sourceId: numb
   for (const p of found) {
     const key = projectKey(p.name, p.developer);
     if (!key) continue;
-    const areaId = guessArea(`${p.location ?? ""} ${p.name}`, areaRows)?.id ?? null;
+    const areaId = await areaForText(`${p.location ?? ""} ${p.name}`, areaRows, guessArea);
     const [old] = await db.select().from(marketProjects).where(eq(marketProjects.key, key));
     if (!old) {
       const [row] = await db.insert(marketProjects).values({ key, sourceId: from.sourceId, origin: from.origin.slice(0, 120), url: p.url, name: p.name, developer: p.developer,

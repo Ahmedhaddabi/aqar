@@ -13,6 +13,7 @@ import { dailyReport, projectKey, radarMessage, reportDue, socialPosts } from "@
 import { maybeSendReport } from "@/lib/wa-agent";
 import { collect, decideSuggestion, findings, marketFitMessage, runAgent, syncSuggestions } from "@/lib/agent";
 import { answerJson, connectedReader, type Fetcher, guessArea, guessKind, htmlToText, listingsFromReader, listingsFromStructuredData, openPage, publicAddress, robotsDecision, scrubPersonal } from "@/lib/agent-web";
+import { placeFor } from "@/lib/oman-places";
 import { integrationConfig, integrationOverview, removeIntegration, saveIntegration, usableModels } from "@/lib/integrations";
 
 const base = process.argv[2];
@@ -21,6 +22,10 @@ const check = (name: string, ok: boolean, detail = "") => {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${!ok && detail ? ` — ${detail}` : ""}`);
   if (!ok) failures++;
 };
+// Reading the place out of an outside ad's title (Arabic or English).
+for (const [title, wilayat] of [["Villa for sale in Muscat Hills", "Bawshar"], ["Townhouse Juman Al Mouj", "As Seeb"], ["فيلا للبيع في الخوير", "Bawshar"], ["Land in Al Fulayj", "Barka"], ["Flat in Qurum", "Bawshar"]] as const)
+  check(`place from "${title}"`, placeFor(title)?.wilayatEn === wilayat, JSON.stringify(placeFor(title)));
+check("plain \"Muscat\" is too broad to place", placeFor("Villa in Muscat") === null);
 const tag = `ag${Date.now().toString(36)}`;
 const made = { contacts: [] as number[], requests: [] as number[], properties: [] as number[], sources: [] as number[], users: [] as number[] };
 const allow = async () => true;
