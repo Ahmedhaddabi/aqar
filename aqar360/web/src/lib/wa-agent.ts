@@ -177,7 +177,9 @@ const BOOKING = new Set(["viewing_times", "book_viewing"]);
 const functionsFor = (mode: BotMode) => (mode === "auto" ? FUNCTIONS : FUNCTIONS.filter((f) => !BOOKING.has(f.function.name)));
 
 type Photo = { url: string; caption?: string };
-type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: string | null; contact: typeof contacts.$inferSelect; asked?: boolean };
+type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: string | null; contact: typeof contacts.$inferSelect; asked?: boolean;
+  /** What really happened in this turn (tools that succeeded), to catch a reply that claims more. */
+  booked?: boolean; looked?: boolean };
 
 const MAX_PHOTOS = 8;
 
@@ -230,6 +232,7 @@ async function tellStaff(ctx: Ctx, kind: string, title: string, key: string) {
 }
 
 export async function runTool(name: string, input: Record<string, unknown>, ctx: Ctx): Promise<unknown> {
+  if (["search_properties", "recommend_properties", "property_details", "compare_properties", "search_projects", "viewing_times", "send_photos", "request_viewing", "book_viewing"].includes(name)) ctx.looked = true;
   const ids = (v: unknown) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger).slice(0, 20) : []);
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
@@ -371,6 +374,9 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       note: `Booked on WhatsApp by the agent for ${ctx.contact.name}` });
     if (!booked.ok) return { ok: false, error: booked.reason === "taken" ? "That time was just taken; offer other times from viewing_times."
       : booked.reason === "limit" ? "The customer already has the most upcoming viewings allowed; use request_viewing." : "Online booking is switched off." };
+    ctx.booked = true;
+    const when = new Intl.DateTimeFormat("ar-OM", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(at);
+    await tellAdmin(`📅 حجز معاينة جديد\n${ctx.contact.name} (${ctx.contact.phone})\nالعقار: ${row.p.code}\nالموعد: ${when}`);
     return { ok: true, note: "Booked. Our team was told.", see_or_change: portalLink(ctx.contactId) };
   }
 
@@ -383,6 +389,8 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       propertyId: row.p.id, dueAt: new Date(), done: false, source: "whatsapp_agent",
       body: `Viewing request on WhatsApp for ${row.p.code}. Preferred time: ${when || "not given"}. Call the customer to confirm.` });
     await tellStaff(ctx, "wa_viewing", `${ctx.contact.name}: viewing ${row.p.code} (${when})`, `wa_view:${ctx.contactId}:${row.p.code}:${muscatDay(new Date())}`);
+    ctx.booked = true;
+    await tellAdmin(`📅 طلب معاينة (يحتاج تأكيد موعد)\n${ctx.contact.name} (${ctx.contact.phone})\nالعقار: ${row.p.code}\nالوقت المفضل: ${when || "لم يحدد"}`);
     return { ok: true, note: "The team was told and will call or message to confirm a time." };
   }
 
@@ -550,6 +558,11 @@ export type AgentDeps = {
 /** A reply that talks about sending photos, in Arabic or English. */
 const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|بأرسل|بطرش|اطرش|أطرش)[^.\n]{0,25}(صور|الصور)|(صور|الصور)[^.\n]{0,20}(👇|تحت)|\b(send|sending|sent)\b[^.\n]{0,25}\b(photos?|pictures?|images?)\b|\b(photos?|pictures?)\b[^.\n]{0,15}(below|👇)/i;
 
+/** A reply saying a viewing is booked or confirmed. */
+const CLAIMS_BOOKING = /(تم\s*(حجز|تسجيل)\s*(موعد|المعاينة|الزيارة|زيارة)|حجزت\s*لك|موعدك\s*مؤكد|\b(is|been|have|has)\s+booked\b|\bbooked (it|your|a|the)\b|viewing is confirmed)/i;
+/** Play-acting a search or a check instead of calling a tool: "(جاري البحث…)", "(searching…)". */
+const ACTS_OUT = /\((جاري|بعد\s|لحظة|searching|checking|after)[^)]{0,40}\)/i;
+
 export type AgentResult = { status: "sent" | "draft" | "handover" | "skipped" | "failed"; reason?: string; text?: string; photos?: number };
 
 const STOP = /^(stop|unsubscribe|ايقاف|إيقاف|الغاء|إلغاء|توقف)$/i;
@@ -629,7 +642,8 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
   let text = "";
   try {
     let nudged = false;
-    for (let step = 0; step < 6; step++) {
+    let checks = 0;
+    for (let step = 0; step < 7; step++) {
       const res = await ask({ model, messages, tools: functionsFor(s.mode), tool_choice: "auto", max_tokens: 1500, temperature: 0.4, provider: { require_parameters: true } });
       const choice = res.choices?.[0];
       const calls = choice?.message?.tool_calls ?? [];
@@ -641,6 +655,17 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
           messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) Your reply mentions sending photos but you did not call send_photos. Call send_photos now for the listing you mean, then reply again; if there are no photos, reply without mentioning them." });
           continue;
         }
+        // Claimed a booking, or acted out a search, without using the tools: ask again (twice at most), then a person takes over.
+        const fakeBooking = CLAIMS_BOOKING.test(text) && !ctx.booked;
+        const fakeSearch = !ctx.looked && (ACTS_OUT.test(text) || /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text));
+        if ((fakeBooking || fakeSearch) && checks < 2 && step < 5) {
+          checks++;
+          messages.push({ role: "assistant", content: text }, { role: "user", content: fakeBooking
+            ? "(system) Your reply says a viewing is booked, but nothing was booked: you did not call book_viewing or request_viewing. Use viewing_times then book_viewing (or request_viewing) now, then reply again. Never say booked unless the tool returned ok."
+            : "(system) Your reply names listings, prices or links (or pretends to search) without calling a tool. Call search_properties / recommend_properties / property_details now and answer only from their results. Never write placeholders like (searching…)." });
+          continue;
+        }
+        if (fakeBooking || fakeSearch) { ctx.handedOver ??= "the assistant kept answering without checking our listings or calendar"; text = ""; }
         if (!text && choice?.finish_reason === "content_filter") ctx.handedOver ??= "the assistant could not answer";
         break;
       }
@@ -665,7 +690,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
   if (ctx.handedOver) {
     await setPaused(contactId, true, ctx.handedOver);
     await tellStaff(ctx, "wa_handover", `${contact.name} needs a person: ${ctx.handedOver}`.slice(0, 200), `wa_hand:${lastIn.id}`);
-    if (!text) text = lang === "ar" ? "حياك الله، بيتواصل معك واحد من فريقنا قريب إن شاء الله." : "Thanks! One of our team will reply to you shortly.";
+    if (!text) text = lang === "ar" ? "شكرًا لك، سيتواصل معك أحد أعضاء فريق عقار قريبًا." : "Thanks! One of our team will reply to you shortly.";
   }
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 

@@ -385,6 +385,28 @@ try {
   await adminMessage(two.admin[0].contactId, two.admin[0].messageId, null);
   check("choice 2 (Arabic digit): kept for all properties, in the prompt", (await systemPrompt({ instructions: "x", avoid: "" })).includes("حسب كل إعلان"));
   await db.update(agentQuestions).set({ status: "closed" }).where(eq(agentQuestions.contactId, voiceIn.contactId));
+
+  // ---- Made-up replies are caught; real viewings reach the admin's WhatsApp -------------------------------------------
+  const fb = await waIn(phone2, { type: "text", text: { body: "احجز لي زيارة السبت" } });
+  const sentBeforeFb = sent.length;
+  const rfb = await agentReply(voiceIn.contactId, fb.inbound[0].messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "تم حجز موعد المعاينة بنجاح! السبت 10 صباحًا" })]) });
+  const fbTexts = sent.slice(sentBeforeFb).map((x) => x.text ?? "");
+  check("fake booking: asked twice to really book, then a person takes over; the claim is never sent", rfb.status === "handover"
+    && JSON.stringify(requests[requests.length - 1].messages).includes("nothing was booked") && !fbTexts.some((x) => x.includes("تم حجز")), JSON.stringify([rfb, fbTexts]));
+  await setPaused(voiceIn.contactId, false, null);
+  const fs2 = await waIn(phone2, { type: "text", text: { body: "عندكم شقق للإيجار؟" } });
+  const rfs = await agentReply(voiceIn.contactId, fs2.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ text: "لحظة (جاري البحث عن أفضل الخيارات) إليك شقة في القرم بـ 500 ر.ع" }),
+    () => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }),
+    () => ({ text: "عندي شقة في الخوض بـ 380 ر.ع." })]) });
+  check("acted-out search: made to really search, then answers from the results", rfs.status === "sent" && rfs.text === "عندي شقة في الخوض بـ 380 ر.ع.", JSON.stringify(rfs));
+  const rv2 = await waIn(phone2, { type: "text", text: { body: `I want to see ${tag}-A1 on Sunday evening` } });
+  const sentBeforeRv = sent.length;
+  await agentReply(voiceIn.contactId, rv2.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ tools: [{ name: "request_viewing", input: { code: `${tag}-A1`, preferred_time: "Sunday evening" } }] }),
+    () => ({ text: "Our team will call you to confirm the time." })]) });
+  const viewingToAdmin = sent.slice(sentBeforeRv).find((x) => x.to === adminNumber.slice(1));
+  check("viewing request: the admin gets it on WhatsApp", !!viewingToAdmin?.text?.includes(`${tag}-A1`) && viewingToAdmin.text.includes("📅"), JSON.stringify(viewingToAdmin));
 } finally {
   globalThis.fetch = realFetch;
   if (made.contacts.length) {
