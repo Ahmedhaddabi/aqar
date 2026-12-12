@@ -954,6 +954,9 @@ async function tellAdmin(dryRun: boolean | undefined, text: string) {
   return result.ok ? result.id : null;
 }
 
+/** For other parts of the system (the listings agent): a plain message to the admin's WhatsApp, if the 24-hour window is open. */
+export const tellAdminText = (text: string) => tellAdmin(false, text);
+
 async function pingAdmin(q: Question, contact: typeof contacts.$inferSelect, dryRun?: boolean) {
   const waId = await tellAdmin(dryRun, `❓ سؤال #${q.id} من عميل\n${contact.name} (${contact.phone})${q.propertyCode ? `\nالعقار: ${q.propertyCode}` : ""}\nالسؤال: ${q.question}${q.summary ? `\n${q.summary}` : ""}\n\nرد على هذه الرسالة بالجواب، وسأرسله للعميل.`);
   if (waId) await db.update(agentQuestions).set({ adminWaId: waId }).where(eq(agentQuestions.id, q.id));

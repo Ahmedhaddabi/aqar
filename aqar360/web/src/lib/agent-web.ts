@@ -108,21 +108,55 @@ async function get(url: string, doFetch: Fetcher, check: (u: string) => Promise<
  * Opens one page if the site's robots.txt allows it. A refusal (401, 403, 429, a challenge page) is reported and left
  * alone: the agent never retries around it, changes its name or uses other tricks.
  */
-export async function openPage(url: string, doFetch: Fetcher = fetch, check: (u: string) => Promise<boolean> = publicAddress): Promise<PageResult> {
+/** Opens one page through Apify (a ready-made Cheerio scraper on their servers, with their proxies), for sites that refuse
+ *  cloud servers. Only called after robots.txt allowed the page. Costs a little Apify credit per page. */
+export async function openViaApify(url: string, token: string, doFetch: Fetcher = fetch): Promise<PageResult> {
+  try {
+    const input = { startUrls: [{ url }], maxRequestsPerCrawl: 1, maxConcurrency: 1, proxyConfiguration: { useApifyProxy: true },
+      pageFunction: "async function pageFunction(context) { return { url: context.request.url, html: String(context.body || '') }; }" };
+    const res = await doFetch("https://api.apify.com/v2/acts/apify~cheerio-scraper/run-sync-get-dataset-items?timeout=120&memory=512", {
+      method: "POST", cache: "no-store", signal: AbortSignal.timeout(150_000),
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(input) });
+    if (res.status === 402) return { status: "error", detail: "apify: no credit left this month" };
+    if (!res.ok) return { status: "error", detail: `apify: HTTP ${res.status}` };
+    const items = (await res.json().catch(() => [])) as { html?: string }[];
+    const html = String(items?.[0]?.html ?? "").slice(0, MAX_PAGE);
+    if (!html) return { status: "blocked", detail: "apify: the page came back empty" };
+    if (/captcha|cf-chl|verify you are human|access denied/i.test(html.slice(0, 20_000)) && html.length < 60_000) return { status: "blocked", detail: "apify: challenge page" };
+    return { status: "ok", html, crawlDelay: 0 };
+  } catch (error) {
+    return { status: "error", detail: `apify: ${(error as Error).message.slice(0, 100)}` };
+  }
+}
+
+export async function openPage(url: string, doFetch: Fetcher = fetch, check: (u: string) => Promise<boolean> = publicAddress, apifyToken?: string | null): Promise<PageResult> {
   try {
     const target = new URL(url);
     const robotsRes = await get(`${target.origin}/robots.txt`, doFetch, check);
     if (robotsRes.status >= 500 || robotsRes.status === 429) return { status: "robots", detail: `robots.txt ${robotsRes.status}` };
     const decision = robotsRes.ok ? robotsDecision((await robotsRes.text()).slice(0, 500_000), target.pathname + target.search) : { allowed: true, crawlDelay: 0 };
     if (!decision.allowed) return { status: "robots", detail: "robots.txt does not allow this page" };
-    const res = await get(url, doFetch, check);
-    if ([401, 403, 407, 429, 451, 503].includes(res.status)) return { status: "blocked", detail: `HTTP ${res.status}` };
-    if (!res.ok) return { status: "error", detail: `HTTP ${res.status}` };
-    const type = res.headers.get("content-type") ?? "";
-    if (type && !/html|text\/plain/i.test(type)) return { status: "error", detail: `not a web page (${type.slice(0, 40)})` };
-    const html = (await res.text()).slice(0, MAX_PAGE);
-    if (/captcha|cf-chl|verify you are human|access denied/i.test(html.slice(0, 20_000)) && html.length < 60_000) return { status: "blocked", detail: "challenge page" };
-    return { status: "ok", html, crawlDelay: Math.min(decision.crawlDelay, 10) };
+    const direct = await (async (): Promise<PageResult> => {
+      try {
+        const res = await get(url, doFetch, check);
+        if ([401, 403, 407, 429, 451, 503].includes(res.status)) return { status: "blocked", detail: `HTTP ${res.status}` };
+        if (!res.ok) return { status: "error", detail: `HTTP ${res.status}` };
+        const type = res.headers.get("content-type") ?? "";
+        if (type && !/html|text\/plain/i.test(type)) return { status: "error", detail: `not a web page (${type.slice(0, 40)})` };
+        const html = (await res.text()).slice(0, MAX_PAGE);
+        if (/captcha|cf-chl|verify you are human|access denied/i.test(html.slice(0, 20_000)) && html.length < 60_000) return { status: "blocked", detail: "challenge page" };
+        return { status: "ok", html, crawlDelay: Math.min(decision.crawlDelay, 10) };
+      } catch (error) {
+        if ((error as Error).message === "address_refused") throw error;
+        return { status: "error", detail: (error as Error).message.slice(0, 120) };
+      }
+    })();
+    // The site turned us away (most block cloud servers): try once through Apify, if it is connected.
+    if (direct.status !== "ok" && apifyToken && !/^HTTP (404|410)$/.test(direct.detail)) {
+      const viaApify = await openViaApify(url, apifyToken, doFetch);
+      return viaApify.status === "ok" ? viaApify : { status: direct.status, detail: `${direct.detail}; ${viaApify.detail}` };
+    }
+    return direct;
   } catch (error) {
     return { status: "error", detail: (error as Error).message.slice(0, 120) };
   }

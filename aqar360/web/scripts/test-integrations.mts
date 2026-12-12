@@ -88,6 +88,7 @@ try {
   // Each provider must reject fake keys (real network calls, nothing is sent or charged).
   await saveIntegration("resend", { apiKey: "re_fake_key_ABCD1234", from: "AQAR <noreply@example.com>" }, [], true);
   await saveIntegration("openrouter", { apiKey: "sk-or-v1-FakeKeyForTestingOnly0000", model: "openrouter/free" }, [], true);
+  await saveIntegration("apify", { token: "apify_api_FakeTokenForTestingOnly0000" }, [], true);
   for (const id of INTEGRATIONS) {
     const r = await testIntegration(id, { email: "nobody@example.com" });
     check(`${id}: fake keys rejected by the provider`, !r.ok, r.message);

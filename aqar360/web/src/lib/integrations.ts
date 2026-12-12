@@ -13,7 +13,7 @@ import { settings } from "@/db/schema";
 import { siteUrl } from "./config";
 import { openSecret, sealSecret } from "./totp";
 
-export const INTEGRATIONS = ["resend", "thawani", "paymob", "whatsapp", "anthropic", "openrouter"] as const;
+export const INTEGRATIONS = ["resend", "thawani", "paymob", "whatsapp", "anthropic", "openrouter", "apify"] as const;
 export type IntegrationId = (typeof INTEGRATIONS)[number];
 
 export type FieldDef = { name: string; env: string; secret?: boolean; required?: boolean; options?: string[]; default?: string;
@@ -59,11 +59,14 @@ export const FIELDS: Record<IntegrationId, FieldDef[]> = {
     { name: "model", env: "OPENROUTER_MODEL", modelList: true, default: "openrouter/free" },
     { name: "perHour", env: "AI_PER_HOUR", numeric: true, default: "60" },
   ],
+  apify: [
+    { name: "token", env: "APIFY_TOKEN", secret: true, required: true, placeholder: "apify_api_…" },
+  ],
 };
 
 /** Addresses the customer pastes into the provider's dashboard. */
 export const CALLBACKS: Record<IntegrationId, string[]> = {
-  resend: [], anthropic: [], openrouter: [],
+  resend: [], anthropic: [], openrouter: [], apify: [],
   thawani: [`${siteUrl}/api/webhooks/thawani`, `${siteUrl}/api/pay/return/thawani`],
   paymob: [`${siteUrl}/api/webhooks/paymob`, `${siteUrl}/api/pay/return/paymob`],
   whatsapp: [`${siteUrl}/api/webhooks/whatsapp`],
@@ -282,6 +285,11 @@ const CHECKS: Record<IntegrationId, (v: Record<string, string>, ctx: { email: st
       if (error instanceof Anthropic.APIError) return { ok: false, message: `${error.status ?? ""} ${error.message}`.trim().slice(0, 300) };
       throw error;
     }
+  },
+  async apify(v) {
+    const res = await fetch("https://api.apify.com/v2/users/me", { cache: "no-store", signal: timeout(), headers: { Authorization: `Bearer ${v.token}` } });
+    const json = await res.json().catch(() => ({}));
+    return res.ok && json.data?.username ? { ok: true, message: `account:${json.data.username}` } : { ok: false, message: reason(res.status, json, "error.message") };
   },
   async openrouter(v) {
     const res = await fetch("https://openrouter.ai/api/v1/key", { cache: "no-store", signal: timeout(), headers: { Authorization: `Bearer ${v.apiKey}` } });

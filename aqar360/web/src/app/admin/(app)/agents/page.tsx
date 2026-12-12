@@ -8,6 +8,9 @@ import { requireApp } from "@/lib/auth";
 
 import { decideForm, runAgentForm } from "../../agent-actions";
 
+// "Run now" reads the web here, and a page opened through Apify can take up to two minutes.
+export const maxDuration = 300;
+
 const TABS = ["new", "done", "dismissed"] as const;
 
 /** What the agent noticed. Every suggestion says why and offers buttons; nothing happens until a person presses one. */

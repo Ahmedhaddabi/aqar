@@ -9,7 +9,7 @@ import { eq, inArray, like, or } from "drizzle-orm";
 
 import { db } from "@/db";
 import { activities, agentRuns, agentSources, agentSuggestions, areas, auditLog, contacts, marketListings, matches, properties, requests, sessions, users } from "@/db/schema";
-import { collect, decideSuggestion, findings, runAgent, syncSuggestions } from "@/lib/agent";
+import { collect, decideSuggestion, findings, marketFitMessage, runAgent, syncSuggestions } from "@/lib/agent";
 import { answerJson, connectedReader, type Fetcher, guessArea, guessKind, htmlToText, listingsFromReader, listingsFromStructuredData, openPage, publicAddress, robotsDecision, scrubPersonal } from "@/lib/agent-web";
 import { integrationConfig, integrationOverview, removeIntegration, saveIntegration, usableModels } from "@/lib/integrations";
 
@@ -63,6 +63,24 @@ try {
   check("a site that refuses is left alone (one try only)", blocked.status === "blocked" && blockedSite.asked.filter((u) => u === "https://b.test/list").length === 1);
   const challenge = web({ "https://c.test/robots.txt": [404, ""], "https://c.test/list": [200, "<h1>Verify you are human</h1>"] });
   check("a challenge page counts as a refusal", (await openPage("https://c.test/list", challenge.fetcher, allow)).status === "blocked");
+  // Apify: only when the site turns us away, only once, and never for a page robots.txt forbids.
+  const apifyCalls: string[] = [];
+  const viaApify = (pages: Record<string, [number, string]>, apifyHtml: string, status = 200): Fetcher => async (url, init) => {
+    if (String(url).startsWith("https://api.apify.com/")) {
+      apifyCalls.push(`${(init.headers as Record<string, string>).Authorization} ${JSON.parse(String(init.body)).startUrls[0].url}`);
+      return status === 200 ? Response.json([{ html: apifyHtml }]) : new Response("{}", { status });
+    }
+    const hit = pages[String(url)];
+    return hit ? new Response(hit[1], { status: hit[0], headers: { "content-type": "text/html" } }) : new Response("", { status: 404 });
+  };
+  const rescued = await openPage("https://b.test/list", viaApify({ "https://b.test/robots.txt": [404, ""], "https://b.test/list": [403, "no"] }, adPage([{ slug: "z", name: "Villa", price: 900 }])), allow, "apify_api_fake");
+  check("a refusing site is opened through Apify when it is connected", rescued.status === "ok" && rescued.html.includes("/ad/z") && apifyCalls.at(-1) === "Bearer apify_api_fake https://b.test/list", apifyCalls.at(-1));
+  const n0 = apifyCalls.length;
+  await openPage("https://no.test/list", viaApify({ "https://no.test/robots.txt": [200, "User-agent: *\nDisallow: /"] }, "x"), allow, "apify_api_fake");
+  await openPage("https://ok.test/list", viaApify({ "https://ok.test/robots.txt": [404, ""], "https://ok.test/list": [200, adPage([{ slug: "a", name: "A", price: 1 }])] }, "x"), allow, "apify_api_fake");
+  check("Apify is not used when robots.txt forbids the page or the site opens directly", apifyCalls.length === n0);
+  const noCredit = await openPage("https://b.test/list", viaApify({ "https://b.test/robots.txt": [404, ""], "https://b.test/list": [403, "no"] }, "", 402), allow, "apify_api_fake");
+  check("Apify with no credit left is reported, not hidden", noCredit.status === "blocked" && noCredit.detail.includes("no credit"), JSON.stringify(noCredit));
   const redirect = web({ "https://r.test/robots.txt": [404, ""], "https://r.test/list": [302, "", { location: "https://169.254.169.254/" }] });
   const onlyThisSite = async (u: string) => new URL(u).hostname === "r.test" || publicAddress(u);
   check("a redirect to a private address is refused", (await openPage("https://r.test/list", redirect.fetcher, onlyThisSite)).status === "error" && !redirect.asked.some((u) => u.includes("169.254")));
@@ -189,7 +207,10 @@ try {
   const before = (await db.select().from(requests).where(eq(requests.id, r.id)))[0];
   await syncSuggestions(found);
   const again = await syncSuggestions(found);
-  check("the same finding is not added twice", again === 0);
+  check("the same finding is not added twice", again.added === 0);
+  const msg = marketFitMessage(found.filter((f) => f.kind === "market_fit"));
+  check("the admin's WhatsApp message lists the suiting ads with links", !!msg && msg.includes(String(found.find((f) => f.kind === "market_fit")?.data.url)) && msg.includes("لا يُرسل شيء للعميل"), msg ?? "");
+  check("no message when nothing new suits a request", marketFitMessage(found.filter((f) => f.kind !== "market_fit")) === null);
   const after = (await db.select().from(requests).where(eq(requests.id, r.id)))[0];
   check("finding things changes nothing on the request", before.status === after.status && before.assignedTo === after.assignedTo && before.notes === after.notes);
   const contactMessages = await db.select().from(activities).where(eq(activities.requestId, r.id));

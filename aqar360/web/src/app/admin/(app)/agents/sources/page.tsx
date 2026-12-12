@@ -20,7 +20,7 @@ export default async function AgentSourcesPage({ searchParams }: { searchParams:
   const t = T.agent;
   const q = await searchParams;
   const admin = user.role === "admin";
-  const [sources, ads, areaRows, ai] = await Promise.all([agentSourceList(), recentListings(), db.select().from(areas), integrationConfig("openrouter")]);
+  const [sources, ads, areaRows, ai, apify] = await Promise.all([agentSourceList(), recentListings(), db.select().from(areas), integrationConfig("openrouter"), integrationConfig("apify")]);
   const areaName = (id: number | null) => { const a = areaRows.find((x) => x.id === id); return a ? (lang === "ar" ? a.nameAr : a.nameEn) : "—"; };
   return (
     <>
@@ -31,6 +31,7 @@ export default async function AgentSourcesPage({ searchParams }: { searchParams:
       {ai
         ? <p className="a-muted">{t.aiModel}: <code dir="ltr">{ai.model}</code> {admin && <Link href="/admin/integrations#openrouter">{t.changeModel}</Link>}</p>
         : <p className="a-alert">{t.noAi} {admin && <Link href="/admin/integrations#openrouter">{T.nav.integrations}</Link>}</p>}
+      <p className="a-muted">{apify ? t.apifyOn : t.apifyOff} {admin && <Link href="/admin/integrations#apify">{apify ? t.changeModel : T.nav.integrations}</Link>}</p>
       {admin && (
         <section className="a-panel">
           <h2>{t.addSource}</h2>

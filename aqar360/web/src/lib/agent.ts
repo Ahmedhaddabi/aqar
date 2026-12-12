@@ -8,6 +8,7 @@ import { db } from "@/db";
 import { activities, agentRuns, agentSources, agentSuggestions, areas, marketListings, matches, OPEN_STATUSES, properties, requests, settings } from "@/db/schema";
 
 import { connectedReader, type FoundListing, type Fetcher, guessArea, listingsFromReader, listingsFromStructuredData, openPage, type PageReader } from "./agent-web";
+import { integrationConfig } from "./integrations";
 import { evaluate, matchRequest } from "./matching";
 import { notify } from "./notify";
 
@@ -20,7 +21,9 @@ const MIN_COMPARABLES = 3;
 const PRICE_GAP_PCT = 15;
 const DROP_PCT = 5;
 
-export type AgentDeps = { fetcher?: Fetcher; check?: (url: string) => Promise<boolean>; reader?: PageReader | null; pauseMs?: number };
+export type AgentDeps = { fetcher?: Fetcher; check?: (url: string) => Promise<boolean>; reader?: PageReader | null; pauseMs?: number;
+  apifyToken?: string | null; tellAdmin?: (text: string) => Promise<unknown> };
+const APIFY_UNTIL_MS = 110_000; // an Apify page can take ~2 minutes, so none starts late in the run
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const median = (v: number[]) => { const s = [...v].sort((a, b) => a - b); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
@@ -50,11 +53,12 @@ export async function collect(deps: AgentDeps = {}) {
   const sources = await db.select().from(agentSources).where(eq(agentSources.active, true)).orderBy(sql`${agentSources.lastRunAt} asc nulls first`).limit(SOURCES_PER_RUN);
   const areaRows = await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr }).from(areas);
   const reader = deps.reader !== undefined ? deps.reader : await connectedReader(deps.fetcher);
+  const apifyToken = deps.apifyToken !== undefined ? deps.apifyToken : (await integrationConfig("apify"))?.token ?? null;
   const stats = { pages: 0, ads: 0, added: 0, refused: 0 };
   for (const [i, source] of sources.entries()) {
     if (Date.now() - started > TIME_BUDGET_MS) break;
     if (i > 0) await sleep(deps.pauseMs ?? 2000);
-    const page = await openPage(source.url, deps.fetcher, deps.check);
+    const page = await openPage(source.url, deps.fetcher, deps.check, Date.now() - started < APIFY_UNTIL_MS ? apifyToken : null);
     let status: string = page.status;
     let detail = page.status === "ok" ? null : page.detail;
     let found: FoundListing[] = [];
@@ -151,16 +155,30 @@ export async function findings(): Promise<Finding[]> {
 /** Writes findings: new ones appear, ones no longer true leave the list, and a person's decision is never overwritten. */
 export async function syncSuggestions(found: Finding[]) {
   let added = 0;
+  const fresh: Finding[] = [];
   for (const f of found) {
     const values = { kind: f.kind, score: f.score, data: f.data, requestId: f.requestId ?? null, propertyId: f.propertyId ?? null, listingId: f.listingId ?? null };
     const [row] = await db.insert(agentSuggestions).values({ key: f.key, ...values }).onConflictDoNothing().returning({ id: agentSuggestions.id });
-    if (row) { added++; continue; }
+    if (row) { added++; fresh.push(f); continue; }
     await db.update(agentSuggestions).set({ ...values, status: "new" }).where(and(eq(agentSuggestions.key, f.key), eq(agentSuggestions.status, "expired")));
     await db.update(agentSuggestions).set(values).where(and(eq(agentSuggestions.key, f.key), eq(agentSuggestions.status, "new")));
   }
   await db.update(agentSuggestions).set({ status: "expired" }).where(and(eq(agentSuggestions.status, "new"),
     found.length ? notInArray(agentSuggestions.key, found.map((f) => f.key)) : undefined));
-  return added;
+  return { added, fresh };
+}
+
+/** The admin's WhatsApp hears about ads on other sites that suit a customer's open request (new ones only, at most 5). */
+export function marketFitMessage(fresh: Finding[]) {
+  const fits = fresh.filter((f) => f.kind === "market_fit");
+  if (!fits.length) return null;
+  const lines = fits.slice(0, 5).map((f) => {
+    const d = f.data;
+    const where = [d.areaAr || d.areaEn].filter(Boolean).join("");
+    return `• طلب ${d.number}: ${String(d.title ?? "").slice(0, 80)}${where ? ` (${where})` : ""}${d.price ? ` — ${Number(d.price).toLocaleString("en")} ر.ع` : ""}\n${d.url}`;
+  });
+  const more = fits.length > 5 ? `\n…و${fits.length - 5} غيرها في لوحة الوكيل.` : "";
+  return `🛰️ إعلانات جديدة في مواقع أخرى تناسب طلبات عملاء:\n\n${lines.join("\n\n")}${more}\n\nللمراجعة فقط: لا يُرسل شيء للعميل ولا يُتواصل مع المعلن إلا بقرار منكم.`;
 }
 
 // ---- A run ----------------------------------------------------------------------------------------------------------
@@ -168,10 +186,12 @@ export async function runAgent(trigger: "daily" | "manual" | "hourly", deps: Age
   const [run] = await db.insert(agentRuns).values({ trigger }).returning();
   const web = trigger === "hourly" ? { pages: 0, ads: 0, added: 0, refused: 0 } : await collect(deps);
   const found = await findings();
-  const suggested = await syncSuggestions(found);
+  const { added: suggested, fresh } = await syncSuggestions(found);
   const [{ open }] = await db.select({ open: sql<number>`count(*)::int` }).from(agentSuggestions).where(eq(agentSuggestions.status, "new"));
   const stats = { ...web, suggested, open };
   await db.update(agentRuns).set({ finishedAt: new Date(), stats }).where(eq(agentRuns.id, run.id));
+  const text = trigger === "hourly" ? null : marketFitMessage(fresh);
+  if (text) await (deps.tellAdmin ?? (async (t: string) => (await import("./wa-agent")).tellAdminText(t)))(text).catch(() => null);
   if (suggested) await notify({ app: "crm", roles: ["admin", "manager"] }, { kind: "agent", title: String(suggested), href: "/admin/agents", key: `agent:${run.id}` });
   return stats;
 }
