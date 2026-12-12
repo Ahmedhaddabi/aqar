@@ -1,6 +1,6 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 
-import { agentReply } from "@/lib/wa-agent";
+import { adminMessage, agentReply } from "@/lib/wa-agent";
 import { handleWebhook, validSignature, waConfig } from "@/lib/whatsapp";
 
 // The WhatsApp agent answers after Meta has its 200 (it waits a few seconds for more messages, then asks the AI).
@@ -23,9 +23,12 @@ export async function POST(request: NextRequest) {
   let payload: unknown;
   try { payload = JSON.parse(raw); } catch { return NextResponse.json({ ok: false }, { status: 400 }); }
   try {
-    const { inbound } = await handleWebhook(payload as Parameters<typeof handleWebhook>[0]);
-    if (inbound.length) {
+    const { inbound, admin } = await handleWebhook(payload as Parameters<typeof handleWebhook>[0]);
+    if (inbound.length || admin.length) {
       after(async () => {
+        for (const m of admin) {
+          await adminMessage(m.contactId, m.messageId, m.replyTo).catch((error) => console.error("whatsapp admin:", (error as Error).message));
+        }
         for (const m of inbound) {
           await agentReply(m.contactId, m.messageId).catch((error) => console.error("whatsapp agent:", (error as Error).message));
         }

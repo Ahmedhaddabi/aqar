@@ -724,6 +724,37 @@ export const waBot = pgTable("wa_bot", {
   updatedAt: updated(),
 });
 
+export const AGENT_QUESTION_STATUSES = ["open", "answered", "sent", "failed", "closed"] as const;
+/** A question the WhatsApp agent could not answer, sent to the admin; the admin's answer goes back to the customer. */
+export const agentQuestions = pgTable("agent_questions", {
+  id: serial("id").primaryKey(),
+  contactId: integer("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+  propertyCode: text("property_code"),
+  question: text("question").notNull(), // the customer's question, in their words
+  summary: text("summary").notNull().default(""), // context for the admin (what the customer wants)
+  status: text("status").$type<(typeof AGENT_QUESTION_STATUSES)[number]>().notNull().default("open"),
+  answer: text("answer"), // what the admin said
+  replyText: text("reply_text"), // what the customer was sent
+  answeredBy: integer("answered_by").references(() => users.id),
+  answeredAt: timestamp("answered_at", { withTimezone: true }),
+  scope: text("scope").$type<"property" | "all" | "none">(), // the admin's choice 1 / 2 / 3 for saving the answer
+  adminWaId: text("admin_wa_id"), // the WhatsApp message that asked the admin (a reply to it answers this question)
+  createdAt: created(),
+}, (t) => [index("agent_questions_status_idx").on(t.status)]);
+
+/** Answers the admin approved for the agent to use again: for one property or for all. */
+export const agentKnowledge = pgTable("agent_knowledge", {
+  id: serial("id").primaryKey(),
+  scope: text("scope").$type<"property" | "all">().notNull(),
+  propertyCode: text("property_code"),
+  question: text("question").notNull(),
+  answer: text("answer").notNull(),
+  active: boolean("active").notNull().default(true),
+  approvedBy: integer("approved_by").references(() => users.id),
+  questionId: integer("question_id").references(() => agentQuestions.id, { onDelete: "set null" }),
+  createdAt: created(),
+});
+
 /** Properties a customer saved (❤) from the suggestions in the portal: a buying signal for the agent. */
 export const savedProperties = pgTable("saved_properties", {
   contactId: integer("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),

@@ -6,10 +6,10 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { db } from "@/db";
-import { activities, contacts, OPEN_STATUSES, requests, settings, waMessages, waTemplates } from "@/db/schema";
+import { activities, agentKnowledge, agentQuestions, contacts, OPEN_STATUSES, requests, settings, waMessages, waTemplates } from "@/db/schema";
 import { audit, requireApp } from "@/lib/auth";
 import { TEMPLATE_KEYS } from "@/lib/messages";
-import { botSettings, DEFAULT_INSTRUCTIONS, deliver, setPaused } from "@/lib/wa-agent";
+import { botSettings, DEFAULT_INSTRUCTIONS, deliver, relayAnswer, saveKnowledge, setPaused } from "@/lib/wa-agent";
 import { recordOut, sendText, waReady, windowOpen } from "@/lib/whatsapp";
 
 /** Staff reply in the conversation: free text, allowed only within 24 hours of the customer's last message. */
@@ -78,7 +78,8 @@ export async function toggleAgent(form: FormData) {
 export async function saveAgentSettings(form: FormData) {
   const user = await requireApp("crm", ["admin", "manager"]);
   const parsed = z.object({ mode: z.enum(["auto", "approve"]), hours: z.enum(["always", "after_hours"]), dailyCap: z.coerce.number().int().min(10).max(5000), delay: z.coerce.number().int().min(0).max(60).default(2),
-    model: z.string().trim().max(200).regex(/^[\w.:/-]*$/).default(""), instructions: z.string().max(6000).default(""), avoid: z.string().max(3000).default("") })
+    model: z.string().trim().max(200).regex(/^[\w.:/-]*$/).default(""), instructions: z.string().max(12000).default(""), avoid: z.string().max(3000).default(""),
+    adminPhone: z.string().trim().max(30).regex(/^[\d\s+()-]*$/).default(""), voiceModel: z.string().trim().max(200).regex(/^[\w.:/-]*$/).default("") })
     .safeParse(Object.fromEntries(form));
   if (!parsed.success) redirect("/admin/whatsapp?error=1");
   // The default text is not stored, so later improvements to it reach admins who never changed it.
@@ -86,7 +87,8 @@ export async function saveAgentSettings(form: FormData) {
   const own = form.get("reset") === "on" || clean(parsed.data.instructions) === clean(DEFAULT_INSTRUCTIONS) ? "" : clean(parsed.data.instructions);
   const rows = [{ key: "waBotEnabled", value: form.get("enabled") === "on" }, { key: "waBotMode", value: parsed.data.mode },
     { key: "waBotHours", value: parsed.data.hours }, { key: "waBotDailyCap", value: parsed.data.dailyCap }, { key: "waBotDelay", value: parsed.data.delay }, { key: "waBotModel", value: parsed.data.model },
-    { key: "waBotInstructions", value: own }, { key: "waBotAvoid", value: clean(parsed.data.avoid) }];
+    { key: "waBotInstructions", value: own }, { key: "waBotAvoid", value: clean(parsed.data.avoid) },
+    { key: "waAdminPhone", value: parsed.data.adminPhone.replace(/[^\d+]/g, "") }, { key: "waBotVoiceModel", value: parsed.data.voiceModel }];
   await db.insert(settings).values(rows).onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });
   await audit("whatsapp_agent_settings", "settings", null, { enabled: rows[0].value, mode: parsed.data.mode, model: parsed.data.model, customInstructions: !!own }, user.id);
   revalidatePath("/admin/whatsapp");
@@ -105,4 +107,36 @@ export async function saveWaTemplate(form: FormData) {
     .onConflictDoUpdate({ target: waTemplates.key, set: { name: parsed.data.name, params, enabled, updatedAt: sql`now()` } });
   await audit("wa_template_saved", "wa_template", parsed.data.key, { enabled }, user.id);
   revalidatePath("/admin/messages");
+}
+
+/** The team answers a question the agent asked: sent to the customer in their language, then kept for later if chosen (1 / 2 / 3). */
+export async function answerQuestion(form: FormData) {
+  const user = await requireApp("crm", ["admin", "manager"]);
+  const parsed = z.object({ id: z.coerce.number().int().positive(), answer: z.string().trim().min(1).max(2000),
+    scope: z.enum(["property", "all", "none"]).default("none") }).safeParse(Object.fromEntries(form));
+  if (!parsed.success) redirect("/admin/whatsapp/questions?error=1");
+  const sent = await relayAnswer(parsed.data.id, parsed.data.answer, user.id);
+  await saveKnowledge(parsed.data.id, parsed.data.scope, user.id);
+  await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", parsed.data.id, { scope: parsed.data.scope }, user.id);
+  revalidatePath("/admin/whatsapp/questions");
+  redirect(`/admin/whatsapp/questions?${sent.ok ? "sent=1" : "failed=1"}`);
+}
+
+export async function closeQuestion(form: FormData) {
+  const user = await requireApp("crm", ["admin", "manager"]);
+  const id = Number(form.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
+  await db.update(agentQuestions).set({ status: "closed" }).where(eq(agentQuestions.id, id));
+  await audit("agent_question_closed", "agent_question", id, {}, user.id);
+  revalidatePath("/admin/whatsapp/questions");
+}
+
+/** Switches off an answer the agent kept (no longer true). */
+export async function switchOffKnowledge(form: FormData) {
+  const user = await requireApp("crm", ["admin", "manager"]);
+  const id = Number(form.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
+  await db.update(agentKnowledge).set({ active: false }).where(eq(agentKnowledge.id, id));
+  await audit("agent_knowledge_off", "agent_knowledge", id, {}, user.id);
+  revalidatePath("/admin/whatsapp/questions");
 }

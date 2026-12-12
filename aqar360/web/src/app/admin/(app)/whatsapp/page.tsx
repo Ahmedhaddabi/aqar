@@ -6,7 +6,7 @@ import { Field, Toggle } from "@/admin/ListingParts";
 import { ModelPicker } from "@/admin/ModelPicker";
 import { requireApp } from "@/lib/auth";
 import { integrationConfig, openRouterModels } from "@/lib/integrations";
-import { botSettings, draftsWaiting } from "@/lib/wa-agent";
+import { botSettings, draftsWaiting, openQuestions } from "@/lib/wa-agent";
 import { conversations, waReady } from "@/lib/whatsapp";
 
 import { saveAgentSettings } from "../../wa-actions";
@@ -19,12 +19,13 @@ export default async function WhatsAppInbox({ searchParams }: { searchParams: Pr
   const t = d.wa;
   const q = await searchParams;
   const canSet = user.role === "admin" || user.role === "manager";
-  const [rows, bot, drafts, ready, ai, models] = await Promise.all([conversations(), botSettings(), draftsWaiting(), waReady(),
-    integrationConfig("openrouter"), canSet ? openRouterModels("tools") : Promise.resolve([])]);
+  const [rows, bot, drafts, ready, ai, models, waiting] = await Promise.all([conversations(), botSettings(), draftsWaiting(), waReady(),
+    integrationConfig("openrouter"), canSet ? openRouterModels("tools") : Promise.resolve([]), openQuestions()]);
   return (
     <>
       <header className="a-head"><h1>💬 {t.title}</h1><p className="a-muted">{t.intro}</p>
-        <p><span className={`a-tag${bot.enabled ? "" : " a-saved"}`}>🤖 {bot.enabled ? `${t.agentStatusOn} · ${bot.mode === "auto" ? t.modeAuto : t.modeApprove}` : t.agentStatusOff}</span></p>
+        <p><span className={`a-tag${bot.enabled ? "" : " a-saved"}`}>🤖 {bot.enabled ? `${t.agentStatusOn} · ${bot.mode === "auto" ? t.modeAuto : t.modeApprove}` : t.agentStatusOff}</span>{" "}
+          <Link className="a-btn" href="/admin/whatsapp/questions">❓ {t.questions}{waiting > 0 && <span className="a-badge-inline">{waiting}</span>}</Link></p>
       </header>
       {!ready && <p className="a-alert">{t.notConnected}</p>}
       {q.saved && <p className="a-ok" role="status">{t.saved}</p>}
@@ -46,7 +47,7 @@ export default async function WhatsAppInbox({ searchParams }: { searchParams: Pr
       {canSet && (
         <section className="a-panel">
           <h2>🤖 {t.agent}</h2>
-          <p className="a-muted">{t.agentIntro}</p>
+          <p className="a-muted">{t.agentIntro} {t.agentIntro2}</p>
           {!ai && <p className="a-alert">{t.aiMissing}</p>}
           <form action={saveAgentSettings} className="a-form">
             <Toggle name="enabled" label={t.agentOn} checked={bot.enabled} />
@@ -59,7 +60,7 @@ export default async function WhatsAppInbox({ searchParams }: { searchParams: Pr
             <Field label={t.dailyCap}><input type="number" name="dailyCap" min={10} max={5000} defaultValue={bot.dailyCap} required /></Field>
             <Field label={t.delay} help={t.delayHelp}><input type="number" name="delay" min={0} max={60} defaultValue={bot.delay} required /></Field>
             <Field label={`${t.instructions} · ${bot.customInstructions ? t.customised : t.defaults}`} help={t.instructionsHelp} wide>
-              <textarea name="instructions" rows={14} maxLength={6000} defaultValue={bot.instructions} dir="auto" />
+              <textarea name="instructions" rows={14} maxLength={12000} defaultValue={bot.instructions} dir="auto" />
             </Field>
             {bot.customInstructions && <Toggle name="reset" label={t.reset} checked={false} />}
             <Field label={t.avoid} help={t.avoidHelp} wide>
@@ -69,6 +70,8 @@ export default async function WhatsAppInbox({ searchParams }: { searchParams: Pr
               {models.length ? <ModelPicker name="model" value={bot.model || ai?.model || ""} models={models} t={d.integ.modelPicker} />
                 : <input name="model" defaultValue={bot.model} dir="ltr" spellCheck={false} placeholder={ai?.model ?? ""} />}
             </Field>
+            <Field label={t.adminPhone} help={t.adminPhoneHelp}><input name="adminPhone" type="tel" defaultValue={bot.adminPhone} dir="ltr" placeholder="9xxxxxxx" /></Field>
+            <Field label={t.voiceModel} help={t.voiceModelHelp}><input name="voiceModel" defaultValue={bot.voiceModel} dir="ltr" spellCheck={false} /></Field>
             <p className="a-muted"><small>{t.privacy}</small></p>
             <div className="a-actions"><button className="a-btn primary" type="submit">{t.save}</button></div>
           </form>

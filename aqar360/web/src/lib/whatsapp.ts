@@ -8,7 +8,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { and, desc, eq, gt, inArray } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, consents, contacts, outbox, requests, OPEN_STATUSES, waMessages, waTemplates } from "@/db/schema";
+import { activities, consents, contacts, outbox, requests, OPEN_STATUSES, settings, waMessages, waTemplates } from "@/db/schema";
 
 import { integrationConfig } from "./integrations";
 import { notify } from "./notify";
@@ -22,6 +22,33 @@ export async function waConfig() {
 export const waReady = async () => { const c = await waConfig(); return !!(c.token && c.phoneNumberId); };
 
 const digits = (phone: string) => phone.replace(/[^\d]/g, "");
+/** Omani numbers may be saved with 8 digits; WhatsApp sends 968 + 8 digits. */
+export const waDigits = (phone: string) => { const d = digits(phone); return d.length === 8 ? `968${d}` : d; };
+
+/** The admin's own WhatsApp number (Agent settings): their messages to the business number answer the agent's questions. */
+export async function adminPhone() {
+  const [row] = await db.select().from(settings).where(eq(settings.key, "waAdminPhone"));
+  const d = waDigits(String(row?.value ?? ""));
+  return d.length >= 8 ? d : "";
+}
+
+/** A file a customer sent (voice note, photo): Meta gives a short-lived link for the media id, which needs the token too. */
+export async function downloadMedia(id: string): Promise<{ data: Buffer; mime: string } | null> {
+  const c = await waConfig();
+  if (!c.token) return null;
+  try {
+    const meta = await fetch(`https://graph.facebook.com/${c.version}/${encodeURIComponent(id)}`, { cache: "no-store", signal: AbortSignal.timeout(15_000),
+      headers: { Authorization: `Bearer ${c.token}` } });
+    const info = (await meta.json().catch(() => ({}))) as { url?: string; mime_type?: string };
+    if (!meta.ok || !info.url) return null;
+    const file = await fetch(info.url, { cache: "no-store", signal: AbortSignal.timeout(30_000), headers: { Authorization: `Bearer ${c.token}` } });
+    if (!file.ok) return null;
+    const data = Buffer.from(await file.arrayBuffer());
+    return data.length && data.length < 20_000_000 ? { data, mime: info.mime_type ?? file.headers.get("content-type") ?? "" } : null;
+  } catch {
+    return null;
+  }
+}
 const WINDOW_MS = 24 * 3_600_000;
 
 type SendResult = { ok: true; id: string } | { ok: false; error: string };
@@ -98,10 +125,16 @@ export async function validSignature(raw: string, header: string | null) {
 
 type WebhookValue = {
   messages?: { from: string; id: string; timestamp?: string; type?: string; text?: { body?: string }; button?: { text?: string };
-    interactive?: { button_reply?: { title?: string } } }[];
+    interactive?: { button_reply?: { title?: string } }; audio?: { id?: string; mime_type?: string; voice?: boolean };
+    image?: { id?: string; caption?: string }; video?: { id?: string; caption?: string }; document?: { id?: string; caption?: string; filename?: string };
+    context?: { id?: string } }[];
   contacts?: { profile?: { name?: string }; wa_id?: string }[];
   statuses?: { id: string; status: string; recipient_id?: string; errors?: { code?: number; title?: string; message?: string }[] }[];
 };
+
+/** What a voice note is stored as until it is transcribed; its media entry points at Meta's media id. */
+export const VOICE_BODY = "[voice note]";
+export const VOICE_URL = "wa-media:";
 
 /** Older than this when it reaches us (Meta retried it, e.g. while the webhook was refusing it): saved, but the agent does not answer. */
 const STALE_MS = 10 * 60_000;
@@ -110,11 +143,14 @@ const STOP = /^(stop|unsubscribe|ايقاف|إيقاف|الغاء|إلغاء|ت�
 
 /**
  * Incoming messages land on the customer's file (and their open request); delivery receipts update what we sent.
- * Returns the new customer messages the WhatsApp agent may answer (newest per customer).
+ * Returns the new customer messages the WhatsApp agent may answer (newest per customer), and the admin's messages
+ * (from the admin number in Agent settings), which answer the agent's questions instead.
  */
 export async function handleWebhook(payload: { entry?: { changes?: { field?: string; value?: WebhookValue }[] }[] }) {
   let handled = 0;
   const inbound = new Map<number, number>(); // contact → newest message id
+  const admin: { contactId: number; messageId: number; text: string; replyTo: string | null }[] = [];
+  const adminNumber = await adminPhone();
   for (const change of payload.entry?.flatMap((e) => e.changes ?? []) ?? []) {
     const v = change.value ?? {};
     for (const st of v.statuses ?? []) {
@@ -128,16 +164,28 @@ export async function handleWebhook(payload: { entry?: { changes?: { field?: str
     }
     for (const m of v.messages ?? []) {
       const phone = `+${digits(m.from)}`;
-      const text = m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title ?? `[${m.type ?? "message"}]`;
+      // A voice note is kept as a placeholder with Meta's media id; the agent transcribes it before answering.
+      const voice = m.type === "audio" && m.audio?.id ? m.audio.id : null;
+      const caption = m.image?.caption ?? m.video?.caption ?? m.document?.caption ?? "";
+      const text = voice ? VOICE_BODY : m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title
+        ?? (m.type === "image" ? `[photo]${caption ? ` ${caption}` : ""}` : m.type === "video" ? `[video]${caption ? ` ${caption}` : ""}`
+          : m.type === "document" ? `[file] ${m.document?.filename ?? ""}`.trim() : `[${m.type ?? "message"}]`);
+      const media = voice ? [{ url: `${VOICE_URL}${voice}`, caption: "voice" }] : [];
       const name = v.contacts?.find((c) => c.wa_id === m.from)?.profile?.name;
       let [contact] = await db.select().from(contacts).where(eq(contacts.phone, phone)).limit(1);
       if (!contact) [contact] = await db.insert(contacts).values({ name: name || phone, phone, source: "WhatsApp" }).returning();
       // Meta's own time for the message: a delivery Meta retried hours later keeps its real time and gets no automatic answer.
       const sentAt = m.timestamp && Number(m.timestamp) > 0 ? new Date(Number(m.timestamp) * 1000) : new Date();
       const stale = Date.now() - sentAt.getTime() > STALE_MS;
-      const inserted = await db.insert(waMessages).values({ contactId: contact.id, direction: "in", phone, body: text, waId: m.id,
+      const inserted = await db.insert(waMessages).values({ contactId: contact.id, direction: "in", phone, body: text, waId: m.id, media,
         ...(stale ? { createdAt: sentAt } : {}) }).onConflictDoNothing().returning();
       if (!inserted.length) continue; // Meta retries: the same message is stored once
+      if (adminNumber && digits(m.from) === adminNumber) {
+        // The admin talking to the agent: not a customer chat, no notification.
+        if (!stale) admin.push({ contactId: contact.id, messageId: inserted[0].id, text, replyTo: m.context?.id ?? null });
+        handled++;
+        continue;
+      }
       if (!stale) inbound.set(contact.id, inserted[0].id);
       const [open] = await db.select().from(requests).where(and(eq(requests.contactId, contact.id), inArray(requests.status, [...OPEN_STATUSES])))
         .orderBy(desc(requests.updatedAt)).limit(1);
@@ -152,7 +200,7 @@ export async function handleWebhook(payload: { entry?: { changes?: { field?: str
       handled++;
     }
   }
-  return { handled, inbound: [...inbound].map(([contactId, messageId]) => ({ contactId, messageId })) };
+  return { handled, inbound: [...inbound].map(([contactId, messageId]) => ({ contactId, messageId })), admin };
 }
 
 /** Conversations for the inbox: customers with WhatsApp messages, newest first. */

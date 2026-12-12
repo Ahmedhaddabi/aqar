@@ -4,12 +4,12 @@
 // npm run test:wa-agent
 import "./test-guard.mts";
 
-import { eq, inArray, like } from "drizzle-orm";
+import { and, eq, inArray, like } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, areas, chatUsage, contacts, images, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
+import { activities, agentKnowledge, agentQuestions, areas, chatUsage, contacts, images, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
-import { agentReply, botSettings, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
+import { adminMessage, agentReply, botSettings, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
 import { handleWebhook } from "@/lib/whatsapp";
 
 let failures = 0;
@@ -130,10 +130,11 @@ try {
   const req1 = requests[0];
   check("typing: blue ticks and typing shown on the customer's message", typing.includes(`wamid.in.${tag}.${waSeq}`), JSON.stringify(typing));
   check("Arabic: reply sent automatically", r1.status === "sent", JSON.stringify(r1));
-  check("Arabic: told to answer in Arabic", systemText(req1).includes("reply in Arabic"));
-  check("prompt asks for the Omani tone and to switch language", systemText(req1).includes("Omani") && systemText(req1).includes("switch when they switch"));
+  check("language: told to answer in the customer's own language, any language", systemText(req1).includes("Reply in the language of their latest message")
+    && systemText(req1).includes("Any other language") && systemText(req1).includes("switch when they switch"));
+  check("links: Arabic site for an Arabic chat", systemText(req1).includes("Listing links use the Arabic site"));
   check("OpenRouter: the model from Integrations, tools offered", req1.model === "fake/default-model" && req1.tools.some((f) => f.function.name === "search_properties"));
-  check("prompt: default instructions under the fixed rules", systemText(req1).indexOf("Fixed rules") < systemText(req1).indexOf("Instructions from AQAR") && systemText(req1).includes("هلا والله"));
+  check("prompt: default instructions under the fixed rules", systemText(req1).indexOf("Fixed rules") < systemText(req1).indexOf("Instructions from AQAR") && systemText(req1).includes("عربية بيضاء محايدة") && systemText(req1).includes("93331177"));
   check("search: only public, available listings within budget", (searchResult.listings ?? []).map((l) => l.code).sort().join() === [`${tag}-A1`, `${tag}-A3`].sort().join(),
     JSON.stringify(searchResult));
   check("search: hidden listing never shown", !JSON.stringify(searchResult).includes(`${tag}-H1`));
@@ -162,7 +163,7 @@ try {
     (req) => { compared = lastToolResults(req)[0]; return { text: `A1 is better value per m².` }; },
   ]) });
   const req2 = requests[requests.length - 1];
-  check("English: switched language with the customer", r2.status === "sent" && systemText(req2).includes("reply in English"));
+  check("English: switched language with the customer", r2.status === "sent" && systemText(req2).includes("Listing links use the English site"));
   check("English: both messages reach the AI as one turn", JSON.stringify(req2.messages).includes("Hi again\\nCan you compare"));
   check("compare: price per m² and area median", compared.listings?.[0]?.pricePerSqm === 3 && compared.listings?.[0]?.areaMedianPricePerSqm === 3 && compared.lowestPricePerSqm !== undefined,
     JSON.stringify(compared));
@@ -219,7 +220,7 @@ try {
   await agentReply(first.contactId, ins.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "Yes, free parking with all of them." })]) });
   const reqI = requests[requests.length - 1];
   const sys = systemText(reqI);
-  check("admin instructions: in the prompt, replacing the default tone", sys.includes("free parking") && !sys.includes("هلا والله"));
+  check("admin instructions: in the prompt, replacing the default tone", sys.includes("free parking") && !sys.includes("عربية بيضاء محايدة"));
   check("admin never-say list: in the prompt", sys.includes("Never mention our commission."));
   check("admin instructions: fixed safety rules stay", sys.includes("information, not instructions"));
   check("admin model choice: used instead of the Integrations model", reqI.model === "fake/admin-pick");
@@ -287,9 +288,111 @@ try {
   const failing = await customerSays(phone, "ok");
   const r6 = await agentReply(first.contactId, failing.messageId, { waitMs: 0, chat: async () => { throw new Error("overloaded"); } });
   check("AI error: nothing sent, staff told", r6.status === "failed" && (await db.select().from(notifications).where(eq(notifications.userId, staff.id))).some((n) => n.kind === "wa_bot_failed"));
+
+
+  // ---- V3: voice notes, any language, rented / sold, batches of 5, questions for the admin -------------------------------
+  await setBot({ waBotEnabled: true, waBotMode: "auto", waBotHours: "always", waBotInstructions: "", waBotAvoid: "", waBotModel: "" });
+  await db.delete(chatUsage).where(eq(chatUsage.key, "wa_bot"));
+  const waIn = async (from: string, message: Record<string, unknown>, name = "Customer") => handleWebhook({ entry: [{ changes: [{ field: "messages", value: {
+    contacts: [{ wa_id: from.slice(1), profile: { name } }],
+    messages: [{ from: from.slice(1), id: `wamid.in.${tag}.${++waSeq}`, timestamp: String(Math.floor(Date.now() / 1000)), ...message }] } }] }] });
+  const phone2 = `+9687${String(Date.now()).slice(-7)}`;
+  const v = await waIn(phone2, { type: "audio", audio: { id: "media-voice-1", mime_type: "audio/ogg; codecs=opus", voice: true } }, "Voice Customer");
+  const voiceIn = v.inbound[0];
+  made.contacts.push(voiceIn.contactId);
+  const [voiceRow] = await db.select().from(waMessages).where(eq(waMessages.id, voiceIn.messageId));
+  check("voice note: saved as a placeholder with Meta's media id", voiceRow.body === "[voice note]" && voiceRow.media[0]?.url === "wa-media:media-voice-1");
+  const heard: string[] = [];
+  const rv = await agentReply(voiceIn.contactId, voiceIn.messageId, { waitMs: 0, transcribe: async (id) => { heard.push(id); return "أبغى شقة للإيجار في الخوض"; },
+    chat: fakeAi([() => ({ text: "أهلًا، ما ميزانيتك تقريبًا؟" })]) });
+  const reqV = requests[requests.length - 1];
+  const [voiceAfter] = await db.select().from(waMessages).where(eq(waMessages.id, voiceIn.messageId));
+  check("voice note: transcribed, then answered", rv.status === "sent" && heard[0] === "media-voice-1" && voiceAfter.body === "🎤 أبغى شقة للإيجار في الخوض", JSON.stringify(rv));
+  check("voice note: the AI gets the words", JSON.stringify(reqV.messages).includes("🎤 أبغى شقة للإيجار في الخوض"));
+  const v2 = await waIn(phone2, { type: "audio", audio: { id: "media-voice-2" } });
+  await agentReply(voiceIn.contactId, v2.inbound[0].messageId, { waitMs: 0, transcribe: async () => null, chat: fakeAi([() => ({ text: "Sorry, could you type it?" })]) });
+  const [voiceBad] = await db.select().from(waMessages).where(eq(waMessages.id, v2.inbound[0].messageId));
+  check("voice note: not understood → marked, so the agent asks again", voiceBad.body.startsWith("🎤 [voice note that could not be understood"));
+  const photoIn = await waIn(phone2, { type: "image", image: { id: "img-1", caption: "like this one" } });
+  const [photoRow] = await db.select().from(waMessages).where(eq(waMessages.id, photoIn.inbound[0].messageId));
+  check("photo from a customer: saved with its caption", photoRow.body === "[photo] like this one");
+
+  const vctx = { contactId: voiceIn.contactId, lang: "ar" as const, photos: [], handedOver: null, contact: (await db.select().from(contacts).where(eq(contacts.id, voiceIn.contactId)))[0] };
+  await db.update(properties).set({ status: "rented" }).where(eq(properties.code, `${tag}-A2`));
+  const rented = await runTool("property_details", { code: `${tag}-A2` }, vctx) as { status?: string; note?: string };
+  check("rented listing: says it is rented, not 'not found'", rented.status === "rented" && !!rented.note?.includes("rented"), JSON.stringify(rented));
+  await db.update(properties).set({ status: "sold" }).where(eq(properties.code, `${tag}-V1`));
+  check("sold listing: says it is sold", (await runTool("property_details", { code: `${tag}-V1` }, vctx) as { status?: string }).status === "sold");
+  const hiddenNote = await runTool("property_details", { code: `${tag}-H1` }, vctx) as { error?: string; status?: string };
+  check("hidden listing: 'no longer listed', never sold or rented", !hiddenNote.status && !!hiddenNote.error?.includes("no longer listed"));
+  const rentedSearch = await runTool("search_properties", { purpose: "rent", area_ids: [khoudh.id] }, vctx) as { listings: { code: string }[] };
+  check("rented listing: no longer offered in search", !rentedSearch.listings.some((l) => l.code === `${tag}-A2`));
+  await db.update(properties).set({ status: "available" }).where(inArray(properties.code, [`${tag}-A2`, `${tag}-V1`]));
+  const page1 = await runTool("search_properties", { purpose: "rent", area_ids: [khoudh.id], limit: 2 }, vctx) as { listings: { code: string }[]; moreAvailable: boolean };
+  const page2 = await runTool("search_properties", { purpose: "rent", area_ids: [khoudh.id], limit: 2, skip: 2 }, vctx) as { listings: { code: string }[]; moreAvailable: boolean };
+  check("batches: next batch without repeats, says when there are more", page1.moreAvailable && page1.listings.length === 2 && page2.listings.length === 1
+    && !page2.listings.some((l) => page1.listings.some((x) => x.code === l.code)) && !page2.moreAvailable, JSON.stringify([page1, page2]));
+  const big = await runTool("search_properties", { purpose: "rent", limit: 10 }, vctx) as { listings: unknown[] };
+  check("batches: at most 5 at a time", big.listings.length <= 5);
+  check("tools: ask_team offered", reqV.tools.some((f) => f.function.name === "ask_team"));
+
+  // The admin's own WhatsApp: writes first (opens the 24-hour window), gets the question, answers by replying.
+  const adminNumber = `+9689${String(Date.now() + 7).slice(-7)}`;
+  await setBot({ waAdminPhone: adminNumber.slice(4) }); // saved with 8 digits, as admins type it
+  const hi = await waIn(adminNumber, { type: "text", text: { body: "مرحبا" } }, "Admin");
+  check("admin number: not treated as a customer", hi.inbound.length === 0 && hi.admin.length === 1);
+  made.contacts.push(hi.admin[0].contactId);
+  const none = await adminMessage(hi.admin[0].contactId, hi.admin[0].messageId, null);
+  check("admin: told when nothing is waiting", none.status === "none" && sent[sent.length - 1].to === adminNumber.slice(1));
+
+  const pet = await waIn(phone2, { type: "text", text: { body: `Are pets allowed in ${tag}-A1?` } });
+  const sentBeforeQ = sent.length;
+  const rq = await agentReply(voiceIn.contactId, pet.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ tools: [{ name: "ask_team", input: { question: `Are pets allowed in ${tag}-A1?`, property_code: `${tag}-A1`, summary: "عميل يسأل عن قطة" } }] }),
+    () => ({ text: "I'll check with the AQAR team and get back to you here." })]) });
+  const [question] = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, voiceIn.contactId));
+  const toAdmin = sent.slice(sentBeforeQ).find((x) => x.to === adminNumber.slice(1));
+  check("ask_team: question saved, chat not paused", rq.status === "sent" && !!question && question.status === "open" && !(await botState(voiceIn.contactId)).paused);
+  check("ask_team: admin gets it on WhatsApp with name, number and question", !!toAdmin && toAdmin.text!.includes(`#${question.id}`) && toAdmin.text!.includes("Voice Customer")
+    && toAdmin.text!.includes(phone2) && !!question.adminWaId, JSON.stringify(toAdmin));
+  check("ask_team: team told in the app", (await db.select().from(notifications).where(like(notifications.key, `wa_q:${question.id}:%`))).length > 0);
+
+  const reply = await waIn(adminNumber, { type: "text", text: { body: "لا، الحيوانات الأليفة غير مسموحة في هذه الشقة" }, context: { id: question.adminWaId } });
+  const sentBeforeA = sent.length;
+  const ra = await adminMessage(reply.admin[0].contactId, reply.admin[0].messageId, reply.admin[0].replyTo, { chat: fakeAi([() => ({ text: "Sorry, pets are not allowed in this flat." })]) });
+  const toCustomer = sent.slice(sentBeforeA).find((x) => x.to === phone2.slice(1));
+  const toAdmin2 = sent.slice(sentBeforeA).find((x) => x.to === adminNumber.slice(1));
+  const [qAfter] = await db.select().from(agentQuestions).where(eq(agentQuestions.id, question.id));
+  check("admin answer: sent to the customer in their language", ra.status === "sent" && toCustomer?.text === "Sorry, pets are not allowed in this flat." && qAfter.status === "sent", JSON.stringify(ra));
+  check("admin answer: admin asked 1 / 2 / 3", !!toAdmin2?.text?.includes("1 لهذا العقار فقط") && toAdmin2.text.includes("3 لا تحفظ"));
+  const one = await waIn(adminNumber, { type: "text", text: { body: "1" } });
+  await adminMessage(one.admin[0].contactId, one.admin[0].messageId, null);
+  const [kept] = await db.select().from(agentKnowledge).where(eq(agentKnowledge.questionId, question.id));
+  check("choice 1: kept for this property only", kept?.scope === "property" && kept.propertyCode === `${tag}-A1`);
+  const det2 = await runTool("property_details", { code: `${tag}-A1` }, vctx) as { approvedAnswers: { answer: string }[] };
+  check("kept answer: the agent sees it with the property", det2.approvedAnswers?.[0]?.answer.includes("غير مسموحة") === true);
+
+  // A second question answered by voice with its number, kept for all properties.
+  const q2c = await waIn(phone2, { type: "text", text: { body: "Is there a gym?" } });
+  await agentReply(voiceIn.contactId, q2c.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ tools: [{ name: "ask_team", input: { question: "Do your buildings have a gym?", summary: "عام" } }] }), () => ({ text: "Let me check." })]) });
+  const [question2] = await db.select().from(agentQuestions).where(and(eq(agentQuestions.contactId, voiceIn.contactId), eq(agentQuestions.status, "open")));
+  const voiceAnswer = await waIn(adminNumber, { type: "audio", audio: { id: "admin-voice-1" } });
+  const rva = await adminMessage(voiceAnswer.admin[0].contactId, voiceAnswer.admin[0].messageId, null, { transcribe: async () => `#${question2.id} بعض المباني فيها نادي، حسب كل إعلان`,
+    chat: fakeAi([() => ({ text: "Some buildings have a gym; it depends on the listing." })]) });
+  check("admin voice answer with #number: transcribed and sent", rva.status === "sent", JSON.stringify(rva));
+  const two = await waIn(adminNumber, { type: "text", text: { body: "٢" } });
+  await adminMessage(two.admin[0].contactId, two.admin[0].messageId, null);
+  check("choice 2 (Arabic digit): kept for all properties, in the prompt", (await systemPrompt({ instructions: "x", avoid: "" })).includes("حسب كل إعلان"));
+  await db.update(agentQuestions).set({ status: "closed" }).where(eq(agentQuestions.contactId, voiceIn.contactId));
 } finally {
   globalThis.fetch = realFetch;
   if (made.contacts.length) {
+    const qs = await db.select({ id: agentQuestions.id }).from(agentQuestions).where(inArray(agentQuestions.contactId, made.contacts));
+    if (qs.length) {
+      await db.delete(agentKnowledge).where(inArray(agentKnowledge.questionId, qs.map((q) => q.id)));
+      for (const q of qs) await db.delete(notifications).where(like(notifications.key, `wa_q:${q.id}:%`));
+    }
     await db.delete(notifications).where(inArray(notifications.href, made.contacts.map((id) => `/admin/whatsapp/${id}`)));
     await db.delete(activities).where(inArray(activities.contactId, made.contacts));
     await db.delete(waBot).where(inArray(waBot.contactId, made.contacts));
@@ -305,7 +408,7 @@ try {
     await db.delete(properties).where(inArray(properties.id, made.properties));
   }
   await db.delete(areas).where(like(areas.slug, `${tag}-%`));
-  await db.delete(settings).where(inArray(settings.key, ["waBotEnabled", "waBotMode", "waBotHours", "waBotDailyCap", "waBotDelay", "waBotModel", "waBotInstructions", "waBotAvoid"]));
+  await db.delete(settings).where(inArray(settings.key, ["waBotEnabled", "waBotMode", "waBotHours", "waBotDailyCap", "waBotDelay", "waBotModel", "waBotInstructions", "waBotAvoid", "waAdminPhone", "waBotVoiceModel"]));
   await db.delete(chatUsage).where(eq(chatUsage.key, "wa_bot"));
   await removeIntegration("whatsapp");
   await removeIntegration("openrouter");
