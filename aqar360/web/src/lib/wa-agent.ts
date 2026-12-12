@@ -790,7 +790,7 @@ async function listen(mediaId: string, model: string): Promise<{ text: string } 
       const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(45_000),
         headers: { Authorization: `Bearer ${ai.apiKey}`, "Content-Type": "application/json", "X-Title": "AQAR WhatsApp voice notes" },
         body: JSON.stringify({ model: m, temperature: 0, max_tokens: 1000, messages: [{ role: "user", content: [
-          { type: "text", text: "Transcribe this WhatsApp voice note word for word, in the language it is spoken (Arabic in Arabic script). Reply with the transcript only. If there is no clear speech, reply exactly: [unclear]" },
+          { type: "text", text: "Transcribe this WhatsApp voice note word for word, in the language actually spoken, each in its own script: English in Latin letters, Arabic in Arabic letters, Hindi in Devanagari, and so on. Never transliterate (do not write English words in Arabic letters). Reply with the transcript only. If there is no clear speech, reply exactly: [unclear]" },
           { type: "input_audio", input_audio: { data: file.data.toString("base64"), format } }] }] }) });
       const json = (await res.json().catch(() => ({}))) as ChatResponse;
       const text = (json.choices?.[0]?.message?.content ?? "").trim();
