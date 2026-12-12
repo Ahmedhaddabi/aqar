@@ -432,8 +432,8 @@ const en = {
     owed: "Customers owe", approvals: "Waiting for approval" },
   market: {
     title: "Market intelligence", intro: "What customers want, what we have, and what the market asks: our requests and listings next to asking prices on other property sites.",
-    marketAds: "Ads on other sites (last 14 days)", pricesTitle: "Prices: the market, ours and what customers can pay", marketSources: "Sites we read",
-    marketNone: "No sites added yet. Add the property sites to read (Agent → Sites we read) and their asking prices appear here.",
+    marketAds: "Ads on other sites (last 14 days)", pricesTitle: "Prices: the market, ours and what customers can pay", marketSources: "Market Radar (sites we read)",
+    marketNone: "No sites added yet. Add the property sites to read (Insights → Market Radar) and their asking prices appear here.",
     marketFrom: "Asking prices from {n} site(s) we read, last read {when}. Only prices, size and area are kept: no photos, names or phone numbers.",
     mSale: "Market sale price", mRent: "Market rent", oSale: "Our sale price", oRent: "Our rent", cBuy: "Buyers' budget", cRent: "Renters' budget", modeMarket: "Ads on other sites",
     marketUnplaced: "{n} ad(s) could not be placed in an area and are left out.",
@@ -1074,8 +1074,8 @@ const ar: typeof en = {
     owed: "مستحق على العملاء", approvals: "بانتظار الموافقة" },
   market: {
     title: "ذكاء السوق", intro: "ما يريده العملاء، وما لدينا، وما يطلبه السوق: طلباتنا وعقاراتنا بجانب الأسعار المعروضة في مواقع العقار الأخرى.",
-    marketAds: "إعلانات في مواقع أخرى (آخر 14 يوما)", pricesTitle: "الأسعار: السوق، وأسعارنا، وما يستطيع العملاء دفعه", marketSources: "المواقع التي نقرأها",
-    marketNone: "لم تُضف مواقع بعد. أضف مواقع العقار التي نقرأها (الوكيل ← المواقع التي نقرأها) لتظهر أسعارها هنا.",
+    marketAds: "إعلانات في مواقع أخرى (آخر 14 يوما)", pricesTitle: "الأسعار: السوق، وأسعارنا، وما يستطيع العملاء دفعه", marketSources: "رادار السوق (المواقع التي نقرأها)",
+    marketNone: "لم تُضف مواقع بعد. أضف مواقع العقار التي نقرأها (التحليل ← رادار السوق) لتظهر أسعارها هنا.",
     marketFrom: "أسعار معروضة من {n} موقع، آخر قراءة {when}. نحفظ السعر والمساحة والمنطقة فقط: بلا صور أو أسماء أو أرقام هواتف.",
     mSale: "سعر البيع في السوق", mRent: "الإيجار في السوق", oSale: "سعر البيع لدينا", oRent: "الإيجار لدينا", cBuy: "ميزانية المشترين", cRent: "ميزانية المستأجرين", modeMarket: "إعلانات المواقع الأخرى",
     marketUnplaced: "{n} إعلان لم نعرف منطقته فلم يُحسب.",
