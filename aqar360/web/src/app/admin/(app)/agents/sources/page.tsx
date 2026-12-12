@@ -5,7 +5,7 @@ import { adminDict, adminLang } from "@/admin/i18n";
 import { db } from "@/db";
 import { areas } from "@/db/schema";
 import { agentOpenCount, agentSourceList, lastAgentRun, recentListings } from "@/lib/agent";
-import { recentProjects } from "@/lib/radar";
+import { dailyReport, recentProjects } from "@/lib/radar";
 import { requireApp } from "@/lib/auth";
 import { integrationConfig } from "@/lib/integrations";
 
@@ -27,7 +27,7 @@ export default async function AgentSourcesPage({ searchParams }: { searchParams:
   const q = await searchParams;
   const admin = user.role === "admin";
   const [sources, ads, areaRows, ai, apify] = await Promise.all([agentSourceList(), recentListings(), db.select().from(areas), integrationConfig("openrouter"), integrationConfig("apify")]);
-  const [projects, run, waiting] = await Promise.all([recentProjects(), lastAgentRun(), agentOpenCount()]);
+  const [projects, run, waiting, report] = await Promise.all([recentProjects(), lastAgentRun(), agentOpenCount(), dailyReport()]);
   const on = sources.filter((x) => x.active).length;
   const areaName = (id: number | null) => { const a = areaRows.find((x) => x.id === id); return a ? (lang === "ar" ? a.nameAr : a.nameEn) : "—"; };
   return (
@@ -42,6 +42,8 @@ export default async function AgentSourcesPage({ searchParams }: { searchParams:
           </div>
           <div className="a-inline">
             <form action={runRadarForm}><button className="a-btn primary" disabled={!on}><Ic name="refresh" size={16} /> {t.readNow}</button></form>
+            {/* Today's report, ready to send to anyone on WhatsApp (opens WhatsApp with the text filled in). */}
+            <a className="a-btn" href={`https://api.whatsapp.com/send?text=${encodeURIComponent(report)}`} target="_blank" rel="noopener noreferrer"><Ic name="chat" size={16} /> {t.shareReport}</a>
             <Link className="a-btn" href="/admin/agents">{t.waiting}: {waiting}</Link>
           </div>
         </div>
