@@ -559,7 +559,7 @@ export type AgentDeps = {
 const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|بأرسل|بطرش|اطرش|أطرش)[^.\n]{0,25}(صور|الصور)|(صور|الصور)[^.\n]{0,20}(👇|تحت)|\b(send|sending|sent)\b[^.\n]{0,25}\b(photos?|pictures?|images?)\b|\b(photos?|pictures?)\b[^.\n]{0,15}(below|👇)/i;
 
 /** A customer message about property, prices, availability or viewings: the agent must check the data before replying. */
-const NEEDS_DATA = /(عقار|شق[ةه]|شقق|فيل[اه]|فلل|بيت|منزل|محل|ارض|أرض|غرف[ةه]|ايجار|إيجار|للإيجار|للايجار|شراء|اشتري|أشتري|سعر|اسعار|أسعار|كم|متوفر|متاح|زيار[ةه]|معاين[ةه]|احجز|أحجز|حجز|موعد|صور|\b(flat|apartment|villa|house|shop|land|room|rent|buy|price|cost|available|viewing|visit|book|photos?)\b|\b[A-Z]{2,5}-\d)/i;
+const NEEDS_DATA = /(عقار|شق[ةه]|شقق|فيل[اه]|فلل|بيت|منزل|محل|ارض|أرض|غرف[ةه]|ايجار|إيجار|للإيجار|للايجار|شراء|اشتري|أشتري|سعر|اسعار|أسعار|(^|\s)كم(\s|$)|متوفر|متاح|زيار[ةه]|معاين[ةه]|احجز|أحجز|حجز|موعد|صور|\b(flat|apartment|villa|house|shop|land|room|rent|buy|price|cost|available|viewing|visit|book|photos?)\b|\b[A-Z]{2,5}-\d)/i;
 
 /** A reply saying a viewing is booked or confirmed. */
 const CLAIMS_BOOKING = /(تم\s*(حجز|تسجيل)\s*(موعد|المعاينة|الزيارة|زيارة)|حجزت\s*لك|موعدك\s*مؤكد|\b(is|been|have|has)\s+booked\b|\bbooked (it|your|a|the)\b|viewing is confirmed)/i;
@@ -649,8 +649,11 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
     for (let step = 0; step < 7; step++) {
       // Some models (e.g. DeepSeek) answer property questions from imagination: when the customer asks about property,
       // prices, availability or a viewing, the first step must use a tool.
-      const mustCheck = step === 0 && NEEDS_DATA.test(lastIn.body);
-      const res = await ask({ model, messages, tools: functionsFor(s.mode), tool_choice: mustCheck ? "required" : "auto", max_tokens: 1500, temperature: 0.4, provider: { require_parameters: true } });
+      // Not every provider takes "required": then the same step runs again with "auto" (the checks below still apply).
+      const mustCheck = step === 0 && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""));
+      const body = (choice: "auto" | "required"): ChatRequest => ({ model, messages, tools: functionsFor(s.mode), tool_choice: choice, max_tokens: 1500, temperature: 0.4, provider: { require_parameters: true } });
+      const res = mustCheck ? await ask(body("required")).catch((error) => { console.error("tool_choice required refused:", (error as Error).message); return ask(body("auto")); })
+        : await ask(body("auto"));
       const choice = res.choices?.[0];
       const calls = choice?.message?.tool_calls ?? [];
       if (!calls.length) {
@@ -689,6 +692,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
     }
   } catch (error) {
     console.error("whatsapp agent failed:", (error as Error).message);
+    await db.update(waMessages).set({ error: `agent: ${(error as Error).message}`.slice(0, 600) }).where(eq(waMessages.id, lastIn.id));
     await tellStaff(ctx, "wa_bot_failed", `${contact.name}: the WhatsApp agent could not answer, please reply`, `wa_fail:${lastIn.id}`);
     return { status: "failed", reason: (error as Error).message.slice(0, 200) };
   }

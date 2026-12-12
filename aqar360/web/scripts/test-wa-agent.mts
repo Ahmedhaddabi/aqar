@@ -401,6 +401,17 @@ try {
     () => ({ text: "عندي شقة في الخوض بـ 380 ر.ع." })]) });
   check("property question: the first step must use a tool", requests[requests.length - 3]?.tool_choice === "required" && requests[requests.length - 2]?.tool_choice === "auto");
   check("acted-out search: made to really search, then answers from the results", rfs.status === "sent" && rfs.text === "عندي شقة في الخوض بـ 380 ر.ع.", JSON.stringify(rfs));
+  const greet = await waIn(phone2, { type: "text", text: { body: "السلام عليكم كيف الحال" } });
+  await agentReply(voiceIn.contactId, greet.inbound[0].messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "وعليكم السلام، أهلًا بك!" })]) });
+  check("greeting: no tool forced (عليكم is not 'how much')", requests[requests.length - 1].tool_choice === "auto");
+  const pr = await waIn(phone2, { type: "text", text: { body: "كم سعر الشقة؟" } });
+  let refused = 0;
+  const prAi = fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: "السعر 380 ر.ع شهريًا." })]);
+  const rpr = await agentReply(voiceIn.contactId, pr.inbound[0].messageId, { waitMs: 0, chat: async (req) => {
+    if (req.tool_choice === "required") { refused++; throw new Error("ai_404 No endpoints found that support tool_choice"); }
+    return prAi(req);
+  } });
+  check("provider refuses 'required': same step again with auto, reply sent", refused === 1 && rpr.status === "sent", JSON.stringify(rpr));
   const rv2 = await waIn(phone2, { type: "text", text: { body: `I want to see ${tag}-A1 on Sunday evening` } });
   const sentBeforeRv = sent.length;
   await agentReply(voiceIn.contactId, rv2.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
