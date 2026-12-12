@@ -25,7 +25,8 @@ export default async function WhatsAppInbox({ searchParams }: { searchParams: Pr
     <>
       <header className="a-head"><h1>💬 {t.title}</h1><p className="a-muted">{t.intro}</p>
         <p><span className={`a-tag${bot.enabled ? "" : " a-saved"}`}>🤖 {bot.enabled ? `${t.agentStatusOn} · ${bot.mode === "auto" ? t.modeAuto : t.modeApprove}` : t.agentStatusOff}</span>{" "}
-          <Link className="a-btn" href="/admin/whatsapp/questions">❓ {t.questions}{waiting > 0 && <span className="a-badge-inline">{waiting}</span>}</Link></p>
+          <Link className="a-btn" href="/admin/whatsapp/questions">❓ {t.questions}{waiting > 0 && <span className="a-badge-inline">{waiting}</span>}</Link>{" "}
+          {canSet && <Link className="a-btn" href="/admin/whatsapp/test">🧪 Test the agent</Link>}</p>
       </header>
       {!ready && <p className="a-alert">{t.notConnected}</p>}
       {q.saved && <p className="a-ok" role="status">{t.saved}</p>}

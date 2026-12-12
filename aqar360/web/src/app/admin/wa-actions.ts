@@ -140,3 +140,12 @@ export async function switchOffKnowledge(form: FormData) {
   await audit("agent_knowledge_off", "agent_knowledge", id, {}, user.id);
   revalidatePath("/admin/whatsapp/questions");
 }
+
+/** Runs the agent's test scenarios with the real AI (nothing is sent on WhatsApp). */
+export async function runAgentTestsAction() {
+  const user = await requireApp("crm", ["admin", "manager"]);
+  const { runAgentTests } = await import("@/lib/wa-agent-test");
+  const run = await runAgentTests();
+  await audit("whatsapp_agent_tested", "settings", null, { passed: run.passed, total: run.total }, user.id);
+  revalidatePath("/admin/whatsapp/test");
+}

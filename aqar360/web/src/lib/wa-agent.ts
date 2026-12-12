@@ -179,7 +179,7 @@ const functionsFor = (mode: BotMode) => (mode === "auto" ? FUNCTIONS : FUNCTIONS
 type Photo = { url: string; caption?: string };
 type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: string | null; contact: typeof contacts.$inferSelect; asked?: boolean;
   /** What really happened in this turn (tools that succeeded), to catch a reply that claims more. */
-  booked?: boolean; looked?: boolean };
+  booked?: boolean; looked?: boolean; dryRun?: boolean; used?: string[] };
 
 const MAX_PHOTOS = 8;
 
@@ -232,6 +232,7 @@ async function tellStaff(ctx: Ctx, kind: string, title: string, key: string) {
 }
 
 export async function runTool(name: string, input: Record<string, unknown>, ctx: Ctx): Promise<unknown> {
+  ctx.used?.push(name);
   if (["search_properties", "recommend_properties", "property_details", "compare_properties", "search_projects", "viewing_times", "send_photos", "request_viewing", "book_viewing"].includes(name)) ctx.looked = true;
   const ids = (v: unknown) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger).slice(0, 20) : []);
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -399,7 +400,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       : booked.reason === "limit" ? "The customer already has the most upcoming viewings allowed; use request_viewing." : "Online booking is switched off." };
     ctx.booked = true;
     const when = new Intl.DateTimeFormat("ar-OM", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(at);
-    await tellAdmin(`📅 حجز معاينة جديد\n${ctx.contact.name} (${ctx.contact.phone})\nالعقار: ${row.p.code}\nالموعد: ${when}`);
+    await tellAdmin(ctx.dryRun, `📅 حجز معاينة جديد\n${ctx.contact.name} (${ctx.contact.phone})\nالعقار: ${row.p.code}\nالموعد: ${when}`);
     return { ok: true, note: "Booked. Our team was told.", see_or_change: portalLink(ctx.contactId) };
   }
 
@@ -413,7 +414,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       body: `Viewing request on WhatsApp for ${row.p.code}. Preferred time: ${when || "not given"}. Call the customer to confirm.` });
     await tellStaff(ctx, "wa_viewing", `${ctx.contact.name}: viewing ${row.p.code} (${when})`, `wa_view:${ctx.contactId}:${row.p.code}:${muscatDay(new Date())}`);
     ctx.booked = true;
-    await tellAdmin(`📅 طلب معاينة (يحتاج تأكيد موعد)\n${ctx.contact.name} (${ctx.contact.phone})\nالعقار: ${row.p.code}\nالوقت المفضل: ${when || "لم يحدد"}`);
+    await tellAdmin(ctx.dryRun, `📅 طلب معاينة (يحتاج تأكيد موعد)\n${ctx.contact.name} (${ctx.contact.phone})\nالعقار: ${row.p.code}\nالوقت المفضل: ${when || "لم يحدد"}`);
     return { ok: true, note: "The team was told and will call or message to confirm a time." };
   }
 
@@ -436,7 +437,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       summary: String(input.summary ?? "").slice(0, 1000) }).returning();
     await notify({ app: "crm", roles: ["admin", "manager"] }, { kind: "wa_question", title: `${ctx.contact.name} asks: ${question}`.slice(0, 200),
       href: "/admin/whatsapp/questions", key: `wa_q:${q.id}` });
-    await pingAdmin(q, ctx.contact);
+    await pingAdmin(q, ctx.contact, ctx.dryRun);
     ctx.asked = true;
     return { ok: true, note: "The team was asked. Tell the customer briefly that you are checking with the AQAR team and will reply here; promise no time or result. Keep helping with anything else." };
   }
@@ -578,6 +579,8 @@ export type AgentDeps = {
   now?: Date;
   /** Stand-in for listening to a voice note in tests: Meta's media id → the words, or null if it could not be understood. */
   transcribe?: (mediaId: string) => Promise<string | null>;
+  /** Test run with the real AI: answers as in auto mode but sends nothing on WhatsApp and tells no admin. */
+  dryRun?: boolean;
 };
 /** A reply that talks about sending photos, in Arabic or English. */
 const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|بأرسل|بطرش|اطرش|أطرش)[^.\n]{0,25}(صور|الصور)|(صور|الصور)[^.\n]{0,20}(👇|تحت)|\b(send|sending|sent)\b[^.\n]{0,25}\b(photos?|pictures?|images?)\b|\b(photos?|pictures?)\b[^.\n]{0,15}(below|👇)/i;
@@ -598,7 +601,7 @@ const CLAIMS_BOOKING = /(تم\s*(حجز|تسجيل)\s*(موعد|المعاينة
 /** Play-acting a search or a check instead of calling a tool: "(جاري البحث…)", "(searching…)". */
 const ACTS_OUT = /\((جاري|بعد\s|لحظة|searching|checking|after)[^)]{0,40}\)/i;
 
-export type AgentResult = { status: "sent" | "draft" | "handover" | "skipped" | "failed"; reason?: string; text?: string; photos?: number };
+export type AgentResult = { status: "sent" | "draft" | "handover" | "skipped" | "failed"; reason?: string; text?: string; photos?: number; tools?: string[] };
 
 const STOP = /^(stop|unsubscribe|ايقاف|إيقاف|الغاء|إلغاء|توقف)$/i;
 
@@ -612,7 +615,8 @@ async function takeTurn(dailyCap: number) {
 /** Decides whether the agent answers this chat now, then writes (and in auto mode sends) the reply. */
 export async function agentReply(contactId: number, triggerId: number | null, deps: AgentDeps = {}): Promise<AgentResult> {
   const skip = (reason: string): AgentResult => ({ status: "skipped", reason });
-  const s = await botSettings();
+  const saved = await botSettings();
+  const s = deps.dryRun ? { ...saved, enabled: true, mode: "auto" as const, hours: "always" as const } : saved;
   // Voice notes are written out first, so staff can read them in the inbox even when the agent is off or paused.
   await transcribeVoices(contactId, s, deps);
   if (!s.enabled) return skip("off");
@@ -620,7 +624,7 @@ export async function agentReply(contactId: number, triggerId: number | null, de
   if (!ai && !deps.chat) return skip("no_ai");
   const model = s.model || ai?.model || "";
   if (!model) return skip("no_model");
-  if (s.mode === "auto" && !(await waReady())) return skip("no_whatsapp");
+  if (s.mode === "auto" && !deps.dryRun && !(await waReady())) return skip("no_whatsapp");
   const [contact] = await db.select().from(contacts).where(eq(contacts.id, contactId));
   if (!contact?.phone) return skip("no_contact");
   const state = await botState(contactId);
@@ -664,7 +668,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
 
   const lang = languageOf(rows.filter((m) => m.direction === "in").slice(-2).map((m) => m.body.replace(/^🎤\s*/, "")).join(" "));
   if (state.language !== lang) await savePrefs(contactId, {}, lang);
-  const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact };
+  const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [] };
   const turns = toTurns(rows);
   if (!turns.length || turns[turns.length - 1].role !== "user") return skip("nothing_to_answer");
 
@@ -744,6 +748,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
   text = forWhatsApp(text);
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
+  if (deps.dryRun) return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, tools: ctx.used, reason: ctx.handedOver ?? undefined };
   if (s.mode === "approve") {
     await db.insert(waMessages).values({ contactId, direction: "out", phone: contact.phone, body: text, status: "draft", bot: true, media: ctx.photos });
     await tellStaff(ctx, "wa_draft", `${contact.name}: the WhatsApp agent drafted a reply`, `wa_draft:${lastIn.id}`);
@@ -851,7 +856,8 @@ async function adminChat() {
 }
 
 /** Tells the admin on WhatsApp (only inside the 24-hour window: WhatsApp allows free text only then). */
-async function tellAdmin(text: string) {
+async function tellAdmin(dryRun: boolean | undefined, text: string) {
+  if (dryRun) return null;
   const chat = await adminChat();
   if (!chat?.contactId || !(await windowOpen(chat.contactId))) return null;
   const result = await sendText(chat.phone, text);
@@ -859,8 +865,8 @@ async function tellAdmin(text: string) {
   return result.ok ? result.id : null;
 }
 
-async function pingAdmin(q: Question, contact: typeof contacts.$inferSelect) {
-  const waId = await tellAdmin(`❓ سؤال #${q.id} من عميل\n${contact.name} (${contact.phone})${q.propertyCode ? `\nالعقار: ${q.propertyCode}` : ""}\nالسؤال: ${q.question}${q.summary ? `\n${q.summary}` : ""}\n\nرد على هذه الرسالة بالجواب، وسأرسله للعميل.`);
+async function pingAdmin(q: Question, contact: typeof contacts.$inferSelect, dryRun?: boolean) {
+  const waId = await tellAdmin(dryRun, `❓ سؤال #${q.id} من عميل\n${contact.name} (${contact.phone})${q.propertyCode ? `\nالعقار: ${q.propertyCode}` : ""}\nالسؤال: ${q.question}${q.summary ? `\n${q.summary}` : ""}\n\nرد على هذه الرسالة بالجواب، وسأرسله للعميل.`);
   if (waId) await db.update(agentQuestions).set({ adminWaId: waId }).where(eq(agentQuestions.id, q.id));
 }
 
@@ -924,7 +930,7 @@ export async function adminMessage(contactId: number, messageId: number, replyTo
   const [m] = await db.select().from(waMessages).where(eq(waMessages.id, messageId));
   if (!m) return { status: "skipped" as const };
   let text = m.body.replace(/^🎤\s*/, "").trim();
-  const say = async (t: string) => { await tellAdmin(t); return t; };
+  const say = async (t: string) => { await tellAdmin(false, t); return t; };
 
   // 1 / 2 / 3 after an answer: keep it for this property, for all, or not at all.
   const choice = text.match(/^\s*([123١٢٣])\s*$/)?.[1];
