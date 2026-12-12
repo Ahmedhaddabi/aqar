@@ -128,6 +128,29 @@ export function radarMessage(fresh: Finding[]) {
   return `${parts.join("\n\n")}\n\nرصد أولي: لم نتحقق من الترخيص أو أهلية التملك أو الضمان. لا يُرسل شيء لأحد إلا بقرار منكم.`;
 }
 
+/** A first guess at what a pasted link holds: government, news and investment pages report projects; the rest are ads. */
+export function guessSourceKind(url: string): "listings" | "projects" {
+  try {
+    const u = new URL(url);
+    const host = u.hostname.replace(/^www\./, "");
+    if (/(^|\.)gov\.om$|housing|madayn|opaz|tejarah|ithraa|omran/i.test(host)) return "projects";
+    if (/news|times|observer|muscatdaily|alroya|omandaily|atheer|shabiba|zawya|projects?|launch|investment|opportunit/i.test(`${host}${u.pathname}`)) return "projects";
+    return "listings";
+  } catch { return "listings"; }
+}
+
+/** "om.opensooq.com/en/real-estate" → "Opensooq"; instagram.com/somedev → "Instagram · somedev". */
+export function sourceNameFrom(url: string) {
+  try {
+    const u = new URL(url);
+    const parts = u.hostname.replace(/^(www|m|om|en|ar)\./, "").split(".");
+    const site = (parts.length > 2 && parts.at(-2)!.length <= 3 ? parts.at(-3) : parts[0]) ?? u.hostname;
+    const nice = site.charAt(0).toUpperCase() + site.slice(1);
+    const handle = socialKind(url) ? u.pathname.split("/").filter(Boolean)[0] : "";
+    return (handle ? `${nice} · ${handle}` : nice).slice(0, 80);
+  } catch { return url.slice(0, 80); }
+}
+
 // ---- Instagram and Facebook pages, through Apify ------------------------------------------------------------------
 export const socialKind = (url: string) => {
   try {

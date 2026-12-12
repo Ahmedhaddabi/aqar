@@ -4,17 +4,22 @@ import { dateTime } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { db } from "@/db";
 import { areas } from "@/db/schema";
-import { agentSourceList, recentListings } from "@/lib/agent";
+import { agentOpenCount, agentSourceList, lastAgentRun, recentListings } from "@/lib/agent";
 import { recentProjects } from "@/lib/radar";
 import { requireApp } from "@/lib/auth";
 import { integrationConfig } from "@/lib/integrations";
 
-import { addSourceForm, removeSourceForm, toggleSourceForm } from "../../../agent-actions";
+import { Ic } from "@/admin/icons";
+
+import { addSourceForm, removeSourceForm, runRadarForm, toggleSourceForm } from "../../../agent-actions";
+
+// "Read now" opens pages here; one opened through Apify can take up to two minutes.
+export const maxDuration = 300;
 
 const TONE: Record<string, string> = { ok: "on", empty: "warn", ai_limit: "warn", robots: "off", blocked: "bad", error: "bad" };
 
 /** The web pages the agent reads and the ads it found on them. Only an admin can add a page. */
-export default async function AgentSourcesPage({ searchParams }: { searchParams: Promise<{ saved?: string; error?: string }> }) {
+export default async function AgentSourcesPage({ searchParams }: { searchParams: Promise<{ saved?: string; error?: string; ran?: string }> }) {
   const user = await requireApp("crm", ["admin", "manager"]);
   const lang = await adminLang(user.language);
   const T = adminDict(lang);
@@ -22,13 +27,30 @@ export default async function AgentSourcesPage({ searchParams }: { searchParams:
   const q = await searchParams;
   const admin = user.role === "admin";
   const [sources, ads, areaRows, ai, apify] = await Promise.all([agentSourceList(), recentListings(), db.select().from(areas), integrationConfig("openrouter"), integrationConfig("apify")]);
-  const projects = await recentProjects();
+  const [projects, run, waiting] = await Promise.all([recentProjects(), lastAgentRun(), agentOpenCount()]);
+  const on = sources.filter((x) => x.active).length;
   const areaName = (id: number | null) => { const a = areaRows.find((x) => x.id === id); return a ? (lang === "ar" ? a.nameAr : a.nameEn) : "—"; };
   return (
     <>
-      <p><Link href="/admin/agents">← {t.title}</Link></p>
-      <header className="a-head"><h1>{t.sources}</h1><p className="a-muted">{t.sourcesIntro}</p></header>
-      {q.saved && <p className="a-ok">{t.saved}</p>}
+      <section className="a-band">
+        <div className="a-band-grid" />
+        <div className="a-bandrow">
+          <div>
+            <span className="a-chip"><i />{run ? `${t.lastRun}: ${dateTime(run.finishedAt ?? run.startedAt, lang)}` : t.neverRun}</span>
+            <h1>{t.radarTitle}</h1>
+            <p>{t.sourcesIntro}</p>
+          </div>
+          <div className="a-inline">
+            <form action={runRadarForm}><button className="a-btn primary" disabled={!on}><Ic name="refresh" size={16} /> {t.readNow}</button></form>
+            <Link className="a-btn" href="/admin/agents">{t.waiting}: {waiting}</Link>
+          </div>
+        </div>
+        <div className="a-cards">{([[t.sourcesOn, `${on} / ${sources.length}`], [t.adsTitle, ads.length], [t.projectsTitle, projects.length]] as [string, string | number][])
+          .map(([label, value]) => <div className="a-card" key={label}><strong>{value}</strong><span>{label}</span></div>)}</div>
+      </section>
+      {q.ran && <p className="a-ok">{t.ran}</p>}
+      {q.saved === "dup" && <p className="a-alert">{t.duplicate}</p>}
+      {q.saved === "1" && <p className="a-ok">{t.saved}</p>}
       {q.error && <p className="a-alert">{q.error === "address" ? t.badAddress : t.badForm}</p>}
       {ai
         ? <p className="a-muted">{t.aiModel}: <code dir="ltr">{ai.model}</code> {admin && <Link href="/admin/integrations#openrouter">{t.changeModel}</Link>}</p>
@@ -39,11 +61,11 @@ export default async function AgentSourcesPage({ searchParams }: { searchParams:
           <h2>{t.addSource}</h2>
           <form action={addSourceForm} className="a-form">
             <div className="a-grid-fields">
-              <label className="a-field"><span>{t.sourceName}</span><input name="name" required minLength={2} maxLength={80} /></label>
-              <label className="a-field"><span>{t.sourceUrl}</span><input name="url" type="url" required dir="ltr" placeholder="https://…" /><small>{t.sourceUrlHelp}</small></label>
+              <label className="a-field"><span>{t.sourceUrl}</span><input name="url" type="url" required dir="ltr" placeholder="https://om.opensooq.com/… · https://www.instagram.com/…" /><small>{t.pasteHelp}</small></label>
               <label className="a-field"><span>{t.sourceKind}</span>
-                <select name="kind" defaultValue="listings"><option value="listings">{t.kindListings}</option><option value="projects">{t.kindProjects}</option></select>
+                <select name="kind" defaultValue="auto"><option value="auto">{t.kindAuto}</option><option value="listings">{t.kindListings}</option><option value="projects">{t.kindProjects}</option></select>
                 <small>{t.sourceKindHelp}</small></label>
+              <label className="a-field"><span>{t.sourceName} <small className="a-muted">({t.optional})</small></span><input name="name" maxLength={80} /></label>
             </div>
             <label className="a-toggle"><input type="checkbox" name="confirmed" required /><span><strong>{t.confirm}</strong><small>{t.confirmHelp}</small></span></label>
             <div><button className="a-btn primary">{t.addSource}</button></div>
@@ -66,7 +88,7 @@ export default async function AgentSourcesPage({ searchParams }: { searchParams:
                   <td>{admin && (
                     <div className="a-actions">
                       <form action={toggleSourceForm}><input type="hidden" name="id" value={s.id} /><input type="hidden" name="active" value={s.active ? "0" : "1"} />
-                        <button className="a-btn small">{s.active ? t.pause : t.resume}</button></form>
+                        <button className={s.active ? "a-btn small" : "a-btn small primary"} title={s.active ? undefined : t.confirm}>{s.active ? t.pause : t.allowOn}</button></form>
                       <form action={removeSourceForm}><input type="hidden" name="id" value={s.id} /><button className="a-btn small danger">{t.remove}</button></form>
                     </div>
                   )}</td>

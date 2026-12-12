@@ -10,6 +10,7 @@ import { db } from "@/db";
 import { agentSources, agentSuggestions } from "@/db/schema";
 import { decideSuggestion, runAgent } from "@/lib/agent";
 import { publicAddress } from "@/lib/agent-web";
+import { guessSourceKind, sourceNameFrom } from "@/lib/radar";
 import { audit, requireApp } from "@/lib/auth";
 
 const office = () => requireApp("crm", ["admin", "manager"]);
@@ -36,21 +37,35 @@ export async function decideForm(form: FormData) {
 }
 
 /** Sources are added by an admin only, who confirms the site allows reading it automatically. */
+/** Adding a source needs only its link: the name comes from the site and the kind is guessed (the admin can change it). */
 export async function addSourceForm(form: FormData) {
   const user = await requireApp("crm", ["admin"]);
-  const parsed = z.object({ name: z.string().trim().min(2).max(80), url: z.string().trim().url().max(500), confirmed: z.literal("on"), kind: z.enum(["listings", "projects"]).catch("listings") }).safeParse(Object.fromEntries(form));
+  const parsed = z.object({ name: z.string().trim().max(80).default(""), url: z.string().trim().url().max(500), confirmed: z.literal("on"),
+    kind: z.enum(["auto", "listings", "projects"]).catch("auto") }).safeParse(Object.fromEntries(form));
   if (!parsed.success) redirect("/admin/agents/sources?error=invalid");
   if (!(await publicAddress(parsed.data.url))) redirect("/admin/agents/sources?error=address");
-  const [row] = await db.insert(agentSources).values({ name: parsed.data.name, url: parsed.data.url, kind: parsed.data.kind, confirmedBy: user.id }).onConflictDoNothing().returning();
-  if (row) await audit("agent_source_added", "agent_source", row.id, { url: row.url }, user.id);
-  redirect("/admin/agents/sources?saved=1");
+  const kind = parsed.data.kind === "auto" ? guessSourceKind(parsed.data.url) : parsed.data.kind;
+  const name = parsed.data.name.length >= 2 ? parsed.data.name : sourceNameFrom(parsed.data.url);
+  const [row] = await db.insert(agentSources).values({ name, url: parsed.data.url, kind, confirmedBy: user.id }).onConflictDoNothing().returning();
+  if (row) await audit("agent_source_added", "agent_source", row.id, { url: row.url, kind }, user.id);
+  redirect(`/admin/agents/sources?saved=${row ? 1 : "dup"}`);
+}
+
+/** Read the sources now (from the Market Radar page). */
+export async function runRadarForm() {
+  const user = await office();
+  const stats = await runAgent("manual");
+  await audit("agent_run", "agent", null, stats, user.id);
+  redirect("/admin/agents/sources?ran=1");
 }
 
 export async function toggleSourceForm(form: FormData) {
   const user = await requireApp("crm", ["admin"]);
   const id = Number(form.get("id"));
   if (!Number.isInteger(id)) return;
-  await db.update(agentSources).set({ active: form.get("active") === "1" }).where(eq(agentSources.id, id));
+  const on = form.get("active") === "1";
+  // Turning a source on is the admin's confirmation that the site allows automatic reading.
+  await db.update(agentSources).set({ active: on, ...(on ? { confirmedBy: user.id } : {}) }).where(eq(agentSources.id, id));
   await audit("agent_source_changed", "agent_source", id, { active: form.get("active") === "1" }, user.id);
   revalidatePath("/admin/agents/sources");
 }

@@ -49,6 +49,7 @@ export default async function MarketPage({ searchParams }: { searchParams: Promi
             {[30, 90, 180, 365].map((v) => <option key={v} value={v}>{t.periodDays.replace("{n}", String(v))}</option>)}
           </select>
           <button className="a-btn small">{T.money.show}</button>
+          <Link className="a-btn small" href="/admin/agents/sources">🛰️ {T.nav.agentsApp}</Link>
         </form>
       </header>
       <section className="a-cards">

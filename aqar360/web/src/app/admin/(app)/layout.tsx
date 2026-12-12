@@ -41,6 +41,7 @@ export default async function AdminAppLayout({ children }: { children: ReactNode
       ] },
       { label: n.insights, items: [
         { href: "/admin/reports", label: n.reports, icon: "chart" },
+        { href: "/admin/agents/sources", label: n.agentsApp, icon: "globe" },
         { href: "/admin/market", label: n.market, icon: "trend" },
         { href: "/admin/reviews", label: n.reviews, icon: "star" },
       ] },
@@ -67,9 +68,9 @@ export default async function AdminAppLayout({ children }: { children: ReactNode
     { href: "/admin/hiring", label: n.hiring, icon: "hand" },
   ] }] });
   // The agent: suggestions and the web pages it reads. Office staff with the CRM.
-  if (canOpen(user, "crm") && office) modules.push({ key: "agents", label: n.agentsApp, home: "/admin/agents", groups: [{ label: n.agentsApp, items: [
-    { href: "/admin/agents", label: n.agentHome, icon: "spark" },
+  if (canOpen(user, "crm") && office) modules.push({ key: "agents", label: n.agentsApp, home: "/admin/agents/sources", groups: [{ label: n.agentsApp, items: [
     { href: "/admin/agents/sources", label: n.agentSources, icon: "globe" },
+    { href: "/admin/agents", label: n.agentHome, icon: "spark" },
   ] }] });
   const personal: NavItem[] = [
     { href: "/admin/field", label: n.field, icon: "phone" },
