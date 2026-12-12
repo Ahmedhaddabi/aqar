@@ -262,6 +262,24 @@ try {
   await collect({ fetcher: igFetch, check: allow, reader: null, pauseMs: 0, apifyToken: null });
   check("without Apify a social page says what it needs", (await db.select().from(agentSources).where(eq(agentSources.id, igSrc.id)))[0].lastDetail?.includes("needs Apify") === true);
 
+  // A site that fills in its ads with JavaScript: the near-empty page is opened again in Apify's browser.
+  const jsOrigin = `https://js-${tag}.test`;
+  const [jsSrc] = await db.insert(agentSources).values({ name: `JS ${tag}`, url: `${jsOrigin}/ads`, lastRunAt: new Date(0) }).returning();
+  made.sources.push(jsSrc.id);
+  await db.update(agentSources).set({ active: false }).where(and(inArray(agentSources.id, made.sources), ne(agentSources.id, jsSrc.id)));
+  await db.update(agentSources).set({ lastRunAt: new Date() }).where(ne(agentSources.id, jsSrc.id));
+  const jsActors: string[] = [];
+  const jsFetch: Fetcher = async (url, init) => {
+    if (String(url).startsWith("https://api.apify.com/")) { jsActors.push(String(url).split("/acts/")[1].split("/")[0]); return Response.json([{ html: adPage([{ slug: `js-${tag}`, name: `Villa in Muscat Hills ${tag}`, price: 450 }]) }]); }
+    if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
+    return new Response(`<html><body><div id="app">Loading…</div><script src="/app.js"></script></body></html>`, { status: 200, headers: { "content-type": "text/html" } });
+  };
+  const jsStats = await collect({ fetcher: jsFetch, check: allow, reader: null, pauseMs: 0, apifyToken: "apify_api_fake" });
+  check("a JavaScript site is read through Apify's browser", jsActors.join() === "apify~web-scraper" && jsStats.ads === 1, `${jsActors.join()} ${JSON.stringify(jsStats)}`);
+  const [jsAd] = await db.select().from(marketListings).where(eq(marketListings.sourceId, jsSrc.id));
+  const [bawshar] = await db.select().from(areas).where(eq(areas.id, jsAd?.areaId ?? 0));
+  check("its ad is placed from the title", !!bawshar, JSON.stringify(jsAd));
+
   const report = await dailyReport();
   check("the 11pm report has the day's numbers", report.includes("تقرير عقار اليومي") && report.includes("مشاريع:") && report.includes("طلبات جديدة"), report);
 

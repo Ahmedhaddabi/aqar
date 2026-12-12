@@ -110,11 +110,16 @@ async function get(url: string, doFetch: Fetcher, check: (u: string) => Promise<
  */
 /** Opens one page through Apify (a ready-made Cheerio scraper on their servers, with their proxies), for sites that refuse
  *  cloud servers. Only called after robots.txt allowed the page. Costs a little Apify credit per page. */
-export async function openViaApify(url: string, token: string, doFetch: Fetcher = fetch): Promise<PageResult> {
+/** Opens a page through Apify. browser: a real Chrome that runs the page's JavaScript (sites that fill in their ads after loading). */
+export async function openViaApify(url: string, token: string, doFetch: Fetcher = fetch, browser = false): Promise<PageResult> {
   try {
-    const input = { startUrls: [{ url }], maxRequestsPerCrawl: 1, maxConcurrency: 1, proxyConfiguration: { useApifyProxy: true },
-      pageFunction: "async function pageFunction(context) { return { url: context.request.url, html: String(context.body || '') }; }" };
-    const res = await doFetch("https://api.apify.com/v2/acts/apify~cheerio-scraper/run-sync-get-dataset-items?timeout=120&memory=512", {
+    const input = browser
+      ? { startUrls: [{ url }], maxRequestsPerCrawl: 1, maxConcurrency: 1, proxyConfiguration: { useApifyProxy: true }, injectJQuery: false,
+        pageFunction: "async function pageFunction(context) { await context.waitFor(5000); window.scrollTo(0, document.body.scrollHeight); await context.waitFor(2000); return { url: context.request.url, html: document.documentElement.outerHTML }; }" }
+      : { startUrls: [{ url }], maxRequestsPerCrawl: 1, maxConcurrency: 1, proxyConfiguration: { useApifyProxy: true },
+        pageFunction: "async function pageFunction(context) { return { url: context.request.url, html: String(context.body || '') }; }" };
+    const actor = browser ? "apify~web-scraper/run-sync-get-dataset-items?timeout=100&memory=2048" : "apify~cheerio-scraper/run-sync-get-dataset-items?timeout=120&memory=512";
+    const res = await doFetch(`https://api.apify.com/v2/acts/${actor}`, {
       method: "POST", cache: "no-store", signal: AbortSignal.timeout(150_000),
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" }, body: JSON.stringify(input) });
     if (res.status === 402) return { status: "error", detail: "apify: no credit left this month" };

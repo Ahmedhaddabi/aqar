@@ -7,7 +7,7 @@ import { marketData } from "@/admin/market";
 import { db } from "@/db";
 import { activities, agentRuns, agentSources, agentSuggestions, areas, marketListings, matches, OPEN_STATUSES, properties, requests, settings } from "@/db/schema";
 
-import { connectedReader, type FoundListing, type Fetcher, guessArea, htmlToText, listingsFromReader, listingsFromStructuredData, openPage, type PageReader } from "./agent-web";
+import { connectedReader, openViaApify, type FoundListing, type Fetcher, guessArea, htmlToText, listingsFromReader, listingsFromStructuredData, openPage, type PageReader } from "./agent-web";
 import { integrationConfig } from "./integrations";
 import { areaForText } from "./oman-places";
 import { projectFindings, projectsFromText, radarMessage, saveProjects, socialKind, socialPosts } from "./radar";
@@ -68,7 +68,7 @@ export async function collect(deps: AgentDeps = {}) {
     const apifyNow = Date.now() - started < APIFY_UNTIL_MS ? apifyToken : null;
     // Instagram and Facebook pages are read only through Apify (their latest public posts); other pages directly, Apify if refused.
     const social = socialKind(source.url);
-    const page: Awaited<ReturnType<typeof openPage>> = social
+    let page: Awaited<ReturnType<typeof openPage>> = social
       ? (apifyNow ? await socialPosts(source.url, apifyNow, deps.fetcher).then((r) => r.ok ? { status: "ok" as const, html: r.html, crawlDelay: 0 } : { status: "error" as const, detail: r.detail })
         : { status: "error", detail: apifyToken ? "apify: no time left in this run" : "needs Apify (Admin → Integrations)" })
       : await openPage(source.url, deps.fetcher, deps.check, apifyNow);
@@ -76,6 +76,17 @@ export async function collect(deps: AgentDeps = {}) {
     let detail = page.status === "ok" ? null : page.detail;
     let found: FoundListing[] = [];
     let projects = 0;
+    // A page with almost no text usually fills in its ads with JavaScript: open it once in Apify's browser (robots.txt already allowed it).
+    let rendered = false;
+    const render = async () => {
+      if (rendered || social || !apifyNow || page.status !== "ok" || Date.now() - started > APIFY_UNTIL_MS) return false;
+      rendered = true;
+      const r = await openViaApify(source.url, apifyNow, deps.fetcher, true);
+      if (r.status !== "ok") return false;
+      page = r;
+      return true;
+    };
+    if (page.status === "ok" && htmlToText(page.html).length < 1500) await render();
     if (page.status === "ok") {
       stats.pages++;
       if (source.kind === "projects") {
@@ -92,11 +103,17 @@ export async function collect(deps: AgentDeps = {}) {
           } catch (error) { status = (error as Error).message === "ai_limit" ? "ai_limit" : "error"; detail = (error as Error).message.slice(0, 120); }
         }
       } else {
-        found = listingsFromStructuredData(page.html, source.url);
-        if (!found.length && reader) {
-          try { found = await listingsFromReader(page.html, source.url, reader); }
-          catch (error) { status = (error as Error).message === "ai_limit" ? "ai_limit" : "error"; detail = (error as Error).message.slice(0, 120); }
-        }
+        const read = async (html: string) => {
+          let out = listingsFromStructuredData(html, source.url);
+          if (!out.length && reader) {
+            try { out = await listingsFromReader(html, source.url, reader); }
+            catch (error) { status = (error as Error).message === "ai_limit" ? "ai_limit" : "error"; detail = (error as Error).message.slice(0, 120); }
+          }
+          return out;
+        };
+        found = await read(page.html);
+        // Nothing found in the plain page: the ads may load with JavaScript, so try once more in a real browser.
+        if (!found.length && status === "ok" && (await render()) && page.status === "ok") found = await read(page.html);
         if (status === "ok" && !found.length) { status = "empty"; detail = reader ? null : "no_ai"; }
       }
       if (page.crawlDelay) await sleep(page.crawlDelay * 1000);
