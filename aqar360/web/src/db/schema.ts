@@ -919,6 +919,7 @@ export const agentSources = pgTable("agent_sources", {
   lastStatus: text("last_status"), // ok | empty | robots | blocked | error | ai_limit
   lastDetail: text("last_detail"),
   lastFound: integer("last_found").notNull().default(0),
+  kind: text("kind").$type<"listings" | "projects">().notNull().default("listings"), // ads, or new projects (developers, news, government)
   createdAt: created(),
 });
 
@@ -939,6 +940,33 @@ export const marketListings = pgTable("market_listings", {
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
   priceChangedAt: timestamp("price_changed_at", { withTimezone: true }),
 }, (t) => [index("market_listings_area_idx").on(t.areaId, t.kind, t.purpose)]);
+
+/** Market Radar: projects seen on developer, news and government pages, or in brochures sent to the admin chat.
+ *  "Announced" is never "licensed to sell": stage is what the source says, and confidence says how sure we are. */
+export const marketProjects = pgTable("market_projects", {
+  id: serial("id").primaryKey(),
+  key: text("key").notNull().unique(), // name + developer, normalised: one row per project however often it is seen
+  sourceId: integer("source_id").references(() => agentSources.id, { onDelete: "set null" }),
+  origin: text("origin").notNull().default(""), // the source's name, or "brochure: file.pdf"
+  url: text("url"),
+  name: text("name").notNull(),
+  developer: text("developer"),
+  location: text("location"),
+  areaId: integer("area_id").references(() => areas.id, { onDelete: "set null" }),
+  stage: text("stage").notNull().default("unknown"), // concept | announced | approved | off_plan | construction | completed | paused | cancelled | unknown
+  previousStage: text("previous_stage"),
+  delivery: text("delivery"),
+  previousDelivery: text("previous_delivery"),
+  priceFrom: money("price_from"),
+  units: text("units"),
+  foreignOwnership: text("foreign_ownership"), // yes | no | unknown (as the source claims, not verified)
+  facts: text("facts").notNull().default(""),
+  missing: text("missing").notNull().default(""),
+  confidence: text("confidence").notNull().default("low"), // low | medium | high
+  firstSeenAt: timestamp("first_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+  changedAt: timestamp("changed_at", { withTimezone: true }),
+});
 
 /** One thing the agent noticed. Nothing happens until a person presses a button; a dismissed one never comes back. */
 export const agentSuggestions = pgTable("agent_suggestions", {

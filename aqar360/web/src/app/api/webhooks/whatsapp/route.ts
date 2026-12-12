@@ -4,7 +4,8 @@ import { adminMessage, agentReply } from "@/lib/wa-agent";
 import { handleWebhook, validSignature, waConfig } from "@/lib/whatsapp";
 
 // The WhatsApp agent answers after Meta has its 200 (it waits a few seconds for more messages, then asks the AI).
-export const maxDuration = 120;
+// (and a brochure from the admin can take up to two minutes to read)
+export const maxDuration = 300;
 
 /** Meta's one-time check when the webhook address is saved in the app dashboard. */
 export async function GET(request: NextRequest) {

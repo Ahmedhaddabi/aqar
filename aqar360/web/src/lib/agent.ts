@@ -7,8 +7,9 @@ import { marketData } from "@/admin/market";
 import { db } from "@/db";
 import { activities, agentRuns, agentSources, agentSuggestions, areas, marketListings, matches, OPEN_STATUSES, properties, requests, settings } from "@/db/schema";
 
-import { connectedReader, type FoundListing, type Fetcher, guessArea, listingsFromReader, listingsFromStructuredData, openPage, type PageReader } from "./agent-web";
+import { connectedReader, type FoundListing, type Fetcher, guessArea, htmlToText, listingsFromReader, listingsFromStructuredData, openPage, type PageReader } from "./agent-web";
 import { integrationConfig } from "./integrations";
+import { projectFindings, projectsFromText, radarMessage, saveProjects, socialKind, socialPosts } from "./radar";
 import { evaluate, matchRequest } from "./matching";
 import { notify } from "./notify";
 
@@ -54,27 +55,49 @@ export async function collect(deps: AgentDeps = {}) {
   const areaRows = await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr }).from(areas);
   const reader = deps.reader !== undefined ? deps.reader : await connectedReader(deps.fetcher);
   const apifyToken = deps.apifyToken !== undefined ? deps.apifyToken : (await integrationConfig("apify"))?.token ?? null;
-  const stats = { pages: 0, ads: 0, added: 0, refused: 0 };
+  const stats = { pages: 0, ads: 0, added: 0, refused: 0, projects: 0, newProjects: 0 };
   for (const [i, source] of sources.entries()) {
     if (Date.now() - started > TIME_BUDGET_MS) break;
     if (i > 0) await sleep(deps.pauseMs ?? 2000);
-    const page = await openPage(source.url, deps.fetcher, deps.check, Date.now() - started < APIFY_UNTIL_MS ? apifyToken : null);
+    const apifyNow = Date.now() - started < APIFY_UNTIL_MS ? apifyToken : null;
+    // Instagram and Facebook pages are read only through Apify (their latest public posts); other pages directly, Apify if refused.
+    const social = socialKind(source.url);
+    const page: Awaited<ReturnType<typeof openPage>> = social
+      ? (apifyNow ? await socialPosts(source.url, apifyNow, deps.fetcher).then((r) => r.ok ? { status: "ok" as const, html: r.html, crawlDelay: 0 } : { status: "error" as const, detail: r.detail })
+        : { status: "error", detail: apifyToken ? "apify: no time left in this run" : "needs Apify (Admin → Integrations)" })
+      : await openPage(source.url, deps.fetcher, deps.check, apifyNow);
     let status: string = page.status;
     let detail = page.status === "ok" ? null : page.detail;
     let found: FoundListing[] = [];
+    let projects = 0;
     if (page.status === "ok") {
       stats.pages++;
-      found = listingsFromStructuredData(page.html, source.url);
-      if (!found.length && reader) {
-        try { found = await listingsFromReader(page.html, source.url, reader); }
-        catch (error) { status = (error as Error).message === "ai_limit" ? "ai_limit" : "error"; detail = (error as Error).message.slice(0, 120); }
+      if (source.kind === "projects") {
+        // Market Radar: developer, news and government pages: projects and their stage, not single ads.
+        if (!reader) { status = "empty"; detail = "no_ai"; }
+        else {
+          try {
+            const list = await projectsFromText(htmlToText(page.html), source.url, reader);
+            const saved = await saveProjects(list, { sourceId: source.id, origin: source.name });
+            projects = list.length;
+            stats.projects += list.length;
+            stats.newProjects += saved.added.length;
+            if (!list.length) status = "empty";
+          } catch (error) { status = (error as Error).message === "ai_limit" ? "ai_limit" : "error"; detail = (error as Error).message.slice(0, 120); }
+        }
+      } else {
+        found = listingsFromStructuredData(page.html, source.url);
+        if (!found.length && reader) {
+          try { found = await listingsFromReader(page.html, source.url, reader); }
+          catch (error) { status = (error as Error).message === "ai_limit" ? "ai_limit" : "error"; detail = (error as Error).message.slice(0, 120); }
+        }
+        if (status === "ok" && !found.length) { status = "empty"; detail = reader ? null : "no_ai"; }
       }
-      if (status === "ok" && !found.length) { status = "empty"; detail = reader ? null : "no_ai"; }
       if (page.crawlDelay) await sleep(page.crawlDelay * 1000);
     } else stats.refused++;
     stats.ads += found.length;
     stats.added += await saveListings(source.id, found, areaRows);
-    await db.update(agentSources).set({ lastRunAt: new Date(), lastStatus: status, lastDetail: detail, lastFound: found.length }).where(eq(agentSources.id, source.id));
+    await db.update(agentSources).set({ lastRunAt: new Date(), lastStatus: status, lastDetail: detail, lastFound: found.length + projects }).where(eq(agentSources.id, source.id));
   }
   await db.delete(marketListings).where(lt(marketListings.lastSeenAt, new Date(Date.now() - FORGET_DAYS * 86_400_000)));
   return stats;
@@ -145,6 +168,8 @@ export async function findings(): Promise<Finding[]> {
       data: { title: ad.title, price: ad.price, before: ad.previousPrice, pct, url: ad.url, ...areaData(ad.areaId) } });
   }
 
+  out.push(...(await projectFindings()));
+
   const { stats } = await marketData(90);
   for (const a of stats) {
     if (a.gap >= 2) out.push({ key: `demand_gap:${a.id}`, kind: "demand_gap", score: 45, data: { n: a.demand, have: a.supply, areaEn: a.nameEn, areaAr: a.nameAr } });
@@ -184,13 +209,13 @@ export function marketFitMessage(fresh: Finding[]) {
 // ---- A run ----------------------------------------------------------------------------------------------------------
 export async function runAgent(trigger: "daily" | "manual" | "hourly", deps: AgentDeps = {}) {
   const [run] = await db.insert(agentRuns).values({ trigger }).returning();
-  const web = trigger === "hourly" ? { pages: 0, ads: 0, added: 0, refused: 0 } : await collect(deps);
+  const web = trigger === "hourly" ? { pages: 0, ads: 0, added: 0, refused: 0, projects: 0, newProjects: 0 } : await collect(deps);
   const found = await findings();
   const { added: suggested, fresh } = await syncSuggestions(found);
   const [{ open }] = await db.select({ open: sql<number>`count(*)::int` }).from(agentSuggestions).where(eq(agentSuggestions.status, "new"));
   const stats = { ...web, suggested, open };
   await db.update(agentRuns).set({ finishedAt: new Date(), stats }).where(eq(agentRuns.id, run.id));
-  const text = trigger === "hourly" ? null : marketFitMessage(fresh);
+  const text = trigger === "hourly" ? null : [marketFitMessage(fresh), radarMessage(fresh)].filter(Boolean).join("\n\n―――\n\n") || null;
   if (text) await (deps.tellAdmin ?? (async (t: string) => (await import("./wa-agent")).tellAdminText(t)))(text).catch(() => null);
   if (suggested) await notify({ app: "crm", roles: ["admin", "manager"] }, { kind: "agent", title: String(suggested), href: "/admin/agents", key: `agent:${run.id}` });
   return stats;
@@ -206,7 +231,7 @@ export async function maybeRunAgent() {
 
 // ---- 3. Actions: only these exist, and only a person can start them ------------------------------------------------
 export const AGENT_ACTIONS: Record<string, ("followup" | "rematch")[]> = {
-  late_reply: ["followup"], review_matches: [], no_match: ["rematch", "followup"], market_fit: ["followup"], price_high: [], price_low: [], price_drop: [], demand_gap: [],
+  late_reply: ["followup"], review_matches: [], no_match: ["rematch", "followup"], market_fit: ["followup"], new_project: [], project_change: [], price_high: [], price_low: [], price_drop: [], demand_gap: [],
 };
 
 export async function decideSuggestion(id: number, action: "followup" | "rematch" | "done" | "dismiss", userId: number, followUpText = "") {

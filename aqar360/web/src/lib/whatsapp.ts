@@ -126,7 +126,7 @@ export async function validSignature(raw: string, header: string | null) {
 type WebhookValue = {
   messages?: { from: string; id: string; timestamp?: string; type?: string; text?: { body?: string }; button?: { text?: string };
     interactive?: { button_reply?: { title?: string } }; audio?: { id?: string; mime_type?: string; voice?: boolean };
-    image?: { id?: string; caption?: string }; video?: { id?: string; caption?: string }; document?: { id?: string; caption?: string; filename?: string };
+    image?: { id?: string; caption?: string }; video?: { id?: string; caption?: string }; document?: { id?: string; caption?: string; filename?: string; mime_type?: string };
     context?: { id?: string } }[];
   contacts?: { profile?: { name?: string }; wa_id?: string }[];
   statuses?: { id: string; status: string; recipient_id?: string; errors?: { code?: number; title?: string; message?: string }[] }[];
@@ -170,7 +170,11 @@ export async function handleWebhook(payload: { entry?: { changes?: { field?: str
       const text = voice ? VOICE_BODY : m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title
         ?? (m.type === "image" ? `[photo]${caption ? ` ${caption}` : ""}` : m.type === "video" ? `[video]${caption ? ` ${caption}` : ""}`
           : m.type === "document" ? `[file] ${m.document?.filename ?? ""}`.trim() : `[${m.type ?? "message"}]`);
-      const media = voice ? [{ url: `${VOICE_URL}${voice}`, caption: "voice" }] : [];
+      // From the admin's own number, a file (a project brochure) is kept by its media id so the agent can read it.
+      const fromAdmin = !!adminNumber && digits(m.from) === adminNumber;
+      const doc = fromAdmin && m.type === "document" && m.document?.id ? m.document : null;
+      const media = voice ? [{ url: `${VOICE_URL}${voice}`, caption: "voice" }]
+        : doc ? [{ url: `${VOICE_URL}${doc.id}`, caption: `document:${(doc.filename ?? "file").slice(0, 120)}|${doc.mime_type ?? ""}` }] : [];
       const name = v.contacts?.find((c) => c.wa_id === m.from)?.profile?.name;
       let [contact] = await db.select().from(contacts).where(eq(contacts.phone, phone)).limit(1);
       if (!contact) [contact] = await db.insert(contacts).values({ name: name || phone, phone, source: "WhatsApp" }).returning();

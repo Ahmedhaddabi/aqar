@@ -7,7 +7,7 @@ import "./test-guard.mts";
 import { and, eq, inArray, like } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, agentKnowledge, agentQuestions, areas, requests as requestsT, chatUsage, contacts, images, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
+import { activities, agentKnowledge, agentQuestions, areas, requests as requestsT, chatUsage, contacts, images, marketProjects, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { adminMessage, agentReply, botSettings, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
 import { handleWebhook } from "@/lib/whatsapp";
@@ -385,6 +385,24 @@ try {
   await adminMessage(two.admin[0].contactId, two.admin[0].messageId, null);
   check("choice 2 (Arabic digit): kept for all properties, in the prompt", (await systemPrompt({ instructions: "x", avoid: "" })).includes("حسب كل إعلان"));
   await db.update(agentQuestions).set({ status: "closed" }).where(eq(agentQuestions.contactId, voiceIn.contactId));
+
+  // A brochure (PDF) from the admin: read, kept in Market Radar once, and the admin is told what is missing.
+  const brochureName = `Brochure ${tag}`;
+  const pdf = await waIn(adminNumber, { type: "document", document: { id: "doc-1", filename: "pearl.pdf", mime_type: "application/pdf" } });
+  const fakeBrochure = async () => [{ name: brochureName, url: null, developer: "Pearl Dev", location: "Qurum", stage: "off_plan", delivery: "Q4 2029", priceFrom: 95000,
+    units: "2-3 BR", foreignOwnership: "yes", facts: "Payment plan 40/60", missing: "licence, escrow account", confidence: "high" }];
+  const sentBeforePdf = sent.length;
+  const rpdf = await adminMessage(pdf.admin[0].contactId, pdf.admin[0].messageId, null, { download: async (id) => (id === "doc-1" ? { data: Buffer.from("%PDF"), mime: "application/pdf" } : null), readBrochure: fakeBrochure });
+  const pdfReply = sent.slice(sentBeforePdf).map((x) => x.text ?? "").join("\n");
+  check("brochure: read and saved in Market Radar", rpdf.status === "brochure" && (await db.select().from(marketProjects).where(eq(marketProjects.name, brochureName))).length === 1, JSON.stringify(rpdf));
+  check("brochure: the admin hears what it says and what is missing", pdfReply.includes(brochureName) && pdfReply.includes("Q4 2029") && pdfReply.includes("escrow"), pdfReply);
+  const pdf2 = await waIn(adminNumber, { type: "document", document: { id: "doc-2", filename: "pearl.pdf", mime_type: "application/pdf" } });
+  await adminMessage(pdf2.admin[0].contactId, pdf2.admin[0].messageId, null, { download: async () => ({ data: Buffer.from("%PDF"), mime: "application/pdf" }), readBrochure: fakeBrochure });
+  check("brochure sent twice: still one project", (await db.select().from(marketProjects).where(eq(marketProjects.name, brochureName))).length === 1);
+  const cust = await waIn(phone2, { type: "document", document: { id: "doc-3", filename: "x.pdf", mime_type: "application/pdf" } });
+  const [custMsg] = await db.select().from(waMessages).where(eq(waMessages.id, cust.inbound[0]?.messageId ?? -1));
+  check("a customer's file is not treated as a brochure", !!custMsg && custMsg.media.length === 0);
+  await db.delete(marketProjects).where(eq(marketProjects.name, brochureName));
 
   // ---- Made-up replies are caught; real viewings reach the admin's WhatsApp -------------------------------------------
   const fb = await waIn(phone2, { type: "text", text: { body: "احجز لي زيارة السبت" } });

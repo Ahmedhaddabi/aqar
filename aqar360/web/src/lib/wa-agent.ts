@@ -17,6 +17,7 @@ import {
 } from "@/db/schema";
 
 import { siteUrl } from "./config";
+import { brochureReply, readBrochure, saveProjects } from "./radar";
 import { integrationConfig, openRouterAudioModels } from "./integrations";
 import { FORM_OPTIONS, submitForm } from "./intake";
 import { nearbyPlaces } from "./nearby";
@@ -596,6 +597,9 @@ async function openRouterChat(apiKey: string, body: ChatRequest): Promise<ChatRe
 }
 
 export type AgentDeps = {
+  /** Stand-ins for WhatsApp's file download and the brochure reader, in tests. */
+  download?: (mediaId: string) => Promise<{ data: Buffer; mime: string } | null>;
+  readBrochure?: typeof readBrochure;
   /** Stand-in for OpenRouter in tests. */
   chat?: (body: ChatRequest) => Promise<ChatResponse>;
   /** Wait for the customer to finish typing (several short messages in a row get one answer). */
@@ -1016,13 +1020,29 @@ export async function saveKnowledge(questionId: number, scope: "property" | "all
 }
 
 /** A message from the admin's own WhatsApp: an answer to a question (a reply to the agent's message, or "#12 …"), or 1/2/3. */
-export async function adminMessage(contactId: number, messageId: number, replyTo: string | null, deps: Pick<AgentDeps, "chat" | "transcribe"> = {}) {
+export async function adminMessage(contactId: number, messageId: number, replyTo: string | null, deps: Pick<AgentDeps, "chat" | "transcribe" | "download" | "readBrochure"> = {}) {
   const s = await botSettings();
   await transcribeVoices(contactId, s, deps);
   const [m] = await db.select().from(waMessages).where(eq(waMessages.id, messageId));
   if (!m) return { status: "skipped" as const };
   let text = m.body.replace(/^🎤\s*/, "").trim();
   const say = async (t: string) => { await tellAdmin(false, t); return t; };
+
+  // A brochure (PDF) from the admin: read it, keep the project in Market Radar, and say what was found and what is missing.
+  const doc = m.media.find((x) => x.caption?.startsWith("document:") && x.url.startsWith(VOICE_URL));
+  if (doc) {
+    const [name, mime] = doc.caption!.slice("document:".length).split("|");
+    await say(`📄 استلمت «${name}». أقرؤه الآن…`);
+    const file = await (deps.download ?? downloadMedia)(doc.url.slice(VOICE_URL.length));
+    if (!file) return { status: "failed" as const, reply: await say("لم أستطع تنزيل الملف من واتساب. أرسله مرة أخرى.") };
+    const found = await (deps.readBrochure ?? readBrochure)({ data: file.data, mime: mime || file.mime, name });
+    if ("error" in found) {
+      return { status: "failed" as const, reply: await say(found.error === "not_pdf" ? "أستطيع قراءة ملفات PDF فقط حاليًا. أرسل الكتيب بصيغة PDF."
+        : found.error === "no_ai" ? "الذكاء الاصطناعي غير مربوط (OpenRouter)، فلا أستطيع قراءة الملف." : `تعذرت قراءة الملف (${found.error}).`) };
+    }
+    const saved = await saveProjects(found, { sourceId: null, origin: `brochure: ${name}` });
+    return { status: "brochure" as const, reply: await say(await brochureReply(found, saved, name)) };
+  }
 
   // 1 / 2 / 3 after an answer: keep it for this property, for all, or not at all.
   const choice = text.match(/^\s*([123١٢٣])\s*$/)?.[1];

@@ -38,10 +38,10 @@ export async function decideForm(form: FormData) {
 /** Sources are added by an admin only, who confirms the site allows reading it automatically. */
 export async function addSourceForm(form: FormData) {
   const user = await requireApp("crm", ["admin"]);
-  const parsed = z.object({ name: z.string().trim().min(2).max(80), url: z.string().trim().url().max(500), confirmed: z.literal("on") }).safeParse(Object.fromEntries(form));
+  const parsed = z.object({ name: z.string().trim().min(2).max(80), url: z.string().trim().url().max(500), confirmed: z.literal("on"), kind: z.enum(["listings", "projects"]).catch("listings") }).safeParse(Object.fromEntries(form));
   if (!parsed.success) redirect("/admin/agents/sources?error=invalid");
   if (!(await publicAddress(parsed.data.url))) redirect("/admin/agents/sources?error=address");
-  const [row] = await db.insert(agentSources).values({ name: parsed.data.name, url: parsed.data.url, confirmedBy: user.id }).onConflictDoNothing().returning();
+  const [row] = await db.insert(agentSources).values({ name: parsed.data.name, url: parsed.data.url, kind: parsed.data.kind, confirmedBy: user.id }).onConflictDoNothing().returning();
   if (row) await audit("agent_source_added", "agent_source", row.id, { url: row.url }, user.id);
   redirect("/admin/agents/sources?saved=1");
 }
