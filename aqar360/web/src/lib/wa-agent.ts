@@ -607,6 +607,8 @@ export type AgentDeps = {
   dryRun?: boolean;
 };
 /** A reply that talks about sending photos, in Arabic or English. */
+/** The reply says the team will be asked / will get back (so a question must reach the admin). */
+const PROMISES_TEAM = /(check|confirm|ask|verify)[^.\n]{0,30}\b(team|colleagues)\b|\bteam\b[^.\n]{0,25}(notified|informed|will (get back|reply|confirm|let you know))|get back to you|(أتحقق|أتأكد|أسأل|سأسأل|راح أسأل|بسأل|أراجع|أرجع|سأرجع|أتواصل)[^.\n]{0,30}(الفريق|فريق|الإدارة|الزملاء)|(الفريق|فريق عقار)[^.\n]{0,25}(بيرد|سيرد|سيتواصل|سيؤكد|يرد عليك|بيرجع)|أرجع لك|أعود إليك/i;
 const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|بأرسل|بطرش|اطرش|أطرش)[^.\n]{0,25}(صور|الصور)|(صور|الصور)[^.\n]{0,20}(👇|تحت)|\b(send|sending|sent)\b[^.\n]{0,25}\b(photos?|pictures?|images?)\b|\b(photos?|pictures?)\b[^.\n]{0,15}(below|👇)/i;
 
 /** A customer message about property, prices, availability or viewings: the agent must check the data before replying. */
@@ -636,7 +638,9 @@ const ASKS_PHOTOS = /(صور|صوره|صورة|تصوير|\b(photos?|pictures?|p
 /** WhatsApp formatting: markdown links become "text: link", **bold** becomes *bold*, headings lose their #. */
 export const forWhatsApp = (t: string) => t
   .replace(/\[([^\]]{1,80})\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) => (label.trim() === url ? url : `${label.trim()}: ${url}`))
-  .replace(/\*\*([^*\n]+)\*\*/g, "*$1*").replace(/__([^_\n]+)__/g, "_$1_").replace(/^#{1,6}\s+/gm, "");
+  .replace(/\*\*([^*\n]+)\*\*/g, "*$1*").replace(/__([^_\n]+)__/g, "_$1_").replace(/^#{1,6}\s+/gm, "")
+  // A line that is only a stage note in brackets ("(Team notified — reply pending!)") is not for the customer.
+  .replace(/^[ \t]*\([^()\n]{3,140}\)[ \t]*$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
 
 /** A reply saying a viewing is booked or confirmed. */
 const CLAIMS_BOOKING = /(تم\s*(حجز|تسجيل|تأكيد)\s*(موعد|المعاينة|الزيارة|زيارة|الحجز)|تم\s*الحجز|حجزت\s*لك|موعدك\s*(مؤكد|محجوز)|\b(is|been|have|has|I've|I have)\s+(now\s+)?(booked|scheduled|confirmed)\b|\bbooked (it|your|a|the|you)\b|booking (is )?confirmed|viewing is (now )?(confirmed|scheduled|set))/i;
@@ -798,6 +802,11 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
     return { status: "failed", reason: (error as Error).message.slice(0, 200) };
   }
 
+  // Said it would check with the team but never asked: ask now, so the admin always gets the question.
+  if (text && !ctx.handedOver && !ctx.used?.includes("ask_team") && PROMISES_TEAM.test(text)) {
+    await runTool("ask_team", { question: lastIn.body.replace(/^🎤\s*/, "").slice(0, 1000),
+      summary: `سؤال العميل (أُرسل تلقائيًا لأن المساعد وعد بالرجوع للفريق). رد المساعد: ${text.slice(0, 400)}` }, ctx).catch((e) => console.error("auto ask_team failed:", (e as Error).message));
+  }
   if (ctx.handedOver) {
     await setPaused(contactId, true, ctx.handedOver);
     await tellStaff(ctx, "wa_handover", `${contact.name} needs a person: ${ctx.handedOver}`.slice(0, 200), `wa_hand:${lastIn.id}`);

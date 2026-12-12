@@ -434,6 +434,15 @@ try {
   const tr = splitTranscript("LANG: en\nاوكي جود اي لايك ات سو جيس ون مور كويستشن ار بيتس الاود");
   check("voice: English written in Arabic letters is spotted (asked again in Latin letters)", tr.lang === "en" && transliterated(tr.lang, tr.text)
     && !transliterated("ar", "شو عندكم في القرم") && !transliterated("en", "are pets allowed") && !transliterated("?", "اوكي جود"), JSON.stringify(tr));
+  const pq2 = await waIn(phone2, { type: "text", text: { body: "are pets allowed in this villa?" } });
+  const petBefore = (await db.select().from(agentQuestions)).length;
+  const rpq2 = await agentReply(voiceIn.contactId, pq2.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }),
+    () => ({ text: "Regarding pets, I'll check with the AQAR team and update you shortly.\n\n(Team notified about pets—reply pending!)" })]) });
+  const petQs = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, voiceIn.contactId));
+  check("promised to check with the team without asking: the question is sent to the team anyway; stage note removed",
+    (await db.select().from(agentQuestions)).length === petBefore + 1 && petQs.some((q) => q.question.includes("pets")) && rpq2.status === "sent"
+    && !rpq2.text?.includes("pending"), JSON.stringify(rpq2));
   check("WhatsApp formatting: markdown links and bold converted", forWhatsApp("**Villa** [View Details](https://x.com/p/1)\n## Hi") === "*Villa* View Details: https://x.com/p/1\nHi");
   const ph = await waIn(phone2, { type: "text", text: { body: "Zayn, arsil li sura" } });
   const rph = await agentReply(voiceIn.contactId, ph.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
