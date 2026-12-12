@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { adminDict, adminLang, fill } from "@/admin/i18n";
 import { Ic } from "@/admin/icons";
+import { MORE_PAGES } from "@/admin/more-pages";
 import { and, count, eq, inArray, isNull, lt } from "drizzle-orm";
 
 import { omanToday } from "@/admin/hr";
@@ -25,11 +26,12 @@ export default async function LauncherPage({ searchParams }: { searchParams: Pro
   const [unread, { denied }] = await Promise.all([unreadCount(user.id), searchParams]);
   const apps = openApps(user);
   const kpis = user.role === "agent" ? [] : await keyNumbers(user);
+  const more = MORE_PAGES(T.nav, { crm: apps.includes("crm"), erp: apps.includes("erp"), hr: apps.includes("hr"), office: user.role !== "agent", admin: user.role === "admin" });
   const tiles = [
     ...(apps.includes("crm") ? [{ href: "/admin", name: T.nav.crm, sub: t.crm, text: t.crmText, icon: "inbox" as const }] : []),
     ...(apps.includes("erp") ? [{ href: "/admin/erp", name: T.nav.erp, sub: t.erp, text: t.erpText, icon: "cash" as const }] : []),
     ...(apps.includes("hr") ? [{ href: "/admin/hr", name: T.nav.hrApp, sub: t.hr, text: t.hrText, icon: "id" as const }] : []),
-    ...(apps.includes("crm") && user.role !== "agent" ? [{ href: "/admin/agents", name: T.nav.agentsApp, sub: t.agent, text: t.agentText, icon: "spark" as const }] : []),
+    ...(apps.includes("crm") && user.role !== "agent" ? [{ href: "/admin/agents/sources", name: T.nav.agentsApp, sub: T.nav.agentsApp, text: t.agentText, icon: "trend" as const }] : []),
     ...(user.role === "admin" ? [{ href: "/admin/settings", name: T.nav.setup, sub: t.setup, text: t.setupText, icon: "gear" as const }] : []),
   ];
   return (
@@ -62,6 +64,11 @@ export default async function LauncherPage({ searchParams }: { searchParams: Pro
           </Link>
         ))}
       </div>
+      <section className="a-panel">
+        <h2>{T.nav.morePages}</h2>
+        <p className="a-muted">{T.nav.morePagesHelp}</p>
+        <p className="a-inline" style={{ flexWrap: "wrap" }}>{more.map(([href, label]) => <Link key={href} className="a-btn small" href={href}>{label}</Link>)}</p>
+      </section>
     </>
   );
 }
