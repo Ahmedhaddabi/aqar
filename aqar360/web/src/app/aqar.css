@@ -559,3 +559,5 @@ body,[dir=rtl] body{font-family:var(--font-inter),Inter,var(--font-arabic),"IBM 
 .intake.mk fieldset .mkst{margin-top:40px}
 .res b .cur{font-size:inherit;color:inherit;line-height:inherit}.res span .cur{font-size:inherit}
 [dir=rtl] .u input[dir=ltr]{padding-left:52px!important;padding-right:16px!important;text-align:right}.res b .rs{height:.55em}
+.igcard{display:flex;align-items:center;gap:16px;padding:22px 24px;border-radius:18px;background:var(--soft);color:var(--ink);text-decoration:none}
+.igcard svg{width:44px;height:44px;flex:none;fill:#d62976}.igcard b{display:block;font-size:17px;font-weight:600}.igcard small{color:var(--mut);font-size:13px}.igcard:hover b{color:var(--blue)}

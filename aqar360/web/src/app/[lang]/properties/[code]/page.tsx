@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { PLATFORM_MARKS } from "@/components/forms/platform-marks";
 import { JsonLd } from "@/components/JsonLd";
 import { LocationMap } from "@/components/projects/LocationMap";
 import { houseArt, WaLogo } from "@/components/site/art";
@@ -128,7 +129,13 @@ export default async function PropertyPage({ params }: Props) {
 
       {p.media.length > 0 && (
         <div className="dsec"><h2>{u.videos}</h2>
-          <div className="embeds">{p.media.map((m) => (
+          {/* Instagram's embed often stays blank on phones (Safari blocks its cookies), so Instagram posts open in the app instead. */}
+          <div className="embeds">{p.media.map((m) => m.kind === "instagram" ? (
+            <a key={m.src} className="igcard" href={m.url} target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d={PLATFORM_MARKS.Instagram.d ?? ""} /></svg>
+              <span><b>{t2.watchIg}</b><small>instagram.com</small></span>
+            </a>
+          ) : (
             <div key={m.src} className={`embed ${m.kind}${m.tall ? " tall" : ""}`}>
               <iframe src={m.src} title={title} loading="lazy" allowFullScreen
                 allow="autoplay; encrypted-media; picture-in-picture; clipboard-write" />
