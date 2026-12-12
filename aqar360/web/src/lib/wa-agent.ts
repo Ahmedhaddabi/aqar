@@ -253,7 +253,30 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         ...(input.furnished === true ? [sql`lower(coalesce(${properties.furnished}, '')) in ('furnished', 'yes', 'fully furnished', 'semi furnished', 'semi-furnished')`] : [])))
       .orderBy(order).limit(Math.min(num(input.limit) ?? 5, 5) + 1).offset(Math.max(Math.floor(num(input.skip) ?? 0), 0));
     const page = rows.slice(0, Math.min(num(input.limit) ?? 5, 5));
-    return { count: page.length, moreAvailable: rows.length > page.length, listings: page.map(({ p, a }) => summary(p, a, ctx.lang, purpose)) };
+    if (page.length || !areaIds.length || num(input.skip)) {
+      return { count: page.length, moreAvailable: rows.length > page.length, listings: page.map(({ p, a }) => summary(p, a, ctx.lang, purpose)) };
+    }
+    // Nothing in the areas asked for: the nearest real listings elsewhere (same buy/rent; same type if any, else any type;
+    // budget up to 30% higher), nearest first, so the agent can offer them instead of only naming other areas.
+    const wanted = (await db.select().from(areas).where(inArray(areas.id, areaIds))).filter((a) => a.lat != null && a.lng != null);
+    const maxPrice = num(input.max_price);
+    const near = async (sameType: boolean) => (await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
+      .where(and(...listed(), forPurpose(purpose), ...(sameType && typeof input.property_type === "string" ? [eq(properties.kind, input.property_type)] : []),
+        ...(maxPrice !== undefined ? [lte(price, maxPrice * 1.3)] : []))).limit(200));
+    let others = await near(true);
+    let sameType = typeof input.property_type === "string";
+    if (!others.length && sameType) { others = await near(false); sameType = false; }
+    const km = (p: typeof properties.$inferSelect, a: typeof areas.$inferSelect | null) => {
+      const lat = p.lat ?? a?.lat, lng = p.lng ?? a?.lng;
+      if (lat == null || lng == null || !wanted.length) return null;
+      return Math.min(...wanted.map((w) => metres(w.lat!, w.lng!, lat, lng))) / 1000;
+    };
+    const nearest = others.map(({ p, a }) => ({ ...summary(p, a, ctx.lang, purpose), distanceKm: km(p, a) }))
+      .sort((x, y) => (x.distanceKm ?? 999) - (y.distanceKm ?? 999)).slice(0, 5)
+      .map((x) => ({ ...x, distanceKm: x.distanceKm == null ? null : Math.round(x.distanceKm * 10) / 10 }));
+    return { count: 0, listings: [], nearestElsewhere: nearest,
+      note: nearest.length ? `Nothing in the area asked for. Say so in one line, then offer these real listings nearest to it (area and rough distance, the differences${sameType ? "" : ", and that the type differs"}), and ask if they want details or photos. Over-budget ones only if within 30%, saying so.`
+        : "Nothing listed that fits right now. Say so plainly and offer to register their request (save_request) after they agree." };
   }
 
   if (name === "property_details") {
@@ -455,6 +478,7 @@ export const DEFAULT_INSTRUCTIONS = `من نحن:
 - اعرف تدريجيًا: شراء أو إيجار، النوع، المناطق المفضلة والمرفوضة، الميزانية، الغرف، المساحة، التأثيث، الموعد.
 - اعرض أفضل 5 خيارات كحد أقصى مع رابط كل عقار وفرقه عن الطلب. إذا توجد نتائج أخرى اسأل: «هل ترغب في الاطلاع على خيارات إضافية؟» ثم أرسل الخمسة التالية دون تكرار.
 - إذا لم يوجد مطابق: اعرض بدائل قريبة بمرونة حتى 30% في السعر أو المساحة أو عدد الغرف (5 غرف ← 4 مقبول، 3 لا)، ووضّح الفرق. لا تتجاوز حدًا قال العميل إنه صارم ولا منطقة رفضها. لا تختلق بدائل.
+- إذا لا يوجد شيء في المنطقة المطلوبة: قل ذلك في سطر، ثم اعرض أقرب العقارات المتوفرة فعلًا من نتيجة البحث (nearestElsewhere) مع المنطقة والمسافة التقريبية، مثل: «لا يوجد حاليًا في القرم، لكن لدينا شقة في الموالح على بعد 10 كم تقريبًا، هل ترغب في التفاصيل؟»
 - إذا لا يوجد شيء مناسب: «لا يوجد موعد محدد للتوفر حاليًا. يمكننا إبلاغك عند توفر خيار يناسب طلبك.» واعرض تسجيل طلبه (save_request) بعد موافقته. يمكنك دعوته لمتابعة حساباتنا مرة واحدة، لا في كل رد.
 - عقار مؤجر أو مباع: قل ذلك بوضوح («هذا العقار تم تأجيره ولم يعد متاحًا» / «تم بيعه») واعرض خيارات مشابهة.
 

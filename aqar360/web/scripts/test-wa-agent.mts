@@ -412,6 +412,13 @@ try {
     return prAi(req);
   } });
   check("provider refuses 'required': same step again with auto, reply sent", refused === 1 && rpr.status === "sent", JSON.stringify(rpr));
+  await db.update(areas).set({ lat: 23.58, lng: 58.18 }).where(eq(areas.id, khoudh.id));
+  await db.update(areas).set({ lat: 23.61, lng: 58.47 }).where(eq(areas.id, qurum.id));
+  const none2 = await runTool("search_properties", { purpose: "rent", property_type: "Apartment", area_ids: [qurum.id] }, vctx) as
+    { count: number; nearestElsewhere: { code: string; distanceKm: number | null }[]; note: string };
+  const dists = none2.nearestElsewhere.map((x) => x.distanceKm ?? 999);
+  check("nothing in the area: nearest real listings elsewhere, nearest first, with distance", none2.count === 0 && none2.nearestElsewhere.length > 0
+    && dists.every((d, i) => i === 0 || d >= dists[i - 1]) && none2.nearestElsewhere.every((x) => !x.code.endsWith("-H1")) && none2.note.includes("nearest"), JSON.stringify(none2).slice(0, 300));
   const rv2 = await waIn(phone2, { type: "text", text: { body: `I want to see ${tag}-A1 on Sunday evening` } });
   const sentBeforeRv = sent.length;
   await agentReply(voiceIn.contactId, rv2.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
