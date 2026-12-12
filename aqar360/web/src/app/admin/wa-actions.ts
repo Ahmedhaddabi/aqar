@@ -144,8 +144,12 @@ export async function switchOffKnowledge(form: FormData) {
 /** Runs the agent's test scenarios with the real AI (nothing is sent on WhatsApp). */
 export async function runAgentTestsAction() {
   const user = await requireApp("crm", ["admin", "manager"]);
+  // One run at a time: a second click while it runs does nothing.
+  const [lock] = await db.select().from(settings).where(eq(settings.key, "waAgentTestRunning"));
+  if (lock && Date.now() - Number(lock.value) < 4 * 60_000) return;
+  await db.insert(settings).values({ key: "waAgentTestRunning", value: Date.now() }).onConflictDoUpdate({ target: settings.key, set: { value: Date.now() } });
   const { runAgentTests } = await import("@/lib/wa-agent-test");
-  const run = await runAgentTests();
+  const run = await runAgentTests().finally(() => db.delete(settings).where(eq(settings.key, "waAgentTestRunning")));
   await audit("whatsapp_agent_tested", "settings", null, { passed: run.passed, total: run.total }, user.id);
   revalidatePath("/admin/whatsapp/test");
 }

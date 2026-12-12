@@ -589,6 +589,24 @@ const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|ب�
 /** A customer message about property, prices, availability or viewings: the agent must check the data before replying. */
 const NEEDS_DATA = /(عقار|شق[ةه]|شقق|فيل[اه]|فلل|بيت|منزل|محل|ارض|أرض|غرف[ةه]|ايجار|إيجار|للإيجار|للايجار|شراء|اشتري|أشتري|سعر|اسعار|أسعار|(^|\s)كم(\s|$)|متوفر|متاح|زيار[ةه]|معاين[ةه]|احجز|أحجز|حجز|موعد|صور|\b(flat|apartment|villa|house|shop|land|room|rent|buy|price|cost|available|viewing|visit|book|photos?)\b|\b[A-Z]{2,5}-\d)/i;
 
+/** A tool call the model wrote as text, e.g. ```json {"function": "search_properties", "parameters": {…}}```. */
+export function toolCallInText(text: string, step: number): ToolCall | null {
+  if (!/"(function|name|tool)"\s*:/.test(text)) return null;
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start) return null;
+  try {
+    const j = JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
+    const fn = (typeof j.function === "object" && j.function ? j.function : j) as Record<string, unknown>;
+    const name = String(fn.name ?? (typeof j.function === "string" ? j.function : "") ?? j.tool ?? "");
+    if (!TOOLS.some((t) => t.name === name)) return null;
+    const args = fn.arguments ?? fn.parameters ?? j.parameters ?? j.arguments ?? j.input ?? {};
+    return { id: `text_${step}`, type: "function", function: { name, arguments: typeof args === "string" ? args : JSON.stringify(args) } };
+  } catch {
+    return null;
+  }
+}
+
 /** A customer asking for photos (Arabic, English, or Arabic written in Latin letters). */
 const ASKS_PHOTOS = /(صور|صوره|صورة|تصوير|\b(photos?|pictures?|pics?|images?|sura|sowar|suwar)\b)/i;
 
@@ -665,7 +683,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   if (s.hours === "after_hours" && inOfficeHours(deps.now ?? new Date())) return skip("office_hours");
   // One pending draft per chat: a newer customer message replaces it.
   await db.update(waMessages).set({ status: "discarded" }).where(and(eq(waMessages.contactId, contactId), eq(waMessages.status, "draft")));
-  if (!(await takeTurn(s.dailyCap))) {
+  if (!deps.dryRun && !(await takeTurn(s.dailyCap))) {
     await notify({ app: "crm", roles: ["admin", "manager"] }, { kind: "wa_bot_cap", title: "WhatsApp agent reached today's reply limit",
       href: "/admin/whatsapp", key: `wa_cap:${muscatDay(new Date())}` });
     return skip("daily_cap");
@@ -697,7 +715,10 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
       const res = mustCheck ? await ask(body("required")).catch((error) => { console.error("tool_choice required refused:", (error as Error).message); return ask(body("auto")); })
         : await ask(body("auto"));
       const choice = res.choices?.[0];
-      const calls = choice?.message?.tool_calls ?? [];
+      // Some models (DeepSeek) sometimes write the tool call as JSON text instead of calling it: run it as a real call.
+      const textCall = choice?.message?.tool_calls?.length ? null : toolCallInText(choice?.message?.content ?? "", step);
+      const calls = textCall ? [textCall] : choice?.message?.tool_calls ?? [];
+      if (textCall && choice?.message) choice.message.content = null;
       if (!calls.length) {
         text = (choice?.message?.content ?? "").trim();
         // Said it would send photos but did not call the tool: one more turn to actually send them (or not mention them).

@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { RunTestsButton } from "@/admin/RunTestsButton";
 import { requireApp } from "@/lib/auth";
 import { lastTestRun } from "@/lib/wa-agent-test";
 
@@ -18,7 +19,7 @@ export default async function AgentTest() {
         <p className="a-muted">Pretend customers ask the agent common questions (Arabic, English, Hindi, photos, viewing, cheques, owner number, unknown questions…). It uses the real AI and your live listings, but sends nothing on WhatsApp and tells no one. Takes about a minute.</p>
         <p><Link href="/admin/whatsapp">← WhatsApp</Link></p></header>
       <section className="a-panel">
-        <form action={runAgentTestsAction}><button className="a-btn primary" type="submit">Run the tests</button></form>
+        <form action={runAgentTestsAction}><RunTestsButton /></form>
       </section>
       {run && (
         <section className="a-panel">

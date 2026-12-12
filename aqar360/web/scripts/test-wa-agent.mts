@@ -9,7 +9,7 @@ import { and, eq, inArray, like } from "drizzle-orm";
 import { db } from "@/db";
 import { activities, agentKnowledge, agentQuestions, areas, chatUsage, contacts, images, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
-import { adminMessage, agentReply, botSettings, forWhatsApp, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
+import { adminMessage, agentReply, botSettings, forWhatsApp, toolCallInText, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
 import { handleWebhook } from "@/lib/whatsapp";
 
 let failures = 0;
@@ -438,6 +438,14 @@ try {
   const rbc = await agentReply(voiceIn.contactId, bc.inbound[0].messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "Got it! One moment, please...\n(Booking confirmed!)\nYour viewing is now scheduled!" })]) });
   check("'(Booking confirmed!)' without booking: never sent, a person takes over", rbc.status === "handover" && !rbc.text?.includes("confirmed"), JSON.stringify(rbc));
   await setPaused(voiceIn.contactId, false, null);
+  const tc = toolCallInText('```json\n{"function": "search_properties", "parameters": {"purpose": "rent", "area_ids": [7]}}\n```', 0);
+  check("tool call written as text: read as a real call", tc?.function.name === "search_properties" && JSON.parse(tc.function.arguments).area_ids[0] === 7);
+  check("normal text is not a tool call", toolCallInText("Hello, the price is 380 OMR", 0) === null);
+  const jt = await waIn(phone2, { type: "text", text: { body: "show me flats for rent" } });
+  const rjt = await agentReply(voiceIn.contactId, jt.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ text: '```json\n{"function": "search_properties", "parameters": {"purpose": "rent"}}\n```' }),
+    () => ({ text: "We have a flat in Khoudh for 380 OMR." })]) });
+  check("JSON tool call in a reply: run, never sent to the customer", rjt.status === "sent" && rjt.text === "We have a flat in Khoudh for 380 OMR.", JSON.stringify(rjt));
   const rv2 = await waIn(phone2, { type: "text", text: { body: `I want to see ${tag}-A1 on Sunday evening` } });
   const sentBeforeRv = sent.length;
   await agentReply(voiceIn.contactId, rv2.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
