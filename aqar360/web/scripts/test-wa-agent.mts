@@ -7,7 +7,7 @@ import "./test-guard.mts";
 import { and, eq, inArray, like } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, agentKnowledge, agentQuestions, areas, chatUsage, contacts, images, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
+import { activities, agentKnowledge, agentQuestions, areas, requests as requestsT, chatUsage, contacts, images, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { adminMessage, agentReply, botSettings, forWhatsApp, toolCallInText, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
 import { handleWebhook } from "@/lib/whatsapp";
@@ -419,6 +419,18 @@ try {
   const dists = none2.nearestElsewhere.map((x) => x.distanceKm ?? 999);
   check("nothing in the area: nearest real listings elsewhere, nearest first, with distance", none2.count === 0 && none2.nearestElsewhere.length > 0
     && dists.every((d, i) => i === 0 || d >= dists[i - 1]) && none2.nearestElsewhere.every((x) => !x.code.endsWith("-H1")) && none2.note.includes("nearest"), JSON.stringify(none2).slice(0, 300));
+  const anyRes = await runTool("search_properties", { purpose: "any", area_ids: [khoudh.id, qurum.id], max_price: 500 }, vctx) as { listings: { code: string; purpose: string }[] };
+  const anyCodes = anyRes.listings.map((l) => l.code);
+  check("rent or buy ('any'): both rentals and sales, budget not mixed across them", anyCodes.includes(`${tag}-A1`) && anyCodes.includes(`${tag}-V1`)
+    && anyRes.listings.find((l) => l.code === `${tag}-V1`)?.purpose.startsWith("sale") === true, JSON.stringify(anyRes).slice(0, 300));
+  const nq = await waIn(phone2, { type: "text", text: { body: "عندكم شقة للإيجار في القرم؟" } });
+  const rnq = await agentReply(voiceIn.contactId, nq.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ tools: [{ name: "search_properties", input: { purpose: "rent", property_type: "Apartment", area_ids: [qurum.id] } }] }),
+    () => ({ text: "لا توجد شقق في القرم حاليًا، يمكنك البحث في الغبرة أو مدينة السلطان قابوس." }),
+    (req) => (JSON.stringify(req.messages.at(-1)).includes("nearestElsewhere") ? { text: `لا يوجد حاليًا في القرم، لكن لدينا شقة ${tag}-A1 في الخوض على بعد 30 كم تقريبًا.` } : { text: "no nudge" })]) });
+  check("nothing in the area: reply that skips the nearest listings is asked again to offer them", rnq.status === "sent" && rnq.text?.includes(`${tag}-A1`) === true, JSON.stringify(rnq));
+  const sr = await runTool("save_request", { purpose: "Rent", property_type: "Apartment", notes: "rent or buy, Qurum", customer_agreed: true }, vctx) as { ok: boolean; request_number?: string; error?: string };
+  check("save request: works without a budget or areas", sr.ok && !!sr.request_number, JSON.stringify(sr));
   check("WhatsApp formatting: markdown links and bold converted", forWhatsApp("**Villa** [View Details](https://x.com/p/1)\n## Hi") === "*Villa* View Details: https://x.com/p/1\nHi");
   const ph = await waIn(phone2, { type: "text", text: { body: "Zayn, arsil li sura" } });
   const rph = await agentReply(voiceIn.contactId, ph.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
@@ -463,6 +475,7 @@ try {
     }
     await db.delete(notifications).where(inArray(notifications.href, made.contacts.map((id) => `/admin/whatsapp/${id}`)));
     await db.delete(activities).where(inArray(activities.contactId, made.contacts));
+    await db.delete(requestsT).where(inArray(requestsT.contactId, made.contacts));
     await db.delete(waBot).where(inArray(waBot.contactId, made.contacts));
     await db.delete(waMessages).where(inArray(waMessages.contactId, made.contacts));
     await db.delete(contacts).where(inArray(contacts.id, made.contacts));

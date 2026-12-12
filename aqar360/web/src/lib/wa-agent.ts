@@ -125,12 +125,13 @@ async function areaMedian(p: typeof properties.$inferSelect, purpose: "buy" | "r
 // ---- Tools ----------------------------------------------------------------------------------------------------------
 const S = FORM_OPTIONS["Aqar Search Request"];
 const PURPOSE = { type: "string", enum: ["buy", "rent"] } as const;
+const SEARCH_PURPOSE = { type: "string", enum: ["buy", "rent", "any"], description: "any = the customer is open to renting or buying" } as const;
 
 type ToolDef = { name: string; description: string; input_schema: Record<string, unknown> };
 const TOOLS: ToolDef[] = [
   { name: "search_properties", description: "Search our public listings that are available now. Use this before mentioning any property. Prices are in OMR; rent is per month.",
     input_schema: { type: "object", additionalProperties: false, required: ["purpose"], properties: {
-      purpose: PURPOSE, property_type: { type: "string", enum: [...S.property_type] }, area_ids: { type: "array", items: { type: "integer" } },
+      purpose: SEARCH_PURPOSE, property_type: { type: "string", enum: [...S.property_type] }, area_ids: { type: "array", items: { type: "integer" } },
       min_price: { type: "number" }, max_price: { type: "number" }, min_bedrooms: { type: "integer" }, max_bedrooms: { type: "integer" },
       furnished: { type: "boolean" }, sort: { type: "string", enum: ["price_low", "price_high", "newest", "biggest"] },
       limit: { type: "integer", minimum: 1, maximum: 5 }, skip: { type: "integer", minimum: 0, description: "for the next batch: how many were already shown" } } } },
@@ -158,10 +159,10 @@ const TOOLS: ToolDef[] = [
   { name: "request_viewing", description: "Ask our team to arrange a viewing when no free time suits the customer (or booking is not available). The team confirms the time; never promise one yourself.",
     input_schema: { type: "object", additionalProperties: false, required: ["code", "preferred_time"], properties: {
       code: { type: "string" }, preferred_time: { type: "string", description: "when the customer prefers, in their words" } } } },
-  { name: "save_request", description: "Register the customer's search so our team follows up and sends new matches. Only after they agreed to be contacted. We already have their WhatsApp number.",
-    input_schema: { type: "object", additionalProperties: false, required: ["purpose", "property_type", "area_ids", "budget_max", "customer_agreed"], properties: {
+  { name: "save_request", description: "Register the customer's search so our team follows up and tells them when something fits. Use it when they ask to be told when something becomes available (e.g. «سجل رقمي وبلغني»): that is their agreement. Send what you know; budget and areas are optional. If they are open to rent or buy, pick the main one and write both in notes. We already have their WhatsApp number.",
+    input_schema: { type: "object", additionalProperties: false, required: ["purpose", "property_type", "customer_agreed"], properties: {
       purpose: { type: "string", enum: [...S.purpose] }, property_type: { type: "string", enum: [...S.property_type] },
-      area_ids: { type: "array", items: { type: "integer" }, minItems: 1 }, budget_max: { type: "number" }, bedrooms: { type: "integer" },
+      area_ids: { type: "array", items: { type: "integer" } }, budget_max: { type: "number" }, bedrooms: { type: "integer" },
       timing: { type: "string", enum: [...S.timing] }, notes: { type: "string" }, customer_agreed: { type: "boolean" } } } },
   { name: "ask_team", description: "Ask the AQAR team a question you cannot answer from your tools or instructions (unknown policy or detail, pets, a commercial activity, changes to a property, a price offer). The team's answer is sent to the customer later. Gather what is needed first. The chat stays with you.",
     input_schema: { type: "object", additionalProperties: false, required: ["question", "summary"], properties: {
@@ -179,7 +180,9 @@ const functionsFor = (mode: BotMode) => (mode === "auto" ? FUNCTIONS : FUNCTIONS
 type Photo = { url: string; caption?: string };
 type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: string | null; contact: typeof contacts.$inferSelect; asked?: boolean;
   /** What really happened in this turn (tools that succeeded), to catch a reply that claims more. */
-  booked?: boolean; looked?: boolean; dryRun?: boolean; used?: string[] };
+  booked?: boolean; looked?: boolean; dryRun?: boolean; used?: string[];
+  /** The nearest listings found when the area asked for had none: code, area names and price, to see if the reply offers them. */
+  nearest?: { code: string; names: string[]; price: number | null }[] };
 
 const MAX_PHOTOS = 8;
 
@@ -231,6 +234,13 @@ async function tellStaff(ctx: Ctx, kind: string, title: string, key: string) {
   return open;
 }
 
+/** Does the reply offer one of the nearest listings? Its code, or its area together with its price. */
+function offersNearest(text: string, nearest: NonNullable<Ctx["nearest"]>) {
+  const t = text.toLowerCase().replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/(\d)[,٬](?=\d{3})/g, "$1");
+  return nearest.some((n) => t.includes(n.code.toLowerCase())
+    || (n.price != null && n.names.some((w) => t.includes(w.toLowerCase())) && t.includes(String(Math.round(n.price)))));
+}
+
 export async function runTool(name: string, input: Record<string, unknown>, ctx: Ctx): Promise<unknown> {
   ctx.used?.push(name);
   if (["search_properties", "recommend_properties", "property_details", "compare_properties", "search_projects", "viewing_times", "send_photos", "request_viewing", "book_viewing"].includes(name)) ctx.looked = true;
@@ -238,31 +248,37 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
   if (name === "search_properties") {
+    // "any": rent or buy. No purpose filter; a budget can't be compared across rent and sale, so price filters are skipped.
+    const any = input.purpose === "any" || input.purpose === undefined;
     const purpose = input.purpose === "rent" ? "rent" : "buy";
+    const want = any ? undefined : purpose;
+    const purposeFilter = any ? [] : [forPurpose(purpose)];
     const price = purpose === "rent" ? properties.rentPrice : properties.salePrice;
+    const minP = any ? undefined : num(input.min_price), maxP = any ? undefined : num(input.max_price);
     const areaIds = ids(input.area_ids);
-    const order = input.sort === "price_high" ? desc(price) : input.sort === "newest" ? desc(properties.createdAt)
-      : input.sort === "biggest" ? desc(properties.sizeSqm) : asc(price);
+    const order = input.sort === "newest" || (any && (!input.sort || input.sort === "price_low" || input.sort === "price_high")) ? desc(properties.createdAt)
+      : input.sort === "price_high" ? desc(price) : input.sort === "biggest" ? desc(properties.sizeSqm) : asc(price);
     const rows = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
-      .where(and(...listed(), forPurpose(purpose),
+      .where(and(...listed(), ...purposeFilter,
         ...(typeof input.property_type === "string" ? [eq(properties.kind, input.property_type)] : []),
         ...(areaIds.length ? [inArray(properties.areaId, areaIds)] : []),
-        ...(num(input.min_price) !== undefined ? [gte(price, num(input.min_price)!)] : []),
-        ...(num(input.max_price) !== undefined ? [lte(price, num(input.max_price)!)] : []),
+        ...(minP !== undefined ? [gte(price, minP)] : []),
+        ...(maxP !== undefined ? [lte(price, maxP)] : []),
         ...(num(input.min_bedrooms) !== undefined ? [gte(properties.bedrooms, num(input.min_bedrooms)!)] : []),
         ...(num(input.max_bedrooms) !== undefined ? [lte(properties.bedrooms, num(input.max_bedrooms)!)] : []),
         ...(input.furnished === true ? [sql`lower(coalesce(${properties.furnished}, '')) in ('furnished', 'yes', 'fully furnished', 'semi furnished', 'semi-furnished')`] : [])))
       .orderBy(order).limit(Math.min(num(input.limit) ?? 5, 5) + 1).offset(Math.max(Math.floor(num(input.skip) ?? 0), 0));
     const page = rows.slice(0, Math.min(num(input.limit) ?? 5, 5));
     if (page.length || !areaIds.length || num(input.skip)) {
-      return { count: page.length, moreAvailable: rows.length > page.length, listings: page.map(({ p, a }) => summary(p, a, ctx.lang, purpose)) };
+      if (page.length) ctx.nearest = undefined;
+      return { count: page.length, moreAvailable: rows.length > page.length, listings: page.map(({ p, a }) => summary(p, a, ctx.lang, purposeOf(p, want))) };
     }
     // Nothing in the areas asked for: the nearest real listings elsewhere (same buy/rent; same type if any, else any type;
     // budget up to 30% higher), nearest first, so the agent can offer them instead of only naming other areas.
     const wanted = (await db.select().from(areas).where(inArray(areas.id, areaIds))).filter((a) => a.lat != null && a.lng != null);
-    const maxPrice = num(input.max_price);
+    const maxPrice = maxP;
     const near = async (sameType: boolean) => (await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
-      .where(and(...listed(), forPurpose(purpose), ...(sameType && typeof input.property_type === "string" ? [eq(properties.kind, input.property_type)] : []),
+      .where(and(...listed(), ...purposeFilter, ...(sameType && typeof input.property_type === "string" ? [eq(properties.kind, input.property_type)] : []),
         ...(maxPrice !== undefined ? [lte(price, maxPrice * 1.3)] : []))).limit(200));
     let others = await near(true);
     let sameType = typeof input.property_type === "string";
@@ -272,9 +288,14 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       if (lat == null || lng == null || !wanted.length) return null;
       return Math.min(...wanted.map((w) => metres(w.lat!, w.lng!, lat, lng))) / 1000;
     };
-    const nearest = others.map(({ p, a }) => ({ ...summary(p, a, ctx.lang, purpose), distanceKm: km(p, a) }))
+    const nearest = others.map(({ p, a }) => ({ ...summary(p, a, ctx.lang, purposeOf(p, want)), distanceKm: km(p, a) }))
       .sort((x, y) => (x.distanceKm ?? 999) - (y.distanceKm ?? 999)).slice(0, 5)
       .map((x) => ({ ...x, distanceKm: x.distanceKm == null ? null : Math.round(x.distanceKm * 10) / 10 }));
+    if (nearest.length) {
+      const shown = new Set(nearest.map((x) => x.code));
+      ctx.nearest = others.filter(({ p }) => shown.has(p.code)).map(({ p, a }) => ({ code: p.code,
+        names: [a?.nameAr, a?.nameEn].filter((w): w is string => !!w), price: priceOf(p, purposeOf(p, want)) }));
+    }
     return { count: 0, listings: [], nearestElsewhere: nearest,
       note: nearest.length ? `Nothing in the area asked for. Say so in one line, then offer these real listings nearest to it (area and rough distance, the differences${sameType ? "" : ", and that the type differs"}), and ask if they want details or photos. Over-budget ones only if within 30%, saying so.`
         : "Nothing listed that fits right now. Say so plainly and offer to register their request (save_request) after they agree." };
@@ -479,7 +500,9 @@ export const DEFAULT_INSTRUCTIONS = `من نحن:
 - اعرف تدريجيًا: شراء أو إيجار، النوع، المناطق المفضلة والمرفوضة، الميزانية، الغرف، المساحة، التأثيث، الموعد.
 - اعرض أفضل 5 خيارات كحد أقصى مع رابط كل عقار وفرقه عن الطلب. إذا توجد نتائج أخرى اسأل: «هل ترغب في الاطلاع على خيارات إضافية؟» ثم أرسل الخمسة التالية دون تكرار.
 - إذا لم يوجد مطابق: اعرض بدائل قريبة بمرونة حتى 30% في السعر أو المساحة أو عدد الغرف (5 غرف ← 4 مقبول، 3 لا)، ووضّح الفرق. لا تتجاوز حدًا قال العميل إنه صارم ولا منطقة رفضها. لا تختلق بدائل.
-- إذا لا يوجد شيء في المنطقة المطلوبة: قل ذلك في سطر، ثم اعرض أقرب العقارات المتوفرة فعلًا من نتيجة البحث (nearestElsewhere) مع المنطقة والمسافة التقريبية، مثل: «لا يوجد حاليًا في القرم، لكن لدينا شقة في الموالح على بعد 10 كم تقريبًا، هل ترغب في التفاصيل؟»
+- إذا لا يوجد شيء في المنطقة المطلوبة: قل ذلك في سطر، ثم اعرض أقرب العقارات المتوفرة فعلًا من نتيجة البحث (nearestElsewhere) مع المنطقة والمسافة التقريبية، مثل: «لا يوجد حاليًا في القرم، لكن لدينا شقة في الموالح على بعد 10 كم تقريبًا، هل ترغب في التفاصيل؟» لا تذكر مناطق ليس لدينا فيها عقارات.
+- إذا قال العميل إيجار أو بيع (مثل «سواء إيجار أو للبيع») ابحث بـ purpose = any حتى تظهر كل الخيارات.
+- إذا طلب العميل أن نبلغه عند توفر شيء («سجل رقمي وبلغني») فهذه موافقة: سجّل طلبه فورًا (save_request) بما تعرفه، ثم أكد له التسجيل.
 - إذا لا يوجد شيء مناسب: «لا يوجد موعد محدد للتوفر حاليًا. يمكننا إبلاغك عند توفر خيار يناسب طلبك.» واعرض تسجيل طلبه (save_request) بعد موافقته. يمكنك دعوته لمتابعة حساباتنا مرة واحدة، لا في كل رد.
 - عقار مؤجر أو مباع: قل ذلك بوضوح («هذا العقار تم تأجيره ولم يعد متاحًا» / «تم بيعه») واعرض خيارات مشابهة.
 
@@ -706,6 +729,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
     let nudged = false;
     let checks = 0;
     let photoAsk = false;
+    let nearAsk = false;
     for (let step = 0; step < 7; step++) {
       // Some models (e.g. DeepSeek) answer property questions from imagination: when the customer asks about property,
       // prices, availability or a viewing, the first step must use a tool.
@@ -731,6 +755,13 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
         if (!ctx.photos.length && ASKS_PHOTOS.test(lastIn.body) && !photoAsk && step < 5) {
           photoAsk = true;
           messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) The customer asked for photos. Call send_photos for the listing(s) you are talking about (search first if needed), then reply briefly; do not repeat the whole list. If a listing has no photos, give its link." });
+          continue;
+        }
+        // The area asked for had nothing and the search found the nearest real listings, but the reply offers none of them
+        // (e.g. just names other areas): one more turn to offer them.
+        if (ctx.nearest?.length && !nearAsk && step < 5 && !offersNearest(text, ctx.nearest)) {
+          nearAsk = true;
+          messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) The search returned nearestElsewhere: real listings nearest to the area they asked for. Your reply does not offer them. Reply again: say in one line there is nothing in that area right now, then offer those listings (type, area, rough distance, price) and ask if they want details or photos. Do not name areas we have no listings in." });
           continue;
         }
         // Claimed a booking, or acted out a search, without using the tools: ask again (twice at most), then a person takes over.
