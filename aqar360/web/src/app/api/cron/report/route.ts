@@ -1,16 +1,13 @@
 import { NextResponse } from "next/server";
 
-import { dailyReport } from "@/lib/radar";
-import { tellAdminText } from "@/lib/wa-agent";
+import { maybeSendReport } from "@/lib/wa-agent";
 
-/** Vercel Cron (vercel.json) at 19:00 UTC = 23:00 Muscat: the day's report to the admin's WhatsApp (client brief: 11pm report).
- *  WhatsApp allows free text only within 24 hours of the admin's last message to the business number. */
+/** Vercel Cron (vercel.json), 19:00 UTC = 23:00 Muscat: a safety net for the daily report. The report goes at the hour the
+ *  admin chose in Agent settings, checked on every WhatsApp event too; this only sends it if that has not happened yet. */
 export async function GET(request: Request) {
   const secret = process.env.CRON_SECRET;
   if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
-  const text = await dailyReport();
-  const sent = await tellAdminText(text).catch(() => null);
-  return NextResponse.json({ ok: true, sent: !!sent });
+  return NextResponse.json({ ok: true, sent: await maybeSendReport() });
 }

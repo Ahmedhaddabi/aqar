@@ -8,8 +8,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { and, eq, inArray, like, ne, or } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, agentRuns, agentSources, agentSuggestions, areas, auditLog, contacts, marketListings, marketProjects, matches, properties, requests, sessions, users } from "@/db/schema";
-import { dailyReport, projectKey, radarMessage, socialPosts } from "@/lib/radar";
+import { activities, agentRuns, agentSources, agentSuggestions, areas, auditLog, contacts, marketListings, marketProjects, matches, properties, requests, sessions, settings, users } from "@/db/schema";
+import { dailyReport, projectKey, radarMessage, reportDue, socialPosts } from "@/lib/radar";
+import { maybeSendReport } from "@/lib/wa-agent";
 import { collect, decideSuggestion, findings, marketFitMessage, runAgent, syncSuggestions } from "@/lib/agent";
 import { answerJson, connectedReader, type Fetcher, guessArea, guessKind, htmlToText, listingsFromReader, listingsFromStructuredData, openPage, publicAddress, robotsDecision, scrubPersonal } from "@/lib/agent-web";
 import { integrationConfig, integrationOverview, removeIntegration, saveIntegration, usableModels } from "@/lib/integrations";
@@ -258,6 +259,22 @@ try {
 
   const report = await dailyReport();
   check("the 11pm report has the day's numbers", report.includes("تقرير عقار اليومي") && report.includes("مشاريع:") && report.includes("طلبات جديدة"), report);
+
+  // The report goes at the admin's hour (Muscat), once a day, whatever checks it first.
+  check("report: not before the chosen hour", reportDue("21:00", null, new Date("2026-12-12T16:59:00Z")) === null);
+  check("report: due after the hour (Muscat day)", reportDue("21:00", null, new Date("2026-12-12T17:05:00Z")) === "2026-12-12");
+  check("report: not twice the same day", reportDue("21:00", "2026-12-12", new Date("2026-12-12T19:00:00Z")) === null);
+  check("report: switched off", reportDue("", null, new Date()) === null);
+  const oldReport = await db.select().from(settings).where(inArray(settings.key, ["waReportTime", "waReportSentDay"]));
+  await db.delete(settings).where(inArray(settings.key, ["waReportTime", "waReportSentDay"]));
+  await db.insert(settings).values({ key: "waReportTime", value: "08:00" });
+  const reports: string[] = [];
+  const at = new Date("2026-12-12T05:30:00Z"); // 09:30 Muscat
+  const r1 = await maybeSendReport(at, async (t) => { reports.push(t); return "wamid"; });
+  const r2 = await maybeSendReport(at, async (t) => { reports.push(t); return "wamid"; });
+  check("report: sent once at the admin's hour, not again on the next check", r1 && !r2 && reports.length === 1 && reports[0].includes("تقرير"));
+  await db.delete(settings).where(inArray(settings.key, ["waReportTime", "waReportSentDay"]));
+  if (oldReport.length) await db.insert(settings).values(oldReport);
   const contactMessages = await db.select().from(activities).where(eq(activities.requestId, r.id));
   check("nothing is created for staff or customers without a button", contactMessages.length === 0);
 

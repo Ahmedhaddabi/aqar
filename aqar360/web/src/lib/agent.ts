@@ -227,6 +227,7 @@ export async function maybeRunAgent() {
     on conflict (key) do update set value = excluded.value
     where (${settings.value} #>> '{}')::timestamptz < now() - interval '1 hour' returning key`);
   if (claimed.length) await runAgent("hourly");
+  await (await import("./wa-agent")).maybeSendReport().catch(() => null); // the admin's daily report, if its hour has passed
 }
 
 // ---- 3. Actions: only these exist, and only a person can start them ------------------------------------------------

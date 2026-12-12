@@ -236,3 +236,12 @@ export async function dailyReport(now = new Date()) {
     "التفاصيل في لوحة الإدارة ← الوكيل.",
   ].join("\n");
 }
+
+/** Is the report due? The admin's hour (Muscat) has passed today and today's report has not gone yet. */
+export function reportDue(time: string, lastSentDay: string | null, now = new Date()) {
+  if (!/^\d{2}:\d{2}$/.test(time)) return null;
+  const m = new Date(now.getTime() + 4 * 3_600_000); // Muscat is UTC+4 all year
+  const day = m.toISOString().slice(0, 10);
+  const [h, min] = time.split(":").map(Number);
+  return m.getUTCHours() * 60 + m.getUTCMinutes() >= h * 60 + min && lastSentDay !== day ? day : null;
+}

@@ -72,6 +72,12 @@ export default async function WhatsAppInbox({ searchParams }: { searchParams: Pr
                 : <input name="model" defaultValue={bot.model} dir="ltr" spellCheck={false} placeholder={ai?.model ?? ""} />}
             </Field>
             <Field label={t.adminPhone} help={t.adminPhoneHelp}><input name="adminPhone" type="tel" defaultValue={bot.adminPhone} dir="ltr" placeholder="9xxxxxxx" /></Field>
+            <Field label={t.reportTime} help={t.reportTimeHelp}>
+              <select name="reportTime" defaultValue={bot.reportTime || "off"}>
+                <option value="off">{t.reportOff}</option>
+                {Array.from({ length: 24 }, (_, h) => `${String(h).padStart(2, "0")}:00`).map((v) => <option key={v} value={v}>{v}</option>)}
+              </select>
+            </Field>
             <Field label={t.voiceModel} help={t.voiceModelHelp}><input name="voiceModel" defaultValue={bot.voiceModel} dir="ltr" spellCheck={false} /></Field>
             <p className="a-muted"><small>{t.privacy}</small></p>
             <div className="a-actions"><button className="a-btn primary" type="submit">{t.save}</button></div>

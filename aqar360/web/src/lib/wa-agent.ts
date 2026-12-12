@@ -17,7 +17,7 @@ import {
 } from "@/db/schema";
 
 import { siteUrl } from "./config";
-import { brochureReply, readBrochure, saveProjects } from "./radar";
+import { brochureReply, dailyReport, readBrochure, reportDue, saveProjects } from "./radar";
 import { integrationConfig, openRouterAudioModels } from "./integrations";
 import { FORM_OPTIONS, submitForm } from "./intake";
 import { nearbyPlaces } from "./nearby";
@@ -29,13 +29,13 @@ import { adminPhone, downloadMedia, recordOut, sendImage, sendText, showTyping, 
 
 // ---- Settings -------------------------------------------------------------------------------------------------------
 export const BOT_KEYS = ["waBotEnabled", "waBotMode", "waBotHours", "waBotDailyCap", "waBotDelay", "waBotModel", "waBotInstructions", "waBotAvoid",
-  "waAdminPhone", "waBotVoiceModel"] as const;
+  "waAdminPhone", "waBotVoiceModel", "waReportTime"] as const;
 /** Voice notes: the admin's model if set, else whichever OpenRouter models can listen to audio today (models get retired). */
 export const DEFAULT_VOICE_MODEL = "";
 export type BotMode = "auto" | "approve";
 export type BotHours = "always" | "after_hours";
 export type BotSettings = { enabled: boolean; mode: BotMode; hours: BotHours; dailyCap: number; /** Seconds to wait before answering (several quick messages get one reply). */ delay: number; model: string; instructions: string; avoid: string;
-  customInstructions: boolean; adminPhone: string; voiceModel: string };
+  customInstructions: boolean; adminPhone: string; voiceModel: string; /** "HH:MM" Muscat time for the daily report, or "" for no report. */ reportTime: string };
 
 export async function botSettings(): Promise<BotSettings> {
   const rows = await db.select().from(settings).where(inArray(settings.key, [...BOT_KEYS]));
@@ -45,7 +45,8 @@ export async function botSettings(): Promise<BotSettings> {
     delay: Number.isFinite(Number(get("waBotDelay"))) && get("waBotDelay") !== undefined ? Math.min(Math.max(Number(get("waBotDelay")), 0), 60) : 2,
     model: String(get("waBotModel") ?? "").trim(), instructions: String(get("waBotInstructions") ?? "").trim() || DEFAULT_INSTRUCTIONS,
     avoid: String(get("waBotAvoid") ?? "").trim(), customInstructions: !!String(get("waBotInstructions") ?? "").trim(),
-    adminPhone: String(get("waAdminPhone") ?? "").trim(), voiceModel: String(get("waBotVoiceModel") ?? "").trim() || DEFAULT_VOICE_MODEL };
+    adminPhone: String(get("waAdminPhone") ?? "").trim(), voiceModel: String(get("waBotVoiceModel") ?? "").trim() || DEFAULT_VOICE_MODEL,
+    reportTime: get("waReportTime") === undefined ? "23:00" : /^\d{2}:\d{2}$/.test(String(get("waReportTime"))) ? String(get("waReportTime")) : "" };
 }
 
 /** Office hours in Muscat: Sunday to Thursday, 08:00–17:00 (the weekend is Friday and Saturday). */
@@ -960,6 +961,22 @@ async function tellAdmin(dryRun: boolean | undefined, text: string) {
 
 /** For other parts of the system (the listings agent): a plain message to the admin's WhatsApp, if the 24-hour window is open. */
 export const tellAdminText = (text: string) => tellAdmin(false, text);
+
+/**
+ * The daily report at the admin's chosen hour (Agent settings). Vercel only runs scheduled jobs daily, so this is also
+ * checked on every WhatsApp event, admin page visit and daily job: the first check after the hour sends it, once a day.
+ */
+export async function maybeSendReport(now = new Date(), send: (text: string) => Promise<unknown> = tellAdminText) {
+  const { reportTime } = await botSettings();
+  const [last] = await db.select().from(settings).where(eq(settings.key, "waReportSentDay"));
+  const day = reportDue(reportTime, last ? String(last.value) : null, now);
+  if (!day) return false;
+  // Claim the day first, so two checks at the same moment send one report.
+  const claimed = await db.execute(sql`insert into ${settings} (key, value) values ('waReportSentDay', to_jsonb(${day}::text))
+    on conflict (key) do update set value = excluded.value where ${settings.value} #>> '{}' is distinct from ${day} returning key`);
+  if (!claimed.length) return false;
+  return !!(await send(await dailyReport(now)).catch(() => null));
+}
 
 async function pingAdmin(q: Question, contact: typeof contacts.$inferSelect, dryRun?: boolean) {
   const waId = await tellAdmin(dryRun, `❓ سؤال #${q.id} من عميل\n${contact.name} (${contact.phone})${q.propertyCode ? `\nالعقار: ${q.propertyCode}` : ""}\nالسؤال: ${q.question}${q.summary ? `\n${q.summary}` : ""}\n\nرد على هذه الرسالة بالجواب، وسأرسله للعميل.`);
