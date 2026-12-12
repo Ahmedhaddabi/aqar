@@ -6,7 +6,7 @@ import type { Map as MapLibreMap } from "maplibre-gl";
 import type { Locale } from "@/lib/config";
 
 /** Each kind of place is a small white badge with an icon, so it can't be mistaken for a listing (listings are coloured dots). */
-const ICONS = { mosque: "🕌", shopping: "🛒", health: "🏥", school: "🎓", food: "☕" } as const;
+const ICONS = { mosque: "🕌", shopping: "🛒", health: "🏥", school: "🎓", restaurant: "🍽️", cafe: "☕" } as const;
 type Cat = keyof typeof ICONS;
 
 const CLASSES: Record<Cat, string[]> = {
@@ -14,8 +14,12 @@ const CLASSES: Record<Cat, string[]> = {
   shopping: ["shop", "grocery", "clothing_store", "department_store", "mall", "supermarket"],
   health: ["hospital", "pharmacy", "doctors", "clinic", "dentist"],
   school: ["school", "college", "kindergarten", "university"],
-  food: ["cafe", "restaurant", "fast_food", "bakery", "ice_cream"],
+  restaurant: ["restaurant", "fast_food", "food_court"],
+  cafe: ["cafe", "bakery", "ice_cream"],
 };
+// Some tiles file a restaurant under a broader class (e.g. "shop") and keep "restaurant" only in its subclass,
+// so the subclass is checked first: a restaurant must never show the shopping cart.
+const BY_SUBCLASS: Cat[] = ["restaurant", "cafe"];
 
 /** A 26 px white round badge with a thin grey ring and the icon in the middle (drawn at 2x for sharp screens). */
 function badge(icon: string) {
@@ -59,8 +63,12 @@ export function addPlaces(map: MapLibreMap, lang: Locale) {
         icon.push(classes, `aqar-${cat}`);
       }
       icon.push("aqar-shopping");
+      const sub = ["coalesce", ["get", "subclass"], ""];
+      const iconExpr: unknown[] = ["case"];
+      for (const cat of BY_SUBCLASS) iconExpr.push(["in", sub, ["literal", CLASSES[cat]]], `aqar-${cat}`);
+      iconExpr.push(icon);
       const all = Object.values(CLASSES).flat();
-      const filter = ["in", ["get", "class"], ["literal", all]] as const;
+      const filter = ["any", ["in", ["get", "class"], ["literal", all]], ["in", sub, ["literal", all]]] as const;
       const name = lang === "ar"
         ? ["coalesce", ["get", "name:ar"], ["get", "name"]]
         : ["coalesce", ["get", "name:en"], ["get", "name_en"], ["get", "name:latin"], ["get", "name"]];
@@ -68,7 +76,7 @@ export function addPlaces(map: MapLibreMap, lang: Locale) {
         id: "aqar-places", type: "symbol", source, "source-layer": "poi", minzoom: 13,
         filter: filter as never,
         layout: {
-          "icon-image": icon as never, "icon-size": ["interpolate", ["linear"], ["zoom"], 13, 0.7, 16, 1] as never,
+          "icon-image": iconExpr as never, "icon-size": ["interpolate", ["linear"], ["zoom"], 13, 0.7, 16, 1] as never,
           "icon-allow-overlap": false, "symbol-sort-key": ["get", "rank"] as never,
           // Names only when zoomed in close; the icon stays even when its name has no room.
           "text-field": ["step", ["zoom"], "", 14.5, name] as never, "text-font": font, "text-size": 11.5,
