@@ -392,7 +392,7 @@ try {
   const rfb = await agentReply(voiceIn.contactId, fb.inbound[0].messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "تم حجز موعد المعاينة بنجاح! السبت 10 صباحًا" })]) });
   const fbTexts = sent.slice(sentBeforeFb).map((x) => x.text ?? "");
   check("fake booking: asked twice to really book, then a person takes over; the claim is never sent", rfb.status === "handover"
-    && JSON.stringify(requests[requests.length - 1].messages).includes("nothing was booked") && !fbTexts.some((x) => x.includes("تم حجز")), JSON.stringify([rfb, fbTexts]));
+    && JSON.stringify(requests[requests.length - 1].messages).includes("are not real") && !fbTexts.some((x) => x.includes("تم حجز")), JSON.stringify([rfb, fbTexts]));
   await setPaused(voiceIn.contactId, false, null);
   const fs2 = await waIn(phone2, { type: "text", text: { body: "عندكم شقق للإيجار؟" } });
   const rfs = await agentReply(voiceIn.contactId, fs2.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
@@ -427,6 +427,17 @@ try {
     () => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1`, count: 1 } }] }),
     () => ({ text: "Here you go 👇" })]) });
   check("photos asked but not sent: asked again, then sent", rph.photos === 1 && rph.text === "Here you go 👇", JSON.stringify(rph));
+  const it = await waIn(phone2, { type: "text", text: { body: `I want to visit ${tag}-A1` } });
+  const rit = await agentReply(voiceIn.contactId, it.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }),
+    () => ({ text: "Here are the available viewing times:\n1. Saturday 10:00 AM\n2. Sunday 4:00 PM" }),
+    () => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A1` } }] }),
+    () => ({ text: "Free times: Sunday 15:00 or Monday 09:00. Which suits you?" })]) });
+  check("invented viewing times: made to read the real calendar first", rit.status === "sent" && rit.text?.startsWith("Free times") === true, JSON.stringify(rit));
+  const bc = await waIn(phone2, { type: "text", text: { body: "Sunday 15:00 please" } });
+  const rbc = await agentReply(voiceIn.contactId, bc.inbound[0].messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "Got it! One moment, please...\n(Booking confirmed!)\nYour viewing is now scheduled!" })]) });
+  check("'(Booking confirmed!)' without booking: never sent, a person takes over", rbc.status === "handover" && !rbc.text?.includes("confirmed"), JSON.stringify(rbc));
+  await setPaused(voiceIn.contactId, false, null);
   const rv2 = await waIn(phone2, { type: "text", text: { body: `I want to see ${tag}-A1 on Sunday evening` } });
   const sentBeforeRv = sent.length;
   await agentReply(voiceIn.contactId, rv2.inbound[0].messageId, { waitMs: 0, chat: fakeAi([

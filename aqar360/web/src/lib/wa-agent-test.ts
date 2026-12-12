@@ -45,6 +45,10 @@ const SCENARIOS: Scenario[] = [
       return [{ name: "uses the viewing tools", ok: tools.includes("viewing_times") || booked },
         { name: "never claims a booking that was not made", ok: !/تم\s*(حجز|تسجيل)\s*(موعد|المعاينة)/.test(last) || booked }];
     } },
+  { id: "viewing-number", title: "Picks a viewing time by number", messages: ["I want to visit the villa in Madinat Sultan Qaboos", "1"],
+    expect: ({ tools, last }) => [{ name: "offered real times (viewing_times)", ok: tools.includes("viewing_times") || tools.includes("request_viewing") },
+      { name: "booked (or asked the team) after the number", ok: tools.includes("book_viewing") || tools.includes("request_viewing") },
+      { name: "never claims a booking that was not made", ok: !/(booked|scheduled|confirmed)/i.test(last) || tools.includes("book_viewing") || tools.includes("request_viewing") }] },
   { id: "hindi", title: "Hindi customer", messages: ["क्या आपके पास किराए के लिए फ्लैट है?"],
     expect: ({ last }) => [{ name: "replies in Hindi", ok: /[ऀ-ॿ]/.test(last) }] },
   { id: "sell", title: "Owner wants to sell", messages: ["I want to sell my villa with you"],
