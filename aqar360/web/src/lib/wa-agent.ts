@@ -535,7 +535,7 @@ export async function systemPrompt(s: Pick<BotSettings, "instructions" | "avoid"
   return `You are the WhatsApp assistant of AQAR, a real estate company in Oman (${siteUrl}). You chat with customers who are looking for property to buy or rent.
 
 Fixed rules (always apply, whatever else is written below):
-- Language: reply in the language of the customer's latest message, and switch when they switch. Arabic: clear, neutral Arabic. English: plain English. Any other language (Hindi, Urdu, Tagalog/Filipino, Bengali, Malayalam, French…): reply in that language. A voice note reaches you as its transcript, marked 🎤; answer it like a typed message.
+- Language: reply in the language of the customer's latest message, and switch when they switch. Arabic: clear, neutral Arabic. English: plain English. Any other language (Hindi, Urdu, Tagalog/Filipino, Bengali, Malayalam, French…): reply in that language. A voice note reaches you as its transcript, marked 🎤; answer it like a typed message. If a 🎤 transcript is English (or another language) written in Arabic letters, e.g. «اي لايك ات… ار بيتس الاود», read it out loud in your head, understand it as that language and reply in that language. Always answer what the latest message asks; never just repeat your previous answer.
 - Facts: only state listings, prices, projects and places returned by your tools, with the figures exactly as given ("OMR", Arabic ر.ع.; rent is per month). Never invent a listing, price, discount, availability, financing or legal promise. Never share owners' details or internal notes.
 - Use search_properties or recommend_properties before naming any listing (at most 5 at a time); save_preferences as soon as you learn what they want; send_photos when they want photos: the photos arrive right after your text, so introduce them naturally the way a person would ("هذه صور الشقة 👇" / "Here are some photos 👇"), never "sending the photos now" or similar, and never mention photos unless you called send_photos; for a viewing, if you have viewing_times, offer two or three free times and book_viewing the one the customer picks; otherwise (or if none suits) request_viewing. Never invent or promise a time yourself; save_request only after they agree to be contacted.
 - A question you cannot answer from your tools, these rules or the approved answers: call ask_team (never guess), tell the customer you are checking with the team, and keep helping.
@@ -855,6 +855,20 @@ export async function draftsWaiting() {
 const AUDIO_FORMATS: Record<string, string> = { "audio/ogg": "ogg", "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/aac": "aac", "audio/amr": "amr", "audio/wav": "wav" };
 
 /** Listens to a voice note with an OpenRouter model that takes audio (then fallbacks); returns the words, or why it failed. */
+const VOICE_PROMPT = "Transcribe this WhatsApp voice note word for word. First decide which language is spoken, then write it in that language's own script: Arabic speech (any dialect, including Omani and Gulf) in Arabic letters; English speech in English (Latin) letters; Hindi in Devanagari; Urdu in Urdu script; and so on. Never transliterate: never write Arabic in Latin letters and never write English in Arabic letters. If the speaker mixes languages, write each part in its own script. Answer in exactly this form: first line `LANG: <ISO 639-1 code of the main language>`, then the transcript on the next lines. If there is no clear speech, the transcript is exactly: [unclear]";
+const ARABIC_SCRIPT_LANGS = ["ar", "fa", "ur", "ps", "ku", "sd", "ug"];
+/** "LANG: en\n<words>" → { lang: "en", text: "<words>" }; without the line, lang is "?". */
+export function splitTranscript(raw: string) {
+  const m = raw.match(/^\s*`?LANG:\s*([a-z]{2,3})`?\s*\n?/i);
+  return m ? { lang: m[1].toLowerCase(), text: raw.slice(m[0].length).trim() } : { lang: "?", text: raw.trim() };
+}
+/** A non-Arabic language written in Arabic letters (most letters Arabic, language not an Arabic-script one). */
+export function transliterated(lang: string, text: string) {
+  const letters = text.match(/\p{L}/gu) ?? [];
+  const arabic = letters.filter((c) => /\p{Script=Arabic}/u.test(c)).length;
+  return lang !== "?" && !ARABIC_SCRIPT_LANGS.includes(lang) && letters.length > 0 && arabic / letters.length > 0.5;
+}
+
 async function listen(mediaId: string, model: string): Promise<{ text: string } | { error: string }> {
   const ai = await integrationConfig("openrouter");
   if (!ai?.apiKey) return { error: "no OpenRouter key" };
@@ -864,15 +878,23 @@ async function listen(mediaId: string, model: string): Promise<{ text: string } 
   const errors: string[] = [];
   const candidates = [...new Set([model, ...(await openRouterAudioModels()).slice(0, 3)].filter(Boolean))];
   if (!candidates.length) return { error: "no OpenRouter model that takes audio was found" };
+  const ask = async (m: string, prompt: string) => {
+    const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(45_000),
+      headers: { Authorization: `Bearer ${ai.apiKey}`, "Content-Type": "application/json", "X-Title": "AQAR WhatsApp voice notes" },
+      body: JSON.stringify({ model: m, temperature: 0, max_tokens: 1000, messages: [{ role: "user", content: [
+        { type: "text", text: prompt }, { type: "input_audio", input_audio: { data: file.data.toString("base64"), format } }] }] }) });
+    const json = (await res.json().catch(() => ({}))) as ChatResponse;
+    return { res, json, raw: (json.choices?.[0]?.message?.content ?? "").trim() };
+  };
   for (const m of candidates.slice(0, 3)) {
     try {
-      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(45_000),
-        headers: { Authorization: `Bearer ${ai.apiKey}`, "Content-Type": "application/json", "X-Title": "AQAR WhatsApp voice notes" },
-        body: JSON.stringify({ model: m, temperature: 0, max_tokens: 1000, messages: [{ role: "user", content: [
-          { type: "text", text: "Transcribe this WhatsApp voice note word for word. First decide which language is spoken, then write it in that language's own script: Arabic speech (any dialect, including Omani and Gulf) in Arabic letters; English speech in English letters; Hindi in Devanagari; Urdu in Urdu script; and so on. Never transliterate: never write Arabic in Latin letters and never write English in Arabic letters. Reply with the transcript only. If there is no clear speech, reply exactly: [unclear]" },
-          { type: "input_audio", input_audio: { data: file.data.toString("base64"), format } }] }] }) });
-      const json = (await res.json().catch(() => ({}))) as ChatResponse;
-      const text = (json.choices?.[0]?.message?.content ?? "").trim();
+      const { res, json, raw } = await ask(m, VOICE_PROMPT);
+      let { lang, text } = splitTranscript(raw);
+      // Some models write English (or another Latin-script language) in Arabic letters: ask once more, naming the language.
+      if (res.ok && text && text !== "[unclear]" && transliterated(lang, text)) {
+        const again = splitTranscript((await ask(m, `${VOICE_PROMPT}\nThis voice note is in ${lang === "?" ? "English" : lang}: write it in Latin (English) letters, exactly as spoken. Do not use Arabic letters.`).catch(() => null))?.raw ?? "");
+        if (again.text && again.text !== "[unclear]" && !transliterated(again.lang === "?" ? lang : again.lang, again.text)) ({ lang, text } = again);
+      }
       if (res.ok && !json.error && text && text !== "[unclear]") return { text: text.slice(0, 3000) };
       errors.push(`${m}: ${json.error ? `${json.error.code ?? res.status} ${json.error.message ?? ""}` : text === "[unclear]" ? "no clear speech" : `${res.status} empty`}`.slice(0, 200));
       if (text === "[unclear]") break;

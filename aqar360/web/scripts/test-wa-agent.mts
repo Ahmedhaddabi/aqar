@@ -9,7 +9,7 @@ import { and, eq, inArray, like } from "drizzle-orm";
 import { db } from "@/db";
 import { activities, agentKnowledge, agentQuestions, areas, requests as requestsT, chatUsage, contacts, images, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
-import { adminMessage, agentReply, botSettings, forWhatsApp, toolCallInText, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
+import { adminMessage, agentReply, botSettings, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
 import { handleWebhook } from "@/lib/whatsapp";
 
 let failures = 0;
@@ -431,6 +431,9 @@ try {
   check("nothing in the area: reply that skips the nearest listings is asked again to offer them", rnq.status === "sent" && rnq.text?.includes(`${tag}-A1`) === true, JSON.stringify(rnq));
   const sr = await runTool("save_request", { purpose: "Rent", property_type: "Apartment", notes: "rent or buy, Qurum", customer_agreed: true }, vctx) as { ok: boolean; request_number?: string; error?: string };
   check("save request: works without a budget or areas", sr.ok && !!sr.request_number, JSON.stringify(sr));
+  const tr = splitTranscript("LANG: en\nاوكي جود اي لايك ات سو جيس ون مور كويستشن ار بيتس الاود");
+  check("voice: English written in Arabic letters is spotted (asked again in Latin letters)", tr.lang === "en" && transliterated(tr.lang, tr.text)
+    && !transliterated("ar", "شو عندكم في القرم") && !transliterated("en", "are pets allowed") && !transliterated("?", "اوكي جود"), JSON.stringify(tr));
   check("WhatsApp formatting: markdown links and bold converted", forWhatsApp("**Villa** [View Details](https://x.com/p/1)\n## Hi") === "*Villa* View Details: https://x.com/p/1\nHi");
   const ph = await waIn(phone2, { type: "text", text: { body: "Zayn, arsil li sura" } });
   const rph = await agentReply(voiceIn.contactId, ph.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
