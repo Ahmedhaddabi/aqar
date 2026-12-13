@@ -146,6 +146,7 @@ export async function bookOnline(contactId: number, matchId: number, slotIso: st
       href: `/admin/requests/${row.r.id}`, key: `viewing_booked:${result.activityId}` });
   await sendMessage({ key: `viewing_booked:${result.activityId}`, template: "viewing_booked", contactId, requestId: row.r.id, purpose: "transactional",
     vars: { when, property: propertyText(row.p), number: row.r.number, portal: portalLink(contactId) } }).catch((e) => console.error("viewing confirmation failed:", (e as Error).message));
+  await tellAdminWa(`📅 ${replaces ? "تغيير موعد معاينة" : "حجز معاينة جديد"} (من الموقع)\n${row.r.number}\nالعقار: ${row.p.code}\nالموعد: ${whenText(at, "ar")}`);
   await audit("viewing_booked_online", "request", row.r.id, { activityId: result.activityId, propertyId: row.p.id, replaces: replaces ?? null });
   return result;
 }
@@ -191,6 +192,7 @@ export async function cancelOnline(contactId: number, activityId: number, opts: 
     await notify({ userIds: [a.userId ?? r?.assignedTo], app: "crm", roles: a.userId || r?.assignedTo ? ["admin"] : ["admin", "manager"] },
       { kind: "viewing_cancelled", title: `${r?.number ?? ""} · ${whenText(a.dueAt!, "en")}`.trim(), href: r ? `/admin/requests/${r.id}` : undefined,
         key: `viewing_cancelled:${a.id}` });
+    await tellAdminWa(`❌ إلغاء معاينة${r ? `\n${r.number}` : ""}\nالموعد كان: ${whenText(a.dueAt!, "ar")}`);
   }
   await audit("viewing_cancelled_online", "request", a.requestId, { activityId: a.id });
   return true;
@@ -213,4 +215,10 @@ export async function toggleSaved(contactId: number, matchId: number) {
 export async function savedByContact(contactId: number) {
   const rows = await db.select({ id: savedProperties.propertyId }).from(savedProperties).where(eq(savedProperties.contactId, contactId));
   return new Set(rows.map((r) => r.id));
+}
+
+/** The admin's own WhatsApp hears about website bookings too (same as WhatsApp-agent bookings); never blocks the booking. */
+async function tellAdminWa(text: string) {
+  try { const { tellAdminText } = await import("./wa-agent"); await tellAdminText(text); }
+  catch (error) { console.error("admin WhatsApp failed:", (error as Error).message); }
 }
