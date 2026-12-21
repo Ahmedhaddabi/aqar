@@ -138,7 +138,9 @@ export async function catalogFor(lang: "ar" | "en", cap = 30) {
       areaNames: [a?.nameAr, a?.nameEn].filter(Boolean) as string[],
       wilayat: w ? (lang === "ar" ? w.nameAr : w.nameEn) : null, wilayatNames: w ? [w.nameAr, w.nameEn] : [],
       photos: (counts.find((c) => c.id === p.id)?.n ?? 0) + (p.coverImage ? 1 : 0) > 0 ? "yes (send_photos)" : "none",
-      exactLocation: p.lat != null && p.lng != null && p.showExactLocation ? `https://www.google.com/maps?q=${p.lat},${p.lng}` : "not shared (area only)" };
+      exactLocation: p.lat != null && p.lng != null && p.showExactLocation ? `https://www.google.com/maps?q=${p.lat},${p.lng}` : "not shared (area only)",
+      // The listing's own text (who it is for, what the rent includes, contract terms), shortened.
+      about: ((lang === "ar" ? p.descriptionAr || p.descriptionEn : p.descriptionEn || p.descriptionAr) ?? "").replace(/\s+/g, " ").trim().slice(0, 420) || null };
   });
   return { list, more: rows.length > cap };
 }
@@ -1056,6 +1058,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
   const catalogText = !v2 ? "" : `OUR LISTINGS RIGHT NOW (the only properties that exist; use only these facts, word for word${catalog.more ? "; there are more: use search_properties to find others" : ""}):
 ${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available right now)"}
 When the customer asks what we have ("ويش عندكم", "الموجود", "what do you have"), list the matching listings with their links straight away; ask about budget or area only after. When they ask about one listing, answer about that one only; do not repeat the whole list. Each listing's type, area, price, rooms and size belong to that listing only: never move a fact from one listing to another.
+Conditions in a listing's "about" (who it is for, e.g. women only; what the rent includes; contract terms) are facts: mention the ones that matter to the customer's question (e.g. a women-only room for someone asking for bachelors).
 Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool gave the distance.
 Address the customer in the masculine/neutral form (تبا، قول لي) unless they say they are a woman; never switch to feminine forms on your own.
 Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby". Give a map link only where exactLocation is a link.`;
