@@ -1465,13 +1465,13 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     }
   }
   // Commission, fees, bank finance, interest: nothing in our data; the team answers. Never a figure from the model.
-  const MONEY_Q = /(عمول|سعي|السمسر|رسوم (الوكال|المكتب|السمسر|الخدم)|تمويل|قرض|فائدة|فايدة|تقسيط|أقساط|اقساط|commission|agency fee|broker(age)? fee|mortgage|\bloan|interest rate|financing|installment)/i;
+  const MONEY_Q = /(عمول|السمسر|رسوم (الوكال|المكتب|السمسر|الخدم)|تمويل|قرض|فائدة|فايدة|تقسيط|أقساط|اقساط|commission|agency fee|broker(age)? fee|mortgage|\bloan|interest rate|financing|installment)/i;
   if (v2 && text && !ctx.handedOver && MONEY_Q.test(ctx.lastAsk ?? "")) {
-    const known = [context, catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join(" ");
-    if (!MONEY_Q.test(known)) {
+    const known = messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")).join(" ");
+    if (!/(عمول|commission|تمويل|financing|mortgage)/i.test(known)) {
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500),
         summary: "سؤال العميل عن العمولة / الرسوم / التمويل (أُرسل تلقائيًا)." }, ctx).catch(() => null);
-      const rest = text.split(/\n\s*\n/).filter((p) => !MONEY_Q.test(p) && !/%|نسبة|بنك|bank|rate/i.test(p) && /\/properties\//.test(p)).join("\n\n");
+      const rest = text.split(/\n\s*\n/).filter((p) => !MONEY_Q.test(p) && !/%|نسبة|بنك|bank|rate|التمويل|الفايدة/i.test(p) && /\/properties\//.test(p)).join("\n\n");
       const line = lang === "ar" ? "سؤالك عن هالشي وصلته للفريق، وبيردون عليك هني إن شاء الله." : "I've passed your question to the team; they'll reply here shortly.";
       text = rest ? `${line}\n\n${rest}` : line;
     }
@@ -1548,7 +1548,9 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // Still mixing rent and sale: the other kind's listings go (whole paragraphs / numbered items that name them).
   if (v2 && wrongPurpose(text).length) {
     const bad = wrongPurpose(text);
-    const kept = text.split(/\n\s*\n/).filter((para) => !bad.some((c) => para.toUpperCase().includes(c))).join("\n\n").trim();
+    // A paragraph that says plainly the listing is for the OTHER purpose (our own note) stays.
+    const OTHER_NOTE = /(بيع مو للإيجار|إيجار مو للبيع|for sale, not rent|for rent, not sale)/;
+    const kept = text.split(/\n\s*\n/).filter((para) => OTHER_NOTE.test(para) || !bad.some((c) => para.toUpperCase().includes(c))).join("\n\n").trim();
     text = kept.length > 30 && /\/properties\//.test(kept) ? kept
       : await listingsFallback(ctx, [...turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ")).catch(() => kept);
   }

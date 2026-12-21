@@ -644,6 +644,18 @@ try {
   const c3req = requests[requests.length - 1];
   check("message during an answer: second answer sees the first reply", JSON.stringify(c3req.messages).includes("Let me know the area you like."));
   check("nothing left to answer afterwards", (await agentReply(c1.contactId, null, { waitMs: 0, chat: slowAi("x") })).reason === "already_answered");
+  // Rent asked for a villa that is only for sale: the reply says it is for sale, with its real price.
+  const phone5 = "+96890000091";
+  const rentSale = await customerSays(phone5, "كم ايجار فيلا القرم تجربة بالشهر؟");
+  const srOut = await agentReply(rentSale.contactId, rentSale.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "ما عندنا فلل للإيجار في القرم تجربة الحين." })]) });
+  made.contacts.push(rentSale.contactId);
+  const srText = (await db.select().from(waMessages).where(and(eq(waMessages.contactId, rentSale.contactId), eq(waMessages.direction, "out")))).map((m) => m.body).join("\n");
+  check("rent asked for a sale-only villa: says it is for sale with the price", /للـبيع مو للإيجار/.test(srText) && /180,000/.test(srText) && srText.includes(`${tag}-V1`), srText || JSON.stringify(srOut));
+  // Commission questions: never a figure from the model; the team is asked.
+  const commAsk = await customerSays(phone5, "كم عمولتكم على الايجار؟");
+  await agentReply(commAsk.contactId, commAsk.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "العمولة عندنا نص شهر من الإيجار." })]) });
+  const cmText = (await db.select().from(waMessages).where(and(eq(waMessages.contactId, commAsk.contactId), eq(waMessages.direction, "out")))).map((m) => m.body).at(-1) ?? "";
+  check("commission: no figure, the team is asked", /وصلته للفريق/.test(cmText) && !/نص شهر/.test(cmText), cmText);
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });
