@@ -1,6 +1,7 @@
 // Agent lab: runs pretend-customer conversations through the WhatsApp agent with the REAL model (dry run: nothing is
 // sent, the temporary contact is deleted), so the agent can be tested and broken on purpose before customers do.
-// Closed unless the setting "agentLabKey" holds a long secret; the caller passes it as ?key=.
+// Open on preview deployments only, which Vercel Authentication already guards (only the team can open them);
+// on production it stays closed unless the setting "agentLabKey" holds a long secret, passed as ?key=.
 import { timingSafeEqual } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
@@ -14,6 +15,7 @@ export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
 async function allowed(key: string | null) {
+  if (process.env.VERCEL_ENV === "preview") return true;
   const [row] = await db.select().from(settings).where(eq(settings.key, "agentLabKey"));
   const secret = typeof row?.value === "string" ? row.value : "";
   if (secret.length < 24 || !key) return false;
