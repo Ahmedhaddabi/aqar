@@ -661,7 +661,9 @@ export type AgentDeps = {
 };
 /** A reply that talks about sending photos, in Arabic or English. */
 /** The reply says the team will be asked / will get back (so a question must reach the admin). */
-const PROMISES_TEAM = /(check|confirm|ask|verify)[^.\n]{0,30}\b(team|colleagues)\b|\bteam\b[^.\n]{0,25}(notified|informed|will (get back|reply|confirm|let you know))|get back to you|(أتحقق|أتأكد|أسأل|سأسأل|راح أسأل|بسأل|أراجع|أرجع|سأرجع|أتواصل)[^.\n]{0,30}(الفريق|فريق|الإدارة|الزملاء)|(الفريق|فريق عقار)[^.\n]{0,25}(بيرد|سيرد|سيتواصل|سيؤكد|يرد عليك|بيرجع)|أرجع لك|أعود إليك/i;
+const PROMISES_TEAM = /(check|confirm|ask|verify)[^.\n]{0,30}\b(team|colleagues)\b|\bteam\b[^.\n]{0,25}(notified|informed|will (get back|reply|confirm|let you know))|get back to you|(أتحقق|أتأكد|أسأل|سأسأل|راح أسأل|بسأل|أراجع|أرجع|سأرجع|أتواصل)[^.\n]{0,30}(الفريق|فريق|الإدارة|الزملاء)|(الفريق|فريق عقار)[^.\n]{0,25}(بيرد|سيرد|سيتواصل|سيؤكد|يرد عليك|بيرجع)|أرجع لك|ارجع لك|أعود إليك|(أ|ا)رد عليك|وأرد|وارد عليك|برد عليك|بخبرك/i;
+/** Says it is checking WITH THE TEAM (then the team really is asked): not a stall. */
+const ASKS_TEAM = (t: string) => PROMISES_TEAM.test(t) && /(الفريق|فريق|الإدارة|\bteam\b)/i.test(t);
 const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|بأرسل|بطرش|اطرش|أطرش)[^.\n]{0,25}(صور|الصور)|(صور|الصور)[^.\n]{0,20}(👇|تحت)|\b(send|sending|sent)\b[^.\n]{0,25}\b(photos?|pictures?|images?)\b|\b(photos?|pictures?)\b[^.\n]{0,15}(below|👇)/i;
 
 /** A customer message about property, prices, availability or viewings: the agent must check the data before replying. */
@@ -814,13 +816,16 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
 /** Hedged guesses presented to the customer. */
 const GUESS = /(احتمال\s*(كبير|وارد)?\s*(يكون|انه|إنه|أنه|فيها|فيه)|غالب[اًا]?\s*(فيها|فيه|يكون)|على\s*الأغلب|أكيد\s*فيها|أظن|اظن|أعتقد|اعتقد|يمكن\s*(فيها|فيه)|\bprobably\b|\blikely\b|\bI (think|believe|guess)\b|should (have|include)|most villas)/i;
 /** Talk about what is near a property: streets, shops, landmarks, minutes away. */
+const LOCATION_ASK = /(وين|موقع|لوكيشن|لوكيشين|location|where|map|خريط)/i;
 const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|بالقرب|مقابل|دقائق\s+(من|عن)|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|\bnear(by)?\b|next to|walking distance|minutes? (from|away)|close to|opposite)/i;
+/** Named landmarks (a street, a mall, a hypermarket): never fine without property_details, even next to "nearest listings". */
+const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|next to|walking distance|opposite|\bmall\b|supermarket|hypermarket)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
 const FORMAL_AR = /(يمكنني|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور)/;
 const KIND_AR: Record<string, string> = { apartment: "شقة", villa: "فيلا", shop: "محل", room: "غرفة", commercial: "محل تجاري", land: "أرض", office: "مكتب", house: "بيت", building: "بناية", warehouse: "مخزن" };
 
 /** The real available listings, written plainly with their links: used when the model would not look them up itself. */
-async function listingsFallback(ctx: Ctx, asked = ""): Promise<string> {
+async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<string> {
   const all = (await catalogFor(ctx.lang, 12)).list;
   if (!all.length) return "";
   // Narrowed to what the customer asked for (type, rent or sale, area) when that matches anything.
@@ -832,10 +837,35 @@ async function listingsFallback(ctx: Ctx, asked = ""): Promise<string> {
     && (!rent || l.purpose.startsWith("rent") || l.alsoForRentOMR) && (!sale || !l.purpose.startsWith("rent")));
   const byArea = list.filter((l) => l.area && asked.includes(l.area.replace(/\s*\(.*\)/, "")));
   if (byArea.length) list = byArea;
+  // The one listing we were just talking about (its code in our last reply), when the area alone doesn't pin it down.
+  if (list.length > 1 && lastSaid) {
+    const said = list.filter((l) => lastSaid.includes(String(l.code)));
+    if (said.length === 1) list = said;
+  }
   const narrowed = list.length > 0 && list.length < all.length;
   if (!list.length) list = all;
   list = list.slice(0, 8);
   const ar = ctx.lang === "ar";
+  // A question about that one listing: answer it from the data rather than repeating the list.
+  const q = ctx.lastAsk ?? "";
+  if (list.length === 1 && narrowed) {
+    const l = list[0];
+    const rent = l.purpose.startsWith("rent");
+    const kind = ar ? KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type : l.type;
+    const what = ar ? `${kind} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""}${l.wilayat ? `، ${l.wilayat}` : ""}`
+      : `${kind} for ${rent ? "rent" : "sale"}${l.area ? ` in ${l.area}` : ""}${l.wilayat ? `, ${l.wilayat}` : ""}`;
+    if (LOCATION_ASK.test(q)) {
+      const map = /^https?:/.test(String(l.exactLocation)) ? String(l.exactLocation) : "";
+      return ar ? `ال${what} موقعها ${map ? `هني على الخريطة: ${map}` : "بالمنطقة هذي، والموقع بالضبط يرسله لك الفريق لما نأكد موعد المعاينة."}\n${l.link}\n\nتبا أحجز لك معاينة؟`
+        : `It's the ${what}. ${map ? `Here it is on the map: ${map}` : "The team shares the exact location once a viewing is confirmed."}\n${l.link}\n\nShall I book you a viewing?`;
+    }
+    if (/[؟?]|\b(does|is there|has it)\b|فيها|فيه\s|في\s+\S+\s*[؟?]/i.test(q) && !NEEDS_DATA.test(q)) {
+      await runTool("ask_team", { question: q.slice(0, 1000), property_code: l.code,
+        summary: `سؤال العميل عن ${l.code} (المعلومة مو موجودة في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch((e) => console.error("auto ask_team failed:", (e as Error).message));
+      return ar ? `هالمعلومة مو مذكورة في إعلان ال${what}، سألت فريق عقار وبرد عليك هني أول ما يردون.\n${l.link}`
+        : `That isn't in the listing for the ${what}; I've asked the AQAR team and will reply here as soon as they answer.\n${l.link}`;
+    }
+  }
   const lines = list.map((l) => {
     const rent = l.purpose.startsWith("rent");
     const kind = ar ? KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type : l.type;
@@ -1049,6 +1079,13 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) Rewrite that reply in natural Omani dialect (Muscat), like a friendly Omani agent texting: e.g. هلا والله، شحالك، ايش تبا، عندنا، تبا تشوف، زين، الحين. No formal Arabic (يمكنني، هل لديك، هل تفضل، أخبرني، سأعرض، بخصوص). Keep exactly the same facts and links; add nothing new." });
           continue;
         }
+        // "One moment, let me check" in front of a real answer (links, figures): drop those lines and keep the answer.
+        // A promise to come back after asking the team is kept (the team is then asked automatically, below).
+        if (v2 && SAYS_CHECKING.test(text) && !ASKS_TEAM(text)) {
+          const kept = text.split(/\n/).map((line) => line.split(/(?<=[.!؟?،])\s+/).filter((part) => !SAYS_CHECKING.test(part) && !/^\(.*\)$/.test(part.trim())).join(" "))
+            .join("\n").replace(/\n{3,}/g, "\n\n").trim();
+          if (kept.length > 40 && /https?:|\d/.test(kept)) text = kept;
+        }
         // Claimed a booking, or acted out a search, without using the tools: ask again (twice at most), then a person takes over.
         const fakeBooking = (CLAIMS_BOOKING.test(text) && !ctx.booked)
           || (NAMES_TIMES.test(text) && VIEWING_TALK.test(text) && !ctx.used?.includes("viewing_times") && !ctx.booked);
@@ -1062,14 +1099,15 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         });
         const madeUp = !!madeUpWhat;
         // A property question ("ويش عندكم", "شوفلي بوشر") answered without looking anything up counts too.
-        const nearMadeUp = v2 && NEAR_TALK.test(text) && !ctx.used?.includes("property_details");
+        // "Nearest to the area you asked for" from the search's nearestElsewhere is real; landmarks still are not.
+        const nearMadeUp = v2 && !ctx.used?.includes("property_details") && (ctx.nearest?.length ? LANDMARK_TALK : NEAR_TALK).test(text);
         // With the listings already in front of it, a property answer without a tool call is fine as long as every fact
         // checks out; only play-acting a search still counts.
-        const fakeSearch = madeUp || (!ctx.looked && ((!catalog.list.length && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || ACTS_OUT.test(text) || SAYS_CHECKING.test(text) || (!catalog.list.length && /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text))))
+        const fakeSearch = madeUp || (!ctx.looked && ((!catalog.list.length && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || ACTS_OUT.test(text) || (SAYS_CHECKING.test(text) && !ASKS_TEAM(text)) || (!catalog.list.length && /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text))))
           // Surroundings ("near the main road and a hypermarket") are only known from property_details' "nearby".
           || nearMadeUp
           // A reply that is only "one moment, I'll check" (nothing follows it in WhatsApp).
-          || (text.length < 110 && SAYS_CHECKING.test(text) && !/\d|https?:/.test(text));
+          || (text.length < 110 && SAYS_CHECKING.test(text) && !ASKS_TEAM(text) && !/\d|https?:/.test(text));
         if (fakeBooking || fakeSearch) {
           // Why the reply was stopped: kept for the agent lab and the logs.
           (ctx.guard ??= []).push([fakeBooking && "booking/times", madeUpWhat, nearMadeUp && "surroundings", !madeUpWhat && !nearMadeUp && !fakeBooking && "no lookup"].filter(Boolean).join(", ") + ` ← ${text.slice(0, 160)}`);
@@ -1091,7 +1129,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         }
         if (fakeSearch && !fakeBooking) {
           // It never looked our listings up: send the real ones from the database (with links) rather than giving up.
-          text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "");
+          text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" "),
+            String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "")).catch(() => "");
           if (text) break;
         }
         if (fakeBooking || fakeSearch) { ctx.handedOver ??= "the assistant kept answering without checking our listings or calendar"; text = ""; }
@@ -1126,6 +1165,10 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     await setPaused(contactId, true, ctx.handedOver);
     await tellStaff(ctx, "wa_handover", `${contact.name} needs a person: ${ctx.handedOver}`.slice(0, 200), `wa_hand:${lastIn.id}`);
     if (!text) text = lang === "ar" ? "شكرًا لك، سيتواصل معك أحد أعضاء فريق عقار قريبًا." : "Thanks! One of our team will reply to you shortly.";
+  }
+  // Photos with no words, when the customer asked about listings rather than for photos: say what they are.
+  if (v2 && !text.trim() && ctx.photos.length && !ctx.handedOver && !ASKS_PHOTOS.test(ctx.lastAsk ?? "")) {
+    text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "");
   }
   text = forWhatsApp(text);
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
