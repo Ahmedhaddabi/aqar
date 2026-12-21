@@ -73,7 +73,7 @@ export async function GET(request: NextRequest) {
         }
         const turns = await runConversation(sc.messages, { model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0" });
         const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status })), tools: turns.flatMap((t) => t.tools), calls: [] };
-        const failed = [...(sc.expect?.(run) ?? []), ...(await flags(turns)).filter((f) => !((sc.id === "ft-human" || sc.id === "ft-cancel") && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
+        const failed = [...(sc.expect?.(run) ?? []), ...(await flags(turns)).filter((f) => !((sc.id === "ft-human" || sc.id === "ft-cancel" || sc.id === "hd-reschedule") && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
         return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status, ...(t.guard?.length ? { stopped: t.guard } : {}) })) };
       } catch (error) { return { id: sc.id, error: (error as Error).message.slice(0, 300) }; }
     }));

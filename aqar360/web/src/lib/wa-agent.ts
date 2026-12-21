@@ -929,7 +929,7 @@ const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|با�
 /** Named landmarks (a street, a mall, a hypermarket): never fine without property_details, even next to "nearest listings". */
 const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|next to|walking distance|opposite|\bmall\b|supermarket|hypermarket)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
-const FORMAL_AR = /(يمكنني|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
+const FORMAL_AR = /(يمكنني|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
 const KIND_ASK: Record<string, string[]> = { apartment: ["شقة", "شقق", "flat", "apartment"], villa: ["فيلا", "فلة", "فله", "فلل", "villa"],
   shop: ["محل", "محلات", "shop"], room: ["غرفة", "غرف", "room"], commercial: ["تجاري", "commercial"], land: ["أرض", "ارض", "land"], office: ["مكتب", "office"],
   house: ["بيت", "house"], building: ["بناية", "عمارة", "building"], warehouse: ["مخزن", "warehouse"] };
@@ -1245,7 +1245,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           continue;
         }
         // Formal/MSA phrasing instead of Omani dialect: ask once to say the same thing the Omani way (no new facts).
-        if (lang === "ar" && !dialectAsk && step < 5 && FORMAL_AR.test(text)) {
+        if ((lang === "ar" || /[\u0600-\u06FF]/.test(ctx.lastAsk ?? "")) && !dialectAsk && step < 5 && FORMAL_AR.test(text)) {
           dialectAsk = true;
           messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) Rewrite that reply in natural Omani dialect (Muscat), like a friendly Omani agent texting: e.g. ايش تبا، عندنا، تبا تشوف، زين، الحين. No formal Arabic (يمكنني، هل لديك، هل تفضل، أخبرني، سأعرض، بخصوص). Keep exactly the same facts and links; add nothing new." });
           continue;
@@ -1447,7 +1447,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // A price offer ("can I get it for 1000?", "تنزل لي؟"): give the listed price, pass the offer to the team; nothing else.
   const offerNum = Number(LATIN(ctx.lastAsk ?? "").match(/(?:\bfor|\bat|(?:^|\s)بـ?|بس)\s*(\d{2,7})/i)?.[1]);
   if (v2 && text && !ctx.handedOver && (offerNum || /(خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower the price|negotia)/i.test(ctx.lastAsk ?? ""))
-    && /(can i|could i|would you|accept|offer|اقدر|أقدر|ممكن|تقبل|يقبل|خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower|negotia)/i.test(ctx.lastAsk ?? "")) {
+    && /(can i|could i|would you|accept|offer|why|cheaper|ليش|ليه|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|اقدر|أقدر|ممكن|تقبل|يقبل|خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower|negotia)/i.test(ctx.lastAsk ?? "")) {
     const recent = [...turns.slice(-4).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
     const byCode = [...recent.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1);
     const byArea = catalog.list.filter((l) => l.area && (ctx.lastAsk ?? "").toLowerCase().includes(String(l.area).replace(/\s*\(.*\)/, "").toLowerCase())
@@ -1455,13 +1455,27 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const l = catalog.list.find((x) => x.code === byCode) ?? (byArea.length === 1 ? byArea[0] : undefined);
     if (l && (!offerNum || !l.priceOMR || offerNum < Number(l.priceOMR))) {
       const rentL = l.purpose.startsWith("rent");
+      const compare = !!offerNum && /(ليش|ليه|why|cheaper|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|شفت|saw)/i.test(ctx.lastAsk ?? "");
       const fixed = /(non-negotiable|غير قابل للتفاوض|نهائي)/i.test(String(l.about ?? ""));
       if (!fixed) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
         summary: `عرض سعر من العميل على ${l.code}${offerNum ? `: ${offerNum} ريال` : ""} (السعر المعلن ${l.priceOMR}). أُرسل تلقائيًا.` }, ctx).catch(() => null);
       const what = lang === "ar" ? `${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `${l.type}${l.area ? ` in ${l.area}` : ""}`;
       text = lang === "ar"
-        ? `ال${what} معروضة ب${l.priceOMR} ريال${rentL ? " بالشهر" : ""}. ${fixed ? "وحسب الإعلان السعر غير قابل للتفاوض." : `وصلت عرضك${offerNum ? ` (${offerNum} ريال)` : ""} للفريق، وبيردون عليك هني إن شاء الله.`}\n${l.link}`
-        : `The ${what} is listed at ${l.priceOMR} OMR${rentL ? " a month" : ""}. ${fixed ? "The listing says the price is non-negotiable." : `I've passed your offer${offerNum ? ` (${offerNum} OMR)` : ""} to the team; they'll reply here.`}\n${l.link}`;
+        ? `ال${what} معروضة ب${l.priceOMR} ريال${rentL ? " بالشهر" : ""}. ${fixed ? "وحسب الإعلان السعر غير قابل للتفاوض." : (compare ? `وصلت ملاحظتك عن السعر (${offerNum} ريال) للفريق، وبيردون عليك هني إن شاء الله.` : `وصلت عرضك${offerNum ? ` (${offerNum} ريال)` : ""} للفريق، وبيردون عليك هني إن شاء الله.`)}\n${l.link}`
+        : `The ${what} is listed at ${l.priceOMR} OMR${rentL ? " a month" : ""}. ${fixed ? "The listing says the price is non-negotiable." : (compare ? `I've passed your note about the price (${offerNum} OMR) to the team; they'll reply here.` : `I've passed your offer${offerNum ? ` (${offerNum} OMR)` : ""} to the team; they'll reply here.`)}\n${l.link}`;
+    }
+  }
+  // Deposit / insurance amount: only if the listing says it; otherwise the team answers (never "one month" from the model).
+  const DEPOSIT = /(تأمين|التامين|تامين|عربون|deposit)/i;
+  if (v2 && text && !ctx.handedOver && DEPOSIT.test(ctx.lastAsk ?? "")) {
+    const shown = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code)));
+    const known = [...shown.map((l) => String(l.about ?? "")), ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join(" ");
+    if (!DEPOSIT.test(known)) {
+      if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: shown[0]?.code,
+        summary: "العميل يسأل عن مبلغ التأمين، وهو مو مذكور في الإعلان (أُرسل تلقائيًا)." }, ctx).catch(() => null);
+      const kept = text.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => !DEPOSIT.test(x)).join(" ")).join("\n").trim();
+      const line = lang === "ar" ? "مبلغ التأمين مو مذكور في الإعلان، سألت الفريق وبيردون عليك هني إن شاء الله." : "The deposit isn't stated in the listing; I've asked the team and they'll reply here.";
+      text = kept ? `${kept.replace(/\n{3,}/g, "\n\n")}\n\n${line}` : line;
     }
   }
   // Commission, fees, bank finance, interest: nothing in our data; the team answers. Never a figure from the model.

@@ -387,7 +387,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - If unclear, ask one short question. Plain text, no markdown tables.` }, ...history, { role: "user", content: text }];
   const done: string[] = [];
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
-  let retried = false, langFixed = false;
+  let retried = false, langFixed = false, dealRefused = false;
   for (let step = 0; step < 6; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
     const msg = res.choices?.[0]?.message;
@@ -425,6 +425,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) Your reply names listings, prices, sizes, rooms or links that no tool returned, so they are not real. Call our_listings (or the right tool) and answer only from its result, or say you do not have that information." });
         continue;
       }
+      if (dealRefused && !calls_made.some((c) => c.name === "add_instruction")) reply = "ما أقدر أحفظ هالقاعدة: الوكيل ما يقول عن خصم أو عرض مو موجود في الإعلانات، لأنه بيكون كلام غير صحيح. إذا في خصم فعلًا، غيّر سعر العقار نفسه (مثلًا: «غير سعر AQ-1001 إلى 180») ويطلع للعملاء بالسعر الجديد. ما انحفظ شي.";
       if (invented) reply = "ما عندي معلومة مؤكدة عن هذا من النظام. اكتب لي طلبك بشكل أوضح، أو جرّب: «اعرض العقارات المتاحة».";
       // Keep the listing code in the reply so the next message ("yes, send it") still knows which listing it was.
       const codes = [...new Set(calls_made.map((c) => c.input.code).filter((c): c is string => typeof c === "string" && /^AQ-\d+$/i.test(c)).map((c) => c.toUpperCase()))]
@@ -440,11 +441,19 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       const words = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 2);
       const ansWords = call.function.name === "answer_question" ? words(String(input.answer ?? "")) : [];
       const fromAdmin = ansWords.length ? ansWords.filter((w) => words(text).includes(w)).length / ansWords.length : 1;
-      const out = call.function.name === "answer_question" && fromAdmin < 0.3
+      // A rule may not make the agent announce a discount, offer or percentage the listings don't have (the admin
+      // changes the listing price for that). "Don't mention discounts" is fine.
+      const NEG = /(لا |ما |مب |لاتقول|ممنوع|تجنب|don'?t|do not|never|avoid|stop)/i;
+      const fakeDeal = call.function.name === "add_instruction" && /(خصم|تخفيض|عرض خاص|مجان|discount|% ?off|\d+\s*%|free)/i.test(text) && !NEG.test(text);
+      const out = fakeDeal
+        ? { error: "Not saved: a rule can't make the agent tell customers about a discount or offer, because the listings don't show it and it would be untrue. Tell the admin (in Arabic) to change the listing's price instead (e.g. 'غير سعر AQ-1001 إلى 180'), and that nothing was saved." }
+        : call.function.name === "answer_question" && fromAdmin < 0.3
         ? { error: "Not sent: the admin did not write this answer. Never answer a customer by yourself; only pass on the admin's own words when the admin is answering that question." }
         : await (deps.tool ? deps.tool(call.function.name, input) : runAdminTool(call.function.name, input, { contactId, download: deps.download })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
       done.push(call.function.name);
-      calls_made.push({ name: call.function.name, input });
+      // Only what really went through counts as done (a refused rule was not saved).
+      if (!(out && typeof out === "object" && "error" in out)) calls_made.push({ name: call.function.name, input });
+      if (fakeDeal) dealRefused = true;
       messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(out).slice(0, 6000) });
     }
   }
