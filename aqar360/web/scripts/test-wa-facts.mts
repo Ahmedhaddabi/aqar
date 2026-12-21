@@ -166,5 +166,16 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   const g3 = "عندنا شقة في الموالح.\n\nهلال: x";
   check("a word that only starts like a greeting is left alone", greetingFirst(g3) === g3, greetingFirst(g3));
 }
+{
+  const two = [{ code: "AQ-1005", area: "بوشر (البيضاء)", type: "Villa", priceOMR: 1500, purpose: "rent", bedrooms: 4, bathrooms: 6, sizeSqm: 550 },
+    { code: "AQ-1006", area: "مدينة السلطان قابوس", type: "Villa", priceOMR: 220000, purpose: "sale", bedrooms: 5, bathrooms: 6, sizeSqm: 300, about: "Villa plot: 150 m²" }];
+  const t = (r: string, customer = "") => madeUpFact(r, { tools: JSON.stringify(two) + " https://aqar360-demo.vercel.app/ar/properties/AQ-1006 https://aqar360-demo.vercel.app/ar/properties/AQ-1005", said: "", customer, rules: "", listings: two as never, places: [] } as never);
+  const bad = t("الفيلا في مدينة السلطان قابوس للبيع، سعرها 220,000 ريال:\nhttps://aqar360-demo.vercel.app/ar/properties/AQ-1006\n\nمواصفات الفيلا:\n- 4 غرف\n- 6 حمامات\n- المساحة 550 م²");
+  check("the MSQ villa given the Bawshar villa's rooms and size: caught", !!bad && /another listing/.test(bad), String(bad));
+  const good = t("الفيلا في مدينة السلطان قابوس للبيع، 220,000 ريال، 5 غرف و6 حمامات، 300 م² (الأرض 150 م²):\nhttps://aqar360-demo.vercel.app/ar/properties/AQ-1006");
+  check("its own rooms, size and plot from its text: fine", !good, String(good));
+  const asked = t("ما عندنا فيلا بـ 3 غرف الحين.\n\nبس عندنا فيلا فيها 5 غرف: AQ-1006", "ابا فيلا 3 غرف");
+  check("'nothing with 3 rooms' next to the listing: fine", !asked, String(asked));
+}
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

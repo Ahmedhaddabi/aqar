@@ -1176,6 +1176,27 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   // Guessing ("probably has a pool", "احتمال كبير فيها مسبح") is not a fact either.
   if (GUESS.test(text)) return "guess";
   if (src.listings?.length) { const mixed = crossCheck(reply, src.listings, src.places ?? [], src.tools); if (mixed) return mixed; }
+  // A reply about one listing giving rooms or a size that are not that listing's (the Bawshar villa's 4 rooms and 550 m²
+  // under the MSQ villa): another listing's facts.
+  if (src.listings?.length) {
+    const one = src.listings.filter((l) => text.includes(l.code) || text.includes(encodeURIComponent(l.code)));
+    if (one.length === 1) {
+      const L = one[0], about = LATIN(String(L.about ?? "")).replace(/,(?=\d{3})/g, "");
+      const heard = LATIN(`${src.customer} ${src.said}`);
+      const known = (n: number) => new RegExp(`(^|[^\\d.])${n}([^\\d]|$)`).test(about) || new RegExp(`(^|[^\\d.])${n}([^\\d]|$)`).test(heard);
+      for (const sent of text.split(/(?<=[.!؟?\n])\s*/)) {
+        if (/(ما (عندنا|في|شي)|مافي|لا يوجد|nothing|don'?t have|\bno\b|\bnot\b|بدل|instead)/i.test(sent)) continue;
+        for (const x of sent.matchAll(ROOMS)) {
+          const n = Number(x[1]), want = /حمام|مياه|bath/i.test(x[0]) ? L.bathrooms : /^\d+\s*rooms?$/i.test(x[0].trim()) ? null : L.bedrooms;
+          if (want != null && n !== Number(want) && !known(n)) return `facts of another listing: ${L.code} has ${want} ${/حمام|مياه|bath/i.test(x[0]) ? "bathrooms" : "bedrooms"}, not ${n}`;
+        }
+        for (const x of sent.replace(/,(?=\d{3})/g, "").matchAll(SIZE)) {
+          const n = Number(num(x[1]));
+          if (L.sizeSqm != null && Number.isFinite(n) && n !== Number(L.sizeSqm) && !known(n)) return `facts of another listing: ${L.code} is ${L.sizeSqm} m², not ${n}`;
+        }
+      }
+    }
+  }
   // Rooms and sizes: the tool gives "bedrooms":3 / "bathrooms":2 / "sizeSqm":120; we or the customer may have said the number.
   const said = ` ${LATIN(src.said)} ${LATIN(src.customer)} `;
   const inWords = (n: string) => new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}([^\\d]|$)`).test(said);
@@ -1659,6 +1680,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           messages.push({ role: "assistant", content: text }, { role: "user", content: fakeBooking
             ? "(system) Your reply talks about viewing times or says a viewing is booked, but you did not call viewing_times / book_viewing in this turn, so those times or that booking are not real. Call viewing_times now (and book_viewing for the time the customer chose, or request_viewing), then reply again using only the times the tool returned. Never say booked unless book_viewing returned ok."
             : / (placed in|is not in) /.test(madeUpWhat ?? "") || madeUpWhat?.startsWith("nothing-in") ? "(system) " + madeUpWhat + ": each listing's area is only the one shown for it. Reply again: give each listing with its own area exactly as shown, and do not say any listing is near or next to a place unless a tool gave the distance. If we have nothing where they asked, say that in one line first."
+            : madeUpWhat?.startsWith("facts of another listing") ? "(system) " + madeUpWhat.slice(26) + ". Reply again giving each listing only its own rooms, bathrooms and size exactly as its data shows (or leave them out)."
             : madeUpWhat?.startsWith("land size") ? "(system) " + madeUpWhat + " is not a land or plot size any listing gives: \"sizeSqm\" is the built-up size, not the land. Call property_details for that listing and give the land/plot size only as its description writes it; if it does not say, tell the customer the listing does not mention it and call ask_team."
             : madeUpWhat?.startsWith("amenity") ? "(system) Your reply states a feature or what the rent includes (" + madeUpWhat.slice(8) + ") that no tool returned, so it is a guess. Call property_details for that listing; if it does not say, tell the customer it is not in the listing and call ask_team so the team answers."
             : nearMadeUp ? "(system) Your reply describes the surroundings (streets, shops, landmarks, distances), but you have not called property_details, so that is made up. Call property_details for that listing and use only its \"nearby\" and \"location\"; if they are empty, say only the area."
@@ -2088,6 +2110,18 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       }
     }
   }
+  // A listing's whole text (the catalogue keeps only its first 420 characters): the preferred language first, then the other.
+  const fullAbouts: Record<string, string> = {};
+  const aboutOf = async (l: { code: string; about?: string | null }) => {
+    const short = String(l.about ?? "");
+    if (!/more in property_details/.test(short)) return short;
+    if (fullAbouts[l.code] === undefined) {
+      const [r] = await db.select({ en: properties.descriptionEn, ar: properties.descriptionAr }).from(properties).where(eq(properties.code, l.code)).catch(() => []);
+      const pref = lang === "ar" ? r?.ar || r?.en : r?.en || r?.ar, other = lang === "ar" ? r?.en : r?.ar;
+      fullAbouts[l.code] = [pref, other !== pref ? other : ""].filter(Boolean).map((t) => String(t).replace(/\n+/g, " • ").replace(/\s+/g, " ")).join(" | ") || short;
+    }
+    return fullAbouts[l.code];
+  };
   // "Does it have a pool?" about the listing we just talked about: answer from its own text (pool = بركة), not with photos.
   const amenity = AMENITY_SYN.find(([a]) => a.test(ctx.lastAsk ?? ""));
   if (v2 && text && !ctx.handedOver && amenity && !ASKS_PHOTOS.test(ctx.lastAsk ?? "")) {
@@ -2102,10 +2136,13 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const code = asked.length === 1 ? asked[0] : !asked.length && inText.length === 1 ? inText[0] : !asked.length && byAsk.length === 1 ? byAsk[0]
       : !asked.length && !inText.length && prev.length === 1 ? prev[0] : undefined;
     const l = catalog.list.find((x) => x.code === code);
-    const line = l ? String(l.about ?? "").split(/[•\n.|]/).map((x) => x.trim()).find((x) => amenity[1].test(x)) : undefined;
+    const amAbout = l ? await aboutOf(l) : "";
+    const line = l ? amAbout.split(/[•\n.|]/).map((x) => x.trim()).find((x) => amenity[1].test(x)) : undefined;
     const bare = text.replace(/https?:\S+/g, "");
     const what = l ? (lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`) : "";
-    if (l && line && !amenity[1].test(bare)) {
+    // (Also when the reply says the listing doesn't mention it, though it does.)
+    const saysMissing = /(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t (mention|say)|isn'?t (mentioned|listed))/i.test(bare);
+    if (l && line && (!amenity[1].test(bare) || saysMissing)) {
       ctx.photos = [];
       const maybe = /(يمكن|ممكن|بالإمكان|مقابل|عند الطلب|غير|بدون|لا يوجد|can be|optional|on request|not|without)/i.test(line);
       text = lang === "ar" ? `${maybe ? "" : "إيه، "}مذكور في إعلان ${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `${maybe ? "The" : "Yes, the"} listing for ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
@@ -2116,7 +2153,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
         summary: `سؤال العميل عن ${l.code} (المعلومة مو موجودة في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch(() => null);
       // Every feature asked that the listing doesn't mention is named ("pool and how old is the building").
-      const words = [...new Set(AMENITY_SYN.filter(([a, src]) => a.test(ctx.lastAsk ?? "") && !src.test(String(l.about ?? ""))).map(([a]) => featureName(askWord(ctx.lastAsk ?? "", a), lang)))];
+      const words = [...new Set(AMENITY_SYN.filter(([a, src]) => a.test(ctx.lastAsk ?? "") && !src.test(amAbout)).map(([a]) => featureName(askWord(ctx.lastAsk ?? "", a), lang)))];
       if (!words.length) words.push(featureName(askWord(ctx.lastAsk ?? "", amenity[0]), lang));
       const named = words.join(lang === "ar" ? " و" : " or ");
       text = lang === "ar" ? `إعلان ${what} ما يذكر شي عن ${named}، فسألت الفريق وبرد عليك هني أول ما يردون.\n${l.link}`
@@ -2132,7 +2169,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const code = asked.length === 1 ? asked[0] : !asked.length && inText.length === 1 ? inText[0] : !asked.length && !inText.length && prev.length === 1 ? prev[0] : undefined;
     const l = catalog.list.find((x) => x.code === code);
     if (l) {
-      const about = `${l.about ?? ""} ${(l as { furnished?: string | null }).furnished ? `furnished: ${(l as { furnished?: string | null }).furnished} مؤثث` : ""}`;
+      const about = `${await aboutOf(l)} ${(l as { furnished?: string | null }).furnished ? `furnished: ${(l as { furnished?: string | null }).furnished} مؤثث` : ""}`;
       const missing = allAmen.filter(([, src]) => !src.test(about));
       const words: string[] = [];
       for (const [askRe, srcRe] of missing) {
@@ -2208,12 +2245,13 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     // Kept only when the reply already says what the listing says (yes when it names that use, no "yes" otherwise, no
     // "I'll ask the team" when the listing answers it) and gives the price if they asked for it.
     const body = text.replace(/https?:\S+/g, "");
-    const listed = useHit[0].test(String(l?.about ?? ""));
+    const lAbout = l ? await aboutOf(l) : "";
+    const listed = useHit[0].test(lAbout);
     const priceAsk = /(كم|سعر|ايجار|إيجار|how much|price|rent\b)/i.test(ctx.lastAsk ?? "");
     const keep = l && text.includes(String(l.link)) && (listed ? yesClaim.test(body) && !PROMISES_TEAM.test(body) && !ASKS_TEAM(body) : !yesClaim.test(body))
       && (!priceAsk || l.priceOMR == null || LATIN(body).replace(/,(?=\d{3})/g, "").includes(String(Number(l.priceOMR))));
     if (l && !keep) {
-      const yes = useHit[0].test(String(l.about ?? ""));
+      const yes = listed;
       const price = l.priceOMR != null ? (lang === "ar" ? `${Number(l.priceOMR).toLocaleString("en")} ر.ع${/rent/i.test(String(l.purpose ?? "")) ? " بالشهر" : ""}` : `${Number(l.priceOMR).toLocaleString("en")} OMR${/rent/i.test(String(l.purpose ?? "")) ? " per month" : ""}`) : "";
       const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${String(l.type ?? "").toLowerCase()}${l.area ? ` in ${l.area}` : ""}`;
       if (!yes && !ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,

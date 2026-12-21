@@ -767,6 +767,11 @@ try {
     const lift = await customerSays(phone5, "the villa in Qurum Test, does it have a lift?");
     const liftOut = await agentReply(lift.contactId, lift.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "ask_team", input: { question: "lift?" } }] }), () => ({ text: "I'll check with the AQAR team and get back to you here." })]) });
     check("feature asked about a listing named by area and kind: answered from its own text", /says: A lift can be installed/.test(liftOut.text ?? "") && liftOut.text!.includes(`${tag}-V1`), JSON.stringify(liftOut.text));
+    // The lift line far down a long listing text (past the catalogue's 420 characters): still found.
+    await db.update(properties).set({ descriptionEn: `Modern villa. ${"Spacious hall, big kitchen, garden, parking. ".repeat(12)}\n• A lift can be added for an adjusted rent` }).where(eq(properties.id, v1.id));
+    const lift2 = await customerSays(phone5, `does ${tag}-V1 have a lift?`);
+    const lift2Out = await agentReply(lift2.contactId, lift2.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "ask_team", input: { question: "lift?" } }] }), () => ({ text: `The listing for ${tag}-V1 doesn't mention a lift; I've asked the team.` })]) });
+    check("a feature written far down a long listing text is still found", /lift can be added for an adjusted rent/.test(lift2Out.text ?? ""), JSON.stringify(lift2Out.text));
     await db.update(properties).set({ descriptionEn: v1.descriptionEn }).where(eq(properties.id, v1.id));
   }
   check("invented amenity (pool not in the listing): not claimed, the team is asked", /doesn.t mention a pool/.test(poolOut.text ?? "") && !/has a private pool/.test(poolOut.text ?? ""), JSON.stringify(poolOut));
