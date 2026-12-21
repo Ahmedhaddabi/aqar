@@ -671,6 +671,8 @@ const PROMISES_TEAM = /(check|confirm|ask|verify)[^.\n]{0,30}\b(team|colleagues)
 const ASKS_TEAM = (t: string) => PROMISES_TEAM.test(t) && /(الفريق|فريق|الإدارة|\bteam\b)/i.test(t);
 /** "Your request is registered / we will register it". */
 const CLAIMS_SAVED = /(سجلت طلبك|سجّلت طلبك|تم تسجيل|راح نسجل|بنسجل|سنسجل|نسجل طلبك|سجلنا طلبك|طلبك مسجل|registered your request|saved your request|I've (registered|saved)|we'll (register|save) your)/i;
+/** The model talking about the system's nudges instead of to the customer. */
+const META_TALK = /(أصحح الرد|اصحح الرد|تصحيح الرد|الرد المصحح|ألتزم بالمعلومات|التزم بالمعلومات|حسب التعليمات|\(system\)|corrected (reply|response)|I'll correct (my|the) (reply|response)|sticking to the (data|information)|as instructed)/i;
 const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|بأرسل|بطرش|اطرش|أطرش)[^.\n]{0,25}(صور|الصور)|(صور|الصور)[^.\n]{0,20}(👇|تحت)|\b(send|sending|sent)\b[^.\n]{0,25}\b(photos?|pictures?|images?)\b|\b(photos?|pictures?)\b[^.\n]{0,15}(below|👇)/i;
 
 /** A customer message about property, prices, availability or viewings: the agent must check the data before replying. */
@@ -1234,6 +1236,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     await tellStaff(ctx, "wa_handover", `${contact.name} needs a person: ${ctx.handedOver}`.slice(0, 200), `wa_hand:${lastIn.id}`);
     if (!text) text = lang === "ar" ? "شكرًا لك، سيتواصل معك أحد أعضاء فريق عقار قريبًا." : "Thanks! One of our team will reply to you shortly.";
   }
+  // Talk about our own corrections ("OK, correcting the reply and sticking to the data:") never reaches the customer.
+  text = text.split("\n").filter((line) => !META_TALK.test(line)).join("\n").replace(/^\s+/, "");
   // Photos with no words, when the customer asked about listings rather than for photos: say what they are.
   if (v2 && !text.trim() && ctx.photos.length && !ctx.handedOver && !ASKS_PHOTOS.test(ctx.lastAsk ?? "")) {
     text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "");
