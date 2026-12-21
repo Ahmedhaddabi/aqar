@@ -1,5 +1,5 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
-import { madeUpFact, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
+import { typeIs, madeUpFact, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -186,6 +186,15 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   const fc10 = await factCheck("كلم المالك على 99112233 مباشرة.", { data: '{"ok":true}', rules: "اتصل على 93331177", chat: "" },
     async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":1,"topic":"رقم المالك"}]}' } }] }), "m");
   check("a number that is in no source still goes", !!fc10 && fc10.removed.length === 1, JSON.stringify(fc10));
+}
+{
+  // An owner selling in Seeb: "to sell your house in Seeb, fill the form" is not a claim about our listings there.
+  const LS = [{ code: "AQ-1001", type: "Apartment", purpose: "rent (OMR per month)", area: "الموالح", areaNames: ["الموالح", "Al Mawaleh"], wilayatNames: ["السيب", "Seeb"], priceOMR: 200 }] as any;
+  const s1 = madeUpFact("إذا تبا تبيع بيتك في السيب، عبّي النموذج هنا: https://aqar360-demo.vercel.app/ar/market-my-property", { tools: "", said: "", customer: "أبي أبيع بيتي في السيب", rules: "form https://aqar360-demo.vercel.app/ar/market-my-property", listings: LS, places: ["السيب"] });
+  check("seller: 'to sell your house in Seeb' is not 'nothing for sale there'", s1 === null, String(s1));
+  const s2 = madeUpFact("عندنا شقق للبيع في السيب.", { tools: "", said: "", customer: "شقق للبيع في السيب؟", rules: "", listings: LS, places: ["السيب"] });
+  check("'we have flats for sale in Seeb' when Seeb has only rentals is still caught", !!s2, String(s2));
+  check("'commercial' takes shops and offices", typeIs("Shop", "commercial") && typeIs("Office", "commercial") && typeIs("Commercial", "commercial") && !typeIs("Villa", "commercial") && !typeIs("Shop", "villa"));
 }
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

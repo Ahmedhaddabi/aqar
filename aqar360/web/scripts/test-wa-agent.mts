@@ -935,6 +935,14 @@ try {
     check("'pay cash monthly instead of cheques?': the client's rental policy line, plus transfer-before-deposit", /سياسة الإيجار المعتمدة/.test(pcOut.text ?? "") && /تحوّل الإيجار قبل إيداع الشيك/.test(pcOut.text ?? ""), pcOut.text);
   }
   {
+    const cd = await customerSays("+96890000175", "تقبلون دفع بالبطاقة؟");
+    made.contacts.push(cd.contactId);
+    const cdOut = await agentReply(cd.contactId, cd.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "نعتذر منك، هذي سياسة الإيجار المعتمدة عندنا." })]) });
+    const cdQ = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, cd.contactId));
+    check("'do you take card?': the policy says cheques (and transfer), card goes to the team, no bare apology",
+      /بالشيكات/.test(cdOut.text ?? "") && /البطاقة مو مذكور/.test(cdOut.text ?? "") && !/نعتذر/.test(cdOut.text ?? "") && cdQ.length === 1, cdOut.text);
+  }
+  {
     const br = await customerSays("+96890000107", "ابا شقة 4 غرف نوم للايجار");
     made.contacts.push(br.contactId);
     const brOut = await agentReply(br.contactId, br.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `السعر 380 ر.ع بالشهر. http://localhost:3000/ar/properties/${tag}-A1` })]) });

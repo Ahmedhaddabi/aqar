@@ -163,6 +163,14 @@ const S = FORM_OPTIONS["Aqar Search Request"];
 const PURPOSE = { type: "string", enum: ["buy", "rent"] } as const;
 const SEARCH_PURPOSE = { type: "string", enum: ["buy", "rent", "any"], description: "exactly what the customer asked: rent only, buy only, or any = they said either is fine" } as const;
 
+/** "Commercial" is the umbrella for every business kind: a shop or office is a commercial property too. */
+export const COMMERCIAL_KINDS = ["Commercial", "Shop", "Office", "Showroom", "Warehouse"];
+export function kindsFor(type: string): string[] { return type === "Commercial" ? COMMERCIAL_KINDS : [type]; }
+/** A listing's type matches the kind asked ("commercial" also takes shops, offices, showrooms, warehouses). */
+export function typeIs(t: unknown, k: string): boolean {
+  const x = String(t ?? "").toLowerCase();
+  return x === k || (k === "commercial" && COMMERCIAL_KINDS.some((c) => c.toLowerCase() === x));
+}
 type ToolDef = { name: string; description: string; input_schema: Record<string, unknown> };
 const TOOLS: ToolDef[] = [
   { name: "search_properties", description: "Search our public listings that are available now. Use this before mentioning any property. Prices are in OMR; rent is per month.",
@@ -310,7 +318,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       : input.sort === "price_high" ? desc(price) : input.sort === "biggest" ? desc(properties.sizeSqm) : asc(price);
     const rows = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
       .where(and(...listed(), ...purposeFilter,
-        ...(typeof input.property_type === "string" ? [eq(properties.kind, input.property_type)] : []),
+        ...(typeof input.property_type === "string" ? [inArray(properties.kind, kindsFor(input.property_type))] : []),
         ...(areaIds.length ? [inArray(properties.areaId, areaIds)] : []),
         ...(minP !== undefined ? [gte(price, minP)] : []),
         ...(maxP !== undefined ? [lte(price, maxP)] : []),
@@ -1055,10 +1063,12 @@ function purposeByPlace(text: string, listings: ListingFacts[], places: string[]
   for (const sent of text.split(/(?<=[.!؟?\n])\s*/)) {
     const rent = /(للإيجار|للايجار|إيجار|ايجار|for rent|to rent)/i.test(sent), sale = /(للبيع|بيع|for sale|to buy)/i.test(sent);
     if (rent === sale || /(ما (عندنا|في|شي)|مافي|لا يوجد|nothing|don'?t have|no )/i.test(sent)) continue;
+    // About the customer's own property ("to sell your house in Seeb, fill this form"), not our listings.
+    if (/((?<![\p{L}])(تبيع|تبا تبيع|تبي تبيع|تأجر|تأجّر|تؤجر|تاجر)(?![\p{L}])|(بيت|عقار|شقت|فيلت|محل|ارض|أرض)(ك|كم)(?![\p{L}])|\byour (own )?(house|home|property|villa|flat|apartment|shop|land)\b|\b(sell|rent out|list) your\b)/iu.test(sent)) continue;
     const kind = KINDS.find(([re]) => re.test(sent))?.[1];
     for (const p of places.filter((q) => hasPlace(sent, q))) {
       const here = listings.filter((l) => [l.area, ...(l.areaNames ?? []), ...(l.wilayatNames ?? [])].some((n) => !!n && (n.includes(p) || p.includes(String(n).replace(/\s*\(.*\)/, ""))))
-        && (!kind || String(l.type ?? "").toLowerCase() === kind));
+        && (!kind || typeIs(l.type, kind)));
       const fits = here.filter((l) => !l.purpose || (rent ? /rent/i.test(l.purpose) || l.alsoForRentOMR != null : /sale|buy/i.test(l.purpose)));
       if (here.length && !fits.length) return `${p}: nothing ${rent ? "for rent" : "for sale"} there${kind ? ` (${kind})` : ""}`;
     }
@@ -1281,7 +1291,7 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
     [/غرف[ةه]|غرف\b|سكن|room|कमरा|کمرہ/i, "room"], [/تجاري|commercial|مكتب|office/i, "commercial"]];
   const kind = kinds.find(([re]) => re.test(asked))?.[1];
   const rent = /(ايجار|إيجار|للايجار|للإيجار|rent|شهري|किराए|किराया|کرایہ|کرائے)/i.test(asked), sale = /(بيع|للبيع|شراء|اشتري|أشتري|buy|sale)/i.test(asked);
-  let list = all.filter((l) => (!kind || String(l.type ?? "").toLowerCase() === kind)
+  let list = all.filter((l) => (!kind || typeIs(l.type, kind))
     && (!rent || l.purpose.startsWith("rent") || l.alsoForRentOMR) && (!sale || !l.purpose.startsWith("rent")));
   const byArea = list.filter((l) => l.area && asked.includes(l.area.replace(/\s*\(.*\)/, "")));
   if (byArea.length) list = byArea;
@@ -1829,7 +1839,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       const byPlace = (t: string) => {
         const kind = kindsV.find(([re]) => re.test(t))?.[1];
         const hits = catalog.list.filter((l) => [l.area, ...(l.areaNames ?? [])].some((n) => !!n && t.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase()))
-          && (!kind || String(l.type ?? "").toLowerCase() === kind));
+          && (!kind || typeIs(l.type, kind)));
         return hits.length === 1 ? hits[0].code : undefined;
       };
       const code = catalog.list.filter((x) => lastOurs.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code).at(-1)
@@ -1901,7 +1911,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const byCode = [...recent.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1)
       ?? catalog.list.find((l) => (ctx.lastAsk ?? "").toUpperCase().includes(String(l.code).toUpperCase()))?.code;
     const byArea = catalog.list.filter((l) => l.area && (ctx.lastAsk ?? "").includes(String(l.area).replace(/\s*\(.*\)/, ""))
-      && (!kind || String(l.type ?? "").toLowerCase() === kind));
+      && (!kind || typeIs(l.type, kind)));
     const code = byCode ?? (byArea.length === 1 ? byArea[0].code : undefined);
     if (code) {
       const l = catalog.list.find((x) => x.code === code);
@@ -2063,7 +2073,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const said = ask.match(/(?:ب|بـ|بس|at|for)?\s*(\d{2,7}(?:,\d{3})*)\s*(الف|ألف|k\b|thousand)?\s*(?:ريال|ر\.ع|omr|rial)?\s*(?:يا\s*\S+\s*)?(?:صح|صحيح|مضبوط|كذا|correct|right|is that right|true)/i);
     const kind = Object.entries(KIND_ASK).find(([, ws]) => ws.some((w) => ask.toLowerCase().includes(w)))?.[0];
     const forms = (n: string) => { const base = n.replace(/\s*\(.*\)/, "").toLowerCase().trim(); const bare = base.replace(/^(al[- ]|ال)/, ""); return [base, bare, bare.split(/\s+/)[0]].filter((x) => x.length >= 4); };
-    const hits = kind && said ? catalog.list.filter((l) => String(l.type ?? "").toLowerCase() === kind
+    const hits = kind && said ? catalog.list.filter((l) => typeIs(l.type, kind)
       && [l.area, ...(l.areaNames ?? [])].some((n) => !!n && forms(String(n)).some((f) => hasPlace(ask.toLowerCase(), f)))) : [];
     const l = hits.length === 1 ? hits[0] : undefined;
     const n = said ? Number(said[1].replace(/,/g, "")) * (said[2] ? 1000 : 1) : NaN;
@@ -2104,7 +2114,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const ask = (ctx.lastAsk ?? "").toLowerCase();
     const wantsRent = /(ايجار|إيجار|للايجار|\brent)/i.test(ask), wantsBuy = /(بيع|شراء|اشتري|أشتري|\bbuy|\bsale)/i.test(ask);
     const kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => ask.includes(w))).map(([k]) => k);
-    const fits = kinds.length !== 1 ? [] : catalog.list.filter((l) => String(l.type ?? "").toLowerCase() === kinds[0]
+    const fits = kinds.length !== 1 ? [] : catalog.list.filter((l) => typeIs(l.type, kinds[0])
       && (wantsRent === wantsBuy || (wantsRent ? l.purpose.startsWith("rent") : !l.purpose.startsWith("rent"))));
     // Not when the question was passed to the team (a pets/rules question about one listing), and not when a place was
     // named (that listing, or "nothing in Sohar", is answered by the place checks).
@@ -2129,7 +2139,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const byCode = catalog.list.filter((l) => ask.toUpperCase().includes(String(l.code).toUpperCase()));
     const kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => ask.toLowerCase().includes(w))).map(([k]) => k);
     const byArea = catalog.list.filter((l) => [l.area, ...(l.areaNames ?? [])].some((n) => !!n && ask.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase()))
-      && (!kinds.length || kinds.includes(String(l.type ?? "").toLowerCase())));
+      && (!kinds.length || kinds.some((k) => typeIs(l.type, k))));
     const inOurs = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code).toUpperCase()));
     const l = byCode.length === 1 ? byCode[0] : byArea.length === 1 ? byArea[0] : !byCode.length && !byArea.length && inOurs.length === 1 ? inOurs[0] : undefined;
     if (l && l.photos !== "none") {
@@ -2199,7 +2209,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const forms = (n: string) => { const base = n.replace(/\s*\(.*\)/, "").toLowerCase().trim(); const bare = base.replace(/^(al[- ]|ال)/, ""); return [base, bare, bare.split(/\s+/)[0]].filter((x) => x.length >= 4); };
     const kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])${w}`, "iu").test(ask0))).map(([k]) => k);
     const byAsk = catalog.list.filter((x) => [x.area, ...(x.areaNames ?? [])].filter(Boolean).flatMap((n) => forms(String(n))).some((f) => hasPlace(ask0, f))
-      && (!kinds.length || kinds.includes(String(x.type ?? "").toLowerCase()))).map((x) => x.code);
+      && (!kinds.length || kinds.some((k) => typeIs(x.type, k)))).map((x) => x.code);
     const code = asked.length === 1 ? asked[0] : !asked.length && inText.length === 1 ? inText[0] : !asked.length && byAsk.length === 1 ? byAsk[0]
       : !asked.length && !inText.length && prev.length === 1 ? prev[0] : undefined;
     const l = catalog.list.find((x) => x.code === code);
@@ -2309,7 +2319,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const ask = (ctx.lastAsk ?? "").toLowerCase();
     const kinds = Object.entries(KIND_ASK).filter(([, words]) => words.some((w) => new RegExp(`(^|[^\\p{L}])${w}`, "iu").test(ask))).map(([k]) => k);
     let cand = catalog.list.filter((l) => [l.code, l.area, ...(l.areaNames ?? [])].some((n) => !!n && ask.includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase().replace(/^(al[- ]|ال)/, ""))));
-    if (kinds.length && cand.length > 1) cand = cand.filter((l) => kinds.includes(String(l.type ?? "").toLowerCase()));
+    if (kinds.length && cand.length > 1) cand = cand.filter((l) => kinds.some((k) => typeIs(l.type, k)));
     if (!cand.length) cand = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));
     const l = cand.length === 1 ? cand[0] : undefined;
     const yesClaim = /(suitable|good for|you can|يصلح|ينفع|مناسب|تقدر|إيه|ايه|\byes\b)/i;
@@ -2401,9 +2411,21 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     if (policy) {
       const transfer = !termAsk && /يمكن تحويل الإيجار قبل إيداع الشيك/.test(rulesTxt);
       const keepList = !l && /\/properties\//.test(text) ? `\n\n${text.split(/\n\s*\n/).filter((p) => /\/properties\//.test(p) || /^\s*(\d+[.)]|-)/.test(p)).join("\n\n")}` : "";
+      // Paying by card isn't in the policy at all: say what the policy does say, and the team answers the card part.
+      const cardAsk = !termAsk && /(بطاق[ةه]|(?<![\p{L}])(فيزا|مدى)(?![\p{L}])|\bcard\b|\bvisa\b|debit|credit)/iu.test(ctx.lastAsk ?? "")
+        && !/(بدل الشيكات|بدون شيكات|بدون شيك|without (a )?cheques?|instead of (the )?cheques?)/i.test(ctx.lastAsk ?? "");
+      if (cardAsk && !ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l?.code,
+        summary: "العميل يسأل إذا يقدر يدفع بالبطاقة؛ السياسة تذكر الشيكات والتحويل فقط (أُرسل تلقائيًا)." }, ctx).catch(() => null);
+      // The reason comes from the fixed rules (a full year minimum; cheques required), so the apology is never bare.
+      const whyAr = termAsk ? "أقل مدة للعقد سنة كاملة، " : "الشيكات إلزامية، ";
+      const whyEn = termAsk ? "the minimum lease is one full year, and " : "cheques are required, and ";
       text = lang === "ar"
-        ? `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}نعتذر منك، هذي سياسة الإيجار المعتمدة عندنا.${transfer ? " بس تقدر تحوّل الإيجار قبل إيداع الشيك، ويرجع لك الشيك بعد ما يتأكد الاستلام عند فريق المالك." : ""}${l ? `\n${l.link}` : keepList}`
-        : `${payLine ? `The listing says: ${payLine}\n\n` : ""}Sorry, this is our approved rental policy.${transfer ? " You can transfer the rent before the cheque is deposited, and the cheque is returned once the owner's team confirms receipt." : ""}${l ? `\n${l.link}` : keepList}`;
+        ? cardAsk
+          ? `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}الإيجار عندنا بالشيكات، والشيكات إلزامية.${transfer ? " تقدر تحوّل الإيجار قبل إيداع الشيك، ويرجع لك الشيك بعد ما يتأكد الاستلام عند فريق المالك." : ""} الدفع بالبطاقة مو مذكور في سياستنا، فسألت الفريق وبيردون عليك هني إن شاء الله.${l ? `\n${l.link}` : keepList}`
+          : `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}نعتذر منك، ${whyAr}وهذي سياسة الإيجار المعتمدة عندنا.${transfer ? " بس تقدر تحوّل الإيجار قبل إيداع الشيك، ويرجع لك الشيك بعد ما يتأكد الاستلام عند فريق المالك." : ""}${l ? `\n${l.link}` : keepList}`
+        : cardAsk
+          ? `${payLine ? `The listing says: ${payLine}\n\n` : ""}Rent is paid by cheques, and cheques are required.${transfer ? " You can transfer the rent before the cheque is deposited, and the cheque is returned once the owner's team confirms receipt." : ""} Paying by card isn't covered in our policy, so I've asked the team and they'll reply here.${l ? `\n${l.link}` : keepList}`
+          : `${payLine ? `The listing says: ${payLine}\n\n` : ""}Sorry, ${whyEn}this is our approved rental policy.${transfer ? " You can transfer the rent before the cheque is deposited, and the cheque is returned once the owner's team confirms receipt." : ""}${l ? `\n${l.link}` : keepList}`;
     } else {
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l?.code,
         summary: termAsk ? "العميل يبا مدة عقد غير المذكورة في الإعلان؛ القرار عند المالك (أُرسل تلقائيًا)." : "العميل يسأل عن طريقة دفع غير المذكورة في الإعلان (كاش / تحويل / بدون شيكات)؛ القرار عند المالك (أُرسل تلقائيًا)." }, ctx).catch(() => null);
