@@ -957,7 +957,7 @@ const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|با�
 /** Named landmarks (a street, a mall, a hypermarket): never fine without property_details, even next to "nearest listings". */
 const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|next to|walking distance|opposite|\bmall\b|supermarket|hypermarket)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
-const FORMAL_AR = /(يمكنني|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
+const FORMAL_AR = /(يمكنني|نعتذر منك|يسعدنا|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
 const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة|pool/i, /مسبح|حمام سباحة|بركة|pool/i], [/حديق|garden/i, /حديق|garden/i], [/موقف|مواقف|باركنق|parking/i, /موقف|مواقف|parking/i],
   [/تكييف|مكيف|a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
   [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i]];
@@ -1006,7 +1006,8 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
     const hit = AMENITY_SYN.find(([ask]) => ask.test(q));
     const line = hit ? String(l.about ?? "").split(/[•\n.|]/).map((x) => x.trim()).find((x) => hit[1].test(x)) : undefined;
     if (line) {
-      return ar ? `إيه، مذكور في إعلان ال${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `Yes, the listing for the ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
+      const maybe = /(يمكن|ممكن|بالإمكان|مقابل|عند الطلب|غير|بدون|لا يوجد|can be|optional|on request|not|without)/i.test(line);
+      return ar ? `${maybe ? "" : "إيه، "}مذكور في إعلان ال${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `${maybe ? "" : "Yes, "}${maybe ? "T" : "t"}he listing for the ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
     }
     if (AMENITY.test(q) || (/[؟?]|\b(does|is there|has it)\b|فيها|فيه\s|في\s+\S+\s*[؟?]/i.test(q) && !NEEDS_DATA.test(q) && !TIME_WORDS.test(q))) {
       await runTool("ask_team", { question: q.slice(0, 1000), property_code: l.code,
@@ -1467,12 +1468,24 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     if (code) {
       const l = catalog.list.find((x) => x.code === code);
       const what = l ? (lang === "ar" ? `${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `${l.type}${l.area ? ` in ${l.area}` : ""}`) : code;
-      let r = picksTime ? null : await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { say: string }[] } | null;
+      let r = picksTime ? null : await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { say: string; time?: string }[] } | null;
       // The customer named the only day that suits them and none of our free times is on it: the team gets a request.
       const DAYS: [RegExp, string, string][] = [[/(الجمع[ةه]|friday)/i, "الجمعة", "Friday"], [/(السبت|saturday)/i, "السبت", "Saturday"], [/(الأحد|الاحد|sunday)/i, "الأحد", "Sunday"],
         [/(الإثنين|الاثنين|monday)/i, "الاثنين", "Monday"], [/(الثلاثاء|tuesday)/i, "الثلاثاء", "Tuesday"], [/(الأربعاء|الاربعاء|wednesday)/i, "الأربعاء", "Wednesday"], [/(الخميس|thursday)/i, "الخميس", "Thursday"]];
-      const day = DAYS.find(([re]) => re.test(ctx.lastAsk ?? ""));
-      if (day && r?.times?.length && !r.times.some((t) => t.say.includes(day[1]) || t.say.includes(day[2]) || (day[1] === "الاثنين" && t.say.includes("الإثنين")))) r = null;
+      // "Tomorrow" / "today" name a day too (Muscat time).
+      const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ctx.lastAsk ?? "") ? 1 : /(اليوم|today)/i.test(ctx.lastAsk ?? "") ? 0 : -1;
+      const relName = rel >= 0 ? ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"][new Date(Date.now() + 4 * 3_600_000 + rel * 86_400_000).getUTCDay()] : "";
+      const day = DAYS.find(([re]) => re.test(ctx.lastAsk ?? "")) ?? DAYS.find((d) => d[1] === relName);
+      const onDay = (t: { say: string }) => !day || t.say.includes(day[1]) || t.say.includes(day[2]) || (day[1] === "الاثنين" && t.say.includes("الإثنين"));
+      // "Afternoon / evening" (العصر، المغرب، المسا): only times from noon on count.
+      const pm = /(العصر|عصر|المغرب|المسا|مساء|بالليل|بعد الظهر|الظهر|afternoon|evening|after noon|\bpm\b)/i.test(ctx.lastAsk ?? "");
+      const am = !pm && /(الصبح|الصباح|صباح|morning|\bam\b)/i.test(ctx.lastAsk ?? "");
+      const hourOf = (t: { time?: string }) => t.time ? new Date(new Date(t.time).getTime() + 4 * 3_600_000).getUTCHours() : -1;
+      const fits = (t: { say: string; time?: string }) => onDay(t) && (!pm || hourOf(t) >= 12) && (!am || (hourOf(t) >= 0 && hourOf(t) < 12));
+      if ((day || pm || am) && r?.times?.length) {
+        const ok = r.times.filter(fits);
+        r = ok.length ? { ...r, times: ok } : null;
+      }
       if (r?.times?.length) {
         (ctx.guard ??= []).push(`viewing asked, calendar checked in code ← ${text.slice(0, 120)}`);
         const list = r.times.slice(0, 4).map((t) => `- ${t.say}`).join("\n");
@@ -1533,11 +1546,12 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     text = lang === "ar" ? "حاضر، وصلت طلبك للفريق وبيتواصلون معك هني بخصوص الموعد قريب إن شاء الله." : "Sure, I've passed this to the team; they'll contact you here about the viewing shortly.";
   }
   // A price offer ("can I get it for 1000?", "تنزل لي؟"): give the listed price, pass the offer to the team; nothing else.
-  const offerNum = Number(LATIN(ctx.lastAsk ?? "").match(/(?:\bfor|\bat|(?:^|\s)بـ?|بس)\s*(\d{2,7})/i)?.[1]);
+  const offerNum = Number(LATIN(ctx.lastAsk ?? "").match(/(?:\bfor|\bat|(?:^|\s)بـ?|بس|اعطيك|أعطيك|اعطيكم|أعطيكم|بعطيك|ادفع|أدفع|بدفع|ندفع|i'?ll pay|i can pay|i will pay|i offer|my offer is|give you)\s*(\d{2,7})/i)?.[1]);
   if (v2 && text && !ctx.handedOver && (offerNum || /(خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower the price|negotia)/i.test(ctx.lastAsk ?? ""))
-    && /(can i|could i|would you|accept|offer|why|cheaper|ليش|ليه|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|تعطوني|تعطيني|نفس السعر|وسيط|مكتب ثاني|broker|another agent|same price|match|اقدر|أقدر|ممكن|تقبل|يقبل|خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower|negotia)/i.test(ctx.lastAsk ?? "")) {
+    && /(اعطيك|أعطيك|اعطيكم|أعطيكم|بعطيك|ادفع|أدفع|بدفع|ندفع|كثير|غالي|وتم|pay|give you|too much|expensive|deal|can i|could i|would you|accept|offer|why|cheaper|ليش|ليه|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|تعطوني|تعطيني|نفس السعر|وسيط|مكتب ثاني|broker|another agent|same price|match|اقدر|أقدر|ممكن|تقبل|يقبل|خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower|negotia)/i.test(ctx.lastAsk ?? "")) {
     const recent = [...turns.slice(-4).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
-    const byCode = [...recent.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1);
+    const byCode = [...recent.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1)
+      ?? catalog.list.filter((x) => recent.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code).at(-1);
     const byArea = catalog.list.filter((l) => l.area && (ctx.lastAsk ?? "").toLowerCase().includes(String(l.area).replace(/\s*\(.*\)/, "").toLowerCase())
       || (l.areaNames ?? []).some((n) => (ctx.lastAsk ?? "").toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
     const l = catalog.list.find((x) => x.code === byCode) ?? (byArea.length === 1 ? byArea[0] : undefined);
@@ -1630,7 +1644,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const what = l ? (lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`) : "";
     if (l && line && !amenity[1].test(bare)) {
       ctx.photos = [];
-      text = lang === "ar" ? `إيه، مذكور في إعلان ${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `Yes, the listing for ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
+      const maybe = /(يمكن|ممكن|بالإمكان|مقابل|عند الطلب|غير|بدون|لا يوجد|can be|optional|on request|not|without)/i.test(line);
+      text = lang === "ar" ? `${maybe ? "" : "إيه، "}مذكور في إعلان ${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `${maybe ? "The" : "Yes, the"} listing for ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
     } else if (l && !line && amenity[1].test(bare)
       && !/(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t mention|isn'?t (mentioned|listed))/i.test(bare)) {
       // Said it has (or hasn't) a pool, garden, lift... though its listing says nothing: either way that is made up.

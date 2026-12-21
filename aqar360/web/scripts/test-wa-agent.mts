@@ -770,6 +770,19 @@ try {
     const usOut = await agentReply(us.contactId, us.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "ask_team", input: { question: "restaurant?" } }] }), () => ({ text: "Thank you for your patience! I'm checking with the team." })]) });
     check("'can I open a restaurant?': price, link and an honest answer from the listing", /properties\//.test(usOut.text ?? "") && /(listing says|doesn't say)/.test(usOut.text ?? ""), usOut.text);
   }
+  {
+    const of = await customerSays("+96890000109", `${tag}-A2 الإيجار 450 كثير، اعطيك 400 وتم`);
+    made.contacts.push(of.contactId);
+    const ofOut = await agentReply(of.contactId, of.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A2` } }] }), () => ({ text: `هذا رابطها http://localhost:3000/ar/properties/${tag}-A2` })]) });
+    check("'450 is too much, I'll give you 400': listed price + offer passed to the team", /وصلت عرضك \(400 ريال\)/.test(ofOut.text ?? ""), ofOut.text);
+    const tm = await customerSays("+96890000110", `ابا احجز معاينة ${tag}-A3 بكرة العصر`);
+    made.contacts.push(tm.contactId);
+    const tmOut = await agentReply(tm.contactId, tm.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "لابأس، بسأل الفريق عن المواعيد." })]) });
+    const tmrw = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"][new Date(Date.now() + 4 * 3_600_000 + 86_400_000).getUTCDay()];
+    const lines = (tmOut.text ?? "").split("\n").filter((x) => x.startsWith("- "));
+    check("'tomorrow afternoon': only tomorrow's afternoon times, or a request to the team",
+      /وصل طلب معاينة/.test(tmOut.text ?? "") || (lines.length > 0 && lines.every((x) => x.includes(tmrw) || (tmrw === "الاثنين" && x.includes("الإثنين")))), tmOut.text);
+  }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });
