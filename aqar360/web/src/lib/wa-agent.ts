@@ -1510,7 +1510,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // A price offer ("can I get it for 1000?", "تنزل لي؟"): give the listed price, pass the offer to the team; nothing else.
   const offerNum = Number(LATIN(ctx.lastAsk ?? "").match(/(?:\bfor|\bat|(?:^|\s)بـ?|بس)\s*(\d{2,7})/i)?.[1]);
   if (v2 && text && !ctx.handedOver && (offerNum || /(خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower the price|negotia)/i.test(ctx.lastAsk ?? ""))
-    && /(can i|could i|would you|accept|offer|why|cheaper|ليش|ليه|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|اقدر|أقدر|ممكن|تقبل|يقبل|خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower|negotia)/i.test(ctx.lastAsk ?? "")) {
+    && /(can i|could i|would you|accept|offer|why|cheaper|ليش|ليه|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|تعطوني|تعطيني|نفس السعر|وسيط|مكتب ثاني|broker|another agent|same price|match|اقدر|أقدر|ممكن|تقبل|يقبل|خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower|negotia)/i.test(ctx.lastAsk ?? "")) {
     const recent = [...turns.slice(-4).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
     const byCode = [...recent.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1);
     const byArea = catalog.list.filter((l) => l.area && (ctx.lastAsk ?? "").toLowerCase().includes(String(l.area).replace(/\s*\(.*\)/, "").toLowerCase())
@@ -1518,7 +1518,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const l = catalog.list.find((x) => x.code === byCode) ?? (byArea.length === 1 ? byArea[0] : undefined);
     if (l && (!offerNum || !l.priceOMR || offerNum < Number(l.priceOMR))) {
       const rentL = l.purpose.startsWith("rent");
-      const compare = !!offerNum && /(ليش|ليه|why|cheaper|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|شفت|saw)/i.test(ctx.lastAsk ?? "");
+      const compare = !!offerNum && /(ليش|ليه|why|cheaper|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|شفت|saw|وسيط|مكتب ثاني|نفس السعر|broker|another agent|same price)/i.test(ctx.lastAsk ?? "");
       const fixed = /(non-negotiable|غير قابل للتفاوض|نهائي)/i.test(String(l.about ?? ""));
       if (!fixed) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
         summary: `عرض سعر من العميل على ${l.code}${offerNum ? `: ${offerNum} ريال` : ""} (السعر المعلن ${l.priceOMR}). أُرسل تلقائيًا.` }, ctx).catch(() => null);
@@ -1607,14 +1607,27 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       ctx.photos = [];
       text = lang === "ar" ? `إيه، مذكور في إعلان ${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `Yes, the listing for ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
     } else if (l && !line && amenity[1].test(bare)
-      && !/(مو مذكور|غير مذكور|ما مذكور|ما فيها|ما فيه|لا يوجد|ما عندي معلومة|not (mentioned|listed|stated|specified)|no (pool|garden|parking|lift|elevator)|doesn'?t (have|mention)|isn'?t (mentioned|listed))/i.test(bare)) {
-      // Said it has a pool (or garden, lift...) though its listing says nothing: that is made up.
+      && !/(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t mention|isn'?t (mentioned|listed))/i.test(bare)) {
+      // Said it has (or hasn't) a pool, garden, lift... though its listing says nothing: either way that is made up.
       (ctx.guard ??= []).push(`invented amenity on ${l.code} ← ${text.slice(0, 120)}`);
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
         summary: `سؤال العميل عن ${l.code} (المعلومة مو موجودة في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch(() => null);
       const word = (ctx.lastAsk ?? "").match(amenity[0])?.[0] ?? "";
       text = lang === "ar" ? `إعلان ${what} ما يذكر شي عن ال${word.replace(/^ال/, "")}، فسألت الفريق وبرد عليك هني أول ما يردون.\n${l.link}`
         : `The listing for ${what} doesn't mention a ${word}, so I've asked the team and will reply here as soon as they answer.\n${l.link}`;
+    }
+  }
+  // The customer named a place where we have nothing ("فيلا القرم"): say so plainly, never let another listing stand in for it.
+  if (v2 && text && !ctx.handedOver && !SELLER.test(ctx.lastAsk ?? "")) {
+    const ask = (ctx.lastAsk ?? "").toLowerCase();
+    const ours = (n: string) => catalog.list.some((l) => [l.area, ...(l.areaNames ?? []), ...(l.wilayatNames ?? [])].some((x) => !!x && String(x).replace(/\s*\(.*\)/, "").toLowerCase().includes(n.toLowerCase())));
+    const empty = placeNames.map((g) => g.find((n) => n.length >= 3 && ask.includes(n.toLowerCase()))).filter((n): n is string => !!n && !ours(n) && !/^(مسقط|muscat|عمان|oman|السلطنة)$/i.test(n.trim()));
+    for (const n of [...new Set(empty)].slice(0, 2)) {
+      const said = new RegExp(`(لا يوجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|ما لقيت|we don't have|we do not have|nothing|no listings|none)[^.\\n]{0,50}${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(text);
+      if (!said) {
+        text = `${lang === "ar" ? `ما عندنا شي في ${n} الحين.` : `We don't have anything in ${n} right now.`}\n\n${text}`;
+        (ctx.guard ??= []).push(`named place with no listing (${n}) ← ${text.slice(0, 80)}`);
+      }
     }
   }
   // Deposit / insurance amount: only if the listing says it; otherwise the team answers (never "one month" from the model).

@@ -93,7 +93,7 @@ try {
   const base = { public: true, verified: true, status: "available" as const };
   const rows = await db.insert(properties).values([
     { ...base, code: `${tag}-A1`, kind: "Apartment", purpose: "rent", rentPrice: 380, bedrooms: 2, sizeSqm: 120, areaId: khoudh.id, coverImage: "/uploads/a1-cover.jpg", descriptionAr: "شقة قريبة من الجامعة", descriptionEn: "Near the university" },
-    { ...base, code: `${tag}-A2`, kind: "Apartment", purpose: "rent", rentPrice: 450, bedrooms: 3, sizeSqm: 150, areaId: khoudh.id, descriptionEn: "Shared pool and gym" },
+    { ...base, code: `${tag}-A2`, kind: "Apartment", purpose: "rent", rentPrice: 450, bedrooms: 3, sizeSqm: 150, areaId: khoudh.id, descriptionEn: "Shared pool and gym. Lift (مصعد)." },
     { ...base, code: `${tag}-A3`, kind: "Apartment", purpose: "rent", rentPrice: 300, bedrooms: 2, sizeSqm: 90, areaId: khoudh.id },
     { ...base, code: `${tag}-V1`, kind: "Villa", purpose: "sale", salePrice: 180000, bedrooms: 5, sizeSqm: 400, areaId: qurum.id },
     { code: `${tag}-H1`, kind: "Apartment", purpose: "rent", rentPrice: 200, bedrooms: 2, areaId: khoudh.id, public: false, verified: true, status: "available" },
@@ -703,6 +703,16 @@ try {
     made.contacts.push(pc.contactId);
     const pcOut = await agentReply(pc.contactId, pc.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `http://localhost:3000/ar/properties/${tag}-A1` })]) });
     check("photos asked, none sent by the model: sent in code with a caption", (pcOut.photos ?? 0) > 0 && /(هذي صور|Here are the photos)/.test(pcOut.text ?? ""), JSON.stringify(pcOut).slice(0, 300));
+  }
+  {
+    const lf = await customerSays("+96890000098", `فيها مصعد ${tag}-A1؟`);
+    made.contacts.push(lf.contactId);
+    const lfOut = await agentReply(lf.contactId, lf.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `ما فيها مصعد الشقة ${tag}-A1.` })]) });
+    check("'no lift' though the listing says nothing: not claimed, the team is asked", /ما يذكر شي|doesn't mention/.test(lfOut.text ?? ""), lfOut.text);
+    const qp = await customerSays("+96890000099", "عندكم فيلا في الحيل الشمالية؟");
+    made.contacts.push(qp.contactId);
+    const qpOut = await agentReply(qp.contactId, qp.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { property_type: "Villa" } }] }), () => ({ text: `عندنا فيلا للبيع بـ 180000: http://localhost:3000/ar/properties/${tag}-V1` })]) });
+    check("named place with nothing there: said plainly first", /ما عندنا شي في/.test(qpOut.text ?? "") || !/الحيل/.test(JSON.stringify(await db.select({ n: areas.nameAr }).from(areas))), qpOut.text);
   }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
