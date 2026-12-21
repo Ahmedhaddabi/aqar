@@ -1764,8 +1764,9 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   }
   // Asked for our Instagram/social account when none is set: say so honestly with the website, and ask the team.
   // "I saw your Instagram ad for the villa, how much?" is a listing question, not a request for our account.
+  // ("موقع" / "where" alone is not: "عندكم انستقرام او موقع؟" asks for the website.)
   const socialAsk = ctx.lastAsk ?? "";
-  const aboutListing = /(فيلا|فلة|شق[ةه]|غرف[ةه]|محل|ارض|أرض|بيت|سعر|(?<![\p{L}])ب?كم(?![\p{L}])|وين|مكان|موقع|villa|flat|apartment|room|shop|price|how much|where)/iu.test(socialAsk)
+  const aboutListing = /(فيلا|فلة|شق[ةه]|غرف[ةه]|محل|ارض|أرض|بيت|سعر|(?<![\p{L}])ب?كم(?![\p{L}])|villa|flat|apartment|room|shop|price|how much)/iu.test(socialAsk)
     && !/(حساب|رابط|لينك|يوزر|اسم الحساب|account|link|handle|username|follow)/i.test(socialAsk);
   if (v2 && !ctx.handedOver && !aboutListing && /(انستقرام|إنستقرام|انستغرام|إنستغرام|انستا|instagram|insta\b|تيك ?توك|tiktok|سناب|snapchat)/i.test(socialAsk)
     && !/instagram\.com|tiktok\.com|snapchat\.com/i.test(text)) {

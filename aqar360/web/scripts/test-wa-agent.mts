@@ -783,6 +783,10 @@ try {
     made.contacts.push(ig2.contactId);
     const ig2Out = await agentReply(ig2.contactId, ig2.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "إيه عندنا." })]) });
     check("'do you have Instagram?' with no link set: website + team asked", /حسابنا في الانستقرام/.test(ig2Out.text ?? ""), ig2Out.text);
+    const ig3 = await customerSays("+96890000132", "عندكم انستقرام او موقع؟");
+    made.contacts.push(ig3.contactId);
+    const ig3Out = await agentReply(ig3.contactId, ig3.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "عندنا: https://www.instagram.com/aqar360" })]) });
+    check("'Instagram or website?': website + team asked, no listings list and no made-up account", /حسابنا في الانستقرام/.test(ig3Out.text ?? "") && !/properties\/|instagram\.com/.test(ig3Out.text ?? ""), ig3Out.text);
     const ur = await customerSays("+96890000105", "ابي سكن اليوم ضروري الليلة");
     made.contacts.push(ur.contactId);
     const urOut = await agentReply(ur.contactId, ur.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `عندنا شقة للإيجار. http://localhost:3000/ar/properties/${tag}-A1\n\nالحين أرتب لك المعاينة.` })]) });
