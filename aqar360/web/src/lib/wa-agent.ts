@@ -678,7 +678,11 @@ export type AgentDeps = {
 /** The reply says the team will be asked / will get back (so a question must reach the admin). */
 const PROMISES_TEAM = /(check|confirm|ask|verify)[^.\n]{0,30}\b(team|colleagues)\b|\bteam\b[^.\n]{0,25}(notified|informed|will (get back|reply|confirm|let you know))|get back to you|(أتحقق|أتأكد|أسأل|سأسأل|راح أسأل|بسأل|أراجع|أرجع|سأرجع|أتواصل)[^.\n]{0,30}(الفريق|فريق|الإدارة|الزملاء)|(الفريق|فريق عقار)[^.\n]{0,25}(بيرد|سيرد|سيتواصل|سيؤكد|يرد عليك|بيرجع)|(نوصل|أوصل|اوصل|بوصل|نرفع|أرفع|نحول|أحول|بحول)[^.\n]{0,30}(الفريق|للفريق)|(الفريق|للفريق)[^.\n]{0,25}(يواصلون|بيتواصلون|يتواصلون|يتواصل|بيتواصل|يكلمك)|أرجع لك|ارجع لك|أعود إليك|(أ|ا)رد عليك|وأرد|وارد عليك|برد عليك|بخبرك/i;
 /** Says it is checking WITH THE TEAM (then the team really is asked): not a stall. */
-const ASKS_TEAM = (t: string) => PROMISES_TEAM.test(t) && /(الفريق|فريق|الإدارة|\bteam\b)/i.test(t);
+const ASKS_TEAM = (t: string) => (PROMISES_TEAM.test(t) && /(الفريق|فريق|الإدارة|\bteam\b)/i.test(t)) || HANDS_OVER.test(t);
+/** "I'm passing you to a colleague" — a handover in words. */
+const HANDS_OVER = /(أحولك|احولك|بحولك|نحولك|حولتك|حوّلتك|حولنا المحادثة|حوّلنا المحادثة|بيتواصل معك (موظف|زميل)|يكلمك (موظف|زميل)|(transfer|connect|pass)(ring)? you to|a colleague will (reply|contact|call))/i;
+/** The customer asks for a person. */
+const WANTS_HUMAN = /(ابي|أبي|ابغى|أبغى|اريد|أريد|ودي|ممكن)\s*(اكلم|أكلم|احاكي|أحاكي|اتكلم مع|أتكلم مع|اتواصل مع|أتواصل مع)?\s*(موظف|شخص|انسان|إنسان|بشر|احد من الفريق|أحد من الفريق|مسؤول|المدير)|\b(talk|speak|chat) (to|with) (a |an )?(human|person|agent|someone|staff|real)|\bhuman (agent|please)\b/i;
 /** "Your request is registered / we will register it". */
 const CLAIMS_SAVED = /(سجلت طلبك|سجّلت طلبك|تم تسجيل|راح نسجل|بنسجل|سنسجل|نسجل طلبك|سجلنا طلبك|طلبك مسجل|registered your request|saved your request|I've (registered|saved)|we'll (register|save) your)/i;
 /** The model talking about the system's nudges instead of to the customer. */
@@ -734,6 +738,8 @@ const CLAIMS_BOOKING = /(تم\s*(حجز|تسجيل|تأكيد|تحديد|تثب�
 const SAYS_CHECKING = /(?<![\p{L}])و?(أتأكد|اتأكد|بتأكد|سأتأكد|أشيك|بشيك|لحظة|جاري|سأتحقق|بتحقق|أتحقق|اتحقق|سأبحث|ببحث|أبحث لك|ابحث لك|خليني أشوف|خلني أشوف|بشوف لك|أشوف لك|بجيب لك|سأجلب|let me (check|look|search|see)|I('ll| will) (check|look|search))/iu;
 const ACTS_OUT = /(\((جاري|بعد\s|لحظة|تم\s|searching|checking|after|booking|booked|confirmed|one moment)[^)]{0,40}\)|^\s*(one moment|just a moment|لحظة واحدة|لحظة من فضلك)[^\n]{0,20}$)/im;
 /** Talk about a viewing or an appointment. */
+/** The customer asks to view a place. */
+const VIEWING_ASK = /(معاين|زيار|موعد|(ابا|ابي|أبي|أبا|ابغى|أبغى|اريد|أريد|ودي)\s+(اشوف|أشوف|اطالع|أطالع)|\b(viewing|visit|see it|see the|view the|appointment)\b)/i;
 const VIEWING_TALK = /(معاين|زيار|موعد|مواعيد|حجز|viewing|visit|appointment|book|slot)/i;
 /** A reply that offers or names viewing times (clock times, AM/PM, صباحًا/مساءً). */
 const NAMES_TIMES = /(\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s?(am|pm)\b|صباحًا|صباحا|مساءً|مساء|الساعة\s*\d)/i;
@@ -1279,6 +1285,38 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     return { status: "failed", reason: (error as Error).message.slice(0, 200) };
   }
 
+  // Asked to see a listing (a viewing) but the calendar was never checked: check it in code and offer the real free
+  // times, or send the team a viewing request when there are none. Never "no times" or "booked" from the model's head.
+  if (v2 && text && !ctx.handedOver && !ctx.booked && VIEWING_ASK.test(ctx.lastAsk ?? "") && !/(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|اأجل|أأجل|أجل|reschedule|postpone)/i.test(ctx.lastAsk ?? "")
+    && !["viewing_times", "book_viewing", "request_viewing"].some((t) => ctx.used?.includes(t))) {
+    const recent = [...turns.slice(-4).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
+    const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "apartment"], [/فيل[اه]|فلل|villa/i, "villa"], [/محل|shop/i, "shop"], [/غرف[ةه]|room/i, "room"]];
+    const kind = kinds.find(([re]) => re.test(ctx.lastAsk ?? ""))?.[1];
+    const byCode = [...recent.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1);
+    const byArea = catalog.list.filter((l) => l.area && (ctx.lastAsk ?? "").includes(String(l.area).replace(/\s*\(.*\)/, ""))
+      && (!kind || String(l.type ?? "").toLowerCase() === kind));
+    const code = byCode ?? (byArea.length === 1 ? byArea[0].code : undefined);
+    if (code) {
+      const l = catalog.list.find((x) => x.code === code);
+      const what = l ? (lang === "ar" ? `${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `${l.type}${l.area ? ` in ${l.area}` : ""}`) : code;
+      const r = await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { say: string }[] } | null;
+      if (r?.times?.length) {
+        (ctx.guard ??= []).push(`viewing asked, calendar checked in code ← ${text.slice(0, 120)}`);
+        const list = r.times.slice(0, 4).map((t) => `- ${t.say}`).join("\n");
+        text = lang === "ar" ? `هذي أقرب المواعيد الفاضية لمعاينة ال${what}:\n${list}\n\nأي وقت يناسبك؟ وإذا ولا واحد يناسبك، قول لي الوقت اللي تباه وأرسله للفريق يأكدونه.\n${l?.link ?? ""}`.trim()
+          : `These are the nearest free viewing times for the ${what}:\n${list}\n\nWhich suits you? If none does, tell me your time and I'll send it to the team to confirm.\n${l?.link ?? ""}`.trim();
+      } else {
+        const q = await runTool("request_viewing", { code, preferred_time: (ctx.lastAsk ?? "").slice(0, 200) }, ctx).catch(() => null) as { ok?: boolean } | null;
+        if (q?.ok) text = lang === "ar" ? `وصل طلب معاينة ال${what} للفريق بالوقت اللي تباه، وبيأكدون لك الموعد هني قريب إن شاء الله.`
+          : `Your viewing request for the ${what} has reached the team; they'll confirm the time with you here shortly.`;
+      }
+    }
+  }
+  // Told the customer a colleague takes over (or they asked for a person) without calling handover: hand over for real.
+  if (text && !ctx.handedOver && (HANDS_OVER.test(text) || WANTS_HUMAN.test(ctx.lastAsk ?? ""))) {
+    ctx.handedOver = WANTS_HUMAN.test(ctx.lastAsk ?? "") ? "the customer asked to talk to a person" : "the assistant passed the chat to the team";
+    if (!HANDS_OVER.test(text)) text = lang === "ar" ? "أكيد، حوّلت المحادثة لزميل من فريق عقار وبيرد عليك هني قريب إن شاء الله." : "Sure, I've passed the chat to a colleague from the AQAR team; they'll reply here shortly.";
+  }
   // Said it would check with the team but never asked: ask now, so the admin always gets the question.
   if (text && !ctx.handedOver && !ctx.used?.includes("ask_team") && PROMISES_TEAM.test(text)) {
     await runTool("ask_team", { question: lastIn.body.replace(/^🎤\s*/, "").slice(0, 1000),
@@ -1290,7 +1328,9 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     if (!text) text = lang === "ar" ? "شكرًا لك، سيتواصل معك أحد أعضاء فريق عقار قريبًا." : "Thanks! One of our team will reply to you shortly.";
   }
   // Photos sent on their own initiative with no listing line (no price, no link): add the listing so the reply says what it is.
-  if (v2 && ctx.photos.length && text.trim() && !ASKS_PHOTOS.test(ctx.lastAsk ?? "") && !/\/properties\//.test(text)) {
+  // Also when the customer asked for photos AND the price, but the reply gave no price.
+  const askedPrice = /(كم|بكم|سعر|ايجار|إيجار|how much|price|rent\b)/i.test(ctx.lastAsk ?? "") && !/(ر\.ع|ريال|OMR|rial)/i.test(text);
+  if (v2 && ctx.photos.length && text.trim() && (!ASKS_PHOTOS.test(ctx.lastAsk ?? "") || askedPrice) && !/\/properties\//.test(text)) {
     const codes = [...new Set(ctx.photos.map((ph) => (ph.caption ?? "").split(/[ ·\n]/)[0]))];
     const lines = catalog.list.filter((l) => codes.includes(String(l.code))).map((l) => {
       const rent = l.purpose.startsWith("rent");
@@ -1308,6 +1348,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // Model markup that slipped through (tool-call tokens): never sent.
   if (/<｜[^｜]{1,40}｜>|tool▁(sep|calls)/.test(text)) {
     text = text.replace(/[^\n]*<｜[\s\S]*$/, "").trim();
+    // What is left in front of the markup is usually a fragment ("اختار"): not an answer.
+    if (text.length < 30 && !/https?:|\d/.test(text)) text = "";
     if (!text) text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "");
   }
   // Talk about our own corrections ("OK, correcting the reply and sticking to the data:") never reaches the customer.
@@ -1316,6 +1358,11 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // Photos with no words, when the customer asked about listings rather than for photos: say what they are.
   if (v2 && !text.trim() && ctx.photos.length && !ctx.handedOver && !ASKS_PHOTOS.test(ctx.lastAsk ?? "")) {
     text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "");
+  }
+  // A fragment for a reply ("اختار", "OK") to a real question: send our real listings instead of nonsense.
+  if (v2 && !ctx.handedOver && text.trim().length < 12 && !/[؟?]/.test(text) && !ctx.photos.length && lastIn.body.length > 6) {
+    (ctx.guard ??= []).push(`fragment reply ← ${text}`);
+    text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "") || text;
   }
   text = forWhatsApp(text);
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
