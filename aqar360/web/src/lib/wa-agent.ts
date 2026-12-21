@@ -453,7 +453,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const days = await freeSlots({ agentId: open?.assignedTo ?? null, propertyId: row.p.id, rules });
     if (name === "viewing_times") {
       const fmt = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" });
-      const times = days.slice(0, 5).flatMap((d) => d.slots.slice(0, 4)).slice(0, 12).map((t) => ({ time: t.toISOString(), say: fmt.format(t) }));
+      const times = days.slice(0, 5).flatMap((d) => d.slots.slice(0, 2)).slice(0, 6).map((t) => ({ time: t.toISOString(), say: fmt.format(t) }));
       return times.length ? { code: row.p.code, times } : { code: row.p.code, times: [], note: "No free time soon. Use request_viewing." };
     }
     if (input.customer_agreed !== true) return { ok: false, error: "Ask the customer to confirm the time first." };
@@ -1382,6 +1382,12 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       text = lang === "ar" ? "تم، سجلت طلبك عندنا، والفريق بيتواصل معك هني أول ما يتوفر شي يناسبك إن شاء الله."
         : "Done, your request is registered; the team will contact you here as soon as something fits.";
     }
+  }
+  // Cancelling or changing a booking is staff work: if nothing reached them, a person takes over (staff are alerted).
+  if (v2 && text && !ctx.handedOver && /(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|أأجل|أجل|reschedule|postpone)/i.test(ctx.lastAsk ?? "")
+    && /(موعد|معاين|زيار|حجز|viewing|visit|appointment|booking)/i.test(ctx.lastAsk ?? "") && !ctx.used?.includes("ask_team")) {
+    ctx.handedOver = "the customer wants to cancel or change a viewing";
+    text = lang === "ar" ? "حاضر، وصلت طلبك للفريق وبيتواصلون معك هني بخصوص الموعد قريب إن شاء الله." : "Sure, I've passed this to the team; they'll contact you here about the viewing shortly.";
   }
   // Told the customer a colleague takes over (or they asked for a person) without calling handover: hand over for real.
   if (text && !ctx.handedOver && (HANDS_OVER.test(text) || WANTS_HUMAN.test(ctx.lastAsk ?? ""))) {
