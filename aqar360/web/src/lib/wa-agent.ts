@@ -803,7 +803,12 @@ export async function factCheck(reply: string, sources: { data: string; rules: s
     // "No free time at 6am / on Friday" after the calendar was read: the free times are in the sources, so it is not made up.
     const noSlot = /"times":\[/.test(all) && /(ما (شي|في|فيه|عندنا|عندي)|مافي|ماشي|لا يوجد|لا توجد|ليس|\bno\b|\bnot\b|isn'?t|aren'?t)[^.\n]{0,30}(موعد|مواعيد|وقت|أوقات|اوقات|slot|time)/i.test(LATIN(x))
       && !/(ريال|ر\.ع|omr|م²|sqm|غرف|bedroom)/i.test(x);
-    return !(/[؟?]\s*$/.test(x) || noClaim || noSlot || plainlyInSources(x, against));
+    // "We have nothing in Sohar (right now)" after a search: availability comes from the search (a false "nothing"
+    // is caught by the other checks), and "nice options in Muscat" style lead-ins claim nothing checkable.
+    const noneThere = /"count":\s*\d|nearestElsewhere|"listings":/.test(all) && !/\d/.test(LATIN(x)) && !codesIn(x).length
+      && /(ما (عندنا|عندي|في|فيه|شي)|ماعندنا|مافي|ماشي|لا يوجد|لا توجد|ليس لدينا|we (don'?t|do not) have|nothing|no (listings?|properties|flats|apartments|villas))/i.test(x.replace(/[’‘]/g, "'"));
+    const leadIn = /^(بس |لكن |but )?(عندنا|هذي|هذه|here are|we have)[^.\n]{0,40}(خيارات|options|عقارات|listings)[^.\n]{0,30}[:：]?\s*$/i.test(x.trim()) && !/\d/.test(LATIN(x));
+    return !(/[؟?]\s*$/.test(x) || noClaim || noSlot || noneThere || leadIn || plainlyInSources(x, against));
   });
   removed.splice(0, removed.length, ...kept);
   if (!removed.length) return { text: reply, removed: [] };
@@ -1651,7 +1656,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     if (fc?.removed.length) {
       (ctx.guard ??= []).push(`fact-check (${Date.now() - t0} ms): ${fc.removed.map((r) => `${r.n} ${r.topic}`).join("; ")} ← ${text.slice(0, 160)}`);
       const ar = (text.match(/[\u0600-\u06FF]/g) ?? []).length > (text.replace(/https?:\S+/g, "").match(/[A-Za-z]/g) ?? []).length;
-      const topics = [...new Set(fc.removed.map((r) => r.topic).filter(Boolean))].slice(0, 3).join(ar ? " و" : ", ");
+      // Topics in the reply's language only (the checker sometimes names them in English for an Arabic reply).
+      const topics = [...new Set(fc.removed.map((r) => r.topic).filter((t) => !!t && (!ar || /[\u0600-\u06FF]/.test(t))))].slice(0, 3).join(ar ? " و" : ", ");
       if (!ctx.used?.includes("ask_team")) {
         const code = [...text.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1);
         await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: code,

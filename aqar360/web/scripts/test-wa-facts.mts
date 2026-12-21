@@ -123,5 +123,10 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
     async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":3,"topic":"no 6am slot"}]}' } }] }), "m");
   check("'no slot at 6am' after the calendar was read stays", !!fc5 && /٦ الصبح/.test(fc5.text) && fc5.removed.length === 0, JSON.stringify(fc5));
 }
+{
+  const fc6 = await factCheck("هلا والله، للأسف الحين ما عندنا شقق في صحار. بس عندنا خيارات حلوة في مسقط:\n1. شقة في الموالح 200 ر.ع AQ-1001", { data: '{"count":0,"nearestElsewhere":[{"code":"AQ-1001","priceOMR":200}]}', rules: "", chat: "", listings: { "AQ-1001": '{"code":"AQ-1001","priceOMR":200,"area":"الموالح"} شقة' } },
+    async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":2,"topic":"no listings in Sohar"},{"n":3,"topic":"nice options in Muscat"}]}' } }] }), "m");
+  check("'nothing in Sohar' after an empty search, and a plain lead-in, stay", !!fc6 && /صحار/.test(fc6.text) && /خيارات حلوة/.test(fc6.text) && fc6.removed.length === 0, JSON.stringify(fc6));
+}
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);
