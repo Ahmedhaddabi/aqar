@@ -9,6 +9,7 @@ import { activities, agentQuestions, contacts, notifications, properties, reques
 import { siteUrl } from "./config";
 import { siteContact } from "./public-data";
 import { type AgentDeps, agentReply, botSettings } from "./wa-agent";
+import { adminAssistant, runAdminTool } from "./wa-admin";
 
 type Check = { name: string; ok: boolean };
 export type ScenarioResult = { id: string; title: string; turns: { customer: string; reply: string; tools: string[]; photos: number; status: string }[];
@@ -94,9 +95,38 @@ export async function runConversation(messages: string[], opts: { model?: string
     const qs = await db.select({ id: agentQuestions.id }).from(agentQuestions).where(eq(agentQuestions.contactId, c.id));
     for (const x of qs) await db.delete(notifications).where(like(notifications.key, `wa_q:${x.id}:%`));
     await db.delete(agentQuestions).where(eq(agentQuestions.contactId, c.id));
+    const acts = await db.select({ id: activities.id }).from(activities).where(eq(activities.contactId, c.id));
+    for (const a of acts) await db.delete(notifications).where(eq(notifications.key, `viewing_booked:${a.id}`));
+    await db.delete(notifications).where(like(notifications.key, `wa_%:${c.id}%`));
     await db.delete(activities).where(eq(activities.contactId, c.id));
     await db.delete(crmRequests).where(eq(crmRequests.contactId, c.id));
     await db.delete(waBot).where(eq(waBot.contactId, c.id));
+    await db.delete(waMessages).where(eq(waMessages.contactId, c.id));
+    await db.delete(contacts).where(eq(contacts.id, c.id));
+  }
+}
+
+/** Admin tools that only read: these run for real in the lab; every other admin tool is simulated. */
+const ADMIN_READS = new Set(["show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices"]);
+
+/** The admin's control chat with the real model; changes (rules, prices, calendar, sending) are simulated, never made. */
+export async function runAdminConversation(messages: string[], opts: { name?: string } = {}) {
+  const phone = `+96800${String(Date.now()).slice(-5)}${Math.floor(Math.random() * 90 + 10)}`;
+  const [c] = await db.insert(contacts).values({ name: opts.name ?? "Admin lab", phone, source: "Agent test" }).returning();
+  const turns: { customer: string; reply: string; tools: string[]; calls: { name: string; input: Record<string, unknown> }[]; status: string; ms: number }[] = [];
+  const tool = async (name: string, input: Record<string, unknown>) => ADMIN_READS.has(name)
+    ? runAdminTool(name, input, { contactId: c.id })
+    : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: 1 } : {}) };
+  try {
+    for (const text of messages) {
+      const t0 = Date.now();
+      await db.insert(waMessages).values({ contactId: c.id, direction: "in", phone, body: text });
+      const r = await adminAssistant(c.id, text, { tool });
+      if (r?.reply) await db.insert(waMessages).values({ contactId: c.id, direction: "out", phone, body: r.reply, status: "sent", bot: true });
+      turns.push({ customer: text, reply: r?.reply ?? "(no AI)", tools: r?.done ?? [], calls: r?.calls ?? [], status: r ? "sent" : "failed", ms: Date.now() - t0 });
+    }
+    return turns;
+  } finally {
     await db.delete(waMessages).where(eq(waMessages.contactId, c.id));
     await db.delete(contacts).where(eq(contacts.id, c.id));
   }

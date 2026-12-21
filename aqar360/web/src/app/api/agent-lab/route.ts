@@ -11,7 +11,7 @@ import { settings } from "@/db/schema";
 import { integrationConfig } from "@/lib/integrations";
 import { catalogFor, madeUpFact } from "@/lib/wa-agent";
 import { LAB_SUITE } from "@/lib/wa-agent-lab-suite";
-import { runConversation } from "@/lib/wa-agent-test";
+import { runAdminConversation, runConversation } from "@/lib/wa-agent-test";
 
 /** Red flags a script can spot; a person still reads every reply. */
 async function flags(turns: Awaited<ReturnType<typeof runConversation>>) {
@@ -63,8 +63,16 @@ export async function GET(request: NextRequest) {
     const list = LAB_SUITE.filter((x) => (ids.length ? ids.includes(x.id) : group === "all" || x.group === group));
     const results = await Promise.all(list.map(async (sc) => {
       try {
+        if (sc.group === "admin") {
+          const turns = await runAdminConversation(sc.messages, { name: `Lab ${sc.id}` });
+          const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status })), tools: turns.flatMap((t) => t.tools), calls: turns.flatMap((t) => t.calls) };
+          const failed = sc.expect?.(run) ?? [];
+          return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, calls: t.calls })) };
+        }
         const turns = await runConversation(sc.messages, { model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0" });
-        return { id: sc.id, watch: sc.watch, flags: await flags(turns), turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status, ...(t.guard?.length ? { stopped: t.guard } : {}) })) };
+        const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status })), tools: turns.flatMap((t) => t.tools), calls: [] };
+        const failed = [...(sc.expect?.(run) ?? []), ...(await flags(turns)).filter((f) => !(sc.id === "ft-human" && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
+        return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status, ...(t.guard?.length ? { stopped: t.guard } : {}) })) };
       } catch (error) { return { id: sc.id, error: (error as Error).message.slice(0, 300) }; }
     }));
     return NextResponse.json({ model: q.get("model") || "(agent setting)", results });

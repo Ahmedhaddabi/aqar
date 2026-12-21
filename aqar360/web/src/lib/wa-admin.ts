@@ -342,7 +342,9 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
  * One message from the admin, answered by the control assistant. null when no AI is connected (the caller then keeps
  * the old behaviour: the text answers the waiting customer question).
  */
-export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"] } = {}) {
+export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"];
+  /** The agent lab: runs tool calls instead of runAdminTool (so changes can be simulated). */
+  tool?: (name: string, input: Record<string, unknown>) => Promise<unknown> } = {}) {
   const s = await botSettings();
   const ai = await integrationConfig("openrouter");
   const model = s.model || ai?.model || "";
@@ -373,6 +375,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - Write like a person texting: short natural lines, no bold, no stars, no headings, no tables. When you list listings, give each one's link.
 - If unclear, ask one short question. Plain text, no markdown tables.` }, ...history, { role: "user", content: text }];
   const done: string[] = [];
+  const calls_made: { name: string; input: Record<string, unknown> }[] = [];
   let retried = false;
   for (let step = 0; step < 6; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
@@ -393,17 +396,18 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         continue;
       }
       if (invented) reply = "ما عندي معلومة مؤكدة عن هذا من النظام. اكتب لي طلبك بشكل أوضح، أو جرّب: «اعرض العقارات المتاحة».";
-      return { reply: forWhatsApp(reply) || (done.length ? "✅ تم." : "لم أفهم الطلب، وضّح أكثر من فضلك."), done };
+      return { reply: forWhatsApp(reply) || (done.length ? "✅ تم." : "لم أفهم الطلب، وضّح أكثر من فضلك."), done, calls: calls_made };
     }
     messages.push({ role: "assistant", content: msg?.content ?? null, tool_calls: calls });
     for (const call of calls) {
       let input: Record<string, unknown> = {};
       try { input = JSON.parse(call.function.arguments || "{}"); } catch { /* bad JSON: the tool says what is missing */ }
-      const out = await runAdminTool(call.function.name, input, { contactId, download: deps.download }).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
+      const out = await (deps.tool ? deps.tool(call.function.name, input) : runAdminTool(call.function.name, input, { contactId, download: deps.download })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
       done.push(call.function.name);
+      calls_made.push({ name: call.function.name, input });
       messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(out).slice(0, 6000) });
     }
   }
-  return { reply: done.length ? "✅ تم." : "تعذر إكمال الطلب، حاول مرة أخرى.", done };
+  return { reply: done.length ? "✅ تم." : "تعذر إكمال الطلب، حاول مرة أخرى.", done, calls: calls_made };
 }
 
