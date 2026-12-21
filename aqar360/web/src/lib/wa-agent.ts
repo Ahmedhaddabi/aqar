@@ -2255,7 +2255,9 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const inAsk = catalog.list.filter((l) => [l.code, l.area, ...(l.areaNames ?? [])].some((n) => !!n && (ctx.lastAsk ?? "").toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
     const inOurs = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));
     const l = inAsk.length === 1 ? inAsk[0] : !inAsk.length && inOurs.length === 1 ? inOurs[0] : undefined;
-    const payLine = l ? (String(l.about ?? "").split(/(?<=[.!؟?])\s+|\s*[•|]\s*/).filter((x) => /(العقد|شيك|cheque|contract|مقدم|advance|payable|يُدفع|يدفع)/i.test(x)).join(" ").trim()) : "";
+    // Only the listing's own lines on what was asked: the lease length for "6 months?", the cheques/payment for "cash?".
+    const ABOUT = termAsk ? /(العقد|عقد|سن[ةه]|contract|lease|year)/i : /(شيك|cheque|check|مقدم|advance|payable|يُدفع|يدفع|دفع|payment)/i;
+    const payLine = l ? (String(l.about ?? "").split(/\n+|(?<=[.!؟?])\s+|\s*[•|]\s*|\s+(?=\p{L}{2,15}:\s)/u).map((x) => x.trim()).filter((x) => x && ABOUT.test(x)).join(" ").trim()) : "";
     // The client's rental policy (in the fixed rules) answers it: no exception, no discussion; cheques are required but
     // the rent may be transferred before the cheque is deposited.
     const rulesTxt = String(messages[0]?.content ?? "");

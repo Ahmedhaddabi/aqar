@@ -932,6 +932,18 @@ try {
     made.contacts.push(tr.contactId);
     const trOut = await agentReply(tr.contactId, tr.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: "ما نقدر نأجرها 6 شهور." })]) });
     check("'only 6 months?': the client's rental policy line (full year minimum)", /سياسة الإيجار المعتمدة/.test(trOut.text ?? ""), trOut.text);
+    // With the listing's own lease text: only the line on what was asked (no "services nearby", no cheques for a term ask).
+    const [a1] = await db.select().from(properties).where(eq(properties.code, `${tag}-A1`));
+    await db.update(properties).set({ descriptionAr: "• جميع الخدمات قريبة من الشقة\n\nالعقد: سنة كاملة فقط (لا تأجير لأقل من سنة). أول شهر مقدم، ثم 11 شيك إيجار وشيك رقم 12.\nالشيك رقم 12 يُستخدم عند الخروج لأغراض الصيانة." }).where(eq(properties.id, a1.id));
+    const tr2 = await customerSays("+96890000114", `${tag}-A1 اقدر اسكن 6 شهور بس؟`);
+    made.contacts.push(tr2.contactId);
+    const tr2Out = await agentReply(tr2.contactId, tr2.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: "ما نقدر نأجرها 6 شهور." })]) });
+    check("'only 6 months?' quotes only the lease-length line", /سنة كاملة فقط/.test(tr2Out.text ?? "") && !/الخدمات قريبة|11 شيك/.test(tr2Out.text ?? ""), tr2Out.text);
+    const pc2 = await customerSays("+96890000115", `${tag}-A1 اقدر ادفع كاش بدل الشيكات؟`);
+    made.contacts.push(pc2.contactId);
+    const pc2Out = await agentReply(pc2.contactId, pc2.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: "ما نقدر." })]) });
+    check("'cash instead of cheques?' quotes only the cheque lines", /11 شيك/.test(pc2Out.text ?? "") && !/الخدمات قريبة|سنة كاملة/.test(pc2Out.text ?? ""), pc2Out.text);
+    await db.update(properties).set({ descriptionAr: a1.descriptionAr }).where(eq(properties.id, a1.id));
   }
   {
     // The user's own chat (2026-12-21): the model writes its own numbered list; "اول خيار", "٣" and "الخميس" must pick from it.
