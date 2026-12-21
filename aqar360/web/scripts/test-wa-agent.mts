@@ -486,6 +486,11 @@ try {
   const invented = await waIn(phone2, { type: "text", text: { body: "كم سعر الفلل؟" } });
   const rinv = await agentReply(voiceIn.contactId, invented.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
     () => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: "عندنا فيلا بـ 98765 ر.ع." }), () => ({ text: "عندنا فيلا بـ 98765 ر.ع." }), () => ({ text: "عندنا فيلا بـ 98765 ر.ع." })]) });
+  const mapQ = await waIn(phone2, { type: "text", text: { body: `ابي موقع ${tag}-A1` } });
+  const rmap = await agentReply(voiceIn.contactId, mapQ.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: "الموقع: شارع [اسم الشارع] https://maps.app.goo.gl/example" })]) });
+  check("a made-up map link or [placeholder] is never sent", !rmap.text?.includes("goo.gl") && !rmap.text?.includes("[اسم"), JSON.stringify(rmap));
+  await setPaused(voiceIn.contactId, false, null);
   check("a price no tool returned is never sent (asked again, then a person takes over)", !rinv.text?.includes("98765"), JSON.stringify(rinv));
   await setPaused(voiceIn.contactId, false, null);
   const greet = await waIn(phone2, { type: "text", text: { body: "السلام عليكم كيف الحال" } });

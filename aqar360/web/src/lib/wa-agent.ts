@@ -319,6 +319,10 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       areaMedianPricePerSqm: med?.pricePerSqm ?? null, comparablesInArea: med?.comparables ?? 0, photos: photos.length,
       nearby: (nearby ?? []).map((n) => ({ type: n.cat, name: (ctx.lang === "ar" ? n.nameAr || n.name : n.name || n.nameAr) ?? null,
         distanceM: r0(metres(p.lat!, p.lng!, n.lat, n.lng)) })).sort((x, y) => x.distanceM - y.distanceM).slice(0, 8),
+      // The only map link the agent may give: the owner shared the exact spot. Otherwise the area only.
+      location: p.lat != null && p.lng != null && p.showExactLocation
+        ? { googleMaps: `https://www.google.com/maps?q=${p.lat},${p.lng}` }
+        : { note: "Exact location is not shared publicly: give the area only, and say the team sends the exact location when the viewing is booked. Never write a map link." },
       approvedAnswers: await knowledge("property", p.code) };
   }
 
@@ -788,13 +792,16 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
         // the customer earlier: anything else was made up.
         const known = [...messages.filter((x) => x.role === "tool"), ...turns.filter((x) => x.role === "assistant")].map((x) => x.content ?? "").join(" ").replace(/[,٬]/g, "");
         const madeUp = [...text.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial)/gi)].some((x) => !known.includes(x[1].replace(/[,٬]/g, "").replace(/\.0+$/, "")))
-          || [...text.matchAll(/\b([A-Z]{2,5}-[\w-]+)\b/g)].some((x) => !known.includes(x[1]));
+          || [...text.matchAll(/\b([A-Z]{2,5}-[\w-]+)\b/g)].some((x) => !known.includes(x[1]))
+          // A link not given by a tool, the rules (our site, Instagram) or earlier in the chat; or a "[street name]" placeholder.
+          || (text.match(/https?:\/\/[^\s)>\]]+/g) ?? []).some((u) => !`${known} ${messages[0]?.content ?? ""}`.includes(u.replace(/[.,!?؟،]+$/, "").replace(/&amp;/g, "&")))
+          || /\[[^\]\n]{2,40}\]/.test(text) || /example\.(com|org)|goo\.gl\/example/i.test(text);
         const fakeSearch = madeUp || (!ctx.looked && (ACTS_OUT.test(text) || /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text)));
         if ((fakeBooking || fakeSearch) && checks < 2 && step < 5) {
           checks++;
           messages.push({ role: "assistant", content: text }, { role: "user", content: fakeBooking
             ? "(system) Your reply talks about viewing times or says a viewing is booked, but you did not call viewing_times / book_viewing in this turn, so those times or that booking are not real. Call viewing_times now (and book_viewing for the time the customer chose, or request_viewing), then reply again using only the times the tool returned. Never say booked unless book_viewing returned ok."
-            : "(system) Your reply names listings, prices or links (or pretends to search) without calling a tool. Call search_properties / recommend_properties / property_details now and answer only from their results. Never write placeholders like (searching…)." });
+            : "(system) Your reply names listings, prices, links or placeholders that no tool returned (or pretends to search). Links you may give: listing links and map links from tool results, our website and Instagram from your rules; nothing else. Call search_properties / recommend_properties / property_details now and answer only from their results. Never write placeholders like (searching…)." });
           continue;
         }
         if (fakeBooking || fakeSearch) { ctx.handedOver ??= "the assistant kept answering without checking our listings or calendar"; text = ""; }
