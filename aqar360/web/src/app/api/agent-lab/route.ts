@@ -72,7 +72,7 @@ export async function GET(request: NextRequest) {
           const failed = sc.expect?.(run) ?? [];
           return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, calls: t.calls })) };
         }
-        const turns = await runConversation(sc.messages, { model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0" });
+        const turns = await runConversation(sc.messages, { model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
         const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status })), tools: turns.flatMap((t) => t.tools), calls: [] };
         const failed = [...(sc.expect?.(run) ?? []), ...(await flags(turns)).filter((f) => !((sc.id === "ft-human" || sc.id === "ft-cancel" || sc.id === "hd-reschedule") && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
         return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status, ...(t.guard?.length ? { stopped: t.guard } : {}) })) };
@@ -82,6 +82,6 @@ export async function GET(request: NextRequest) {
   }
   const messages = q.getAll("m").map((x) => x.slice(0, 500)).slice(0, 8);
   if (!messages.length) return NextResponse.json({ error: "pass one or more ?m=" }, { status: 400 });
-  const turns = await runConversation(messages, { model: q.get("model") || undefined, v2: q.get("v2") !== "0" });
+  const turns = await runConversation(messages, { model: q.get("model") || undefined, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
   return NextResponse.json({ model: q.get("model") || "(agent setting)", turns });
 }

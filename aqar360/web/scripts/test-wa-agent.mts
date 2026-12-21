@@ -839,6 +839,30 @@ try {
     check("two features asked, listing silent on bills: the invented 'not included' never reaches the customer", !/paid by the tenant|not included/.test(fzOut.text ?? ""), fzOut.text);
   }
   {
+    // The fact check (second AI look) drops a sentence nothing backs up, asks the team, and tells the customer.
+    const vf = await customerSays("+96890000120", `is ${tag}-A1 new? is it furnished?`);
+    made.contacts.push(vf.contactId);
+    let checkReq: Req | null = null;
+    const vfOut = await agentReply(vf.contactId, vf.messageId, { waitMs: 0, verify: true, chat: fakeAi([
+      () => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }),
+      () => ({ text: `The apartment ${tag}-A1 is OMR 300 a month. The owner renovated it completely last year.\nhttp://localhost:3000/en/properties/${tag}-A1\n\nWant photos?` }),
+      (req) => { checkReq = req; return { text: '{"unsupported":[{"n":2,"topic":"renovation"}]}' }; },
+    ]) });
+    const cr = checkReq as Req | null;
+    check("fact check gets the database facts and the numbered reply", !!cr && /\[2\] The owner renovated/.test(String(cr.messages[1]?.content)) && String(cr.messages[1]?.content).includes(`${tag}-A1`) && cr.response_format?.type === "json_object", String(cr?.messages[1]?.content ?? "").slice(-400));
+    check("fact check: the unbacked sentence is gone, the listing and link stay, the customer is told we're checking", !/renovated/.test(vfOut.text ?? "") && /OMR 300/.test(vfOut.text ?? "") && /properties\//.test(vfOut.text ?? "") && /asked the AQAR team/.test(vfOut.text ?? ""), vfOut.text);
+    const asked = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, vf.contactId));
+    check("fact check: the team is asked the customer's question", asked.length === 1 && /renovation/.test(asked[0].summary ?? ""), JSON.stringify(asked.map((a) => a.summary)));
+    const vf2 = await customerSays("+96890000121", `how much is ${tag}-A1?`);
+    made.contacts.push(vf2.contactId);
+    const vf2Out = await agentReply(vf2.contactId, vf2.messageId, { waitMs: 0, verify: true, chat: fakeAi([
+      () => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }),
+      () => ({ text: `The apartment ${tag}-A1 is OMR 300 a month.\nhttp://localhost:3000/en/properties/${tag}-A1` }),
+      () => { throw new Error("ai_503 checker down"); },
+    ]) });
+    check("fact check down: the reply still goes out unchanged", /OMR 300 a month/.test(vf2Out.text ?? "") && vf2Out.status !== "failed", vf2Out.text);
+  }
+  {
     await db.update(properties).set({ descriptionAr: "غرفة للطالبات والموظفات فقط", descriptionEn: "For female students and employees only" }).where(eq(properties.code, `${tag}-A3`));
     const sg = await customerSays("+96890000118", "I'm a single guy working in Muscat, need a room or small flat under 350");
     made.contacts.push(sg.contactId);

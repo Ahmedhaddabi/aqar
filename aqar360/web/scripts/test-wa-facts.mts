@@ -1,5 +1,5 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
-import { madeUpFact, toolCallInText } from "../src/lib/wa-agent";
+import { madeUpFact, toolCallInText, factCheck, sentencesOf } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -46,5 +46,29 @@ const pl = madeUpFact("الفيلا في بوشر فيها مسبح خاص.", { 
 check("'مسبح' when the listing says 'بركة' is fine (synonym)", pl === null, String(pl));
 const pl2 = madeUpFact("الفيلا فيها مسبح خاص.", { tools: '{"code":"AQ-1006","description":"تراس خارجي"}', said: "", customer: "فيها مسبح؟", rules: "" });
 check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity"), String(pl2));
+// The fact check before sending (a second AI look), with a stand-in for the model.
+{
+  const reply = "The apartment in Al Mawaleh is unfurnished, and water and electricity are not included. It is for families only.\nhttps://aqar360-demo.vercel.app/en/properties/AQ-1001\n\nWould you like photos?";
+  check("sentences: link lines stay whole", sentencesOf(reply).flat().filter((x) => x.trim()).length === 4);
+  const src = { data: "AQ-1001 Unfurnished families only", rules: "", chat: "Customer: furnished? bills included?" };
+  let sent = "";
+  const fc = await factCheck(reply, src, async (b) => { sent = String(b.messages[1].content); return { choices: [{ message: { content: '{"unsupported":[{"n":1,"topic":"water and electricity"}]}' } }] }; }, "m");
+  check("fact check numbers the sentences (links not numbered)", /\[1\] The apartment/.test(sent) && /\[3\] Would you like photos\?/.test(sent) && !/\[\d\] https/.test(sent), sent.slice(-300));
+  check("fact check drops the unsupported sentence and keeps the rest", !!fc && !/electricity/.test(fc.text) && /families only/.test(fc.text) && /AQ-1001/.test(fc.text) && /photos\?/.test(fc.text), fc?.text);
+  check("fact check returns the topic", fc?.removed[0]?.topic === "water and electricity", JSON.stringify(fc?.removed));
+  const ok = await factCheck(reply, src, async () => ({ choices: [{ message: { content: '{"unsupported":[]}' } }] }), "m");
+  check("all supported: reply unchanged", ok?.text === reply && ok.removed.length === 0);
+  const bad = await factCheck(reply, src, async () => ({ choices: [{ message: { content: "sure, looks fine" } }] }), "m");
+  check("checker answer not JSON: no change (null)", bad === null);
+  const slow = await factCheck(reply, src, () => new Promise((r) => setTimeout(() => r({ choices: [{ message: { content: '{"unsupported":[{"n":1,"topic":"x"}]}' } }] }), 500)), "m", 100);
+  check("checker too slow: no change (null)", slow === null);
+  const broken = await factCheck(reply, src, async () => { throw new Error("ai_500"); }, "m");
+  check("checker fails: no change (null)", broken === null);
+  const out = await factCheck(reply, src, async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":9,"topic":"x"},{"n":"a"}]}' } }] }), "m");
+  check("sentence numbers out of range are ignored", out?.text === reply && out.removed.length === 0);
+  const ar = "الشقة في الموالح غير مؤثثة. الكهرباء والماء على المستأجر.\nhttps://aqar360-demo.vercel.app/ar/properties/AQ-1001\nتبا صور؟";
+  const fa = await factCheck(ar, src, async () => ({ choices: [{ message: { content: '```json\n{"unsupported":[{"n":2,"topic":"الكهرباء والماء"}]}\n```' } }] }), "m");
+  check("Arabic: second sentence dropped (JSON in a code block is read)", !!fa && !/الكهرباء/.test(fa.text) && /غير مؤثثة/.test(fa.text) && /تبا صور؟/.test(fa.text), fa?.text);
+}
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

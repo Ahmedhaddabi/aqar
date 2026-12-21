@@ -661,17 +661,67 @@ export function toTurns(rows: (typeof waMessages.$inferSelect)[]): { role: "user
 type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 export type ChatMessage = { role: "system" | "user" | "assistant" | "tool"; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string };
 export type ChatRequest = { model: string; messages: ChatMessage[]; tools?: typeof FUNCTIONS; tool_choice?: "auto" | "required"; max_tokens: number; temperature: number;
-  provider: { require_parameters: boolean } };
+  provider: { require_parameters: boolean }; response_format?: { type: "json_object" } };
 export type ChatResponse = { choices?: { finish_reason?: string; message?: { content?: string | null; tool_calls?: ToolCall[] } }[]; error?: { code?: number | string; message?: string } };
 
 export async function openRouterChat(apiKey: string, body: ChatRequest): Promise<ChatResponse> {
   const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(60_000),
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "X-Title": "AQAR WhatsApp agent" }, body: JSON.stringify(body) });
   const json = (await res.json().catch(() => ({}))) as ChatResponse;
+  // Some providers serve a model but not every parameter (e.g. a forced tool choice): then any provider of it may answer.
+  if (body.provider.require_parameters && String(json.error?.code ?? res.status) === "404" && /no endpoints/i.test(json.error?.message ?? "")) {
+    return openRouterChat(apiKey, { ...body, provider: { require_parameters: false } });
+  }
   // A failure can also arrive inside a normal 200 reply.
   const failed = json.error?.code ?? (res.ok ? null : res.status);
   if (failed) throw new Error(`ai_${failed} ${json.error?.message ?? ""}`.trim());
   return json;
+}
+
+/** The reply cut into numbered sentences for the fact check: lines, then sentences in a line (links stay whole). */
+export function sentencesOf(reply: string) {
+  return reply.split("\n").map((line) => /^\s*https?:\/\/\S+\s*$/.test(line) || !line.trim() ? [line] : line.split(/(?<=[.!؟?])\s+(?=\S)/));
+}
+
+const FACT_CHECK = `You check a WhatsApp reply from AQAR (a real-estate agency in Oman) before it is sent to a customer.
+SOURCES (our database listings and tool results), RULES AND WEBSITE (our approved rules and company info) and CHAT SO FAR are the only truth.
+For each numbered sentence of the reply, decide whether it states a fact that the SOURCES, RULES or CHAT do not support.
+A fact is anything about: a property (price, size, rooms, furnishing, features, what the rent includes, electricity/water/bills, who it suits, condition, location, nearby places, availability, the owner), the company (office hours, address, phone numbers, social accounts, fees, commission, policies, payment, contracts, services), viewing times or bookings, legal, finance or market claims.
+Supported means stated there, in any language or wording, or a direct consequence of it (e.g. "it won't suit you" for a single man when the listing is for families only; "unfurnished" when the data says Unfurnished).
+Always fine (never list them): greetings, thanks, questions to the customer, offers (photos, viewing, registering a request), saying we will ask the team or get back, saying the listing or data does not mention something, repeating what the customer said, listing links.
+Be strict: a likely or common-sense guess that is not in the sources is unsupported. Example: the listing says nothing about electricity, the reply says "electricity is not included" -> unsupported.
+Answer with JSON only: {"unsupported":[{"n":<sentence number>,"topic":"<2 to 5 words naming what was claimed, in the reply's language>"}]} and an empty list when every fact is supported.`;
+
+/**
+ * A second look before a reply is sent: every sentence is checked against what the database, the tools, our rules and
+ * the chat really say. Sentences with facts that nothing gave are dropped and their topics returned (the team is then
+ * asked). Returns null when the check could not run (slow or broken): the reply then goes through the code checks only.
+ */
+export async function factCheck(reply: string, sources: { data: string; rules: string; chat: string }, ask: (b: ChatRequest) => Promise<ChatResponse>,
+  model: string, timeoutMs = 9_000): Promise<{ text: string; removed: { n: number; topic: string }[] } | null> {
+  const lines = sentencesOf(reply);
+  const numbered: string[] = [];
+  let n = 0;
+  for (const parts of lines) for (const x of parts) if (x.trim() && !/^\s*https?:\/\/\S+\s*$/.test(x)) numbered.push(`[${++n}] ${x.trim()}`);
+  if (!n) return { text: reply, removed: [] };
+  const content = `SOURCES:\n${sources.data.slice(0, 24_000) || "(none)"}\n\nRULES AND WEBSITE:\n${sources.rules.slice(0, 16_000)}\n\nCHAT SO FAR:\n${sources.chat.slice(-3_000)}\n\nREPLY SENTENCES:\n${numbered.join("\n")}`;
+  const res = await Promise.race([
+    ask({ model, messages: [{ role: "system", content: FACT_CHECK }, { role: "user", content }], max_tokens: 300, temperature: 0,
+      response_format: { type: "json_object" }, provider: { require_parameters: false } }).catch(() => null),
+    new Promise<null>((r) => setTimeout(() => r(null), timeoutMs)),
+  ]);
+  const raw = res?.choices?.[0]?.message?.content ?? "";
+  let parsed: { unsupported?: { n?: unknown; topic?: unknown }[] };
+  try { parsed = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)); } catch { return null; }
+  if (!Array.isArray(parsed.unsupported)) return null;
+  const removed = parsed.unsupported.map((u) => ({ n: Number(u.n), topic: String(u.topic ?? "").replace(/[\n"]/g, " ").trim().slice(0, 60) }))
+    .filter((u) => Number.isInteger(u.n) && u.n >= 1 && u.n <= n);
+  if (!removed.length) return { text: reply, removed: [] };
+  const drop = new Set(removed.map((u) => u.n));
+  let k = 0;
+  const text = lines.map((parts) => parts.filter((x) => !x.trim() || /^\s*https?:\/\/\S+\s*$/.test(x) || !drop.has(++k)).join(" "))
+    .join("\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return { text, removed };
 }
 
 export type AgentDeps = {
@@ -693,6 +743,9 @@ export type AgentDeps = {
   model?: string;
   /** How long to wait for another answer to the same chat to finish (tests make it short). */
   lockWaitMs?: number;
+  /** The fact check before sending on or off for this call (default: setting waAgentVerify, on unless set to false;
+   * off when a test stands in for the model). */
+  verify?: boolean;
 };
 /** A reply that talks about sending photos, in Arabic or English. */
 /** The reply says the team will be asked / will get back (so a question must reach the admin). */
@@ -1239,6 +1292,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   const messages: ChatMessage[] = [{ role: "system", content: `${await systemPrompt(s)}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}` }, ...turns];
   const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
   let text = "";
+  // Text written here in code from the database (not by the model): the fact check leaves it alone.
+  let codeWrote = false;
   try {
     let nudged = false;
     let checks = 0;
@@ -1338,7 +1393,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           // Still only said it: register it from what the customer wrote, or stop claiming it.
           const said = turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" ");
           const r = REGISTER_ASK.test(said) ? await saveFromChat(said) : null;
-          if (!r?.ok) text = lang === "ar" ? "تبا أسجل طلبك عشان يتواصل معك الفريق أول ما يتوفر شي يناسبك؟" : "Would you like me to register your request so the team contacts you when something fits?";
+          if (!r?.ok) { codeWrote = true; text = lang === "ar" ? "تبا أسجل طلبك عشان يتواصل معك الفريق أول ما يتوفر شي يناسبك؟" : "Would you like me to register your request so the team contacts you when something fits?"; }
         }
         // Claimed a booking, or acted out a search, without using the tools: ask again (twice at most), then a person takes over.
         const fakeBooking = (CLAIMS_BOOKING.test(text) && !ctx.booked)
@@ -1380,6 +1435,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         }
         if (nearMadeUp && !madeUp && !fakeBooking) {
           // Kept describing surroundings it was never given: say what we can honestly say about the location instead.
+          codeWrote = true;
           text = lang === "ar" ? "الموقع بالضبط يرسله لك الفريق لما نأكد موعد المعاينة، وهني أقدر أعطيك المنطقة بس. تبا أحجز لك معاينة؟"
             : "The team shares the exact location once a viewing is confirmed; here I can only give the area. Shall I book you a viewing?";
           break;
@@ -1388,7 +1444,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           // It never looked our listings up: send the real ones from the database (with links) rather than giving up.
           text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" "),
             String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "")).catch(() => "");
-          if (text) break;
+          if (text) { codeWrote = true; break; }
         }
         // The customer picked one of our listed times: it is booked in code after the loop, never by the model's word.
         if (fakeBooking && pickOrd) { text = ""; break; }
@@ -1400,6 +1456,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
             ?? catalog.list.find((l) => l.area && recent.includes(String(l.area).replace(/\s*\(.*\)/, "")))?.code;
           const r = code ? await runTool("request_viewing", { code, preferred_time: lastIn.body.replace(/^🎤\s*/, "").slice(0, 200) }, ctx).catch(() => null) as { ok?: boolean } | null : null;
           if (r?.ok) {
+            codeWrote = true;
             text = lang === "ar" ? "وصل طلب المعاينة للفريق بالوقت اللي اخترته، وبيأكدون لك الموعد هني قريب إن شاء الله."
               : "Your viewing request for that time has reached the team; they'll confirm it with you here shortly.";
             break;
@@ -1426,6 +1483,36 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     await db.update(waMessages).set({ error: `agent: ${(error as Error).message}`.slice(0, 600) }).where(eq(waMessages.id, lastIn.id));
     await tellStaff(ctx, "wa_bot_failed", `${contact.name}: the WhatsApp agent could not answer, please reply`, `wa_fail:${lastIn.id}`);
     return { status: "failed", reason: (error as Error).message.slice(0, 200) };
+  }
+
+  // Fact check: a second look at the model's reply against the database (listings, tool results), our rules and website
+  // info, and the chat. Sentences that state something none of them gave are dropped, the team is asked, and the customer
+  // is told we are checking. The code checks below still run on what is left.
+  // waAgentVerify: false switches it off; waAgentVerifyModel: another (faster) model for the check, else the chat model.
+  const vRows = deps.verify === false ? [] : await db.select().from(settings).where(inArray(settings.key, ["waAgentVerify", "waAgentVerifyModel"]));
+  const verifyOn = deps.verify ?? (!deps.chat && vRows.find((r) => r.key === "waAgentVerify")?.value !== false);
+  const verifyModel = String(vRows.find((r) => r.key === "waAgentVerifyModel")?.value ?? "").trim();
+  if (v2 && verifyOn && text && !codeWrote && !ctx.handedOver) {
+    const t0 = Date.now();
+    const fc = await factCheck(text, {
+      data: [catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join("\n"),
+      rules: String(messages[0]?.content ?? "").replace(catalogText, ""),
+      chat: turns.map((x) => `${x.role === "user" ? "Customer" : "AQAR"}: ${String(x.content ?? "")}`).join("\n"),
+    }, ask, verifyModel || model).catch(() => null);
+    if (fc?.removed.length) {
+      (ctx.guard ??= []).push(`fact-check (${Date.now() - t0} ms): ${fc.removed.map((r) => `${r.n} ${r.topic}`).join("; ")} ← ${text.slice(0, 160)}`);
+      const ar = (text.match(/[\u0600-\u06FF]/g) ?? []).length > (text.replace(/https?:\S+/g, "").match(/[A-Za-z]/g) ?? []).length;
+      const topics = [...new Set(fc.removed.map((r) => r.topic).filter(Boolean))].slice(0, 3).join(ar ? " و" : ", ");
+      if (!ctx.used?.includes("ask_team")) {
+        const code = [...text.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1);
+        await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: code,
+          summary: `${ar ? "سؤال ما عندنا جوابه في البيانات" : "Not in our data"}: ${topics} (${ar ? "أُرسل تلقائيًا بعد فحص الحقائق" : "sent automatically by the fact check"}).` }, ctx).catch(() => null);
+      }
+      const kept = fc.text.trim();
+      const line = ar ? `عن ${topics || "هالنقطة"}: ما عندي معلومة أكيدة، سألت الفريق وبرد عليك هني إن شاء الله.`
+        : `About ${topics || "that"}: I don't have confirmed details, so I've asked the AQAR team and will reply here.`;
+      text = kept && ASKS_TEAM(kept) ? kept : kept ? `${kept}\n\n${line}` : line;
+    } else if (fc) (ctx.guard ??= []).push(`fact-check ok (${Date.now() - t0} ms)`);
   }
 
   // Asked to see a listing (a viewing) but the calendar was never checked: check it in code and offer the real free
