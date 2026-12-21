@@ -838,6 +838,24 @@ try {
     const fzOut = await agentReply(fz.contactId, fz.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `The apartment ${tag}-A1 is near the university.\n\nElectricity and water are not included in the rent; these bills are paid by the tenant.\n\nhttp://localhost:3000/en/properties/${tag}-A1` })]) });
     check("two features asked, listing silent on bills: the invented 'not included' never reaches the customer", !/paid by the tenant|not included/.test(fzOut.text ?? ""), fzOut.text);
   }
+  {
+    await db.update(properties).set({ descriptionAr: "غرفة للطالبات والموظفات فقط", descriptionEn: "For female students and employees only" }).where(eq(properties.code, `${tag}-A3`));
+    const sg = await customerSays("+96890000118", "I'm a single guy working in Muscat, need a room or small flat under 350");
+    made.contacts.push(sg.contactId);
+    const sgOut = await agentReply(sg.contactId, sg.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent", max_price: 350 } }] }), () => ({ text: `Here are some options for you:\n\n1. Apartment in Al Khoudh Test\n   - Price: OMR 300 per month\n   - Link: http://localhost:3000/en/properties/${tag}-A3\n\nLet me know!` })]) });
+    check("single man, the only listing shown is women-only: it is not listed, an honest 'nothing suits you yet'", !/properties\//.test(sgOut.text ?? "") && /don't have anything that suits you/.test(sgOut.text ?? ""), sgOut.text);
+    await db.update(properties).set({ descriptionAr: null, descriptionEn: null }).where(eq(properties.code, `${tag}-A3`));
+    const fu = await customerSays("+96890000119", "ابي شقة مفروشة للايجار في الخوض");
+    made.contacts.push(fu.contactId);
+    await db.update(properties).set({ furnished: "Unfurnished" }).where(eq(properties.code, `${tag}-A1`));
+    const fuOut = await agentReply(fu.contactId, fu.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `عندنا شقة في الخوض 380 ر.ع بالشهر. http://localhost:3000/ar/properties/${tag}-A1` })]) });
+    check("furnished asked, only an unfurnished one shown: said plainly", /ما عندنا شي مفروش/.test(fuOut.text ?? ""), fuOut.text);
+    await db.update(properties).set({ furnished: null }).where(eq(properties.code, `${tag}-A1`));
+    const of2 = await customerSays("+96890000120", "what time do you open? can I visit your office?");
+    made.contacts.push(of2.contactId);
+    const of2Out = await agentReply(of2.contactId, of2.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "Our office is open from 8:00 AM to 5:00 PM, Sunday to Thursday." })]) });
+    check("office hours asked (not in our data): no invented hours, the team is asked", !/8:00/.test(of2Out.text ?? "") && /office hours/.test(of2Out.text ?? ""), of2Out.text);
+  }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });

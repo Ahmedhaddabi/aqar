@@ -1813,6 +1813,22 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         : `We don't have anything with ${want} bedrooms right now. The closest we have (${has} bedrooms):\n\n${text}`;
     }
   }
+  // "A furnished flat" but everything we show is unfurnished: say so plainly first.
+  if (v2 && text && !ctx.handedOver && /(مفروش|مؤثث|furnished)/i.test(ctx.lastAsk ?? "") && !/(غير مفروش|غير مؤثث|unfurnished)/i.test(ctx.lastAsk ?? "")) {
+    const shownF = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()));
+    const unf = (l: { furnished?: string | null; about?: string | null }) => /unfurnished|غير مؤثث|غير مفروش/i.test(`${l.furnished ?? ""} ${l.about ?? ""}`);
+    if (shownF.length && shownF.every(unf) && !/(غير مؤثث|غير مفروش|unfurnished|not furnished)/i.test(text)) {
+      text = (lang === "ar" ? "ما عندنا شي مفروش من هالنوع الحين. هذا المتوفر وهو غير مؤثث:\n\n" : "We don't have a furnished one right now. This is what we have, and it's unfurnished:\n\n") + text;
+    }
+  }
+  // "What time is your office open / can I visit you?": not in our data unless the rules say it; the team answers.
+  if (v2 && text && !ctx.handedOver && /(what time do you open|opening hours|office hours|working hours|visit your office|your office|دوام|ساعات العمل|متى تفتحون|متى تسكرون|وين مكتبكم|مكتبكم|اقدر ازوركم|أقدر أزوركم|ازوركم)/i.test(ctx.lastAsk ?? "")
+    && !/(دوام|ساعات العمل|office hours|working hours)/i.test(String(messages[0]?.content ?? ""))) {
+    if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500),
+      summary: "العميل يسأل عن دوام المكتب / زيارة المكتب؛ مو موجود في معلوماتنا (أُرسل تلقائيًا)." }, ctx).catch(() => null);
+    text = lang === "ar" ? `مواعيد دوام المكتب سألت عنها الفريق وبيردون عليك هني.\nوإذا تبا تشوف عقار معين، قول لي أي واحد وأعطيك المواعيد الفاضية للمعاينة. كل عقاراتنا هني: ${siteUrl}`
+      : `I've asked the team about our office hours; they'll reply here.\nIf you'd like to see a property, tell me which one and I'll give you the free viewing times. All our listings: ${siteUrl}`;
+  }
   // "Is the area safe / quiet / good for families?": an opinion we have no data for. No verdict from the model; the team answers.
   const AREA_Q = /(امان|أمان|آمن[ةه]?|امن[ةه]?(?![\p{L}])|safe|crime|هادي[ةه]|هادئ[ةه]?|quiet|زحم[ةه]|traffic|ناس المنطق|الجيران|neighbo)/iu;
   if (v2 && text && !ctx.handedOver && AREA_Q.test(ctx.lastAsk ?? "")) {
@@ -1847,9 +1863,10 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const policy = /(الشيكات إلزامية|سياسة الإيجار)/.test(rulesTxt) && (!l || /rent/i.test(String(l.purpose ?? "")));
     if (policy) {
       const transfer = !termAsk && /يمكن تحويل الإيجار قبل إيداع الشيك/.test(rulesTxt);
+      const keepList = !l && /\/properties\//.test(text) ? `\n\n${text.split(/\n\s*\n/).filter((p) => /\/properties\//.test(p) || /^\s*(\d+[.)]|-)/.test(p)).join("\n\n")}` : "";
       text = lang === "ar"
-        ? `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}نعتذر منك، هذي سياسة الإيجار المعتمدة عندنا.${transfer ? " بس تقدر تحوّل الإيجار قبل إيداع الشيك، ويرجع لك الشيك بعد ما يتأكد الاستلام عند فريق المالك." : ""}${l ? `\n${l.link}` : ""}`
-        : `${payLine ? `The listing says: ${payLine}\n\n` : ""}Sorry, this is our approved rental policy.${transfer ? " You can transfer the rent before the cheque is deposited, and the cheque is returned once the owner's team confirms receipt." : ""}${l ? `\n${l.link}` : ""}`;
+        ? `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}نعتذر منك، هذي سياسة الإيجار المعتمدة عندنا.${transfer ? " بس تقدر تحوّل الإيجار قبل إيداع الشيك، ويرجع لك الشيك بعد ما يتأكد الاستلام عند فريق المالك." : ""}${l ? `\n${l.link}` : keepList}`
+        : `${payLine ? `The listing says: ${payLine}\n\n` : ""}Sorry, this is our approved rental policy.${transfer ? " You can transfer the rent before the cheque is deposited, and the cheque is returned once the owner's team confirms receipt." : ""}${l ? `\n${l.link}` : keepList}`;
     } else {
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l?.code,
         summary: termAsk ? "العميل يبا مدة عقد غير المذكورة في الإعلان؛ القرار عند المالك (أُرسل تلقائيًا)." : "العميل يسأل عن طريقة دفع غير المذكورة في الإعلان (كاش / تحويل / بدون شيكات)؛ القرار عند المالك (أُرسل تلقائيًا)." }, ctx).catch(() => null);
@@ -1993,11 +2010,14 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const single = /(عزوبي|عزاب|عزابي|اعزب|أعزب|عازب|bachelor|single (man|guy))/i.test(who);
     const man = single || /(انا رجال|أنا رجال|انا رجل|أنا رجل|(انا|أنا) (طالب|موظف|عامل|شاب)(?![ةاه\p{L}])|i'?m a (man|guy|male student)|i am a (man|guy)|\bmale\b)/iu.test(who);
     const notes: string[] = [];
-    for (const l of catalog.list.filter((x) => text.toUpperCase().includes(String(x.code)))) {
+    for (const l of catalog.list.filter((x) => text.toUpperCase().includes(String(x.code).toUpperCase()))) {
       const about = String(l.about ?? "");
       const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`;
-      if (single && /(عوائل|عائلات|للعائلات|للعوائل|families only|family only)/i.test(about))
+      const dropIt = () => { const paras = text.split(/\n\s*\n/); text = paras.filter((p) => !p.toUpperCase().includes(String(l.code).toUpperCase())).join("\n\n"); };
+      if (single && /(عوائل|عائلات|للعائلات|للعوائل|families only|family only)/i.test(about)) {
         notes.push(lang === "ar" ? `${what} للعوائل بس، فللأسف ما تناسبك.` : `${what} is for families only, so it won't suit you.`);
+        dropIt();
+      }
       if (/(عايل[ةه]|عائل[ةه]|عيلت|عائلتي|عايلتي|\bfamily\b|زوجتي|عيالي|my wife|kids)/i.test(who) && /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about)) {
         // A family asking: a women-only room is not an option at all.
         const paras = text.split(/\n\s*\n/);
@@ -2005,12 +2025,19 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         if (kept.some((p) => /\/properties\//.test(p))) text = kept.join("\n\n");
         continue;
       }
-      if (man && /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about))
+      if (man && /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about)) {
         notes.push(lang === "ar" ? `${what} للطالبات والموظفات بس، فللأسف ما تناسبك.` : `${what} is for women only, so it won't suit you.`);
+        dropIt();
+      }
+    }
+    // Everything we listed excludes them: no list of unsuitable homes, an honest "nothing yet" and the offer to register.
+    if (notes.length && !/\/properties\//.test(text)) {
+      text = lang === "ar" ? "الحين ما عندنا شي يناسبك بالضبط. تبا أسجل طلبك ونبلغك أول ما يتوفر شي يناسبك؟"
+        : "Right now we don't have anything that suits you. Shall I register your request so we tell you as soon as something suitable comes up?";
     }
     const before = turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join("\n");
-    const fresh = notes.filter((n) => !text.includes(n.slice(0, 20)) && !before.includes(n.slice(0, 20)) && !/ما تناسبك|won't suit|doesn't suit|not suitable|ما يناسبك|ما تصلح/i.test(text));
-    if (fresh.length) text = `${[...new Set(fresh)].join("\n")}\n\n${text}`;
+    const fresh = notes.filter((n) => !text.includes(n.slice(0, 20)) && !before.includes(n.slice(0, 20)) && !/ما تناسبك|won't suit|doesn't suit|not suitable|ما تصلح/i.test(text));
+    if (fresh.length) text = `${[...new Set(fresh)].map((n) => n.charAt(0).toUpperCase() + n.slice(1)).join("\n")}\n\n${text}`;
   }
   // A stray "لا" glued to the first word ("لابالطبع", "لابحث"): a model artefact, not a "no".
   text = text.replace(/^\s*لاب(?![\p{L}])[،,]?\s*/u, "").replace(/(^|\n)\s*لا(ب|بن العم|بي)[،,]\s*/gu, "$1");
