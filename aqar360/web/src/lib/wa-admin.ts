@@ -377,7 +377,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - Times are Muscat time. Now in Muscat: ${new Date(now.getTime() + OFFSET).toISOString().slice(0, 16).replace("T", " ")} (${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(now.getTime() + OFFSET).getUTCDay()]}). Turn "tomorrow 5pm", "Thursday" etc. into exact times.
 - If the message looks like an answer to a waiting customer question, use answer_question. Waiting questions: ${open.length ? open.map((q) => `#${q.id}: ${q.question.slice(0, 120)}${q.code ? ` (${q.code})` : ""}`).join(" | ") : "none"}.
 - The agent's fixed safety rules (no invented listings or prices, privacy, language) cannot be changed from here; say so if asked.
-- Sending a listing to customers: if the admin names it by type or area, find its code yourself with our_listings (never ask the admin for the code), then call matching_customers straight away, show the names, and only call send_listing with admin_confirmed true after the admin answers yes. Never send without that yes. The listing code is in your earlier messages: a "yes" refers to it (call matching_customers again if needed). If nobody fits, say plainly that no waiting customer matches, so nothing is sent.
+- Sending a listing to customers: if the admin names it by type or area, find its code yourself with our_listings (never ask the admin for the code), then call matching_customers straight away in the same turn (never ask whether to look for them), show the names, and only call send_listing with admin_confirmed true after the admin answers yes. Never send without that yes. The listing code is in your earlier messages: a "yes" refers to it (call matching_customers again if needed). If nobody fits, say plainly that no waiting customer matches, so nothing is sent.
 - Listings are changed by their code (AQ-1001…): if the admin names one by type or area, find its code with our_listings first.
 - New listing: use only what the admin wrote (never invent rooms, size, price or features); write a short Arabic and English description from their words. Tell them the code and that it is a draft until they publish it.
 - Numbers and prices: give exactly what the tools return; never estimate.
@@ -387,7 +387,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - If unclear, ask one short question. Plain text, no markdown tables.` }, ...history, { role: "user", content: text }];
   const done: string[] = [];
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
-  let retried = false;
+  let retried = false, langFixed = false;
   for (let step = 0; step < 6; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
     const msg = res.choices?.[0]?.message;
@@ -410,6 +410,14 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       if (failedTool && claimsDone && !retried && !messages.slice(-1).some((x) => x.role === "tool" && !/"error"/.test(String(x.content ?? "")))) {
         retried = true;
         messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) A tool returned an error, so nothing was changed. Fix it (e.g. find the code with our_listings and call the tool again), or tell the admin plainly it was not done and why." });
+        continue;
+      }
+      // Same language as the admin: Arabic in, Arabic out.
+      const arIn = (text.match(/[\u0600-\u06FF]/g) ?? []).length, enIn = (text.match(/[A-Za-z]/g) ?? []).length;
+      const arOut = (reply.replace(/https?:\S+/g, "").match(/[\u0600-\u06FF]/g) ?? []).length, enOut = (reply.replace(/https?:\S+|AQ-\d+/g, "").match(/[A-Za-z]/g) ?? []).length;
+      if (!langFixed && arIn > enIn && enOut > arOut * 2) {
+        langFixed = true;
+        messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) The admin writes in Arabic: say the same thing again in Arabic (Omani/Gulf style), same facts." });
         continue;
       }
       if (invented && !retried) {
