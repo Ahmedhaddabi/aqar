@@ -387,7 +387,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - If unclear, ask one short question. Plain text, no markdown tables.` }, ...history, { role: "user", content: text }];
   const done: string[] = [];
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
-  let retried = false, langFixed = false, dealRefused = false;
+  let retried = false, langFixed = false, dealRefused = false, fakeFixed = false;
   for (let step = 0; step < 6; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
     const msg = res.choices?.[0]?.message;
@@ -419,6 +419,18 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         langFixed = true;
         messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) The admin writes in Arabic: say the same thing again in Arabic (Omani/Gulf style), same facts." });
         continue;
+      }
+      // Said it changed something although no write tool went through: ask once to really do it, then say it wasn't done.
+      const WRITES = ["set_listing_price", "set_listing_status", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question"];
+      const claimsChange = /(غيرت|غيّرت|تم تغيير|تم تعديل|عدلت|عدّلت|حدثت|حدّثت|تم تحديث|نقلت|تم نقل|ألغيت|الغيت|تم إلغاء|تم الغاء|سكرت|قفلت|أغلقت|اغلقت|تم إغلاق|تم اغلاق|فتحت|أوقفت|اوقفت|تم إيقاف|شغلت|شغّلت|تم تشغيل|أضفت|اضفت|تمت إضافة|تمت اضافة|حذفت|تم حذف|أرسلت|ارسلت|تم إرسال|تم ارسال|صار السعر|السعر الحين|\b(changed|updated|moved|cancelled|canceled|closed|reopened|added|removed|deleted|sent|set to|turned (on|off))\b)/i.test(reply);
+      const wrote = calls_made.some((c) => WRITES.includes(c.name));
+      if (claimsChange && !wrote && !dealRefused && !failedTool && !/(مشكلة|خطأ|ما تم|لم يتم|ما قدرت|لم أستطع|not done|couldn'?t|could not|\?|؟)/i.test(reply)) {
+        if (!fakeFixed) {
+          fakeFixed = true;
+          messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) You said it was changed, but no tool made the change: nothing has changed yet. Call the right tool now (e.g. set_listing_price with the code from our_listings), or tell the admin plainly it was not done and why." });
+          continue;
+        }
+        reply = "ما تم التغيير، ما قدرت أنفذه من هنا. جرب تكتب الطلب مع رمز العقار، مثلًا: «غير سعر AQ-1001 إلى 220».";
       }
       if (invented && !retried) {
         retried = true;

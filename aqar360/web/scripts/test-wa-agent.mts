@@ -409,6 +409,15 @@ try {
   check("numbers: counts come back", typeof nums.new_requests === "number");
   const mp = await runAdminTool("market_prices", { area: "Qurum", purpose: "rent" }, actx) as { other_sites?: unknown; error?: string };
   check("market prices: answered for an area", !!mp.other_sites, JSON.stringify(mp));
+  // Said "I changed the price" without calling the tool: nudged once; still no tool = the admin is told it was not done.
+  const fake1 = await say("غير ايجار شقة الموالح الى 220", [() => ({ tools: [{ name: "our_listings", input: { purpose: "rent" } }] }),
+    () => ({ text: "غيرت سعر إيجار شقة الموالح إلى ٢٢٠ ريال." }), () => ({ text: "غيرت سعر إيجار شقة الموالح إلى ٢٢٠ ريال." })]);
+  check("control: a change claimed without the tool is never reported as done", fake1.status === "assistant" && /ما تم التغيير/.test(sent[sent.length - 1].text ?? "") && !/غيرت/.test(sent[sent.length - 1].text ?? ""), sent[sent.length - 1].text);
+  const fake2 = await say("غير ايجار الشقة الى 334", [() => ({ text: "غيرت السعر إلى 334." }),
+    (req) => ({ tools: JSON.stringify(req.messages).includes("no tool made the change") ? [{ name: "set_listing_price", input: { code: `${tag}-A1`, rent_price: 334 } }] : [] }),
+    () => ({ text: "غيرت السعر إلى 334 ✅" })]);
+  check("control: after the nudge the real tool runs and the price changes", fake2.status === "assistant" && Number((await db.select().from(properties).where(eq(properties.id, vprop.id)))[0].rentPrice) === 334 && /334/.test(sent[sent.length - 1].text ?? ""), sent[sent.length - 1].text);
+  await db.update(properties).set({ rentPrice: vprop.rentPrice, salePrice: vprop.salePrice }).where(eq(properties.id, vprop.id));
   await db.delete(activities).where(eq(activities.id, cvisit.id));
   await db.delete(settings).where(inArray(settings.key, ["waBotAdminRules", "waBotInstructions", "waBotAvoid", "viewingBlocks", "waBotEnabled"]));
   if (keep.length) await db.insert(settings).values(keep);
