@@ -756,6 +756,8 @@ const ACTS_OUT = /(\((جاري|بعد\s|لحظة|تم\s|searching|checking|after
 /** Talk about a viewing or an appointment. */
 /** A day or time of day: in a chat about viewings, this picks a viewing time. */
 const TIME_WORDS = /(باكر|بكرة|بكره|اليوم|الحين|العصر|عصر|الصبح|صباح|الظهر|المغرب|الليل|مساء|الساعة|السبت|الأحد|الاحد|الاثنين|الإثنين|الثلاثاء|الاربعاء|الأربعاء|الخميس|الجمعة|tomorrow|today|morning|afternoon|evening|\b\d{1,2}\s?(am|pm)\b|\b\d{1,2}[:.]\d{2}\b|(saturday|sunday|monday|tuesday|wednesday|thursday|friday))/i;
+/** An owner who wants us to rent out / sell / market their own property. */
+const SELLER = /(عندي|لدي|عندنا)\s+(شق[ةه]|فيل[اه]|بيت|محل|ارض|أرض|عمار[ةه]|غرف[ةه])[^\n]{0,40}(ا?أجر|اأجر|أؤجر|اوجر|أوجر|اجر|أبيع|ابيع|للايجار|للإيجار|للبيع|اعرض|أعرض|أسوق|اسوق)|(ابي|أبي|ابغى|أبغى|اريد|أريد|ودي)\s+(أبيع|ابيع|أأجر|اأجر|اؤجر|أؤجر|اسوق|أسوق|اعرض|أعرض)\s+(شقتي|فيلتي|بيتي|محلي|ارضي|أرضي|عقاري)|\b(sell|rent out|list|market)\s+my\s+(flat|apartment|villa|house|shop|land|property)\b|i (want|would like) to (sell|rent out|list) (my|our)\b/i;
 /** The customer asks to view a place. */
 const VIEWING_ASK = /(معاين|زيار|موعد|(ابا|ابي|أبي|أبا|ابغى|أبغى|اريد|أريد|ودي)\s+(اشوف|أشوف|اطالع|أطالع)|\b(viewing|visit|see it|see the|view the|appointment)\b)/i;
 const VIEWING_TALK = /(معاين|زيار|موعد|مواعيد|حجز|viewing|visit|appointment|book|slot)/i;
@@ -1277,7 +1279,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         const madeUp = !!madeUpWhat;
         // A property question ("ويش عندكم", "شوفلي بوشر") answered without looking anything up counts too.
         // "Nearest to the area you asked for" from the search's nearestElsewhere is real; landmarks still are not.
-        const nearMadeUp = v2 && !ctx.used?.includes("property_details") && (ctx.nearest?.length ? LANDMARK_TALK : NEAR_TALK)
+        const nearMadeUp = v2 && !SELLER.test(ctx.lastAsk ?? "") && !ctx.used?.includes("property_details") && (ctx.nearest?.length ? LANDMARK_TALK : NEAR_TALK)
           .test(text.replace(/(nearby|close|near)\s+(areas?|options?|listings?|places)|(other\s+)?areas?\s+(nearby|close by)|(مناطق|خيارات|عقارات)\s+(ثانية\s+)?قريب\S*/gi, ""));
         // With the listings already in front of it, a property answer without a tool call is fine as long as every fact
         // checks out; only play-acting a search still counts.
@@ -1391,6 +1393,12 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       text = lang === "ar" ? `موقعنا هني: ${siteUrl}\nورابط حسابنا في الانستقرام بطلبه من الفريق وأرسله لك هني.`
         : `Our website: ${siteUrl}\nI'm getting our Instagram link from the team and will send it here.`;
     }
+  }
+  // An owner wanting us to rent out / sell their property: the marketing form (and the team), never listing talk.
+  if (v2 && text && !ctx.handedOver && SELLER.test(ctx.lastAsk ?? "") && !/market-my-property/.test(text)) {
+    const form = `${siteUrl}/${lang}/market-my-property`;
+    text = lang === "ar" ? `هلا والله 👍 نقدر نسوق لك عقارك ونلقى له مستأجر أو مشتري. عبّي بياناته من هالرابط (المنطقة، النوع، السعر اللي تباه والصور) والفريق يتواصل معك:\n${form}`
+      : `Great 👍 we can market your property and find a tenant or buyer. Fill in its details at this link (area, type, your price, photos) and the team will contact you:\n${form}`;
   }
   // Booking a drone / photo shoot is a marketing service: always point to the real form, never "the link above".
   if (v2 && text && !ctx.handedOver && /(درون|drone|photograph|احجز[^\n]{0,20}تصوير|تصوير\s*(فيديو|احترافي|عقار|لفيلتي|لبيتي|لشقتي))/i.test(ctx.lastAsk ?? "")
