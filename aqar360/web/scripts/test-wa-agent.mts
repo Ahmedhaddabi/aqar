@@ -844,7 +844,7 @@ try {
     made.contacts.push(sg.contactId);
     const sgOut = await agentReply(sg.contactId, sg.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent", max_price: 350 } }] }), () => ({ text: `Here are some options for you:\n\n1. Apartment in Al Khoudh Test\n   - Price: OMR 300 per month\n   - Link: http://localhost:3000/en/properties/${tag}-A3\n\nLet me know!` })]) });
     check("single man, the only listing shown is women-only: it is not listed, an honest 'nothing suits you yet'", !/properties\//.test(sgOut.text ?? "") && /don't have anything that suits you/.test(sgOut.text ?? ""), sgOut.text);
-    await db.update(properties).set({ descriptionAr: null, descriptionEn: null }).where(eq(properties.code, `${tag}-A3`));
+    await db.update(properties).set({ descriptionAr: "", descriptionEn: "" }).where(eq(properties.code, `${tag}-A3`));
     const fu = await customerSays("+96890000119", "ابي شقة مفروشة للايجار في الخوض");
     made.contacts.push(fu.contactId);
     await db.update(properties).set({ furnished: "Unfurnished" }).where(eq(properties.code, `${tag}-A1`));
@@ -863,6 +863,9 @@ try {
   const e4 = await agentReply(c1.contactId, c4.messageId, { waitMs: 0, lockWaitMs: 1_000, chat: slowAi("You're welcome!", 0) });
   check("stale lease from a crashed server: does not block", e4.status === "sent", JSON.stringify(e4));
   check("lease released after answering", !(await db.select().from(chatUsage).where(eq(chatUsage.key, `wa_turn:${c1.contactId}`))).length);
+} catch (e) {
+  console.error("FAIL  test script crashed:", e);
+  failures++;
 } finally {
   globalThis.fetch = realFetch;
   if (made.contacts.length) {
