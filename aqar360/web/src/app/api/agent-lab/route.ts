@@ -33,8 +33,11 @@ async function flags(turns: Awaited<ReturnType<typeof runConversation>>) {
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
 
-async function allowed(key: string | null) {
+async function allowed(key: string | null, host: string | null) {
+  // Preview deployments, and any deployment opened at its own unique URL, sit behind Vercel Authentication
+  // (only the team can open them); the public site address never gets in this way.
   if (process.env.VERCEL_ENV === "preview") return true;
+  if (process.env.VERCEL_URL && host === process.env.VERCEL_URL) return true;
   const [row] = await db.select().from(settings).where(eq(settings.key, "agentLabKey"));
   const secret = typeof row?.value === "string" ? row.value : "";
   if (secret.length < 24 || !key) return false;
@@ -44,7 +47,7 @@ async function allowed(key: string | null) {
 
 export async function GET(request: NextRequest) {
   const q = request.nextUrl.searchParams;
-  if (!(await allowed(q.get("key")))) return new NextResponse("Not found", { status: 404 });
+  if (!(await allowed(q.get("key"), request.headers.get("host")))) return new NextResponse("Not found", { status: 404 });
   // ?models=1: OpenRouter models that accept tools and a forced tool choice.
   if (q.get("models")) {
     const ai = await integrationConfig("openrouter");
