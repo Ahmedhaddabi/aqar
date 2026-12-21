@@ -150,5 +150,13 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   const r4 = dropStrayLinks(`فيلا بوشر:\n${u}AQ-1005\nفيلا مدينة السلطان قابوس:\n${u}AQ-1006\nرابط المحل:\n${u}AQ-1002`, three);
   check("labels naming the area keep their links; the unnamed one goes", r4.includes("AQ-1005") && r4.includes("AQ-1006") && !r4.includes("AQ-1002"), r4);
 }
+{
+  const lst = { "AQ-1005": '{"code":"AQ-1005","priceOMR":1500,"area":"بوشر"} فيلا', "AQ-1006": '{"code":"AQ-1006","priceOMR":220000,"area":"مدينة السلطان قابوس"} فيلا' };
+  const rep = "هلا والله، عندنا فيلتين:\n1. فيلا للبيع في مدينة السلطان قابوس 220,000 ر.ع AQ-1006\n2. فيلا للإيجار في بوشر 1,500 ر.ع AQ-1005";
+  const fc7 = await factCheck(rep, { data: "", rules: "", chat: "", listings: lst }, async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":1,"topic":"عندنا فيلتين"}]}' } }] }), "m");
+  check("'we have two villas:' over a list of exactly two stays", !!fc7 && fc7.removed.length === 0, JSON.stringify(fc7));
+  const fc8 = await factCheck("عندنا ثلاث فلل:\n1. فيلا AQ-1006\n2. فيلا AQ-1005", { data: "", rules: "", chat: "", listings: lst }, async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":1,"topic":"ثلاث فلل"}]}' } }] }), "m");
+  check("'we have three villas:' over two goes", !!fc8 && fc8.removed.length === 1, JSON.stringify(fc8));
+}
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

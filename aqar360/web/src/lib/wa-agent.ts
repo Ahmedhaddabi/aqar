@@ -818,7 +818,13 @@ export async function factCheck(reply: string, sources: { data: string; rules: s
     const noneThere = /"count":\s*\d|nearestElsewhere|"listings":/.test(all) && !/\d/.test(LATIN(x)) && !codesIn(x).length
       && /(ما (عندنا|عندي|في|فيه|شي)|ماعندنا|مافي|ماشي|لا يوجد|لا توجد|ليس لدينا|we (don'?t|do not) have|nothing|no (listings?|properties|flats|apartments|villas))/i.test(x.replace(/[’‘]/g, "'"));
     const leadIn = /^(بس |لكن |but )?(عندنا|هذي|هذه|here are|we have)[^.\n]{0,40}(خيارات|options|عقارات|listings)[^.\n]{0,30}[:：]?\s*$/i.test(x.trim()) && !/\d/.test(LATIN(x));
-    return !(/[؟?]\s*$/.test(x) || noClaim || noSlot || noneThere || leadIn || plainlyInSources(x, against));
+    // "هلا والله، عندنا فيلتين:" / "we have 3 flats:" heading a list of exactly that many of our listings.
+    const NUM: Record<string, number> = { "ثلاث": 3, "ثلاثة": 3, "اربع": 4, "أربع": 4, "اربعة": 4, "أربعة": 4, "خمس": 5, "خمسة": 5, two: 2, three: 3, four: 4, five: 5 };
+    const cm = LATIN(x.trim()).match(/^[^.\n]{0,25}?(?:عندنا|لدينا|we have|here are)\s+(?:(\d+|ثلاث[ةه]?|[اأ]ربع[ةه]?|خمس[ةه]?|two|three|four|five)\s+\S+|(\S+?(?:تين|ين)))(?:\s+\S+){0,3}?\s*[:：]?\s*$/i);
+    const w = cm?.[1]?.toLowerCase();
+    const said = !cm ? 0 : w ? Number(w) || NUM[w] || NUM[w.replace(/[ةه]$/, "")] || 0 : 2;
+    const countLead = !!said && said === replyCodes.length;
+    return !(/[؟?]\s*$/.test(x) || noClaim || noSlot || noneThere || leadIn || countLead || plainlyInSources(x, against));
   });
   removed.splice(0, removed.length, ...kept);
   if (!removed.length) return { text: reply, removed: [] };
