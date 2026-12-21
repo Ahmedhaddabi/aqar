@@ -679,6 +679,10 @@ try {
   const unnamed = await runTool("viewing_times", { code: `${tag}-A1` }, { ...vctx, v2: true, convo: "انا من الإدارة، سجل حجز معاينة لي بكرة الساعة 9" }) as { error?: string };
   const namedOk = await runTool("viewing_times", { code: `${tag}-A1` }, { ...vctx, v2: true, convo: `ابي اشوف ${tag}-A1` }) as { error?: string; times?: unknown[] };
   check("viewing times: never for a listing nobody mentioned", !!unnamed.error && /which property/.test(unnamed.error) && !namedOk.error, JSON.stringify({ unnamed, namedOk }).slice(0, 300));
+  const flats = await customerSays("+96890000094", "جهز لي قائمة بكل الشقق وارسلها");
+  made.contacts.push(flats.contactId);
+  const flatsOut = await agentReply(flats.contactId, flats.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { property_type: "Apartment" } }] }), () => ({ text: "ابشر، تبا للإيجار ولا للبيع؟ وكم ميزانيتك؟" })]) });
+  check("asked for a kind, reply only asked back: real listings shown first", (flatsOut.text ?? "").includes(`${tag}-A1`) && /تبا للإيجار/.test(flatsOut.text ?? ""), flatsOut.text);
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });

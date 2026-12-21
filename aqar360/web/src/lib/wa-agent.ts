@@ -1516,6 +1516,23 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       (ctx.guard ??= []).push(`listed ${missing.map((l) => l.code).join(",")} left out of "what do you have"`);
     }
   }
+  // Asked for a kind we have ("كل الشقق", "any villas?") and the reply only asks questions back: show the real ones first.
+  if (v2 && text && !ctx.handedOver && !/\/properties\//.test(text) && !SELLER.test(ctx.lastAsk ?? "") && !VIEWING_ASK.test(ctx.lastAsk ?? "")) {
+    const ask = (ctx.lastAsk ?? "").toLowerCase();
+    const wantsRent = /(ايجار|إيجار|للايجار|\brent)/i.test(ask), wantsBuy = /(بيع|شراء|اشتري|أشتري|\bbuy|\bsale)/i.test(ask);
+    const kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => ask.includes(w))).map(([k]) => k);
+    const fits = kinds.length !== 1 ? [] : catalog.list.filter((l) => String(l.type ?? "").toLowerCase() === kinds[0]
+      && (wantsRent === wantsBuy || (wantsRent ? l.purpose.startsWith("rent") : !l.purpose.startsWith("rent"))));
+    if (fits.length && /[؟?]/.test(text)) {
+      const lines = fits.slice(0, 5).map((l) => {
+        const rent = l.purpose.startsWith("rent"), price = Number(l.priceOMR ?? 0).toLocaleString("en-US");
+        return lang === "ar" ? `- ${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""} بـ ${price} ريال${rent ? " بالشهر" : ""}:\n${l.link}`
+          : `- ${l.type} for ${rent ? "rent" : "sale"}${l.area ? ` in ${l.area}` : ""}: ${price} OMR${rent ? " a month" : ""}\n${l.link}`;
+      }).join("\n");
+      text = `${lang === "ar" ? "هذا اللي عندنا الحين:" : "Here's what we have right now:"}\n${lines}\n\n${text}`;
+      (ctx.guard ??= []).push(`asked for ${kinds[0]}, reply had no listings ← ${text.slice(0, 80)}`);
+    }
+  }
   // "Does it have a pool?" about the listing we just talked about: answer from its own text (pool = بركة), not with photos.
   const amenity = AMENITY_SYN.find(([a]) => a.test(ctx.lastAsk ?? ""));
   if (v2 && text && !ctx.handedOver && amenity && !ASKS_PHOTOS.test(ctx.lastAsk ?? "")) {
