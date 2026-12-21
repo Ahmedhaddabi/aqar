@@ -27,7 +27,8 @@
     "db:seed": "tsx --env-file=.env.local scripts/seed.mts",
     "db:seed-kb": "tsx --env-file=.env.local scripts/seed-kb.mts",
     "db:seed-guide": "tsx --env-file=.env.local scripts/seed-guide.mts",
-    "db:test:setup": "tsx --env-file=.env.test.local scripts/migrate.mts && tsx --env-file=.env.test.local scripts/seed.mts --demo && tsx --env-file=.env.test.local scripts/seed-kb.mts"
+    "db:test:setup": "tsx --env-file=.env.test.local scripts/migrate.mts && tsx --env-file=.env.test.local scripts/seed.mts --demo && tsx --env-file=.env.test.local scripts/seed-kb.mts",
+    "test:wa-facts": "tsx scripts/test-wa-facts.mts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.3.0",

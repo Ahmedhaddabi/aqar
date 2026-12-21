@@ -667,6 +667,8 @@ export type AgentDeps = {
 const PROMISES_TEAM = /(check|confirm|ask|verify)[^.\n]{0,30}\b(team|colleagues)\b|\bteam\b[^.\n]{0,25}(notified|informed|will (get back|reply|confirm|let you know))|get back to you|(أتحقق|أتأكد|أسأل|سأسأل|راح أسأل|بسأل|أراجع|أرجع|سأرجع|أتواصل)[^.\n]{0,30}(الفريق|فريق|الإدارة|الزملاء)|(الفريق|فريق عقار)[^.\n]{0,25}(بيرد|سيرد|سيتواصل|سيؤكد|يرد عليك|بيرجع)|أرجع لك|ارجع لك|أعود إليك|(أ|ا)رد عليك|وأرد|وارد عليك|برد عليك|بخبرك/i;
 /** Says it is checking WITH THE TEAM (then the team really is asked): not a stall. */
 const ASKS_TEAM = (t: string) => PROMISES_TEAM.test(t) && /(الفريق|فريق|الإدارة|\bteam\b)/i.test(t);
+/** "Your request is registered / we will register it". */
+const CLAIMS_SAVED = /(سجلت طلبك|سجّلت طلبك|تم تسجيل|راح نسجل|بنسجل|سنسجل|نسجل طلبك|سجلنا طلبك|طلبك مسجل|registered your request|saved your request|I've (registered|saved)|we'll (register|save) your)/i;
 const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|بأرسل|بطرش|اطرش|أطرش)[^.\n]{0,25}(صور|الصور)|(صور|الصور)[^.\n]{0,20}(👇|تحت)|\b(send|sending|sent)\b[^.\n]{0,25}\b(photos?|pictures?|images?)\b|\b(photos?|pictures?)\b[^.\n]{0,15}(below|👇)/i;
 
 /** A customer message about property, prices, availability or viewings: the agent must check the data before replying. */
@@ -808,6 +810,11 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
       if (!names.some((n) => hasPlace(LATIN(src.customer).toLowerCase(), n.toLowerCase()))) return `nothing-in ${names[0]} (customer asked elsewhere)`;
     }
   }
+  // A feature or what the rent includes ("electricity not included", "has a pool") that no tool gave.
+  for (const part of text.split(/\n|(?<=[.!؟?])\s+/)) {
+    const m = part.match(AMENITY);
+    if (m && !UNKNOWN_FRAME.test(part) && !/[؟?]\s*$/.test(part.trim()) && !new RegExp(m[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(`${src.tools} ${src.said}`)) return `amenity ${m[1]}`;
+  }
   // Price policy ("the price is fixed", "negotiable", "final") is never ours to state unless the rules say it.
   if (/(price|rent|سعر|السعر|الإيجار|الايجار)[^.\n]{0,30}(\bis fixed\b|\bfixed\b|non-negotiable|\bnegotiable\b|\bfinal\b|ثابت|نهائي|قابل للتفاوض|غير قابل)/i.test(text)
     && !/(السعر ثابت|السعر نهائي|غير قابل للتفاوض|price is fixed|prices are fixed|non-negotiable)/i.test(src.rules)) return "price policy";
@@ -830,6 +837,10 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
 /** Hedged guesses presented to the customer. */
 const GUESS = /(احتمال\s*(كبير|وارد)?\s*(يكون|انه|إنه|أنه|فيها|فيه)|غالب[اًا]?\s*(فيها|فيه|يكون)|على\s*الأغلب|أكيد\s*فيها|أظن|اظن|أعتقد|اعتقد|يمكن\s*(فيها|فيه)|\bprobably\b|\blikely\b|\bI (think|believe|guess)\b|should (have|include)|most villas)/i;
 /** Talk about what is near a property: streets, shops, landmarks, minutes away. */
+/** Features and what the rent includes: only known from a tool (description, property_details), never assumed. */
+const AMENITY = /(كهرب|مياه|الماء|ماء\s|انترنت|إنترنت|واي\s?فاي|wifi|wi-fi|مسبح|حمام سباحة|حديق[ةه]|موقف|مواقف|باركنق|مصعد|جيم|نادي|تكييف|مكيف|مكيفات|غاز|بلكون|شرف[ةه]|غرف[ةه] خادم|خادمة|electricity|utilities|\bwater\b|internet|\bpool\b|garden|parking|elevator|\blift\b|\bgym\b|air[- ]?con|\bAC\b|balcony|maid)/i;
+/** "That's not in the listing / I'll ask" framing: an amenity named only to say we don't know it. */
+const UNKNOWN_FRAME = /(ما عند(ي|نا) (تفاصيل|معلوم)|مو مذكور|غير مذكور|ما مذكور|مش مذكور|ما في معلوم|أسأل|اسأل|سألت|أتأكد|اتأكد|بتأكد|الفريق|فريق|not (in|listed|mentioned|stated)|don't have (that|details|info)|I'll (ask|check)|asked the|team)/i;
 const LOCATION_ASK = /(وين|موقع|لوكيشن|لوكيشين|location|where|map|خريط)/i;
 const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|بالقرب|مقابل|دقائق\s+(من|عن)|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|\bnear(by)?\b|next to|walking distance|minutes? (from|away)|close to|opposite)/i;
 /** Named landmarks (a street, a mall, a hypermarket): never fine without property_details, even next to "nearest listings". */
@@ -873,11 +884,12 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
       return ar ? `ال${what} موقعها ${map ? `هني على الخريطة: ${map}` : "بالمنطقة هذي، والموقع بالضبط يرسله لك الفريق لما نأكد موعد المعاينة."}\n${l.link}\n\nتبا أحجز لك معاينة؟`
         : `It's the ${what}. ${map ? `Here it is on the map: ${map}` : "The team shares the exact location once a viewing is confirmed."}\n${l.link}\n\nShall I book you a viewing?`;
     }
-    if (/[؟?]|\b(does|is there|has it)\b|فيها|فيه\s|في\s+\S+\s*[؟?]/i.test(q) && !NEEDS_DATA.test(q)) {
+    if (AMENITY.test(q) || (/[؟?]|\b(does|is there|has it)\b|فيها|فيه\s|في\s+\S+\s*[؟?]/i.test(q) && !NEEDS_DATA.test(q))) {
       await runTool("ask_team", { question: q.slice(0, 1000), property_code: l.code,
         summary: `سؤال العميل عن ${l.code} (المعلومة مو موجودة في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch((e) => console.error("auto ask_team failed:", (e as Error).message));
-      return ar ? `هالمعلومة مو مذكورة في إعلان ال${what}، سألت فريق عقار وبرد عليك هني أول ما يردون.\n${l.link}`
-        : `That isn't in the listing for the ${what}; I've asked the AQAR team and will reply here as soon as they answer.\n${l.link}`;
+      const price = l.priceOMR ? (ar ? `${rent ? "الإيجار" : "السعر"} ${l.priceOMR} ريال${rent ? " بالشهر" : ""}. ` : `It's ${l.priceOMR} OMR${rent ? " a month" : ""}. `) : "";
+      return ar ? `${price}وباقي سؤالك مو مذكور في إعلان ال${what}، سألت فريق عقار وبرد عليك هني أول ما يردون.\n${l.link}`
+        : `${price}The rest isn't in the listing for the ${what}; I've asked the AQAR team and will reply here as soon as they answer.\n${l.link}`;
     }
   }
   const lines = list.map((l) => {
@@ -1054,7 +1066,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     let nudged = false;
     let checks = 0;
     let forceTool = false;
-    let dialectAsk = false, langAsk = false;
+    let dialectAsk = false, langAsk = false, savedAsk = false;
     let photoAsk = false;
     let nearAsk = false;
     for (let step = 0; step < 7; step++) {
@@ -1118,6 +1130,23 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
             .join("\n").replace(/\n{3,}/g, "\n\n").trim();
           if (kept.length > 40 && /\/properties\/|maps\?q=|ر\.ع|ريال|OMR/.test(kept) && text.split(/\n/).length - kept.split(/\n/).length <= 3) text = kept;
         }
+        // Says the request is (or will be) registered without save_request: ask once to really call it.
+        if (!savedAsk && step < 5 && CLAIMS_SAVED.test(text) && !ctx.used?.includes("save_request")) {
+          savedAsk = true; forceTool = true;
+          (ctx.guard ??= []).push(`saved without save_request ← ${text.slice(0, 120)}`);
+          messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) You said the request is registered, but you did not call save_request. If the customer asked to be registered or contacted, call save_request now (purpose, property_type, customer_agreed true, plus areas/budget/bedrooms you know), then reply from its result. If they did not, don't say it is registered: ask if they want it." });
+          continue;
+        }
+        if (savedAsk && CLAIMS_SAVED.test(text) && !ctx.used?.includes("save_request")) {
+          // Still only said it: register it from what the customer wrote, or stop claiming it.
+          const said = turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" ");
+          const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "Apartment"], [/فيل[اه]|فلل|villa/i, "Villa"], [/محل|shop/i, "Shop"], [/غرف[ةه]|room/i, "Room"], [/ارض|أرض|land/i, "Land"], [/مكتب|office/i, "Office"]];
+          const r = /(سجل|سجّل|بلغني|بلّغني|كلمني|تواصل|اتصل|register|let me know|notify|contact me)/i.test(said)
+            ? await runTool("save_request", { purpose: /(شراء|اشتري|أشتري|للبيع|buy)/i.test(said) ? "Buy" : "Rent", property_type: kinds.find(([re]) => re.test(said))?.[1] ?? "Other",
+                customer_agreed: true, notes: said.slice(0, 500), budget_max: Number(LATIN(said).match(/(\d{2,7})\s*(ريال|ر\.ع|OMR|rial)/i)?.[1]) || undefined }, ctx).catch(() => null) as { ok?: boolean } | null
+            : null;
+          if (!r?.ok) text = lang === "ar" ? "تبا أسجل طلبك عشان يتواصل معك الفريق أول ما يتوفر شي يناسبك؟" : "Would you like me to register your request so the team contacts you when something fits?";
+        }
         // Claimed a booking, or acted out a search, without using the tools: ask again (twice at most), then a person takes over.
         const fakeBooking = (CLAIMS_BOOKING.test(text) && !ctx.booked)
           || (NAMES_TIMES.test(text) && VIEWING_TALK.test(text) && !ctx.used?.includes("viewing_times") && !ctx.booked);
@@ -1150,6 +1179,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           forceTool = true;
           messages.push({ role: "assistant", content: text }, { role: "user", content: fakeBooking
             ? "(system) Your reply talks about viewing times or says a viewing is booked, but you did not call viewing_times / book_viewing in this turn, so those times or that booking are not real. Call viewing_times now (and book_viewing for the time the customer chose, or request_viewing), then reply again using only the times the tool returned. Never say booked unless book_viewing returned ok."
+            : madeUpWhat?.startsWith("amenity") ? "(system) Your reply states a feature or what the rent includes (" + madeUpWhat.slice(8) + ") that no tool returned, so it is a guess. Call property_details for that listing; if it does not say, tell the customer it is not in the listing and call ask_team so the team answers."
             : nearMadeUp ? "(system) Your reply describes the surroundings (streets, shops, landmarks, distances), but you have not called property_details, so that is made up. Call property_details for that listing and use only its \"nearby\" and \"location\"; if they are empty, say only the area."
             : "(system) Your reply names listings, prices, links or placeholders that no tool returned (or pretends to search). Links you may give: listing links and map links from tool results, our website and Instagram from your rules; nothing else. Call search_properties / recommend_properties / property_details now and answer only from their results. Never write placeholders like (searching…)." });
           continue;
