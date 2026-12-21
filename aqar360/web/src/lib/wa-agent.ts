@@ -457,8 +457,16 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       return times.length ? { code: row.p.code, times } : { code: row.p.code, times: [], note: "No free time soon. Use request_viewing." };
     }
     if (input.customer_agreed !== true) return { ok: false, error: "Ask the customer to confirm the time first." };
-    const at = new Date(String(input.time ?? ""));
-    if (Number.isNaN(at.getTime())) return { ok: false, error: "Use a time exactly as viewing_times returned it." };
+    // The time as viewing_times gave it; models often rewrite it (Muscat wall time marked Z, an offset, the spoken form),
+    // so match it to a free slot by the instant, then by Muscat wall time.
+    const raw = String(input.time ?? "").trim();
+    const slots = days.flatMap((d) => d.slots);
+    const direct = new Date(raw);
+    const wall = /^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})/.exec(raw);
+    const asMuscat = wall ? new Date(`${wall[1]}T${wall[2].padStart(2, "0")}:${wall[3]}:00+04:00`) : null;
+    const at = slots.find((t) => t.getTime() === direct.getTime()) ?? (asMuscat ? slots.find((t) => t.getTime() === asMuscat.getTime()) : undefined)
+      ?? (Number.isNaN(direct.getTime()) ? undefined : direct);
+    if (!at) return { ok: false, error: "Use a time exactly as viewing_times returned it." };
     const booked = await bookForChat({ contactId: ctx.contactId, propertyId: row.p.id, requestId: open?.id ?? null, agentId: open?.assignedTo ?? null, at,
       note: `Booked on WhatsApp by the agent for ${ctx.contact.name}` });
     if (!booked.ok) return { ok: false, error: booked.reason === "taken" ? "That time was just taken; offer other times from viewing_times."
@@ -685,7 +693,12 @@ const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|ب�
 const NEEDS_DATA = /(عقار|شق[ةه]|شقق|فيل[اه]|فلل|بيت|منزل|محل|ارض|أرض|غرف[ةه]|ايجار|إيجار|للإيجار|للايجار|شراء|اشتري|أشتري|سعر|اسعار|أسعار|(^|\s)كم(\s|$)|متوفر|متاح|موجود|عندكم|عندكو|عندك شي|شوفلي|شوف لي|دورلي|دور لي|ابغى|أبغى|ابي|أبي|ابا|أبا|ابغي|خيارات|عروض|(وش|ويش|ايش|إيش|شو|اش)\s*(في|فيه|عندكم|عندك|متوفر|الموجود)|زيار[ةه]|معاين[ةه]|احجز|أحجز|حجز|موعد|صور|\b(flat|apartment|villa|house|shop|land|room|rent|buy|price|cost|available|viewing|visit|book|photos?|listings?|properties|options|what do you have)\b|\b[A-Z]{2,5}-\d)/i;
 
 /** A tool call the model wrote as text, e.g. ```json {"function": "search_properties", "parameters": {…}}```. */
-export function toolCallInText(text: string, step: number): ToolCall | null {
+export function toolCallInText(text: string, step: number, names: string[] = TOOLS.map((t) => t.name)): ToolCall | null {
+  // DeepSeek's own markup leaking into the text: "function<｜tool▁sep｜>viewing_times\n```json\n{"code":"AQ-1005"}\n```".
+  const ds = /<｜tool[▁_ ]sep｜>\s*([a-z_]+)\s*(?:```)?\s*(?:json)?\s*(\{[\s\S]*?\})/i.exec(text);
+  if (ds && names.includes(ds[1])) {
+    try { JSON.parse(ds[2]); return { id: `text_${step}`, type: "function", function: { name: ds[1], arguments: ds[2] } }; } catch { /* not valid JSON */ }
+  }
   if (!/"(function|name|tool)"\s*:/.test(text)) return null;
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -694,7 +707,7 @@ export function toolCallInText(text: string, step: number): ToolCall | null {
     const j = JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
     const fn = (typeof j.function === "object" && j.function ? j.function : j) as Record<string, unknown>;
     const name = String(fn.name ?? (typeof j.function === "string" ? j.function : "") ?? j.tool ?? "");
-    if (!TOOLS.some((t) => t.name === name)) return null;
+    if (!names.includes(name)) return null;
     const args = fn.arguments ?? fn.parameters ?? j.parameters ?? j.arguments ?? j.input ?? {};
     return { id: `text_${step}`, type: "function", function: { name, arguments: typeof args === "string" ? args : JSON.stringify(args) } };
   } catch {
@@ -1281,6 +1294,11 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   if (turns.some((x) => x.role === "assistant") && !GREETING_IN.test(lastIn.body.replace(/^🎤\s*/, ""))) {
     for (let n = 0; n < 3 && GREETING_OUT.test(text); n++) text = text.replace(GREETING_OUT, "");
     text = text.replace(/^\s+/, "");
+  }
+  // Model markup that slipped through (tool-call tokens): never sent.
+  if (/<｜[^｜]{1,40}｜>|tool▁(sep|calls)/.test(text)) {
+    text = text.replace(/[^\n]*<｜[\s\S]*$/, "").trim();
+    if (!text) text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "");
   }
   // Talk about our own corrections ("OK, correcting the reply and sticking to the data:") never reaches the customer.
   text = text.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => !META_TALK.test(x)).join(" "))

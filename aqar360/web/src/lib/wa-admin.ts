@@ -17,7 +17,7 @@ import { portalLink } from "./doc-link";
 import { uploadImage } from "./storage";
 import { integrationConfig } from "./integrations";
 import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBlock, viewingRules } from "./viewings";
-import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, madeUpFact, openRouterChat, relayAnswer } from "./wa-agent";
+import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, madeUpFact, openRouterChat, relayAnswer, toolCallInText } from "./wa-agent";
 import { downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
 const OFFSET = 4 * 3_600_000;
@@ -380,7 +380,10 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
   for (let step = 0; step < 6; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
     const msg = res.choices?.[0]?.message;
-    const calls = msg?.tool_calls ?? [];
+    // The model sometimes writes its tool call as text (DeepSeek markup or JSON): run it as a real call.
+    const textCall = msg?.tool_calls?.length ? null : toolCallInText(msg?.content ?? "", step, FUNCTIONS.map((f) => f.function.name));
+    if (textCall && msg) msg.content = null;
+    const calls = textCall ? [textCall] : msg?.tool_calls ?? [];
     if (!calls.length) {
       let reply = (msg?.content ?? "").trim();
       // A price or listing in the reply that no tool returned is invented: ask once more, then refuse to send it.

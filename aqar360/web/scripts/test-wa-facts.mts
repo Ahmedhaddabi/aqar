@@ -1,5 +1,5 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
-import { madeUpFact } from "../src/lib/wa-agent";
+import { madeUpFact, toolCallInText } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -19,5 +19,7 @@ const f = madeUpFact("The villa in Bawshar (Al Bayda) is OMR 1,500 per month, an
 check("one listing's 'non-negotiable' moved to another is caught", f === "price policy", String(f));
 const g = madeUpFact("The villa in Madinat Al Sultan Qaboos is OMR 220,000 and the price is non-negotiable.", { tools: "1500 220000", said: "", customer: "MSQ villa cheaper?", rules: "", listings: L });
 check("'non-negotiable' for the listing that says so is fine", g === null, String(g));
+const tc = toolCallInText('لابfunction<｜tool▁sep｜>viewing_times\njson\n{"code":"AQ-1005"}', 2);
+check("DeepSeek tool markup in the text becomes a real call", tc?.function.name === "viewing_times" && tc.function.arguments.includes("AQ-1005"), JSON.stringify(tc));
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);
