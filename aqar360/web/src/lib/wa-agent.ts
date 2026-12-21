@@ -1817,7 +1817,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     && !/instagram\.com|tiktok\.com|snapchat\.com/i.test(text)) {
     const site = await siteContact().catch(() => null);
     if (!site?.instagram) {
-      await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), summary: "العميل يطلب رابط حساباتنا في السوشال ميديا؛ الرابط مو مضاف في إعدادات الوكيل (أُرسل تلقائيًا)." }, ctx).catch(() => null);
+      if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), summary: "العميل يطلب رابط حساباتنا في السوشال ميديا؛ الرابط مو مضاف في إعدادات الوكيل (أُرسل تلقائيًا)." }, ctx).catch(() => null);
       text = lang === "ar" ? `موقعنا هني: ${siteUrl}\nورابط حسابنا في الانستقرام بطلبه من الفريق وأرسله لك هني.`
         : `Our website: ${siteUrl}\nI'm getting our Instagram link from the team and will send it here.`;
     }
