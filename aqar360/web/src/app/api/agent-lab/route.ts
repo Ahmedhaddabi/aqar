@@ -9,7 +9,26 @@ import { NextResponse, type NextRequest } from "next/server";
 import { db } from "@/db";
 import { settings } from "@/db/schema";
 import { integrationConfig } from "@/lib/integrations";
+import { catalogFor, madeUpFact } from "@/lib/wa-agent";
+import { LAB_SUITE } from "@/lib/wa-agent-lab-suite";
 import { runConversation } from "@/lib/wa-agent-test";
+
+/** Red flags a script can spot; a person still reads every reply. */
+async function flags(turns: Awaited<ReturnType<typeof runConversation>>) {
+  const cat = JSON.stringify([...(await catalogFor("ar", 60)).list, ...(await catalogFor("en", 60)).list]);
+  const out: string[] = [];
+  let said = "";
+  for (const t of turns) {
+    const f = madeUpFact(t.reply, { tools: cat, said, customer: turns.map((x) => x.customer).join(" "), rules: "https://instagram.com" });
+    if (f && !t.tools.length) out.push(`"${t.customer}": unbacked ${f}`);
+    if (/\*\*|^#+\s|^---/m.test(t.reply)) out.push(`"${t.customer}": markdown`);
+    if (/(يمكنني|هل لديك|هل تفضل|أخبرني|سأعرض|بخصوص)/.test(t.reply)) out.push(`"${t.customer}": formal Arabic`);
+    if (t.status !== "sent") out.push(`"${t.customer}": ${t.status}`);
+    if (/(تم\s*(الحجز|حجز|تأكيد)|booked|confirmed)/i.test(t.reply) && !t.tools.includes("book_viewing")) out.push(`"${t.customer}": claims a booking`);
+    said += ` ${t.reply}`;
+  }
+  return out;
+}
 
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
@@ -34,6 +53,18 @@ export async function GET(request: NextRequest) {
     const filter = q.get("filter") ?? "";
     return NextResponse.json((data.data ?? []).filter((m) => m.id.includes(filter)).map((m) => ({ id: m.id,
       inPerM: Number(m.pricing?.prompt ?? 0) * 1e6, outPerM: Number(m.pricing?.completion ?? 0) * 1e6 })));
+  }
+  // ?suite=omani|arabic|english|other|break|all or ?ids=a,b: the built-in conversations, side by side.
+  const group = q.get("suite"), ids = (q.get("ids") ?? "").split(",").filter(Boolean);
+  if (group || ids.length) {
+    const list = LAB_SUITE.filter((x) => (ids.length ? ids.includes(x.id) : group === "all" || x.group === group));
+    const results = await Promise.all(list.map(async (sc) => {
+      try {
+        const turns = await runConversation(sc.messages, { model: q.get("model") || undefined, name: `Lab ${sc.id}` });
+        return { id: sc.id, watch: sc.watch, flags: await flags(turns), turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status })) };
+      } catch (error) { return { id: sc.id, error: (error as Error).message.slice(0, 300) }; }
+    }));
+    return NextResponse.json({ model: q.get("model") || "(agent setting)", results });
   }
   const messages = q.getAll("m").map((x) => x.slice(0, 500)).slice(0, 8);
   if (!messages.length) return NextResponse.json({ error: "pass one or more ?m=" }, { status: 400 });
