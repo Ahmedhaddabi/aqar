@@ -142,6 +142,8 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   const u = "https://aqar360-demo.vercel.app/ar/properties/";
   const r1 = dropStrayLinks(`الفيلا في مدينة السلطان قابوس للبيع مو للإيجار، سعرها 220,000 ريال:\n${u}AQ-1006\n\nرابط الفيلا: \n${u}AQ-1005`, two);
   check("a stray link to the Bawshar villa under the MSQ answer goes", r1.includes("AQ-1006") && !r1.includes("AQ-1005") && !/رابط الفيلا/.test(r1), r1);
+  const r5 = dropStrayLinks(`الفيلا في مدينة السلطان قابوس للبيع مو للإيجار، سعرها 220,000 ريال:\n${u}AQ-1006\n\nالسعر: 1,500 ر.ع بالشهر.\nالرابط: ${u}AQ-1005\n\nتبا تشوف التفاصيل أو الصور؟`, two);
+  check("an unnamed price + link paragraph for another listing goes whole", !r5.includes("AQ-1005") && !r5.includes("1,500") && r5.includes("AQ-1006") && r5.includes("تبا تشوف"), r5);
   const r2 = dropStrayLinks(`عندنا فيلتين:\n1. فيلا للإيجار 1,500 ريال\n${u}AQ-1005\n2. فيلا في مدينة السلطان قابوس للبيع\n${u}AQ-1006`, two);
   check("a link right under its own description stays", r2.includes("AQ-1005") && r2.includes("AQ-1006"), r2);
   const r3 = dropStrayLinks(`فيلا بوشر:\n${u}AQ-1005\nوفيلا مدينة السلطان قابوس:\n${u}AQ-1006`, two);

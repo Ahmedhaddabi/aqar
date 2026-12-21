@@ -1014,21 +1014,32 @@ export function dropStrayLinks(text: string, listings: ListingFacts[]): string {
     });
     return idx;
   };
+  // The line numbers of the paragraph (blank-line block) a line is in.
+  const paraOf = (i: number) => { let a = i, b = i; while (a > 0 && lines[a - 1].trim()) a--; while (b < lines.length - 1 && lines[b + 1].trim()) b++; return Array.from({ length: b - a + 1 }, (_, k) => a + k); };
   const named = (l: ListingFacts) => {
     const idx = own(l);
     const rest = lines.filter((x) => !linkOf(x).includes(l)).join("\n").replace(/https?:\/\/\S+/g, " ").toLowerCase();
     if (rest.includes(l.code.toLowerCase())) return true;
     // A link right under its own description ("1. فيلا بـ 220,000 ريال") is introduced, area or not.
     const isLabel = (x: string) => x.trim().length < 40 && /[:：]\s*$/.test(x.trim()) && !/\d|https?:/.test(x);
-    if ([...idx].some((i) => { if (!linkOf(lines[i]).includes(l)) return false; let j = i - 1; if (j >= 0 && isLabel(lines[j])) j--; return j >= 0 && lines[j].trim() !== "" && !linkOf(lines[j]).length; })) return true;
+    // Only inside a list (a paragraph with other listings' links, or numbered items): a bare "السعر: 1,500" over the
+    // Bawshar villa's link under an answer about the MSQ villa is not an introduction.
+    const items = lines.filter((x) => /^\s*(?:\d+[.)]|[٠-٩]+[.)])\s/.test(x)).length;
+    const inList = (i: number) => items >= 2 || paraOf(i).some((k) => linkOf(lines[k]).some((o) => o !== l));
+    if ([...idx].some((i) => { if (!linkOf(lines[i]).includes(l) || !inList(i)) return false; let j = i - 1; if (j >= 0 && isLabel(lines[j])) j--; return j >= 0 && lines[j].trim() !== "" && !linkOf(lines[j]).length; })) return true;
     return [l.area, ...(l.areaNames ?? [])].filter(Boolean).flatMap((n) => forms(String(n))).some((f) => hasPlace(rest, f));
   };
   const stray = linked.filter((l) => !named(l));
   if (!stray.length || stray.length === linked.length) return text;
   const drop = new Set<number>();
   for (const l of stray) {
-    // Only a link line that is just the link (plus a label), never a line that also carries the listing's facts.
-    for (const i of own(l)) if (!/\d[\d,.]*\s*(ر\.ع|ريال|OMR|rial)/i.test(lines[i].replace(/https?:\/\/\S+/g, ""))) drop.add(i);
+    for (const i of own(l)) {
+      // A paragraph about that listing alone (its price line and link) goes whole; inside a mixed paragraph, only a link
+      // line that is just the link (plus a label), never a line that also carries another listing's facts.
+      const para = paraOf(i);
+      if (!para.some((k) => linkOf(lines[k]).some((o) => o !== l))) para.forEach((k) => drop.add(k));
+      else if (!/\d[\d,.]*\s*(ر\.ع|ريال|OMR|rial)/i.test(lines[i].replace(/https?:\/\/\S+/g, ""))) drop.add(i);
+    }
   }
   return lines.filter((_, i) => !drop.has(i)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
