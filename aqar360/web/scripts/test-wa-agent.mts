@@ -782,12 +782,18 @@ try {
   {
     const [a2] = await db.select().from(properties).where(eq(properties.code, `${tag}-A2`));
     await db.update(properties).set({ descriptionEn: "Shared pool and gym. Lift (مصعد). Behind Sultan Qaboos University." }).where(eq(properties.id, a2.id));
-    const nq = await customerSays("+96890000123", "anything near Sultan Qaboos University?");
+    const nq = await customerSays("+96890000173", "anything near Sultan Qaboos University?");
     made.contacts.push(nq.contactId);
     const nqOut = await agentReply(nq.contactId, nq.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }, { name: "property_details", input: { code: `${tag}-A2` } }] }),
       () => ({ text: `These are near Sultan Qaboos University:\n1. Apartment in Al Khoudh Test, OMR 380\nhttp://localhost:3000/en/properties/${tag}-A1\n2. Apartment in Al Khoudh Test, OMR 450\nhttp://localhost:3000/en/properties/${tag}-A2\n3. Apartment in Al Khoudh Test, OMR 300\nhttp://localhost:3000/en/properties/${tag}-A3\n\nWant photos?` })]) });
     check("'near the university': only the listing whose text says so stays under that claim", (nqOut.text ?? "").includes(`${tag}-A2`) && !(nqOut.text ?? "").includes(`${tag}-A1`) && !(nqOut.text ?? "").includes(`${tag}-A3`) && /don't say they are near/.test(nqOut.text ?? "") && /^1\./m.test(nqOut.text ?? ""), JSON.stringify(nqOut.text));
     await db.update(properties).set({ descriptionEn: a2.descriptionEn }).where(eq(properties.id, a2.id));
+  }
+  {
+    const sh = await customerSays("+96890000174", `${tag}-A1 الغرفة مشتركة ولا خاصة؟`);
+    made.contacts.push(sh.contactId);
+    const shOut = await agentReply(sh.contactId, sh.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `${tag}-A1 خاصة (ليست مشتركة) ومؤثثة.` })]) });
+    check("'shared or private?' when the listing doesn't say: no guess, the team is asked", /ما يذكر إذا كانت مشتركة أو خاصة/.test(shOut.text ?? "") && !/ليست مشتركة/.test(shOut.text ?? ""), JSON.stringify(shOut.text));
   }
   check("invented amenity (pool not in the listing): not claimed, the team is asked", /doesn.t mention a pool/.test(poolOut.text ?? "") && !/has a private pool/.test(poolOut.text ?? ""), JSON.stringify(poolOut));
   // A drone shoot: the services form; "confirm it" afterwards never gets a "couldn't save your request" or a fake booking.
@@ -1098,7 +1104,7 @@ try {
       () => { throw new Error("ai_503 checker down"); },
     ]) });
     // The removed sentence was followed by "If you'd like, I can ask the team": the offer goes and the note names the topic.
-    const vf3 = await customerSays("+96890000122", `who owns ${tag}-A1?`);
+    const vf3 = await customerSays("+96890000172", `who owns ${tag}-A1?`);
     made.contacts.push(vf3.contactId);
     const vf3Out = await agentReply(vf3.contactId, vf3.messageId, { waitMs: 0, verify: true, chat: fakeAi([
       () => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }),

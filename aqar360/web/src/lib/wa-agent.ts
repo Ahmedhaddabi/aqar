@@ -1250,10 +1250,11 @@ const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئي
 const FORMAL_AR = /(يمكنني|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
 const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة|pool/i, /مسبح|حمام سباحة|بركة|pool/i], [/حديق|garden/i, /حديق|garden/i], [/موقف|مواقف|باركنق|parking/i, /موقف|مواقف|parking/i],
   [/تكييف|مكيف|(?<![a-z\d])a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
-  [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/مطبخ|kitchen/i, /مطبخ|kitchen/i], [/بلكون|شرف[ةه]|balcony/i, /بلكون|شرف[ةه]|balcony/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i],
+  [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/مطبخ|kitchen/i, /مطبخ|kitchen/i], [/مشترك|\bshared\b|\bsharing\b/i, /مشترك|shared|sharing|private (room|bath)|غرف[ةه] خاص|حمام خاص|دورة مياه خاص/i], [/بلكون|شرف[ةه]|balcony/i, /بلكون|شرف[ةه]|balcony/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i],
   [/كم عمر|عمر (ال)?(بنا|مبنى|المبنى|بيت|فيلا|فله|عمار|شق)|متى (انبن|بني|تبن)|how old|year built|when was it built|age of the/i, /عمر (ال)?(بنا|مبنى)|سنة البناء|بني عام|بناء جديد|جديد[ةه]? (البناء|بالكامل)|built in|year built|years? old|brand new|newly built|new build/i]];
 /** How a feature asked about is named in a note ("the building's age", not "old"). */
 const featureName = (word: string, lang: string) => /(\bold\b|\bage\b|built|عمر|انبن|بني|تبن)/i.test(word) ? (lang === "ar" ? "عمر المبنى" : "the building's age")
+  : /(مشترك|shared|sharing)/i.test(word) ? (lang === "ar" ? "إذا كانت مشتركة أو خاصة" : "whether it's shared or private")
   : lang === "ar" ? `ال${word.replace(/^ال/, "")}` : word;
 const KIND_ASK: Record<string, string[]> = { apartment: ["شقة", "شقق", "flat", "apartment"], villa: ["فيلا", "فلة", "فله", "فلل", "villa"],
   shop: ["محل", "محلات", "shop"], room: ["غرفة", "غرف", "room"], commercial: ["تجاري", "commercial"], land: ["أرض", "ارض", "land"], office: ["مكتب", "office"],
@@ -2226,8 +2227,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       const said = [...new Set(AMENITY_SYN.filter(([a, src]) => a.test(ctx.lastAsk ?? "") && src.test(amAbout))
         .map(([, src]) => amAbout.split(/[•\n.|]/).map((x) => x.trim()).find((x) => src.test(x))).filter((x): x is string => !!x))];
       const has = said.length ? (lang === "ar" ? `مذكور في الإعلان: ${said.join("، ")}.\n` : `The listing says: ${said.join("; ")}.\n`) : "";
-      text = lang === "ar" ? `${has}إعلان ${what} ما يذكر شي عن ${named}، فسألت الفريق وبرد عليك هني أول ما يردون.\n${l.link}`
-        : `${has}The listing for ${what} doesn't mention ${words.length === 1 && !/^the /.test(named) ? `a ${named}` : named}, so I've asked the team and will reply here as soon as they answer.\n${l.link}`;
+      text = lang === "ar" ? `${has}إعلان ${what} ما يذكر ${/^إذا/.test(named) ? "" : "شي عن "}${named}، فسألت الفريق وبرد عليك هني أول ما يردون.\n${l.link}`
+        : `${has}The listing for ${what} doesn't mention ${words.length === 1 && !/^(the|whether) /.test(named) ? `a ${named}` : named}, so I've asked the team and will reply here as soon as they answer.\n${l.link}`;
     }
   }
   // Several features asked at once ("furnished? electricity included?"): each one the listing doesn't mention is not
