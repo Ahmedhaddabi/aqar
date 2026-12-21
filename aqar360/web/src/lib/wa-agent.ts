@@ -2020,7 +2020,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const ours = (n: string) => catalog.list.some((l) => [l.area, ...(l.areaNames ?? []), ...(l.wilayatNames ?? [])].some((x) => !!x && String(x).replace(/\s*\(.*\)/, "").toLowerCase().includes(n.toLowerCase())));
     const empty = placeNames.map((g) => g.find((n) => n.length >= 3 && hasPlace(ask, n.toLowerCase()))).filter((n): n is string => !!n && !ours(n) && !/^(مسقط|muscat|عمان|oman|السلطنة)$/i.test(n.trim()));
     for (const n of [...new Set(empty)].slice(0, 2)) {
-      const said = new RegExp(`(لا يوجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|ما لقيت|we don't have|we do not have|nothing|no listings|none)[^.\\n]{0,50}${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(text);
+      const said = new RegExp(`(لا يوجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|ما لقيت|don't have|do not have|have no|nothing|no listings|none)[^.\\n]{0,60}${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(text.replace(/[’‘]/g, "'"));
       if (!said) {
         text = `${lang === "ar" ? `ما عندنا شي في ${n} الحين.` : `We don't have anything in ${n} right now.`}\n\n${text}`;
         (ctx.guard ??= []).push(`named place with no listing (${n}) ← ${text.slice(0, 80)}`);

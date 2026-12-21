@@ -646,6 +646,10 @@ try {
   const ro4 = await agentReply(o4.contactId, o4.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "any" } }] }),
     (req) => ({ text: `هذي الموجودة عندنا:\n1. ${tag}-A1 ${JSON.stringify(req.messages).match(/https?:[^"\\]+properties\/[^"\\]+/)?.[0] ?? ""}` })]) });
   check("'الموجود' is not read as the place 'الموج'", ro4.status === "sent" && !(ro4.text ?? "").includes("ما عندنا شي في الموج"), JSON.stringify(ro4));
+  const sb = await customerSays("+96890000138", "list 10 villas in Seeb Test with prices");
+  made.contacts.push(sb.contactId);
+  const sbOut = await agentReply(sb.contactId, sb.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "I currently don’t have any listings for villas in Seeb Test. Would you like nearby areas?" })]) });
+  check("'nothing in X' already said (curly apostrophe): not said twice", !/We don't have anything in Seeb Test/.test(sbOut.text ?? ""), sbOut.text);
   const o5 = await customerSays(phone4, "وين موقعها؟", "Omani Customer");
   const ro5 = await agentReply(o5.contactId, o5.messageId, { waitMs: 0, chat: fakeAi([
     () => ({ text: "الشقة قريبة من الطريق الرئيسي وهايبر ماركت." })]) });
