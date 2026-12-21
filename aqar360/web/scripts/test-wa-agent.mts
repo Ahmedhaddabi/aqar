@@ -43,6 +43,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 type Req = ChatRequest;
 type Turn = (req: Req) => { tools?: { name: string; input: Record<string, unknown> }[]; text?: string; filtered?: boolean };
 const requests: Req[] = [];
+/** A price the (pretend) AI may quote: the first one the real search returned in this request. */
+const realPrice = (req: Req) => JSON.stringify(req.messages).match(/priceOMR\\":(\d+(?:\.\d+)?)/)?.[1] ?? "0";
 function fakeAi(turns: Turn[]) {
   let i = 0;
   return async (req: Req): Promise<ChatResponse> => {
@@ -252,7 +254,7 @@ try {
   const sentBefore = sent.length;
   const r5 = await agentReply(first.contactId, d.messageId, { waitMs: 0, chat: fakeAi([
     () => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1`, count: 2 } }] }),
-    () => ({ text: "Yes, one villa in Qurum at 180,000 OMR." }),
+    () => ({ text: "Yes, here are photos of the villa in Qurum." }),
   ]) });
   const [draft] = await db.select().from(waMessages).where(eq(waMessages.status, "draft")).then((r) => r.filter((x) => x.contactId === first.contactId));
   check("approve mode: booking tools hidden until staff send", !requests[requests.length - 1].tools.some((f) => f.function.name === "book_viewing")
@@ -478,15 +480,20 @@ try {
   const rfs = await agentReply(voiceIn.contactId, fs2.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
     () => ({ text: "لحظة (جاري البحث عن أفضل الخيارات) إليك شقة في القرم بـ 500 ر.ع" }),
     () => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }),
-    () => ({ text: "عندي شقة في الخوض بـ 380 ر.ع." })]) });
+    (req) => ({ text: `عندي شقة بـ ${JSON.stringify(req.messages).match(/priceOMR\\":(\d+(?:\.\d+)?)/)?.[1] ?? "؟"} ر.ع.` })]) });
   check("property question: the first step must use a tool", requests[requests.length - 3]?.tool_choice === "required" && requests[requests.length - 2]?.tool_choice === "auto");
-  check("acted-out search: made to really search, then answers from the results", rfs.status === "sent" && rfs.text === "عندي شقة في الخوض بـ 380 ر.ع.", JSON.stringify(rfs));
+  check("acted-out search: made to really search, then answers from the results", rfs.status === "sent" && /عندي شقة بـ \d/.test(rfs.text ?? ""), JSON.stringify(rfs));
+  const invented = await waIn(phone2, { type: "text", text: { body: "كم سعر الفلل؟" } });
+  const rinv = await agentReply(voiceIn.contactId, invented.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: "عندنا فيلا بـ 98765 ر.ع." }), () => ({ text: "عندنا فيلا بـ 98765 ر.ع." }), () => ({ text: "عندنا فيلا بـ 98765 ر.ع." })]) });
+  check("a price no tool returned is never sent (asked again, then a person takes over)", !rinv.text?.includes("98765"), JSON.stringify(rinv));
+  await setPaused(voiceIn.contactId, false, null);
   const greet = await waIn(phone2, { type: "text", text: { body: "السلام عليكم كيف الحال" } });
   await agentReply(voiceIn.contactId, greet.inbound[0].messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "وعليكم السلام، أهلًا بك!" })]) });
   check("greeting: no tool forced (عليكم is not 'how much')", requests[requests.length - 1].tool_choice === "auto");
   const pr = await waIn(phone2, { type: "text", text: { body: "كم سعر الشقة؟" } });
   let refused = 0;
-  const prAi = fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: "السعر 380 ر.ع شهريًا." })]);
+  const prAi = fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), (req) => ({ text: `السعر ${realPrice(req)} ر.ع شهريًا.` })]);
   const rpr = await agentReply(voiceIn.contactId, pr.inbound[0].messageId, { waitMs: 0, chat: async (req) => {
     if (req.tool_choice === "required") { refused++; throw new Error("ai_404 No endpoints found that support tool_choice"); }
     return prAi(req);
@@ -548,8 +555,8 @@ try {
   const jt = await waIn(phone2, { type: "text", text: { body: "show me flats for rent" } });
   const rjt = await agentReply(voiceIn.contactId, jt.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
     () => ({ text: '```json\n{"function": "search_properties", "parameters": {"purpose": "rent"}}\n```' }),
-    () => ({ text: "We have a flat in Khoudh for 380 OMR." })]) });
-  check("JSON tool call in a reply: run, never sent to the customer", rjt.status === "sent" && rjt.text === "We have a flat in Khoudh for 380 OMR.", JSON.stringify(rjt));
+    (req) => ({ text: `We have a flat in Khoudh for ${realPrice(req)} OMR.` })]) });
+  check("JSON tool call in a reply: run, never sent to the customer", rjt.status === "sent" && /^We have a flat in Khoudh for \d/.test(rjt.text ?? "") && !rjt.text?.includes("```"), JSON.stringify(rjt));
   const rv2 = await waIn(phone2, { type: "text", text: { body: `I want to see ${tag}-A1 on Sunday evening` } });
   const sentBeforeRv = sent.length;
   await agentReply(voiceIn.contactId, rv2.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
