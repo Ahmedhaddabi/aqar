@@ -1102,7 +1102,11 @@ const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئي
 const FORMAL_AR = /(يمكنني|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
 const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة|pool/i, /مسبح|حمام سباحة|بركة|pool/i], [/حديق|garden/i, /حديق|garden/i], [/موقف|مواقف|باركنق|parking/i, /موقف|مواقف|parking/i],
   [/تكييف|مكيف|a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
-  [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i]];
+  [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i],
+  [/كم عمر|عمر (ال)?(بنا|مبنى|المبنى|بيت|فيلا|فله|عمار|شق)|متى (انبن|بني|تبن)|how old|year built|when was it built|age of the/i, /عمر (ال)?(بنا|مبنى)|سنة البناء|بني عام|بناء جديد|جديد[ةه]? (البناء|بالكامل)|built in|year built|years? old|brand new|newly built|new build/i]];
+/** How a feature asked about is named in a note ("the building's age", not "old"). */
+const featureName = (word: string, lang: string) => /(\bold\b|\bage\b|built|عمر|انبن|بني|تبن)/i.test(word) ? (lang === "ar" ? "عمر المبنى" : "the building's age")
+  : lang === "ar" ? `ال${word.replace(/^ال/, "")}` : word;
 const KIND_ASK: Record<string, string[]> = { apartment: ["شقة", "شقق", "flat", "apartment"], villa: ["فيلا", "فلة", "فله", "فلل", "villa"],
   shop: ["محل", "محلات", "shop"], room: ["غرفة", "غرف", "room"], commercial: ["تجاري", "commercial"], land: ["أرض", "ارض", "land"], office: ["مكتب", "office"],
   house: ["بيت", "house"], building: ["بناية", "عمارة", "building"], warehouse: ["مخزن", "warehouse"] };
@@ -1839,11 +1843,15 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const shown = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code)));
     const missing = catalog.list.filter((l) => !shown.includes(l));
     if (shown.length >= 2 && missing.length) {
-      const lines = missing.map((l) => {
+      // Same look as the reply's own list: carry on its numbering ("6.") when it is numbered.
+      const nums = [...text.matchAll(/^\s*(\d+)[.)]\s/gm)].map((m) => Number(m[1]));
+      const nextNo = nums.length >= 2 ? Math.max(...nums) + 1 : 0;
+      const lines = missing.map((l, k) => {
         const rent = l.purpose.startsWith("rent"), price = Number(l.priceOMR ?? 0).toLocaleString("en-US");
-        return lang === "ar" ? `- ${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""} بـ ${price} ريال${rent ? " بالشهر" : ""}:\n${l.link}`
-          : `- ${l.type} for ${rent ? "rent" : "sale"}${l.area ? ` in ${l.area}` : ""}: ${price} OMR${rent ? " a month" : ""}\n${l.link}`;
-      }).join("\n");
+        const mark = nextNo ? `${nextNo + k}.` : "-";
+        return lang === "ar" ? `${mark} ${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""} بـ ${price} ريال${rent ? " بالشهر" : ""}:\n${l.link}`
+          : `${mark} ${l.type} for ${rent ? "rent" : "sale"}${l.area ? ` in ${l.area}` : ""}: ${price} OMR${rent ? " a month" : ""}\n${l.link}`;
+      }).join(nextNo ? "\n\n" : "\n");
       const paras = text.split(/\n\s*\n/);
       const tail = paras.length > 1 && !/https?:/.test(paras.at(-1) ?? "") ? paras.pop() : undefined;
       text = [...paras, lines, ...(tail ? [tail] : [])].join("\n\n");
@@ -1911,9 +1919,12 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       (ctx.guard ??= []).push(`invented amenity on ${l.code} ← ${text.slice(0, 120)}`);
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
         summary: `سؤال العميل عن ${l.code} (المعلومة مو موجودة في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch(() => null);
-      const word = askWord(ctx.lastAsk ?? "", amenity[0]);
-      text = lang === "ar" ? `إعلان ${what} ما يذكر شي عن ال${word.replace(/^ال/, "")}، فسألت الفريق وبرد عليك هني أول ما يردون.\n${l.link}`
-        : `The listing for ${what} doesn't mention a ${word}, so I've asked the team and will reply here as soon as they answer.\n${l.link}`;
+      // Every feature asked that the listing doesn't mention is named ("pool and how old is the building").
+      const words = [...new Set(AMENITY_SYN.filter(([a, src]) => a.test(ctx.lastAsk ?? "") && !src.test(String(l.about ?? ""))).map(([a]) => featureName(askWord(ctx.lastAsk ?? "", a), lang)))];
+      if (!words.length) words.push(featureName(askWord(ctx.lastAsk ?? "", amenity[0]), lang));
+      const named = words.join(lang === "ar" ? " و" : " or ");
+      text = lang === "ar" ? `إعلان ${what} ما يذكر شي عن ${named}، فسألت الفريق وبرد عليك هني أول ما يردون.\n${l.link}`
+        : `The listing for ${what} doesn't mention ${words.length === 1 && !/^the /.test(named) ? `a ${named}` : named}, so I've asked the team and will reply here as soon as they answer.\n${l.link}`;
     }
   }
   // Several features asked at once ("furnished? electricity included?"): each one the listing doesn't mention is not
@@ -1939,7 +1950,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         (ctx.guard ??= []).push(`invented features on ${l.code} (${words.join(", ")})`);
         if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
           summary: `سؤال العميل عن ${l.code}: ${words.join("، ")} (مو مذكور في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch(() => null);
-        const note = lang === "ar" ? `الإعلان ما يذكر شي عن ${words.map((w) => `ال${w}`).join(" و")}، فسألت الفريق وبرد عليك هني.` : `The listing doesn't mention ${words.join(" or ")}, so I've asked the team and will reply here.`;
+        const note = lang === "ar" ? `الإعلان ما يذكر شي عن ${words.map((w) => featureName(w, "ar")).join(" و")}، فسألت الفريق وبرد عليك هني.` : `The listing doesn't mention ${words.map((w) => featureName(w, "en")).join(" or ")}, so I've asked the team and will reply here.`;
         text = `${text}\n\n${note}`.trim();
         if (!text.includes(String(l.link))) text += `\n${l.link}`;
       }
