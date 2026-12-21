@@ -16,11 +16,12 @@ import { runAdminConversation, runConversation } from "@/lib/wa-agent-test";
 
 /** Red flags a script can spot; a person still reads every reply. */
 async function flags(turns: Awaited<ReturnType<typeof runConversation>>) {
-  const cat = JSON.stringify([...(await catalogFor("ar", 60)).list, ...(await catalogFor("en", 60)).list]);
+  const listings = [...(await catalogFor("ar", 60)).list, ...(await catalogFor("en", 60)).list];
+  const cat = JSON.stringify(listings);
   const out: string[] = [];
   let said = "";
   for (const t of turns) {
-    const f = madeUpFact(t.reply, { tools: cat, said, customer: turns.map((x) => x.customer).join(" "), rules: `https://instagram.com ${siteUrl}/ar/market-my-property ${siteUrl}/en/market-my-property ${siteUrl}/ar/properties ${siteUrl}/en/properties ${siteUrl}` });
+    const f = madeUpFact(t.reply, { tools: cat, said, customer: turns.map((x) => x.customer).join(" "), rules: `https://instagram.com ${siteUrl}/ar/market-my-property ${siteUrl}/en/market-my-property ${siteUrl}/ar/properties ${siteUrl}/en/properties ${siteUrl}`, listings });
     if (f && !t.tools.length) out.push(`"${t.customer}": unbacked ${f}`);
     if (/\*\*|^#+\s|^---/m.test(t.reply)) out.push(`"${t.customer}": markdown`);
     if (/(يمكنني|هل لديك|هل تفضل|أخبرني|سأعرض|بخصوص)/.test(t.reply)) out.push(`"${t.customer}": formal Arabic`);

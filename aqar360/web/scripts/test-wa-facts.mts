@@ -23,5 +23,9 @@ const tc = toolCallInText('لابfunction<｜tool▁sep｜>viewing_times\njson\n
 check("DeepSeek tool markup in the text becomes a real call", tc?.function.name === "viewing_times" && tc.function.arguments.includes("AQ-1005"), JSON.stringify(tc));
 const h = madeUpFact("ما شي فيلات للبيع بميزانية 150,000 ر.ع. الحين.", { tools: "220000", said: "", customer: "ابي فيلا للبيع ميزانيتي 150 الف", rules: "" });
 check("the customer's own budget (150 الف) may be repeated", h === null, String(h));
+const ih = madeUpFact("حسابنا في الإنستقرام: @aqar360", { tools: "", said: "", customer: "عندكم انستقرام؟", rules: "website https://aqar360-demo.vercel.app" });
+check("an invented Instagram handle is caught", ih === "handle @aqar360", String(ih));
+const ih2 = madeUpFact("Instagram: @aqar.official", { tools: "", said: "", customer: "instagram?", rules: "Instagram https://instagram.com/aqar.official" });
+check("the configured Instagram handle is fine", ih2 === null, String(ih2));
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

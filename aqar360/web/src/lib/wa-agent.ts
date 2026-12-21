@@ -860,6 +860,11 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     const about = (src.listings ?? []).filter((l) => para.includes(l.code) || [l.area, ...(l.areaNames ?? [])].some((n) => !!n && para.includes(n.replace(/\s*\(.*\)/, ""))));
     if (!about.length || about.some((l) => !POLICY.test(l.about ?? ""))) return "price policy";
   }
+  // A social handle (@name) is ours only if the rules or tools give it.
+  for (const h of text.match(/(?<![\w.])@[A-Za-z0-9_.]{3,30}/g) ?? []) {
+    const name = h.slice(1).replace(/\.$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (!new RegExp(`[@/]${name}(?![\\w.-])`, "i").test(`${src.rules} ${src.tools} ${src.said}`)) return `handle ${h}`;
+  }
   // "We have no Instagram / no account": our accounts are only known from the rules; never deny one we may have.
   if (/(ما عندنا|ماعندنا|ليس لدينا|لا يوجد|ما في|we don't have|we do not have|no)\s[^.\n]{0,15}(حساب|انستقرام|إنستقرام|انستغرام|تيك ?توك|سناب|instagram|tiktok|snapchat|social)/i.test(text)) return "social claim";
   // Guessing ("probably has a pool", "احتمال كبير فيها مسبح") is not a fact either.
@@ -1326,6 +1331,23 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           : `Your viewing request for the ${what} has reached the team; they'll confirm the time with you here shortly.`;
       }
     }
+  }
+  // Asked for our Instagram/social account when none is set: say so honestly with the website, and ask the team.
+  if (v2 && !ctx.handedOver && /(انستقرام|إنستقرام|انستغرام|إنستغرام|انستا|instagram|insta\b|تيك ?توك|tiktok|سناب|snapchat)/i.test(ctx.lastAsk ?? "")
+    && !/instagram\.com|tiktok\.com|snapchat\.com/i.test(text)) {
+    const site = await siteContact().catch(() => null);
+    if (!site?.instagram) {
+      await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), summary: "العميل يطلب رابط حساباتنا في السوشال ميديا؛ الرابط مو مضاف في إعدادات الوكيل (أُرسل تلقائيًا)." }, ctx).catch(() => null);
+      text = lang === "ar" ? `موقعنا هني: ${siteUrl}\nورابط حسابنا في الانستقرام بطلبه من الفريق وأرسله لك هني.`
+        : `Our website: ${siteUrl}\nI'm getting our Instagram link from the team and will send it here.`;
+    }
+  }
+  // Booking a drone / photo shoot is a marketing service: always point to the real form, never "the link above".
+  if (v2 && text && !ctx.handedOver && /(درون|drone|photograph|احجز[^\n]{0,20}تصوير|تصوير\s*(فيديو|احترافي|عقار|لفيلتي|لبيتي|لشقتي))/i.test(ctx.lastAsk ?? "")
+    && !/market-my-property/.test(text)) {
+    const form = `${siteUrl}/${lang}/market-my-property`;
+    text = lang === "ar" ? `تصوير الدرون والتصوير الاحترافي من خدمات التسويق عندنا 👍 ما أقدر أثبت موعد التصوير هني، بس عبّي طلبك من هالرابط والفريق يتواصل معك ويرتب الموعد:\n${form}`
+      : `Drone and professional shoots are part of our marketing services 👍 I can't fix the shoot time here, but fill in your request at this link and the team will contact you to arrange it:\n${form}`;
   }
   // The customer asked to be registered / told later, and the model never called save_request: register it now.
   if (v2 && text && !ctx.handedOver && REGISTER_ASK.test(ctx.lastAsk ?? "") && !ctx.saved && !VIEWING_ASK.test(ctx.lastAsk ?? "")) {
