@@ -1437,7 +1437,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       : await listingsFallback(ctx, [...turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ")).catch(() => kept);
   }
   // Photos the customer asked for, with words that don't say what they are: say it.
-  if (v2 && ctx.photos.length && ASKS_PHOTOS.test(ctx.lastAsk ?? "") && text.trim() && !/(صور|photo|pic|image)/i.test(text)) {
+  if (v2 && ctx.photos.length && ASKS_PHOTOS.test(ctx.lastAsk ?? "") && text.trim() && !/(صور|photo|pic|image|👇|👆|here you go|تفضل)/i.test(text)) {
     text = (lang === "ar" ? "هذي الصور 👆\n\n" : "Here are the photos 👆\n\n") + text;
   }
   // A stray "لا" glued to the first word ("لابالطبع", "لابحث"): a model artefact, not a "no".
