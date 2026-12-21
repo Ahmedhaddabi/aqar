@@ -377,7 +377,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - Times are Muscat time. Now in Muscat: ${new Date(now.getTime() + OFFSET).toISOString().slice(0, 16).replace("T", " ")} (${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(now.getTime() + OFFSET).getUTCDay()]}). Turn "tomorrow 5pm", "Thursday" etc. into exact times.
 - If the message looks like an answer to a waiting customer question, use answer_question. Waiting questions: ${open.length ? open.map((q) => `#${q.id}: ${q.question.slice(0, 120)}${q.code ? ` (${q.code})` : ""}`).join(" | ") : "none"}.
 - The agent's fixed safety rules (no invented listings or prices, privacy, language) cannot be changed from here; say so if asked.
-- Sending a listing to customers: first matching_customers, show the names, and only call send_listing with admin_confirmed true after the admin answers yes. Never send without that yes.
+- Sending a listing to customers: if the admin names it by type or area, find its code yourself with our_listings (never ask the admin for the code), then call matching_customers straight away, show the names, and only call send_listing with admin_confirmed true after the admin answers yes. Never send without that yes.
 - Listings are changed by their code (AQ-1001…): if the admin names one by type or area, find its code with our_listings first.
 - New listing: use only what the admin wrote (never invent rooms, size, price or features); write a short Arabic and English description from their words. Tell them the code and that it is a draft until they publish it.
 - Numbers and prices: give exactly what the tools return; never estimate.
