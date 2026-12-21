@@ -629,7 +629,7 @@ const PROMISES_TEAM = /(check|confirm|ask|verify)[^.\n]{0,30}\b(team|colleagues)
 const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|بأرسل|بطرش|اطرش|أطرش)[^.\n]{0,25}(صور|الصور)|(صور|الصور)[^.\n]{0,20}(👇|تحت)|\b(send|sending|sent)\b[^.\n]{0,25}\b(photos?|pictures?|images?)\b|\b(photos?|pictures?)\b[^.\n]{0,15}(below|👇)/i;
 
 /** A customer message about property, prices, availability or viewings: the agent must check the data before replying. */
-const NEEDS_DATA = /(عقار|شق[ةه]|شقق|فيل[اه]|فلل|بيت|منزل|محل|ارض|أرض|غرف[ةه]|ايجار|إيجار|للإيجار|للايجار|شراء|اشتري|أشتري|سعر|اسعار|أسعار|(^|\s)كم(\s|$)|متوفر|متاح|موجود|عندكم|عندكو|عندك شي|خيارات|عروض|(وش|ويش|ايش|إيش|شو|اش)\s*(في|فيه|عندكم|عندك|متوفر|الموجود)|زيار[ةه]|معاين[ةه]|احجز|أحجز|حجز|موعد|صور|\b(flat|apartment|villa|house|shop|land|room|rent|buy|price|cost|available|viewing|visit|book|photos?|listings?|properties|options|what do you have)\b|\b[A-Z]{2,5}-\d)/i;
+const NEEDS_DATA = /(عقار|شق[ةه]|شقق|فيل[اه]|فلل|بيت|منزل|محل|ارض|أرض|غرف[ةه]|ايجار|إيجار|للإيجار|للايجار|شراء|اشتري|أشتري|سعر|اسعار|أسعار|(^|\s)كم(\s|$)|متوفر|متاح|موجود|عندكم|عندكو|عندك شي|شوفلي|شوف لي|دورلي|دور لي|ابغى|أبغى|ابي|أبي|ابا|أبا|ابغي|خيارات|عروض|(وش|ويش|ايش|إيش|شو|اش)\s*(في|فيه|عندكم|عندك|متوفر|الموجود)|زيار[ةه]|معاين[ةه]|احجز|أحجز|حجز|موعد|صور|\b(flat|apartment|villa|house|shop|land|room|rent|buy|price|cost|available|viewing|visit|book|photos?|listings?|properties|options|what do you have)\b|\b[A-Z]{2,5}-\d)/i;
 
 /** A tool call the model wrote as text, e.g. ```json {"function": "search_properties", "parameters": {…}}```. */
 export function toolCallInText(text: string, step: number): ToolCall | null {
@@ -926,7 +926,8 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
           customer: turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" "),
           rules: String(messages[0]?.content ?? ""),
         });
-        const fakeSearch = madeUp || (!ctx.looked && (ACTS_OUT.test(text) || SAYS_CHECKING.test(text) || /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text)));
+        // A property question ("ويش عندكم", "شوفلي بوشر") answered without looking anything up counts too.
+        const fakeSearch = madeUp || (!ctx.looked && (NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, "")) || ACTS_OUT.test(text) || SAYS_CHECKING.test(text) || /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text)));
         if ((fakeBooking || fakeSearch) && checks < 2 && step < 5) {
           checks++;
           forceTool = true;

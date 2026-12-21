@@ -584,6 +584,10 @@ try {
     && (ro.text ?? "").includes(`${tag}-A1`) && !(ro.text ?? "").includes("سأتحقق"), JSON.stringify(ro));
   check("after a stalled reply the next step is forced to use a tool", requests.slice(beforeO + 1).some((r) => r.tool_choice === "required"));
   check("not paused after the fallback", !(await botState(o1.contactId)).paused);
+  const o3 = await customerSays(phone4, "شوفلي بوشر", "Omani Customer");
+  const ro3 = await agentReply(o3.contactId, o3.messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ text: "عندنا عدة خيارات في القرم وبوشر ومدينة السلطان قابوس. للإيجار أو البيع؟" })]) });
+  check("'شوفلي بوشر' answered without any lookup: real listings sent, not a handover", ro3.status === "sent" && (ro3.text ?? "").includes("/properties/"), JSON.stringify(ro3));
   const o2 = await customerSays(phone4, "علومك؟", "Omani Customer");
   const ro2 = await agentReply(o2.contactId, o2.messageId, { waitMs: 0, chat: fakeAi([
     () => ({ text: "الحمدلله بخير! كيف يمكنني مساعدتك اليوم؟ هل لديك استفسار؟" }),
