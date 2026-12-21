@@ -1890,6 +1890,27 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       .replace(/\n{3,}/g, "\n\n").trim();
     text = kept ? `${kept.split(/\n\s*\n/)[0]}\n\n${done}${kept.includes("\n\n") ? `\n\n${kept.split(/\n\s*\n/).slice(1).join("\n\n")}` : ""}` : done;
   }
+  // "شقة الموالح ب 150 صح؟": the customer states a wrong price for one listing. The reply corrects it with the real
+  // price, never "nothing at 150" (which reads as if that listing didn't exist).
+  if (v2 && text && !ctx.handedOver) {
+    const ask = LATIN(ctx.lastAsk ?? "");
+    const said = ask.match(/(?:ب|بـ|بس|at|for)?\s*(\d{2,7}(?:,\d{3})*)\s*(الف|ألف|k\b|thousand)?\s*(?:ريال|ر\.ع|omr|rial)?\s*(?:يا\s*\S+\s*)?(?:صح|صحيح|مضبوط|كذا|correct|right|is that right|true)/i);
+    const kind = Object.entries(KIND_ASK).find(([, ws]) => ws.some((w) => ask.toLowerCase().includes(w)))?.[0];
+    const forms = (n: string) => { const base = n.replace(/\s*\(.*\)/, "").toLowerCase().trim(); const bare = base.replace(/^(al[- ]|ال)/, ""); return [base, bare, bare.split(/\s+/)[0]].filter((x) => x.length >= 4); };
+    const hits = kind && said ? catalog.list.filter((l) => String(l.type ?? "").toLowerCase() === kind
+      && [l.area, ...(l.areaNames ?? [])].some((n) => !!n && forms(String(n)).some((f) => hasPlace(ask.toLowerCase(), f)))) : [];
+    const l = hits.length === 1 ? hits[0] : undefined;
+    const n = said ? Number(said[1].replace(/,/g, "")) * (said[2] ? 1000 : 1) : NaN;
+    const real = Number(l?.priceOMR ?? NaN);
+    const offer = ctx.used?.includes("ask_team") || /(اعطيك|أعطيك|عطيك|ممكن|اقدر|أقدر|offer|can i|could i|would you|accept|خصم|تنزل|ينزل|نزل|discount)/i.test(ask);
+    if (l && !offer && Number.isFinite(n) && Number.isFinite(real) && real !== n && !LATIN(text).replace(/,/g, "").includes(String(real))) {
+      const rent = l.purpose.startsWith("rent"), price = real.toLocaleString("en-US");
+      const what = lang === "ar" ? `ال${KIND_AR[kind!] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`;
+      (ctx.guard ??= []).push(`wrong price ${n} stated for ${l.code}, corrected ← ${text.slice(0, 80)}`);
+      text = lang === "ar" ? `لا، سعر ${what} ${price} ريال${rent ? " بالشهر" : ""}، مو ${n.toLocaleString("en-US")}:\n${l.link}\n\nتبا صور أو موعد معاينة؟`
+        : `No, ${what} is ${price} OMR${rent ? " a month" : ""}, not ${n.toLocaleString("en-US")}:\n${l.link}\n\nWould you like photos or a viewing?`;
+    }
+  }
   // "ويش عندكم؟" with no filter and a small catalogue: every listing is shown; add any the reply left out.
   if (v2 && text && !ctx.handedOver && catalog.list.length <= 8 && !catalog.more
     && /(ويش عندكم|وش عندكم|ايش عندكم|إيش عندكم|شو عندكم|شنو عندكم|الموجود|المتوفر|(اي|أي) شي موجود|اللي موجود|كل اللي عندكم|(كل|جميع) (العقارات|الإعلانات|الاعلانات)|all (your |the )?(properties|listings)|everything you have|what do you have|what'?s available|what is available|anything you have)/i.test(ctx.lastAsk ?? "")

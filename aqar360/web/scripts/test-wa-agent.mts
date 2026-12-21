@@ -650,6 +650,10 @@ try {
   made.contacts.push(sb.contactId);
   const sbOut = await agentReply(sb.contactId, sb.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "I currently don’t have any listings for villas in Seeb Test. Would you like nearby areas?" })]) });
   check("'nothing in X' already said (curly apostrophe): not said twice", !/We don't have anything in Seeb Test/.test(sbOut.text ?? ""), sbOut.text);
+  const wp = await customerSays("+96890000139", "فيلا القرم تجربة ب 150 الف صح؟");
+  made.contacts.push(wp.contactId);
+  const wpOut = await agentReply(wp.contactId, wp.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "ما شي فلل متوفرة في القرم تجربة بسعر 150 ر.ع حاليًا." })]) });
+  check("customer states a wrong price for the listing: corrected with the real price, never 'nothing at 150'", /^لا، سعر/.test(wpOut.text ?? "") && /180,000/.test(wpOut.text ?? "") && !/ما شي فلل/.test(wpOut.text ?? ""), wpOut.text);
   const o5 = await customerSays(phone4, "وين موقعها؟", "Omani Customer");
   const ro5 = await agentReply(o5.contactId, o5.messageId, { waitMs: 0, chat: fakeAi([
     () => ({ text: "الشقة قريبة من الطريق الرئيسي وهايبر ماركت." })]) });
