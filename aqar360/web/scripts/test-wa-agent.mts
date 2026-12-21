@@ -352,6 +352,11 @@ try {
     const m = await waIn(adminNumber, { type: "text", text: { body } });
     return adminMessage(m.admin[0].contactId, m.admin[0].messageId, null, { chat: fakeAi(steps) });
   };
+  const fakeList = "### 1. **شقة للإيجار في بوشر**\n- السعر: 400 ريال عماني";
+  const inv = await say("اعطني كل العقارات المتاحة", [() => ({ text: fakeList }), () => ({ text: fakeList })]);
+  check("control: invented listings and prices are never sent to the admin", inv.status === "assistant" && !sent[sent.length - 1].text?.includes("400") && !sent[sent.length - 1].text?.includes("###"), sent[sent.length - 1].text);
+  const real = await say("اعرض العقارات", [() => ({ tools: [{ name: "our_listings", input: { purpose: "any" } }] }), () => ({ text: "**عندنا عقارات** متاحة، شوف الروابط." })]);
+  check("control: WhatsApp formatting (no **)", real.status === "assistant" && !sent[sent.length - 1].text?.includes("**"), sent[sent.length - 1].text);
   await setBot({ waBotInstructions: "", waBotAvoid: "" });
   await say("لا تذكر كلمة خصم أبدًا", [() => ({ tools: [{ name: "add_instruction", input: { kind: "avoid", text: "Never mention discounts (خصم)." } }] }), () => ({ text: "✅ أضفت: لا تذكر الخصم (سطر 1)." })]);
   await say("كن مختصرًا", [() => ({ tools: [{ name: "add_instruction", input: { kind: "instruction", text: "Keep replies short." } }] }), () => ({ text: "✅" })]);

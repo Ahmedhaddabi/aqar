@@ -17,7 +17,7 @@ import { portalLink } from "./doc-link";
 import { uploadImage } from "./storage";
 import { integrationConfig } from "./integrations";
 import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBlock, viewingRules } from "./viewings";
-import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, openRouterChat, relayAnswer } from "./wa-agent";
+import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, openRouterChat, relayAnswer } from "./wa-agent";
 import { downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
 const OFFSET = 4 * 3_600_000;
@@ -70,6 +70,8 @@ const TOOLS: Tool[] = [
     parameters: obj({ code: { type: "string" } }, ["code"]) },
   { name: "send_listing", description: "Send a listing to the matching customers listed by matching_customers. ONLY after the admin replied yes to that exact list in this chat.",
     parameters: obj({ code: { type: "string" }, admin_confirmed: { type: "boolean" } }, ["code", "admin_confirmed"]) },
+  { name: "our_listings", description: "AQAR's own listings with code, type, area, rent/sale price, status and link. Filters optional. The ONLY source for naming listings or prices.",
+    parameters: obj({ purpose: { type: "string", enum: ["rent", "sale", "any"] }, kind: { type: "string" }, area: { type: "string" }, include_unpublished: { type: "boolean" } }) },
   { name: "numbers", description: "Counts for today, this week or this month: new requests (rent / buy), viewings, WhatsApp chats, waiting questions, listings available.",
     parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
   { name: "market_prices", description: "Prices in an area from other sites (Market Radar, last 30 days) next to our own listings: count, lowest, average, highest.",
@@ -285,6 +287,17 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
     return { ok: true, code: created.code, draft: true, photos, area_found: !!areaId, ...(storage ? {} : { photo_note: "photo storage is not set up, so no photos were saved" }),
       next: `Not on the website yet. Check and publish it here: ${siteUrl}/admin/properties/${created.id}` };
   }
+  if (name === "our_listings") {
+    const rows = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
+      .where(input.include_unpublished === true ? undefined : and(eq(properties.public, true), eq(properties.status, "available"))).orderBy(desc(properties.id)).limit(200);
+    const kind = input.kind ? String(input.kind).toLowerCase() : "";
+    const area = input.area ? String(input.area).toLowerCase() : "";
+    const list = rows.filter(({ p, a }) => (input.purpose === "rent" ? p.purpose !== "sale" : input.purpose === "sale" ? p.purpose !== "rent" : true)
+      && (!kind || p.kind.toLowerCase().includes(kind)) && (!area || `${a?.nameEn ?? ""} ${a?.nameAr ?? ""}`.toLowerCase().includes(area)));
+    return { count: list.length, listings: list.slice(0, 15).map(({ p, a }) => ({ code: p.code, type: p.kind, area: a?.nameAr ?? a?.nameEn ?? "", purpose: p.purpose,
+      rent: p.rentPrice ? Number(p.rentPrice) : null, sale: p.salePrice ? Number(p.salePrice) : null, bedrooms: p.bedrooms, status: p.status, public: p.public,
+      link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` })), ...(list.length > 15 ? { more: list.length - 15 } : {}) };
+  }
   if (name === "numbers") {
     const days = input.period === "month" ? 30 : input.period === "week" ? 7 : 0;
     const today = new Date(Date.parse(`${muscatDay(new Date())}T00:00:00Z`) - OFFSET);
@@ -355,13 +368,30 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - Sending a listing to customers: first matching_customers, show the names, and only call send_listing with admin_confirmed true after the admin answers yes. Never send without that yes.
 - New listing: use only what the admin wrote (never invent rooms, size, price or features); write a short Arabic and English description from their words. Tell them the code and that it is a draft until they publish it.
 - Numbers and prices: give exactly what the tools return; never estimate.
+- Never name a listing, price, size, service, package or appointment that a tool did not return in this chat. To list properties use our_listings (and give their links). AQAR's services (photography, drone, marketing packages) cannot be booked from here: say so plainly.
+- This chat is for managing AQAR. If the admin writes like a customer to test the agent, answer briefly from the tools and remind them that customer testing needs another phone number (this number is the admin's).
+- WhatsApp formatting only: *bold* with single stars, no # headings, no ** and no tables.
 - If unclear, ask one short question. Plain text, no markdown tables.` }, ...history, { role: "user", content: text }];
   const done: string[] = [];
+  let retried = false;
   for (let step = 0; step < 6; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
     const msg = res.choices?.[0]?.message;
     const calls = msg?.tool_calls ?? [];
-    if (!calls.length) return { reply: (msg?.content ?? "").trim() || (done.length ? "✅ تم." : "لم أفهم الطلب، وضّح أكثر من فضلك."), done };
+    if (!calls.length) {
+      let reply = (msg?.content ?? "").trim();
+      // A price or listing in the reply that no tool returned is invented: ask once more, then refuse to send it.
+      const seen = messages.filter((x) => x.role === "tool").map((x) => x.content ?? "").join(" ");
+      const prices = [...reply.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial)/gi)].map((x) => x[1].replace(/[,٬]/g, ""));
+      const invented = prices.some((n) => !seen.includes(n.replace(/\.0+$/, ""))) || (/AQ-\d/i.test(reply) && !/AQ-\d/i.test(seen));
+      if (invented && !retried) {
+        retried = true;
+        messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) Your reply names listings or prices that no tool returned, so they are not real. Call our_listings (or the right tool) and answer only from its result, or say you do not have that information." });
+        continue;
+      }
+      if (invented) reply = "ما عندي معلومة مؤكدة عن هذا من النظام. اكتب لي طلبك بشكل أوضح، أو جرّب: «اعرض العقارات المتاحة».";
+      return { reply: forWhatsApp(reply) || (done.length ? "✅ تم." : "لم أفهم الطلب، وضّح أكثر من فضلك."), done };
+    }
     messages.push({ role: "assistant", content: msg?.content ?? null, tool_calls: calls });
     for (const call of calls) {
       let input: Record<string, unknown> = {};
