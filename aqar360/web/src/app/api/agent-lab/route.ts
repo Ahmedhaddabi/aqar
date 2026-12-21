@@ -63,7 +63,7 @@ export async function GET(request: NextRequest) {
     const list = LAB_SUITE.filter((x) => (ids.length ? ids.includes(x.id) : group === "all" || x.group === group));
     const results = await Promise.all(list.map(async (sc) => {
       try {
-        const turns = await runConversation(sc.messages, { model: q.get("model") || undefined, name: `Lab ${sc.id}` });
+        const turns = await runConversation(sc.messages, { model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0" });
         return { id: sc.id, watch: sc.watch, flags: await flags(turns), turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status })) };
       } catch (error) { return { id: sc.id, error: (error as Error).message.slice(0, 300) }; }
     }));
@@ -71,6 +71,6 @@ export async function GET(request: NextRequest) {
   }
   const messages = q.getAll("m").map((x) => x.slice(0, 500)).slice(0, 8);
   if (!messages.length) return NextResponse.json({ error: "pass one or more ?m=" }, { status: 400 });
-  const turns = await runConversation(messages, { model: q.get("model") || undefined });
+  const turns = await runConversation(messages, { model: q.get("model") || undefined, v2: q.get("v2") !== "0" });
   return NextResponse.json({ model: q.get("model") || "(agent setting)", turns });
 }

@@ -79,7 +79,7 @@ async function customerSays(phone: string, text: string, name = "Customer", sent
 try {
   await saveIntegration("whatsapp", { token: "EAAfake", phoneNumberId: "123", appSecret: "app-secret-1" }, [], true);
   await saveIntegration("openrouter", { apiKey: "sk-or-fake", model: "fake/default-model" }, [], true);
-  await setBot({ waBotEnabled: true, waBotMode: "auto", waBotHours: "always", waBotDailyCap: 200 });
+  await setBot({ waBotEnabled: true, waBotMode: "auto", waBotHours: "always", waBotDailyCap: 200, waAgentV2: true });
   check("reply wait: 2 seconds by default", (await botSettings()).delay === 2);
   await setBot({ waBotDelay: 7 });
   check("reply wait: set by the admin", (await botSettings()).delay === 7);
@@ -660,7 +660,7 @@ try {
     await db.delete(properties).where(inArray(properties.id, made.properties));
   }
   await db.delete(areas).where(like(areas.slug, `${tag}-%`));
-  await db.delete(settings).where(inArray(settings.key, ["waBotEnabled", "waBotMode", "waBotHours", "waBotDailyCap", "waBotDelay", "waBotModel", "waBotInstructions", "waBotAvoid", "waAdminPhone", "waBotVoiceModel"]));
+  await db.delete(settings).where(inArray(settings.key, ["waBotEnabled", "waBotMode", "waBotHours", "waBotDailyCap", "waBotDelay", "waBotModel", "waBotInstructions", "waBotAvoid", "waAdminPhone", "waBotVoiceModel", "waAgentV2"]));
   await db.delete(chatUsage).where(eq(chatUsage.key, "wa_bot"));
   await removeIntegration("whatsapp");
   await removeIntegration("openrouter");

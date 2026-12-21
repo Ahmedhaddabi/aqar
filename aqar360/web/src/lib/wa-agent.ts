@@ -640,6 +640,8 @@ export type AgentDeps = {
   transcribe?: (mediaId: string) => Promise<string | null>;
   /** Test run with the real AI: answers as in auto mode but sends nothing on WhatsApp and tells no admin. */
   dryRun?: boolean;
+  /** The new answer path (listings in the prompt, place and surroundings checks) on or off for this call. */
+  v2?: boolean;
   /** Another model for this answer only (the agent lab compares models). */
   model?: string;
   /** How long to wait for another answer to the same chat to finish (tests make it short). */
@@ -890,14 +892,18 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const context = `This chat: customer "${contact.name}". Reply in the language of their latest message (Arabic, English or any other language they use). Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
 Saved preferences: ${JSON.stringify(state.preferences)}.
 Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}.`;
-  const catalog = await catalogFor(lang);
+  // The catalogue in the prompt plus the place and surroundings checks are switched on by the setting waAgentV2
+  // (or per call by the agent lab), so they can be tested with the real model before customers get them.
+  const [v2row] = deps.v2 === undefined ? await db.select().from(settings).where(eq(settings.key, "waAgentV2")) : [];
+  const v2 = deps.v2 ?? v2row?.value === true;
+  const catalog = v2 ? await catalogFor(lang) : { list: [] as Awaited<ReturnType<typeof catalogFor>>["list"], more: false };
   // Names of areas (Arabic and English, without "Al " / "ال" variants) for the place check.
-  const places = (await db.select({ ar: areas.nameAr, en: areas.nameEn }).from(areas)).flatMap((a) => [a.ar, a.en])
+  const places = !v2 ? [] : (await db.select({ ar: areas.nameAr, en: areas.nameEn }).from(areas)).flatMap((a) => [a.ar, a.en])
     .filter((x): x is string => !!x).map((x) => x.replace(/\s*\(.*\)\s*/g, "").trim()).filter((x) => x.length >= 3);
-  const catalogText = `OUR LISTINGS RIGHT NOW (the only properties that exist; use only these facts, word for word${catalog.more ? "; there are more: use search_properties to find others" : ""}):
+  const catalogText = !v2 ? "" : `OUR LISTINGS RIGHT NOW (the only properties that exist; use only these facts, word for word${catalog.more ? "; there are more: use search_properties to find others" : ""}):
 ${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available right now)"}
 Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby". Give a map link only where exactLocation is a link.`;
-  const messages: ChatMessage[] = [{ role: "system", content: `${await systemPrompt(s)}\n\n${context}\n\n${catalogText}` }, ...turns];
+  const messages: ChatMessage[] = [{ role: "system", content: `${await systemPrompt(s)}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}` }, ...turns];
   const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
   let text = "";
   try {
@@ -961,7 +967,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           rules: String(messages[0]?.content ?? ""), places,
         });
         // A property question ("ويش عندكم", "شوفلي بوشر") answered without looking anything up counts too.
-        const nearMadeUp = NEAR_TALK.test(text) && !ctx.used?.includes("property_details");
+        const nearMadeUp = v2 && NEAR_TALK.test(text) && !ctx.used?.includes("property_details");
         // With the listings already in front of it, a property answer without a tool call is fine as long as every fact
         // checks out; only play-acting a search still counts.
         const fakeSearch = madeUp || (!ctx.looked && ((!catalog.list.length && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || ACTS_OUT.test(text) || SAYS_CHECKING.test(text) || (!catalog.list.length && /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text))))
