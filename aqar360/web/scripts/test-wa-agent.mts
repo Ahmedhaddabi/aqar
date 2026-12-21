@@ -135,7 +135,7 @@ try {
     && systemText(req1).includes("Any other language") && systemText(req1).includes("switch when they switch"));
   check("links: Arabic site for an Arabic chat", systemText(req1).includes("Listing links use the Arabic site"));
   check("OpenRouter: the model from Integrations, tools offered", req1.model === "fake/default-model" && req1.tools.some((f) => f.function.name === "search_properties"));
-  check("prompt: default instructions under the fixed rules", systemText(req1).indexOf("Fixed rules") < systemText(req1).indexOf("Instructions from AQAR") && systemText(req1).includes("عربية بيضاء محايدة") && systemText(req1).includes("93331177"));
+  check("prompt: default instructions under the fixed rules", systemText(req1).indexOf("Fixed rules") < systemText(req1).indexOf("Instructions from AQAR") && systemText(req1).includes("باللهجة العمانية") && systemText(req1).includes("OMANI dialect") && systemText(req1).includes("93331177"));
   check("search: only public, available listings within budget", (searchResult.listings ?? []).map((l) => l.code).sort().join() === [`${tag}-A1`, `${tag}-A3`].sort().join(),
     JSON.stringify(searchResult));
   check("search: hidden listing never shown", !JSON.stringify(searchResult).includes(`${tag}-H1`));
