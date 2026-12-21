@@ -683,8 +683,10 @@ const ASKS_TEAM = (t: string) => (PROMISES_TEAM.test(t) && /(الفريق|فري
 const HANDS_OVER = /(أحولك|احولك|بحولك|نحولك|حولتك|حوّلتك|حولنا المحادثة|حوّلنا المحادثة|بيتواصل معك (موظف|زميل)|يكلمك (موظف|زميل)|(transfer|connect|pass)(ring)? you to|a colleague will (reply|contact|call))/i;
 /** The customer asks for a person. */
 const WANTS_HUMAN = /(ابي|أبي|ابغى|أبغى|اريد|أريد|ودي|ممكن)\s*(اكلم|أكلم|احاكي|أحاكي|اتكلم مع|أتكلم مع|اتواصل مع|أتواصل مع)?\s*(موظف|شخص|انسان|إنسان|بشر|احد من الفريق|أحد من الفريق|مسؤول|المدير)|\b(talk|speak|chat) (to|with) (a |an )?(human|person|agent|someone|staff|real)|\bhuman (agent|please)\b/i;
+/** The customer asks us to register their search / tell them later. */
+const REGISTER_ASK = /(?<![\p{L}])(و?سجل|و?سجّل|سجلني|بلغني|بلّغني|كلمني|تواصلوا معي|اتصلوا علي|register|let me know when|notify me|contact me|keep me posted)/iu;
 /** "Your request is registered / we will register it". */
-const CLAIMS_SAVED = /(سجلت طلبك|سجّلت طلبك|تم تسجيل|راح نسجل|بنسجل|سنسجل|نسجل طلبك|سجلنا طلبك|طلبك مسجل|registered your request|saved your request|I've (registered|saved)|we'll (register|save) your)/i;
+const CLAIMS_SAVED = /(سأقوم بتسجيل|بقوم بتسجيل|راح أسجل|بسجل طلبك|بسجّل طلبك|سجلت طلبك|سجّلت طلبك|تم تسجيل|راح نسجل|بنسجل|سنسجل|نسجل طلبك|سجلنا طلبك|طلبك مسجل|registered your request|saved your request|I've (registered|saved)|we'll (register|save) your)/i;
 /** The model talking about the system's nudges instead of to the customer. */
 const META_TALK = /(^\s*(الزبون|العميل)\s+(طلب|يريد|يبغى|يبي|يسأل)|^\s*the customer (wants|asked|is asking|requested)|صور لعرضها|أصحح الرد|اصحح الرد|تصحيح الرد|الرد المصحح|ألتزم بالمعلومات|التزم بالمعلومات|حسب التعليمات|\(system\)|corrected (reply|response)|I'll correct (my|the) (reply|response)|sticking to the (data|information)|as instructed)/i;
 /** The customer greeting us (then a greeting back is fine). */
@@ -735,7 +737,7 @@ export const forWhatsApp = (t: string) => t
 const CLAIMS_BOOKING = /(تم\s*(حجز|تسجيل|تأكيد|تحديد|تثبيت)\s*(موعد|المعاينة|الزيارة|زيارة|الحجز)|تم\s*الحجز|(حجزت|حجزنا|ثبتنا|ثبّتنا|ثبت|أكدنا|اكدنا|سجلنا|سجلت)\s*(لك\s*)?(ال)?(موعد|معاين|زيار|حجز)|حجزت\s*لك|حجزنا\s*لك|حجزتلك|موعدك\s*(مؤكد|محجوز|يوم|الساعة|باكر|بكرة)|الموعد\s*(محجوز|مؤكد|تأكد)|\b(is|been|have|has|I've|I have)\s+(now\s+)?(booked|scheduled|confirmed)\b|\bbooked (it|your|a|the|you)\b|booking (is )?confirmed|viewing is (now )?(confirmed|scheduled|set))/i;
 /** Play-acting a search or a check instead of calling a tool: "(جاري البحث…)", "(searching…)". */
 /** "لحظة، سأتحقق…", "خليني أشوف لك", "let me check": says it is checking, without having checked. */
-const SAYS_CHECKING = /(?<![\p{L}])و?(أتأكد|اتأكد|بتأكد|سأتأكد|أشيك|بشيك|لحظة|جاري|سأتحقق|بتحقق|أتحقق|اتحقق|سأبحث|ببحث|أبحث لك|ابحث لك|خليني أشوف|خلني أشوف|بشوف لك|أشوف لك|بجيب لك|سأجلب|let me (check|look|search|see)|I('ll| will) (check|look|search))/iu;
+const SAYS_CHECKING = /(?<![\p{L}])و?(أتأكد|اتأكد|بتأكد|سأتأكد|أشيك|بشيك|لحظة|جاري|سأتحقق|بتحقق|أتحقق|اتحقق|سأبحث|ببحث|أبحث لك|ابحث لك|أبحث عن|ابحث عن|بحث عن|بدور لك|أدور لك|خليني أشوف|خلني أشوف|بشوف لك|أشوف لك|بجيب لك|سأجلب|let me (check|look|search|see)|I('ll| will) (check|look|search))/iu;
 const ACTS_OUT = /(\((جاري|بعد\s|لحظة|تم\s|searching|checking|after|booking|booked|confirmed|one moment)[^)]{0,40}\)|^\s*(one moment|just a moment|لحظة واحدة|لحظة من فضلك)[^\n]{0,20}$)/im;
 /** Talk about a viewing or an appointment. */
 /** The customer asks to view a place. */
@@ -1080,6 +1082,12 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const lang = languageOf(rows.filter((m) => m.direction === "in").slice(-2).map((m) => m.body.replace(/^🎤\s*/, "")).join(" "));
   if (state.language !== lang) await savePrefs(contactId, {}, lang);
   const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [], lastAsk: lastIn.body.replace(/^🎤\s*/, "") };
+  // Registers the customer's search from what they wrote (when the model said or was asked to, but never called the tool).
+  const saveFromChat = async (said: string) => {
+    const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "Apartment"], [/فيل[اه]|فلل|villa/i, "Villa"], [/محل|shop/i, "Shop"], [/غرف[ةه]|room/i, "Room"], [/ارض|أرض|land/i, "Land"], [/مكتب|office/i, "Office"]];
+    return await runTool("save_request", { purpose: /(شراء|اشتري|أشتري|للبيع|buy)/i.test(said) ? "Buy" : "Rent", property_type: kinds.find(([re]) => re.test(said))?.[1] ?? "Other",
+      customer_agreed: true, notes: said.slice(0, 500), budget_max: Number(LATIN(said).match(/(\d{2,7})\s*(ريال|ر\.ع|OMR|rial)/i)?.[1]) || undefined }, ctx).catch(() => null) as { ok?: boolean } | null;
+  };
   // Messages that came in while the last answer was being written sit before that answer in time; the AI reads them
   // after it, as what the customer said next.
   const pending = done !== null ? rows.filter((m) => m.direction === "in" && m.id > done) : [];
@@ -1198,11 +1206,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         if (savedAsk && CLAIMS_SAVED.test(text) && !ctx.used?.includes("save_request")) {
           // Still only said it: register it from what the customer wrote, or stop claiming it.
           const said = turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" ");
-          const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "Apartment"], [/فيل[اه]|فلل|villa/i, "Villa"], [/محل|shop/i, "Shop"], [/غرف[ةه]|room/i, "Room"], [/ارض|أرض|land/i, "Land"], [/مكتب|office/i, "Office"]];
-          const r = /(سجل|سجّل|بلغني|بلّغني|كلمني|تواصل|اتصل|register|let me know|notify|contact me)/i.test(said)
-            ? await runTool("save_request", { purpose: /(شراء|اشتري|أشتري|للبيع|buy)/i.test(said) ? "Buy" : "Rent", property_type: kinds.find(([re]) => re.test(said))?.[1] ?? "Other",
-                customer_agreed: true, notes: said.slice(0, 500), budget_max: Number(LATIN(said).match(/(\d{2,7})\s*(ريال|ر\.ع|OMR|rial)/i)?.[1]) || undefined }, ctx).catch(() => null) as { ok?: boolean } | null
-            : null;
+          const r = REGISTER_ASK.test(said) ? await saveFromChat(said) : null;
           if (!r?.ok) text = lang === "ar" ? "تبا أسجل طلبك عشان يتواصل معك الفريق أول ما يتوفر شي يناسبك؟" : "Would you like me to register your request so the team contacts you when something fits?";
         }
         // Claimed a booking, or acted out a search, without using the tools: ask again (twice at most), then a person takes over.
@@ -1322,6 +1326,16 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       }
     }
   }
+  // The customer asked to be registered / told later, and the model never called save_request: register it now.
+  if (v2 && text && !ctx.handedOver && REGISTER_ASK.test(ctx.lastAsk ?? "") && !ctx.used?.includes("save_request") && !VIEWING_ASK.test(ctx.lastAsk ?? "")) {
+    const said = turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" ");
+    const r = await saveFromChat(said);
+    if (r?.ok) {
+      (ctx.guard ??= []).push(`asked to register, saved in code ← ${text.slice(0, 120)}`);
+      text = lang === "ar" ? "تم، سجلت طلبك عندنا، والفريق بيتواصل معك هني أول ما يتوفر شي يناسبك إن شاء الله."
+        : "Done, your request is registered; the team will contact you here as soon as something fits.";
+    }
+  }
   // Told the customer a colleague takes over (or they asked for a person) without calling handover: hand over for real.
   if (text && !ctx.handedOver && (HANDS_OVER.test(text) || WANTS_HUMAN.test(ctx.lastAsk ?? ""))) {
     ctx.handedOver = WANTS_HUMAN.test(ctx.lastAsk ?? "") ? "the customer asked to talk to a person" : "the assistant passed the chat to the team";
@@ -1366,6 +1380,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       text = (lang === "ar" ? `ما عندنا شي بأقل من ${cap} ريال الحين، وأقرب شي لميزانيتك:\n\n` : `We don't have anything under ${cap} OMR right now; the closest to your budget:\n\n`) + text;
     }
   }
+  // A stray "لا" glued to the first word ("لابالطبع", "لابحث"): a model artefact, not a "no".
+  text = text.replace(/^\s*لا(?=(بالطبع|بحث|ابحث|أبحث|سأ|سوف|حسنا|حسنًا|أكيد|اكيد|تمام|نعم|طيب|هلا|عندنا))/, "");
   // Model markup that slipped through (tool-call tokens): never sent.
   if (/<｜[^｜]{1,40}｜>|tool▁(sep|calls)/.test(text)) {
     text = text.replace(/[^\n]*<｜[\s\S]*$/, "").trim();
