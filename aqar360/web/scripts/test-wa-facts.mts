@@ -27,5 +27,11 @@ const ih = madeUpFact("حسابنا في الإنستقرام: @aqar360", { tool
 check("an invented Instagram handle is caught", ih === "handle @aqar360", String(ih));
 const ih2 = madeUpFact("Instagram: @aqar.official", { tools: "", said: "", customer: "instagram?", rules: "Instagram https://instagram.com/aqar.official" });
 check("the configured Instagram handle is fine", ih2 === null, String(ih2));
+const dk = madeUpFact("عندنا شقة في الموالح (تقريبًا 10 كم من العذيبة) بـ 200 ر.ع", { tools: "200 85", said: "", customer: "شقة في العذيبة 300", rules: "" });
+check("an invented distance (10 كم) is caught", !!dk?.startsWith("distance"), String(dk));
+const dk2 = madeUpFact("جامع على بعد 92 متر من الشقة", { tools: '{"nearby":"mosque 92 m"}', said: "", customer: "وش قريب", rules: "" });
+check("a distance from the tools is fine", dk2 === null, String(dk2));
+const dk3 = madeUpFact("المساحة 85 متر مربع", { tools: "{\"sizeSqm\":85}", said: "", customer: "", rules: "" });
+check("a size in square metres is not a distance", dk3 === null, String(dk3));
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

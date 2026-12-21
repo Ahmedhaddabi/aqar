@@ -873,6 +873,11 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     const about = (src.listings ?? []).filter((l) => para.includes(l.code) || [l.area, ...(l.areaNames ?? [])].some((n) => !!n && para.includes(n.replace(/\s*\(.*\)/, ""))));
     if (!about.length || about.some((l) => !POLICY.test(l.about ?? ""))) return "price policy";
   }
+  // Distances and travel times ("10 كم من العذيبة", "5 minutes from the mall") only come from property_details' nearby.
+  for (const m of LATIN(text).matchAll(/(\d+(?:[.,]\d+)?)\s*(كم|كيلو(?:متر)?|km|kilomet\w*|دقيق[ةه]?|دقايق|دقائق|minutes?|mins?|متر|meters?|metres?)(?!\s*(مربع|²))/gi)) {
+    const n = m[1].replace(",", ".");
+    if (!new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}(?![\\d])`).test(LATIN(`${src.tools} ${src.said} ${src.customer}`))) return `distance ${m[0]}`;
+  }
   // A social handle (@name) is ours only if the rules or tools give it.
   for (const h of text.match(/(?<![\w.])@[A-Za-z0-9_.]{3,30}/g) ?? []) {
     const name = h.slice(1).replace(/\.$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1485,6 +1490,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     }
   }
   // A stray "لا" glued to the first word ("لابالطبع", "لابحث"): a model artefact, not a "no".
+  text = text.replace(/^\s*لاب(?![\p{L}])[،,]?\s*/u, "");
   text = text.replace(/^\s*لا(?=بي[،,\s]|(بالطبع|بحث|ابحث|أبحث|سأ|سوف|حسنا|حسنًا|أكيد|اكيد|تمام|نعم|طيب|هلا|عندنا))/, "");
   // Model markup that slipped through (tool-call tokens): never sent.
   if (/<｜[^｜]{1,40}｜>|tool▁(sep|calls)/.test(text)) {
