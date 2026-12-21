@@ -828,7 +828,11 @@ export async function factCheck(reply: string, sources: { data: string; rules: s
     const w = cm?.[1]?.toLowerCase();
     const said = !cm ? 0 : w ? Number(w) || NUM[w] || NUM[w.replace(/[ةه]$/, "")] || 0 : 2;
     const countLead = !!said && said === replyCodes.length;
-    return !(/[؟?]\s*$/.test(x) || noClaim || noSlot || noneThere || leadIn || countLead || plainlyInSources(x, against));
+    // "Call 93331177 two hours before the viewing": our own number from the rules or the booking result.
+    const nums7 = LATIN(x).match(/\d{7,}/g) ?? [];
+    const callUs = nums7.length > 0 && /(اتصل|تتصل|يتصل|اتصال|كلمن|call|phone|contact|تواصل)/i.test(x)
+      && (LATIN(x).match(/\d+/g) ?? []).every((d) => LATIN(all).includes(d));
+    return !(/[؟?]\s*$/.test(x) || noClaim || noSlot || noneThere || leadIn || countLead || callUs || plainlyInSources(x, against));
   });
   removed.splice(0, removed.length, ...kept);
   if (!removed.length) return { text: reply, removed: [] };

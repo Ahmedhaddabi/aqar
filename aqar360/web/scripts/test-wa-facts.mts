@@ -179,5 +179,13 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   const asked = t("ما عندنا فيلا بـ 3 غرف الحين.\n\nبس عندنا فيلا فيها 5 غرف: AQ-1006", "ابا فيلا 3 غرف");
   check("'nothing with 3 rooms' next to the listing: fine", !asked, String(asked));
 }
+{
+  const fc9 = await factCheck("تم حجز موعد المعاينة يوم الخميس الساعة 9 الصبح. لا تنسين تتصلين على 93331177 قبل الموعد بساعتين عشان نؤكد لك.", { data: '{"ok":true,"booked":"Thu 09:00","note":"نرجو الاتصال على 93331177 قبل الموعد بساعتين"}', rules: "", chat: "" },
+    async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":2,"topic":"تتصلين على 93331177"}]}' } }] }), "m");
+  check("'call 93331177 before the viewing' (our number from the booking) stays", !!fc9 && fc9.removed.length === 0, JSON.stringify(fc9));
+  const fc10 = await factCheck("كلم المالك على 99112233 مباشرة.", { data: '{"ok":true}', rules: "اتصل على 93331177", chat: "" },
+    async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":1,"topic":"رقم المالك"}]}' } }] }), "m");
+  check("a number that is in no source still goes", !!fc10 && fc10.removed.length === 1, JSON.stringify(fc10));
+}
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);
