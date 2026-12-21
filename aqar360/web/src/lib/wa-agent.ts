@@ -945,6 +945,15 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
       return ar ? `ال${what} موقعها ${map ? `هني على الخريطة: ${map}` : "بالمنطقة هذي، والموقع بالضبط يرسله لك الفريق لما نأكد موعد المعاينة."}\n${l.link}\n\nتبا أحجز لك معاينة؟`
         : `It's the ${what}. ${map ? `Here it is on the map: ${map}` : "The team shares the exact location once a viewing is confirmed."}\n${l.link}\n\nShall I book you a viewing?`;
     }
+    // The feature asked about is in the listing's own text (pool → "بركة خاصة"): answer from it.
+    const SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة|pool/i, /مسبح|حمام سباحة|بركة|pool/i], [/حديق|garden/i, /حديق|garden/i], [/موقف|مواقف|باركنق|parking/i, /موقف|مواقف|parking/i],
+      [/تكييف|مكيف|a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
+      [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i]];
+    const hit = SYN.find(([ask]) => ask.test(q));
+    const line = hit ? String(l.about ?? "").split(/[•\n.|]/).map((x) => x.trim()).find((x) => hit[1].test(x)) : undefined;
+    if (line) {
+      return ar ? `إيه، مذكور في إعلان ال${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `Yes, the listing for the ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
+    }
     if (AMENITY.test(q) || (/[؟?]|\b(does|is there|has it)\b|فيها|فيه\s|في\s+\S+\s*[؟?]/i.test(q) && !NEEDS_DATA.test(q))) {
       await runTool("ask_team", { question: q.slice(0, 1000), property_code: l.code,
         summary: `سؤال العميل عن ${l.code} (المعلومة مو موجودة في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch((e) => console.error("auto ask_team failed:", (e as Error).message));
@@ -1451,6 +1460,25 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // Photos the customer asked for, with words that don't say what they are: say it.
   if (v2 && ctx.photos.length && ASKS_PHOTOS.test(ctx.lastAsk ?? "") && text.trim() && !/(صور|photo|pic|image|👇|👆|here you go|تفضل)/i.test(text)) {
     text = (lang === "ar" ? "هذي الصور 👆\n\n" : "Here are the photos 👆\n\n") + text;
+  }
+  // "Here are the photos 👇" with no photos sent: that line goes; an empty reply then gets a real answer.
+  if (v2 && !ctx.photos.length && /(هذي|هذه|هاي)\s*(ال)?صور|here (are|is) the (photos|pictures)/i.test(text)) {
+    text = text.split("\n").filter((line) => !/(هذي|هذه|هاي)\s*(ال)?صور|here (are|is) the (photos|pictures)/i.test(line)).join("\n").trim();
+    if (!/[\p{L}]{3}/u.test(text.replace(/https?:\S+/g, "")) || text.length < 25)
+      text = await listingsFallback(ctx, [...turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" "),
+        String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "")).catch(() => text);
+  }
+  // "We have nothing in X" while the reply lists one of ours in X: the false opening goes.
+  if (v2 && /(لا يوجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|we don't have|we do not have|nothing|no (listings|properties))/i.test(text)) {
+    const listed = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code)));
+    const paras = text.split(/\n\s*\n/);
+    const i = paras.findIndex((p) => /(لا يوجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|we don't have|we do not have|nothing|no (listings|properties))/i.test(p) && !/\/properties\//.test(p));
+    const NOTHING = "(لا يوجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|we don't have|we do not have|nothing|no listings|no properties)";
+    if (i >= 0 && listed.some((l) => [l.area, ...(l.areaNames ?? [])].some((n) => !!n
+      && new RegExp(`${NOTHING}[^.\\n،,]{0,40}${String(n).replace(/\s*\(.*\)/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(paras[i])))) {
+      paras.splice(i, 1);
+      text = paras.join("\n\n").trim();
+    }
   }
   // A stray "لا" glued to the first word ("لابالطبع", "لابحث"): a model artefact, not a "no".
   text = text.replace(/^\s*لا(?=بي[،,\s]|(بالطبع|بحث|ابحث|أبحث|سأ|سوف|حسنا|حسنًا|أكيد|اكيد|تمام|نعم|طيب|هلا|عندنا))/, "");
