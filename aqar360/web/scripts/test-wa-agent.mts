@@ -515,6 +515,10 @@ try {
   const dists = none2.nearestElsewhere.map((x) => x.distanceKm ?? 999);
   check("nothing in the area: nearest real listings elsewhere, nearest first, with distance", none2.count === 0 && none2.nearestElsewhere.length > 0
     && dists.every((d, i) => i === 0 || d >= dists[i - 1]) && none2.nearestElsewhere.every((x) => !x.code.endsWith("-H1")) && none2.note.includes("nearest"), JSON.stringify(none2).slice(0, 300));
+  const byWords = await runTool("viewing_times", { code: "the Qurum Test villa" }, { ...vctx, lastAsk: "I want to view the villa in Qurum Test tomorrow" }) as { times?: unknown[]; error?: string };
+  check("a listing named by words (area + type), not a code, is found when only one fits", Array.isArray(byWords.times), JSON.stringify(byWords).slice(0, 200));
+  const fakeCode = await runTool("viewing_times", { code: "AQ-2050" }, { ...vctx, lastAsk: "view AQ-2050 in Qurum Test villa" }) as { times?: unknown[] };
+  check("a made-up code is still not found (no guessing from words)", !Array.isArray(fakeCode.times), JSON.stringify(fakeCode).slice(0, 200));
   const villaCtx = { ...vctx, lastAsk: "ابي فيلا للايجار في القرم" };
   const none3 = await runTool("search_properties", { purpose: "rent", area_ids: [qurum.id] }, villaCtx) as { count: number; nearestElsewhere: { code: string; type: string }[] };
   check("nothing in the area: nearest are only the type asked (a villa seeker never gets flats, shops or rooms)", none3.count === 0 && none3.nearestElsewhere.every((x) => /villa/i.test(x.type)), JSON.stringify(none3).slice(0, 300));

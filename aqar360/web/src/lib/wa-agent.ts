@@ -226,11 +226,19 @@ type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: 
 
 const MAX_PHOTOS = 8;
 
-async function findListing(code: unknown) {
+async function findListing(code: unknown, ctx?: Pick<Ctx, "lastAsk">) {
   if (typeof code !== "string" || !code.trim()) return null;
   const [row] = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
     .where(and(...listed(), sql`upper(${properties.code}) = upper(${code.trim()})`));
-  return row ?? null;
+  if (row || /^[A-Z]{1,6}-?\d+/i.test(code.trim())) return row ?? null;
+  // Not a code ("the Mawaleh flat"): the one listing that the words name by area and type, if exactly one fits.
+  const text = `${code} ${ctx?.lastAsk ?? ""}`.toLowerCase();
+  const strip = (n: string) => n.replace(/\s*\(.*\)\s*/g, "").trim().toLowerCase().replace(/^(al[- ]|ال)/, "");
+  const kinds = Object.entries(KIND_ASK).filter(([, words]) => words.some((w) => new RegExp(`(^|[^\\p{L}])${w}`, "iu").test(text))).map(([k]) => k);
+  const all = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id)).where(and(...listed())).limit(300);
+  const hits = all.filter(({ p, a }) => [a?.nameAr, a?.nameEn].some((n) => !!n && strip(n).length >= 3 && text.includes(strip(n)))
+    && (!kinds.length || kinds.includes(String(p.kind ?? "").toLowerCase())));
+  return hits.length === 1 ? hits[0] : null;
 }
 
 /** A listing whatever its status, to say plainly that it was rented or sold (or is no longer listed). */
@@ -345,7 +353,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   }
 
   if (name === "property_details") {
-    const row = await findListing(input.code);
+    const row = await findListing(input.code, ctx);
     if (!row) return goneNote(await findAnyListing(input.code));
     const { p, a } = row;
     const purpose = purposeOf(p);
@@ -435,7 +443,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     if (ctx.v2 && !ASKS_PHOTOS.test(ctx.lastAsk ?? "") && (ctx.used?.filter((u) => u === "send_photos").length ?? 0) > 1) {
       return { error: "Photos were not asked for; one listing's photos per reply is enough." };
     }
-    const row = await findListing(input.code);
+    const row = await findListing(input.code, ctx);
     if (!row) return goneNote(await findAnyListing(input.code));
     const room = MAX_PHOTOS - ctx.photos.length;
     if (room <= 0) return { error: `At most ${MAX_PHOTOS} photos per reply; offer to send more next.` };
@@ -459,7 +467,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   }
 
   if (name === "viewing_times" || name === "book_viewing") {
-    const row = await findListing(input.code);
+    const row = await findListing(input.code, ctx);
     if (!row) return goneNote(await findAnyListing(input.code));
     // A listing nobody mentioned (no code, no area in the chat): the customer hasn't said which property yet.
     if (ctx.v2 && ctx.convo != null) {
@@ -498,7 +506,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   }
 
   if (name === "request_viewing") {
-    const row = await findListing(input.code);
+    const row = await findListing(input.code, ctx);
     if (!row) return { error: "No available public listing with that code." };
     const when = String(input.preferred_time ?? "").slice(0, 200);
     const open = await staffFor(ctx.contactId);
