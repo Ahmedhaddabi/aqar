@@ -78,7 +78,7 @@ export async function toggleAgent(form: FormData) {
 export async function saveAgentSettings(form: FormData) {
   const user = await requireApp("crm", ["admin", "manager"]);
   const parsed = z.object({ mode: z.enum(["auto", "approve"]), hours: z.enum(["always", "after_hours"]), dailyCap: z.coerce.number().int().min(10).max(5000), delay: z.coerce.number().int().min(0).max(60).default(2),
-    model: z.string().trim().max(200).regex(/^[\w.:/-]*$/).default(""), instructions: z.string().max(12000).default(""), avoid: z.string().max(3000).default(""),
+    model: z.string().trim().max(200).regex(/^[\w.:/-]*$/).default(""), instructions: z.string().max(12000).default(""), avoid: z.string().max(3000).default(""), adminRules: z.string().max(7000).default(""),
     adminPhone: z.string().trim().max(30).regex(/^[\d\s+()-]*$/).default(""), voiceModel: z.string().trim().max(200).regex(/^[\w.:/-]*$/).default(""),
     reportTime: z.string().regex(/^(([01]\d|2[0-3]):00|off)$/).default("23:00") })
     .safeParse(Object.fromEntries(form));
@@ -88,7 +88,7 @@ export async function saveAgentSettings(form: FormData) {
   const own = form.get("reset") === "on" || clean(parsed.data.instructions) === clean(DEFAULT_INSTRUCTIONS) ? "" : clean(parsed.data.instructions);
   const rows = [{ key: "waBotEnabled", value: form.get("enabled") === "on" }, { key: "waBotMode", value: parsed.data.mode },
     { key: "waBotHours", value: parsed.data.hours }, { key: "waBotDailyCap", value: parsed.data.dailyCap }, { key: "waBotDelay", value: parsed.data.delay }, { key: "waBotModel", value: parsed.data.model },
-    { key: "waBotInstructions", value: own }, { key: "waBotAvoid", value: clean(parsed.data.avoid) },
+    { key: "waBotInstructions", value: own }, { key: "waBotAvoid", value: clean(parsed.data.avoid) }, { key: "waBotAdminRules", value: clean(parsed.data.adminRules) },
     { key: "waAdminPhone", value: parsed.data.adminPhone.replace(/[^\d+]/g, "") }, { key: "waBotVoiceModel", value: parsed.data.voiceModel },
     { key: "waReportTime", value: parsed.data.reportTime === "off" ? "" : parsed.data.reportTime }];
   await db.insert(settings).values(rows).onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });

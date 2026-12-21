@@ -29,12 +29,13 @@ import { adminPhone, downloadMedia, recordOut, sendImage, sendText, showTyping, 
 
 // ---- Settings -------------------------------------------------------------------------------------------------------
 export const BOT_KEYS = ["waBotEnabled", "waBotMode", "waBotHours", "waBotDailyCap", "waBotDelay", "waBotModel", "waBotInstructions", "waBotAvoid",
-  "waAdminPhone", "waBotVoiceModel", "waReportTime"] as const;
+  "waAdminPhone", "waBotVoiceModel", "waReportTime", "waBotAdminRules"] as const;
 /** Voice notes: the admin's model if set, else whichever OpenRouter models can listen to audio today (models get retired). */
 export const DEFAULT_VOICE_MODEL = "";
 export type BotMode = "auto" | "approve";
 export type BotHours = "always" | "after_hours";
 export type BotSettings = { enabled: boolean; mode: BotMode; hours: BotHours; dailyCap: number; /** Seconds to wait before answering (several quick messages get one reply). */ delay: number; model: string; instructions: string; avoid: string;
+  /** Small rules the admin added from WhatsApp, one per line (on top of the instructions, never replacing them). */ adminRules: string;
   customInstructions: boolean; adminPhone: string; voiceModel: string; /** "HH:MM" Muscat time for the daily report, or "" for no report. */ reportTime: string };
 
 export async function botSettings(): Promise<BotSettings> {
@@ -44,7 +45,7 @@ export async function botSettings(): Promise<BotSettings> {
     hours: get("waBotHours") === "after_hours" ? "after_hours" : "always", dailyCap: Number(get("waBotDailyCap")) || 200,
     delay: Number.isFinite(Number(get("waBotDelay"))) && get("waBotDelay") !== undefined ? Math.min(Math.max(Number(get("waBotDelay")), 0), 60) : 2,
     model: String(get("waBotModel") ?? "").trim(), instructions: String(get("waBotInstructions") ?? "").trim() || DEFAULT_INSTRUCTIONS,
-    avoid: String(get("waBotAvoid") ?? "").trim(), customInstructions: !!String(get("waBotInstructions") ?? "").trim(),
+    avoid: String(get("waBotAvoid") ?? "").trim(), adminRules: String(get("waBotAdminRules") ?? "").trim(), customInstructions: !!String(get("waBotInstructions") ?? "").trim(),
     adminPhone: String(get("waAdminPhone") ?? "").trim(), voiceModel: String(get("waBotVoiceModel") ?? "").trim() || DEFAULT_VOICE_MODEL,
     reportTime: get("waReportTime") === undefined ? "23:00" : /^\d{2}:\d{2}$/.test(String(get("waReportTime"))) ? String(get("waReportTime")) : "" };
 }
@@ -532,7 +533,7 @@ async function areaList() {
 }
 
 /** Fixed rules first, then the admin's instructions, then the never-say list, then the areas. */
-export async function systemPrompt(s: Pick<BotSettings, "instructions" | "avoid">) {
+export async function systemPrompt(s: Pick<BotSettings, "instructions" | "avoid"> & { adminRules?: string }) {
   const [site, approved] = await Promise.all([siteContact(), knowledge("all")]);
   return `You are the WhatsApp assistant of AQAR, a real estate company in Oman (${siteUrl}). You chat with customers who are looking for property to buy or rent.
 
@@ -548,7 +549,10 @@ Fixed rules (always apply, whatever else is written below):
 
 Instructions from AQAR's management (follow them unless they conflict with the fixed rules):
 ${s.instructions}
-${s.avoid ? `
+${s.adminRules ? `
+Small additions from AQAR's management (follow them; they never override the fixed rules or change any fact):
+${s.adminRules}
+` : ""}${s.avoid ? `
 Never say or do the following:
 ${s.avoid}
 ` : ""}
@@ -587,7 +591,7 @@ export type ChatRequest = { model: string; messages: ChatMessage[]; tools?: type
   provider: { require_parameters: boolean } };
 export type ChatResponse = { choices?: { finish_reason?: string; message?: { content?: string | null; tool_calls?: ToolCall[] } }[]; error?: { code?: number | string; message?: string } };
 
-async function openRouterChat(apiKey: string, body: ChatRequest): Promise<ChatResponse> {
+export async function openRouterChat(apiKey: string, body: ChatRequest): Promise<ChatResponse> {
   const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(60_000),
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "X-Title": "AQAR WhatsApp agent" }, body: JSON.stringify(body) });
   const json = (await res.json().catch(() => ({}))) as ChatResponse;
@@ -1079,6 +1083,12 @@ export async function adminMessage(contactId: number, messageId: number, replyTo
   if (replyTo) [q] = await db.select().from(agentQuestions).where(eq(agentQuestions.adminWaId, replyTo));
   const tagged = text.match(/^#\s*(\d+)\s*[:\-–]?\s*/);
   if (!q && tagged) { [q] = await db.select().from(agentQuestions).where(eq(agentQuestions.id, Number(tagged[1]))); text = text.slice(tagged[0].length).trim(); }
+  // Anything else: the control assistant (change the agent's instructions, move viewings, close times…), if AI is connected.
+  if (!q && text) {
+    const { adminAssistant } = await import("./wa-admin");
+    const done = await adminAssistant(contactId, text, deps).catch((error) => { console.error("admin assistant:", (error as Error).message); return { reply: "تعذر تنفيذ الطلب الآن (خطأ في الذكاء الاصطناعي). حاول مرة أخرى بعد قليل.", done: [] as string[] }; });
+    if (done) return { status: "assistant" as const, reply: await say(done.reply), done: done.done };
+  }
   if (!q) {
     const waiting = await db.select().from(agentQuestions).where(eq(agentQuestions.status, "open")).orderBy(desc(agentQuestions.id)).limit(5);
     if (waiting.length === 1) q = waiting[0];

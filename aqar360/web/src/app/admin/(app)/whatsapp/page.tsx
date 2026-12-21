@@ -64,6 +64,9 @@ export default async function WhatsAppInbox({ searchParams }: { searchParams: Pr
               <textarea name="instructions" rows={14} maxLength={12000} defaultValue={bot.instructions} dir="auto" />
             </Field>
             {bot.customInstructions && <Toggle name="reset" label={t.reset} checked={false} />}
+            <Field label={t.adminRules} help={t.adminRulesHelp} wide>
+              <textarea name="adminRules" rows={4} maxLength={7000} defaultValue={bot.adminRules} dir="auto" />
+            </Field>
             <Field label={t.avoid} help={t.avoidHelp} wide>
               <textarea name="avoid" rows={4} maxLength={3000} defaultValue={bot.avoid} dir="auto" />
             </Field>

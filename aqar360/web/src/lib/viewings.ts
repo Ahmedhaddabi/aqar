@@ -14,21 +14,30 @@ import { notify } from "./notify";
 const OFFSET = 4 * 3_600_000;
 
 export type ViewingRules = { selfBooking: boolean; days: number[]; start: number; end: number; slotMinutes: number; noticeHours: number;
-  daysAhead: number; maxUpcoming: number };
+  daysAhead: number; maxUpcoming: number; /** Times nobody may book (the admin closed them, e.g. from WhatsApp). */ blocks: TimeBlock[] };
+export type TimeBlock = { from: string; to: string; note?: string };
 export const DEFAULT_RULES: ViewingRules = { selfBooking: true, days: [6, 0, 1, 2, 3, 4], start: 9, end: 18, slotMinutes: 60, noticeHours: 24,
-  daysAhead: 14, maxUpcoming: 3 };
+  daysAhead: 14, maxUpcoming: 3, blocks: [] };
+export const BLOCKS_KEY = "viewingBlocks";
 export const RULE_KEYS = { selfBooking: "viewingSelfBooking", days: "viewingDays", start: "viewingStart", end: "viewingEnd",
   slotMinutes: "viewingSlotMinutes", noticeHours: "viewingNoticeHours", daysAhead: "viewingDaysAhead" } as const;
 
 export async function viewingRules(): Promise<ViewingRules> {
-  const rows = await db.select().from(settings).where(inArray(settings.key, Object.values(RULE_KEYS)));
+  const rows = await db.select().from(settings).where(inArray(settings.key, [...Object.values(RULE_KEYS), BLOCKS_KEY]));
   const get = (key: string) => rows.find((r) => r.key === key)?.value;
   const num = (key: string, fallback: number) => (Number.isFinite(Number(get(key))) && get(key) !== "" && get(key) != null ? Number(get(key)) : fallback);
   const days = String(get(RULE_KEYS.days) ?? DEFAULT_RULES.days.join(",")).split(",").filter(Boolean).map(Number).filter((d) => d >= 0 && d <= 6);
   const rules = { ...DEFAULT_RULES, selfBooking: get(RULE_KEYS.selfBooking) !== false, days, start: num(RULE_KEYS.start, DEFAULT_RULES.start),
     end: num(RULE_KEYS.end, DEFAULT_RULES.end), slotMinutes: num(RULE_KEYS.slotMinutes, DEFAULT_RULES.slotMinutes),
-    noticeHours: num(RULE_KEYS.noticeHours, DEFAULT_RULES.noticeHours), daysAhead: num(RULE_KEYS.daysAhead, DEFAULT_RULES.daysAhead) };
+    noticeHours: num(RULE_KEYS.noticeHours, DEFAULT_RULES.noticeHours), daysAhead: num(RULE_KEYS.daysAhead, DEFAULT_RULES.daysAhead),
+    blocks: activeBlocks(get(BLOCKS_KEY)) };
   return rules.end > rules.start ? rules : { ...rules, end: rules.start + 1 };
+}
+
+/** Closed times that have not ended yet (old ones drop off by themselves). */
+export function activeBlocks(raw: unknown, now = new Date()): TimeBlock[] {
+  return (Array.isArray(raw) ? raw : []).filter((b): b is TimeBlock => !!b && typeof b.from === "string" && typeof b.to === "string"
+    && !Number.isNaN(Date.parse(b.from)) && Date.parse(b.to) > now.getTime());
 }
 
 /** "YYYY-MM-DD" of a moment in Muscat. */
@@ -57,6 +66,7 @@ export async function freeSlots(opts: { agentId: number | null; propertyId: numb
     for (let m = rules.start * 60; m + rules.slotMinutes <= rules.end * 60; m += rules.slotMinutes) {
       const at = midnight + m * 60_000 - OFFSET;
       if (at < earliest || taken.some((t) => t < at + slotMs && at < t + slotMs)) continue;
+      if (rules.blocks.some((b) => Date.parse(b.from) < at + slotMs && at < Date.parse(b.to))) continue;
       slots.push(new Date(at));
     }
     if (slots.length) out.push({ day: new Date(midnight).toISOString().slice(0, 10), slots });
