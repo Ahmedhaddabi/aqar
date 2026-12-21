@@ -783,6 +783,22 @@ try {
     check("'tomorrow afternoon': only tomorrow's afternoon times, or a request to the team",
       /وصل طلب معاينة/.test(tmOut.text ?? "") || (lines.length > 0 && lines.every((x) => x.includes(tmrw) || (tmrw === "الاثنين" && x.includes("الإثنين")))), tmOut.text);
   }
+  {
+    const bu = await customerSays("+96890000111", "ابا اشتري فيلا بحدود 150 الف");
+    made.contacts.push(bu.contactId);
+    const buOut = await agentReply(bu.contactId, bu.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "sale", property_type: "Villa" } }] }), () => ({ text: `عندنا فيلا للبيع بسعر 180 ألف ر.ع. http://localhost:3000/ar/properties/${tag}-V1` })]) });
+    check("'villa around 150 thousand' but the only one is 180k: said plainly", /ما عندنا شي بحدود 150 ألف/.test(buOut.text ?? ""), buOut.text);
+    const fe = await customerSays("+96890000112", `هل في رسوم صيانة على ${tag}-V1؟ وكم رسوم التسجيل؟`);
+    made.contacts.push(fe.contactId);
+    const feOut = await agentReply(fe.contactId, fe.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-V1` } }] }), () => ({ text: `ما عليها رسوم صيانة ولا خدمات.\n\nرسوم التسجيل في الإسكان تختلف، اسأل محامي.\n\nhttp://localhost:3000/ar/properties/${tag}-V1` })]) });
+    check("maintenance / registration fees: no invented 'no fees', the team answers", /وصلته للفريق/.test(feOut.text ?? "") && !/ما عليها رسوم|محامي/.test(feOut.text ?? ""), feOut.text);
+  }
+  {
+    const tr = await customerSays("+96890000113", `${tag}-A1 اقدر اسكن 6 شهور بس؟`);
+    made.contacts.push(tr.contactId);
+    const trOut = await agentReply(tr.contactId, tr.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: "ما نقدر نأجرها 6 شهور." })]) });
+    check("'only 6 months?': the owner decides, team asked, no refusal from the model", /مدة غير اللي في الإعلان قرار المالك/.test(trOut.text ?? "") && !/ما نقدر/.test(trOut.text ?? ""), trOut.text);
+  }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });

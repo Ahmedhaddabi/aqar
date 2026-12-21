@@ -710,7 +710,7 @@ const REGISTER_ASK = /(?<![\p{L}])(و?سجل|و?سجّل|سجلني|بلغني|�
 /** "Your request is registered / we will register it". */
 const CLAIMS_SAVED = /(سأقوم بتسجيل|بقوم بتسجيل|راح أسجل|بسجل طلبك|بسجّل طلبك|سجلت طلبك|سجّلت طلبك|تم تسجيل|راح نسجل|بنسجل|سنسجل|نسجل طلبك|سجلنا طلبك|طلبك مسجل|registered your request|saved your request|I've (registered|saved)|we'll (register|save) your)/i;
 /** The model talking about the system's nudges instead of to the customer. */
-const META_TALK = /(apologi[sz]e for the confusion|apologies for the confusion|sorry for the confusion|^\s*(الزبون|العميل)\s+(طلب|يريد|يبغى|يبي|يسأل)|^\s*the customer (wants|asked|is asking|requested)|صور لعرضها|أصحح الرد|اصحح الرد|تصحيح الرد|الرد المصحح|ألتزم بالمعلومات|التزم بالمعلومات|حسب التعليمات|\(system\)|corrected (reply|response)|I'll correct (my|the) (reply|response)|sticking to the (data|information)|as instructed|apologi[sz]e for the (oversight|confusion|error|mistake)|sorry for the (oversight|confusion|error|mistake)|corrected (comparison|list|version|details)|verified details|(don't|do not) have access to|ما عندي صلاحية|نعتذر عن الخطأ|أعتذر عن الخطأ|اعتذر عن الخطأ|آسف على الالتباس|اسف على الالتباس|عفوًا على الخطأ)/i;
+const META_TALK = /(tool results?|from the (property )?tools?|the tools? (says?|returned|gave)|نتائج الأداة|نتيجة الأداة|حسب الأداة|حسب النظام|in the system results|thank you for your patience|شكرًا لصبرك|شكرا لصبرك|apologi[sz]e for the confusion|apologies for the confusion|sorry for the confusion|^\s*(الزبون|العميل)\s+(طلب|يريد|يبغى|يبي|يسأل)|^\s*the customer (wants|asked|is asking|requested)|صور لعرضها|أصحح الرد|اصحح الرد|تصحيح الرد|الرد المصحح|ألتزم بالمعلومات|التزم بالمعلومات|حسب التعليمات|\(system\)|corrected (reply|response)|I'll correct (my|the) (reply|response)|sticking to the (data|information)|as instructed|apologi[sz]e for the (oversight|confusion|error|mistake)|sorry for the (oversight|confusion|error|mistake)|corrected (comparison|list|version|details)|verified details|(don't|do not) have access to|ما عندي صلاحية|نعتذر عن الخطأ|أعتذر عن الخطأ|اعتذر عن الخطأ|آسف على الالتباس|اسف على الالتباس|عفوًا على الخطأ)/i;
 /** The customer greeting us (then a greeting back is fine). */
 const GREETING_IN = /^\s*(هلا|هلو|السلام|سلام|مرحبا|أهلين|اهلين|صباح|مساء|hi\b|hello|hey|good (morning|evening)|salam)/i;
 /** A greeting clause at the start of our reply: "هلا والله،", "حيّاك الله.", "شحالك؟", "Hello!". */
@@ -1709,7 +1709,9 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     if (kinds.length && cand.length > 1) cand = cand.filter((l) => kinds.includes(String(l.type ?? "").toLowerCase()));
     if (!cand.length) cand = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));
     const l = cand.length === 1 ? cand[0] : undefined;
-    if (l) {
+    const yesClaim = /(suitable|good for|you can|يصلح|ينفع|مناسب|تقدر|إيه|ايه|\byes\b)/i;
+    const keep = l && text.includes(String(l.link)) && (useHit[0].test(String(l.about ?? "")) || !yesClaim.test(text.replace(/https?:\S+/g, "")));
+    if (l && !keep) {
       const yes = useHit[0].test(String(l.about ?? ""));
       const price = l.priceOMR != null ? (lang === "ar" ? `${Number(l.priceOMR).toLocaleString("en")} ر.ع${/rent/i.test(String(l.purpose ?? "")) ? " بالشهر" : ""}` : `${Number(l.priceOMR).toLocaleString("en")} OMR${/rent/i.test(String(l.purpose ?? "")) ? " per month" : ""}`) : "";
       const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${String(l.type ?? "").toLowerCase()}${l.area ? ` in ${l.area}` : ""}`;
@@ -1756,16 +1758,19 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // "Can I pay cash monthly instead of cheques?": an exception only the owner can allow. We say what the listing says and ask the team;
   // never a refusal ("we can't") or an approval from the model.
   const PAY_Q = /(كاش|(?<![\p{L}])نقد[اًا]?(?![\p{L}])|\bcash\b|تحويل بنكي|تحويل|bank transfer|transfer|بطاق[ةه]|\bcard\b|بدل الشيكات|بدون شيكات|بدون شيك|without (a )?cheques?|instead of (the )?cheques?|ادفع كل شهر|أدفع كل شهر|pay (every|each) month|pay monthly|ادفع كل|أدفع كل|ادفع سن|أدفع سن|pay (the )?(whole )?year)/iu;
-  if (v2 && text && !ctx.handedOver && PAY_Q.test(ctx.lastAsk ?? "") && !/(عمول|تمويل|قرض|فائدة|فايدة|commission|mortgage|\bloan|financing)/i.test(ctx.lastAsk ?? "")) {
+  const TERM_Q = /(\d+\s*(شهور|شهر|اشهر|أشهر|months?)|نص سن[ةه]|نصف سن[ةه]|half a year|short.?term|(اقل|أقل) من سن[ةه]|less than a year|مد[ةه] العقد|كم مد[ةه]|lease (term|length)|contract (length|period)|شهري بدون عقد)/i;
+  const termAsk = TERM_Q.test(ctx.lastAsk ?? "");
+  if (v2 && text && !ctx.handedOver && (PAY_Q.test(ctx.lastAsk ?? "") || termAsk) && !/(عمول|تمويل|قرض|فائدة|فايدة|commission|mortgage|\bloan|financing)/i.test(ctx.lastAsk ?? "")) {
     const inAsk = catalog.list.filter((l) => [l.code, l.area, ...(l.areaNames ?? [])].some((n) => !!n && (ctx.lastAsk ?? "").toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
     const inOurs = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));
     const l = inAsk.length === 1 ? inAsk[0] : !inAsk.length && inOurs.length === 1 ? inOurs[0] : undefined;
     const payLine = l ? (String(l.about ?? "").split(/(?<=[.!؟?])\s+/).filter((x) => /(العقد|شيك|cheque|contract|مقدم|advance|payable|يُدفع|يدفع)/i.test(x)).join(" ").trim()) : "";
     if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l?.code,
-      summary: "العميل يسأل عن طريقة دفع غير المذكورة في الإعلان (كاش / تحويل / بدون شيكات)؛ القرار عند المالك (أُرسل تلقائيًا)." }, ctx).catch(() => null);
+      summary: termAsk ? "العميل يبا مدة عقد غير المذكورة في الإعلان؛ القرار عند المالك (أُرسل تلقائيًا)." : "العميل يسأل عن طريقة دفع غير المذكورة في الإعلان (كاش / تحويل / بدون شيكات)؛ القرار عند المالك (أُرسل تلقائيًا)." }, ctx).catch(() => null);
+    const ask2 = lang === "ar" ? (termAsk ? "مدة غير اللي في الإعلان قرار المالك" : "الدفع بطريقة ثانية قرار المالك") : (termAsk ? "A different lease length is the owner's decision" : "Paying another way is the owner's decision");
     text = lang === "ar"
-      ? `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}الدفع بطريقة ثانية قرار المالك، فسألت الفريق عن طلبك وبيردون عليك هني إن شاء الله.${l ? `\n${l.link}` : ""}`
-      : `${payLine ? `The listing says: ${payLine}\n\n` : ""}Paying another way is the owner's decision, so I've asked the team and they'll reply here.${l ? `\n${l.link}` : ""}`;
+      ? `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}${ask2}، فسألت الفريق عن طلبك وبيردون عليك هني إن شاء الله.${l ? `\n${l.link}` : ""}`
+      : `${payLine ? `The listing says: ${payLine}\n\n` : ""}${ask2}, so I've asked the team and they'll reply here.${l ? `\n${l.link}` : ""}`;
   }
   // Deposit / insurance amount: only if the listing says it; otherwise the team answers (never "one month" from the model).
   const DEPOSIT = /(تأمين|التامين|تامين|عربون|deposit)/i;
@@ -1781,13 +1786,13 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     }
   }
   // Commission, fees, bank finance, interest: nothing in our data; the team answers. Never a figure from the model.
-  const MONEY_Q = /(عمول|السمسر|رسوم (الوكال|المكتب|السمسر|الخدم)|تمويل|قرض|فائدة|فايدة|تقسيط|أقساط|اقساط|commission|agency fee|broker(age)? fee|mortgage|\bloan|interest rate|financing|installment)/i;
+  const MONEY_Q = /(عمول|السمسر|رسوم\s*(ال)?(وكال|مكتب|سمسر|خدم|صيان|تسجيل|نقل|بلدي|إسكان|اسكان)|ضريب|service charge|maintenance fee|registration fee|transfer fee|\bfees?\b|\btax|تمويل|قرض|فائدة|فايدة|تقسيط|أقساط|اقساط|commission|agency fee|broker(age)? fee|mortgage|\bloan|interest rate|financing|installment)/i;
   if (v2 && text && !ctx.handedOver && MONEY_Q.test(ctx.lastAsk ?? "")) {
     const known = messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")).join(" ");
-    if (!/(عمول|commission|تمويل|financing|mortgage)/i.test(known)) {
+    if (!/(عمول|commission|تمويل|financing|mortgage|رسوم|fee)/i.test(known)) {
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500),
         summary: "سؤال العميل عن العمولة / الرسوم / التمويل (أُرسل تلقائيًا)." }, ctx).catch(() => null);
-      const rest = text.split(/\n\s*\n/).filter((p) => !MONEY_Q.test(p) && !/%|نسبة|بنك|bank|rate|التمويل|الفايدة/i.test(p) && /\/properties\//.test(p)).join("\n\n");
+      const rest = text.split(/\n\s*\n/).filter((p) => !MONEY_Q.test(p) && !/%|نسبة|بنك|bank|rate|التمويل|الفايدة|رسوم|صيان|الإسكان|الاسكان|محامي|fee|lawyer/i.test(p) && /\/properties\//.test(p)).join("\n\n");
       const line = lang === "ar" ? "سؤالك عن هالشي وصلته للفريق، وبيردون عليك هني إن شاء الله." : "I've passed your question to the team; they'll reply here shortly.";
       text = rest ? `${line}\n\n${rest}` : line;
     }
@@ -1851,14 +1856,16 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // The customer gave a top budget and everything we offer costs more: say so plainly first, never imply it fits.
   if (v2 && text.trim()) {
     const asked = LATIN(turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ") + " " + (ctx.lastAsk ?? ""));
-    const m = [...asked.matchAll(/(أقل من|اقل من|تحت|ما يتعدى|ما يزيد عن|لين|ميزانيتي|ميزانيتنا|ميزانية|under|below|less than|max(?:imum)?|budget(?: is)?)\s*(\d{2,7})\s*(الف|ألف|آلاف|الاف|k\b|thousand)?/gi)].at(-1);
+    const m = [...asked.matchAll(/(أقل من|اقل من|تحت|ما يتعدى|ما يزيد عن|لين|ميزانيتي|ميزانيتنا|ميزانية|under|below|less than|max(?:imum)?|budget(?: is)?|بحدود|في حدود|حوالي|around|about|approx(?:imately)?)\s*(\d{2,7})\s*(الف|ألف|آلاف|الاف|k\b|thousand)?/gi)].at(-1);
     const cap = m ? Number(m[2]) * (m[3] ? 1000 : 1) : 0;
-    const prices = [...LATIN(text).matchAll(/(\d[\d,]{1,9})\s*(ر\.ع|ريال|OMR|rial)/gi)].map((m) => Number(m[1].replace(/,/g, ""))).filter((n) => n > 0 && n !== cap);
-    if (cap && prices.length && prices.every((n) => n > cap)
+    const approx = !!m && /(بحدود|في حدود|حوالي|around|about|approx)/i.test(m[1]);
+    const prices = [...LATIN(text).matchAll(/(\d[\d,.]{0,9})\s*(الف|ألف|k\b)?\s*(ر\.ع|ريال|OMR|rial)/gi)].map((m) => Number(m[1].replace(/,/g, "")) * (m[2] ? 1000 : 1)).filter((n) => n > 0 && n !== cap);
+    if (cap && prices.length && prices.every((n) => n > cap * (approx ? 1.05 : 1))
       && !/(فوق|أعلى|اعلى|أكثر من|اكثر من|ما عندنا|ما شي|ماشي|ما في|مافي|ما يوجد|لا يوجد|أغلى|اغلى|above|over|more than|nothing|don't have|do not have|no .{0,20}(under|below))/i.test(text)) {
       // A line claiming these are "under the budget" is false: it goes.
       text = text.split("\n").filter((line) => !new RegExp(`(أقل من|اقل من|تحت|بحدود|ضمن|under|below|within)[^\\n]{0,25}${cap}`, "i").test(LATIN(line))).join("\n").trim();
-      text = (lang === "ar" ? `ما عندنا شي بأقل من ${cap} ريال الحين، وأقرب شي لميزانيتك:\n\n` : `We don't have anything under ${cap} OMR right now; the closest to your budget:\n\n`) + text;
+      const capSay = cap >= 1000 && cap % 1000 === 0 ? (lang === "ar" ? `${cap / 1000} ألف` : `${cap / 1000}k`) : String(cap);
+      text = (lang === "ar" ? `ما عندنا شي ${approx ? "بحدود" : "بأقل من"} ${capSay} ريال الحين، وأقرب شي لميزانيتك:\n\n` : `We don't have anything ${approx ? "around" : "under"} ${capSay} OMR right now; the closest to your budget:\n\n`) + text;
     }
   }
   // Still mixing rent and sale: the other kind's listings go (whole paragraphs / numbered items that name them).
