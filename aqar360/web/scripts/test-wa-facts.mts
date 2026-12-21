@@ -13,5 +13,11 @@ const d = madeUpFact("ما عندنا فلل في الموالح الحين", { 
 check("'nothing in Mawaleh' for an Al Mouj question is caught", !!d?.startsWith("nothing-in"), String(d));
 const e = madeUpFact("ما عندنا فلل في الموج الحين", { ...src, customer: "villas in Al Mouj", placeNames: [["الموالح", "Al Mawaleh"], ["الموج", "Al Mouj"]] });
 check("'nothing in Al Mouj' for an Al Mouj question is fine", e === null, String(e));
+const L = [{ code: "AQ-1005", area: "بوشر (البيضاء)", areaNames: ["بوشر (البيضاء)", "Bawshar (Al Bayda)"], priceOMR: 1500, bedrooms: 4, bathrooms: 6, sizeSqm: 550, about: "Villa for rent" },
+  { code: "AQ-1006", area: "Madinat Al Sultan Qaboos", areaNames: ["Madinat Al Sultan Qaboos"], priceOMR: 220000, bedrooms: 5, bathrooms: 6, sizeSqm: 300, about: "Price: OMR 220,000 (strictly non-negotiable)." }];
+const f = madeUpFact("The villa in Bawshar (Al Bayda) is OMR 1,500 per month, and the price is non-negotiable.", { tools: "1500 220000 1000", said: "", customer: "Bawshar villa for 1000?", rules: "", listings: L });
+check("one listing's 'non-negotiable' moved to another is caught", f === "price policy", String(f));
+const g = madeUpFact("The villa in Madinat Al Sultan Qaboos is OMR 220,000 and the price is non-negotiable.", { tools: "1500 220000", said: "", customer: "MSQ villa cheaper?", rules: "", listings: L });
+check("'non-negotiable' for the listing that says so is fine", g === null, String(g));
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

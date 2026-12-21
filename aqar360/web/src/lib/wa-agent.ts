@@ -728,7 +728,7 @@ const SIZE = /(\d[\d,٬.]*)\s*(?:م²|م2|متر\s*مربع|مترمربع|m²|m
  * this turn, that we did not already tell the customer, and (for rooms and sizes) that the customer did not say;
  * or a "[placeholder]". Returns what was made up, or null.
  */
-type ListingFacts = { code: string; area: string | null; areaNames?: string[]; wilayatNames?: string[]; priceOMR: number | null; alsoForRentOMR?: number | null; bedrooms: number | null; bathrooms: number | null; sizeSqm: number | null; type?: string | null };
+type ListingFacts = { code: string; area: string | null; areaNames?: string[]; wilayatNames?: string[]; priceOMR: number | null; alsoForRentOMR?: number | null; bedrooms: number | null; bathrooms: number | null; sizeSqm: number | null; type?: string | null; about?: string | null };
 
 /** Area names that are also everyday words ("صور" = photos as well as Sur): never treated as a place mention. */
 const COMMON_WORD_PLACES = new Set(["صور", "غلا", "روي", "Sur", "Ruwi"]);
@@ -820,8 +820,14 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     if (m && !UNKNOWN_FRAME.test(part) && !/[؟?]\s*$/.test(part.trim()) && !new RegExp(m[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(`${src.tools} ${src.said}`)) return `amenity ${m[1]}`;
   }
   // Price policy ("the price is fixed", "negotiable", "final") is never ours to state unless the rules say it.
-  if (/(price|rent|سعر|السعر|الإيجار|الايجار)[^.\n]{0,30}(\bis fixed\b|\bfixed\b|non-negotiable|\bnegotiable\b|\bfinal\b|ثابت|نهائي|قابل للتفاوض|غير قابل)/i.test(text)
-    && !/(السعر ثابت|السعر نهائي|غير قابل للتفاوض|price is fixed|prices are fixed|non-negotiable)/i.test(src.rules)) return "price policy";
+  // A listing's own text may say it ("strictly non-negotiable"), but only for that listing: the paragraph must be about it.
+  const POLICY = /(\bfixed\b|negotia|\bfinal\b|ثابت|نهائي|تفاوض)/i;
+  for (const para of text.split(/\n\s*\n/)) {
+    if (!/(price|rent|سعر|السعر|الإيجار|الايجار)[^.\n]{0,30}(\bis fixed\b|\bfixed\b|non-negotiable|\bnegotiable\b|\bfinal\b|ثابت|نهائي|قابل للتفاوض|غير قابل)/i.test(para)) continue;
+    if (/(السعر ثابت|السعر نهائي|غير قابل للتفاوض|price is fixed|prices are fixed|non-negotiable)/i.test(src.rules)) continue;
+    const about = (src.listings ?? []).filter((l) => para.includes(l.code) || [l.area, ...(l.areaNames ?? [])].some((n) => !!n && para.includes(n.replace(/\s*\(.*\)/, ""))));
+    if (!about.length || about.some((l) => !POLICY.test(l.about ?? ""))) return "price policy";
+  }
   // Guessing ("probably has a pool", "احتمال كبير فيها مسبح") is not a fact either.
   if (GUESS.test(text)) return "guess";
   if (src.listings?.length) { const mixed = crossCheck(reply, src.listings, src.places ?? []); if (mixed) return mixed; }
@@ -1165,7 +1171,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           tools: [catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join(" "),
           said: turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join(" "),
           customer: turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" "),
-          rules: String(messages[0]?.content ?? ""), places, placeNames, listings: catalog.list,
+          rules: String(messages[0]?.content ?? "").replace(catalogText, ""), places, placeNames, listings: catalog.list,
         });
         const madeUp = !!madeUpWhat;
         // A property question ("ويش عندكم", "شوفلي بوشر") answered without looking anything up counts too.
