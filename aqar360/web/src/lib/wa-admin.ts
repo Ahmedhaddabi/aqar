@@ -305,7 +305,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
     const list = rows.filter(({ p, a }) => (input.purpose === "rent" ? p.purpose !== "sale" : input.purpose === "sale" ? p.purpose !== "rent" : true)
       && (!kind || kindMatches(p.kind, kind)) && (!area || `${a?.nameEn ?? ""} ${a?.nameAr ?? ""}`.toLowerCase().includes(area)));
     return { count: list.length, listings: list.slice(0, 15).map(({ p, a }) => ({ code: p.code, type: p.kind, area: a?.nameAr ?? a?.nameEn ?? "", purpose: p.purpose,
-      rent: p.rentPrice ? Number(p.rentPrice) : null, sale: p.salePrice ? Number(p.salePrice) : null, bedrooms: p.bedrooms, status: p.status, public: p.public,
+      rent: p.rentPrice ? Number(p.rentPrice) : null, sale: p.salePrice ? Number(p.salePrice) : null, bedrooms: p.bedrooms, sizeSqm: p.sizeSqm, status: p.status, public: p.public,
       link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` })), ...(list.length > 15 ? { more: list.length - 15 } : {}) };
   }
   if (name === "numbers") {

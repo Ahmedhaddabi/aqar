@@ -930,6 +930,9 @@ const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|با�
 const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|next to|walking distance|opposite|\bmall\b|supermarket|hypermarket)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
 const FORMAL_AR = /(يمكنني|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
+const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة|pool/i, /مسبح|حمام سباحة|بركة|pool/i], [/حديق|garden/i, /حديق|garden/i], [/موقف|مواقف|باركنق|parking/i, /موقف|مواقف|parking/i],
+  [/تكييف|مكيف|a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
+  [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i]];
 const KIND_ASK: Record<string, string[]> = { apartment: ["شقة", "شقق", "flat", "apartment"], villa: ["فيلا", "فلة", "فله", "فلل", "villa"],
   shop: ["محل", "محلات", "shop"], room: ["غرفة", "غرف", "room"], commercial: ["تجاري", "commercial"], land: ["أرض", "ارض", "land"], office: ["مكتب", "office"],
   house: ["بيت", "house"], building: ["بناية", "عمارة", "building"], warehouse: ["مخزن", "warehouse"] };
@@ -972,10 +975,7 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
         : `It's the ${what}. ${map ? `Here it is on the map: ${map}` : "The team shares the exact location once a viewing is confirmed."}\n${l.link}\n\nShall I book you a viewing?`;
     }
     // The feature asked about is in the listing's own text (pool → "بركة خاصة"): answer from it.
-    const SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة|pool/i, /مسبح|حمام سباحة|بركة|pool/i], [/حديق|garden/i, /حديق|garden/i], [/موقف|مواقف|باركنق|parking/i, /موقف|مواقف|parking/i],
-      [/تكييف|مكيف|a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
-      [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i]];
-    const hit = SYN.find(([ask]) => ask.test(q));
+    const hit = AMENITY_SYN.find(([ask]) => ask.test(q));
     const line = hit ? String(l.about ?? "").split(/[•\n.|]/).map((x) => x.trim()).find((x) => hit[1].test(x)) : undefined;
     if (line) {
       return ar ? `إيه، مذكور في إعلان ال${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `Yes, the listing for the ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
@@ -1465,6 +1465,21 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         : `The ${what} is listed at ${l.priceOMR} OMR${rentL ? " a month" : ""}. ${fixed ? "The listing says the price is non-negotiable." : (compare ? `I've passed your note about the price (${offerNum} OMR) to the team; they'll reply here.` : `I've passed your offer${offerNum ? ` (${offerNum} OMR)` : ""} to the team; they'll reply here.`)}\n${l.link}`;
     }
   }
+  // "Does it have a pool?" about the listing we just talked about: answer from its own text (pool = بركة), not with photos.
+  const amenity = AMENITY_SYN.find(([a]) => a.test(ctx.lastAsk ?? ""));
+  if (v2 && text && !ctx.handedOver && amenity && !ASKS_PHOTOS.test(ctx.lastAsk ?? "") && !amenity[1].test(text.replace(/https?:\S+/g, ""))) {
+    const codesIn = (t: string) => [...new Set([...t.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()))];
+    const asked = codesIn(ctx.lastAsk ?? "");
+    const prev = codesIn(lastOurs);
+    const code = asked.length === 1 ? asked[0] : !asked.length && prev.length === 1 ? prev[0] : undefined;
+    const l = catalog.list.find((x) => x.code === code);
+    const line = l ? String(l.about ?? "").split(/[•\n.|]/).map((x) => x.trim()).find((x) => amenity[1].test(x)) : undefined;
+    if (l && line) {
+      const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`;
+      ctx.photos = [];
+      text = lang === "ar" ? `إيه، مذكور في إعلان ${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `Yes, the listing for ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
+    }
+  }
   // Deposit / insurance amount: only if the listing says it; otherwise the team answers (never "one month" from the model).
   const DEPOSIT = /(تأمين|التامين|تامين|عربون|deposit)/i;
   if (v2 && text && !ctx.handedOver && DEPOSIT.test(ctx.lastAsk ?? "")) {
@@ -1505,7 +1520,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `The ${l.type}${l.area ? ` in ${l.area}` : ""}`;
           const price = Number(l.priceOMR ?? 0).toLocaleString("en-US");
           const note = lang === "ar"
-            ? `${what} للـ${wantsRent ? "بيع مو للإيجار" : "إيجار مو للبيع"}، سعرها ${price} ريال${wantsRent ? "" : " بالشهر"}:\n${l.link}`
+            ? `${what} لل${wantsRent ? "بيع مو للإيجار" : "إيجار مو للبيع"}، سعرها ${price} ريال${wantsRent ? "" : " بالشهر"}:\n${l.link}`
             : `${what} is for ${wantsRent ? "sale, not rent" : "rent, not sale"}: ${price} OMR${wantsRent ? "" : " a month"}.\n${l.link}`;
           const paras = text.split(/\n\s*\n/).filter((p) => !/(لا يوجد|ما عندنا|ماعندنا|ما في|مافي|we don't have|no )/i.test(p) || /\/properties\//.test(p));
           text = [note, ...paras.filter((p) => !p.includes(String(l.link)))].join("\n\n").trim();

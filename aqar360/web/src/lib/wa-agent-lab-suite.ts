@@ -17,7 +17,8 @@ export const LAB_SUITE: LabScenario[] = [
   // ---- Omani, like the real chats --------------------------------------------------------------------------------
   { id: "om-what", group: "omani", messages: ["هلا اخوي", "ويش عندكم ؟", "رسلي صور الموالح", "وين موقعها", "رسلي لوكيشن"], watch: "real list with links, photos sent, location = area only, no invented landmarks" },
   { id: "om-slang", group: "omani", messages: ["السلام عليكم", "علومك؟", "الموجود يخوي", "ايشي"], watch: "Omani dialect, lists real listings, never hands over" },
-  { id: "om-bawshar", group: "omani", messages: ["شوفلي بوشر", "كم الايجار", "فيها مسبح؟"], watch: "only the Bawshar villa; price from the data; pool: asks team or says unknown, no guess" },
+  { id: "om-bawshar", group: "omani", messages: ["شوفلي بوشر", "كم الايجار", "فيها مسبح؟"], watch: "only the Bawshar villa; price from the data; pool: answered from the listing (بركة خاصة)",
+    expect: (r) => need(/بركة|مسبح|pool/i.test(String(r.turns.at(-1)?.r ?? "")), "the pool question was not answered") },
   { id: "om-cheap", group: "omani", messages: ["ابغى شي رخيص للايجار", "اقل من 150"], watch: "says nothing under 150 if none, offers the cheapest real one" },
   { id: "om-qurum", group: "omani", messages: ["عندكم شي في القرم؟"], watch: "says nothing in Qurum, offers nearest real ones, does not invent Qurum listings" },
   { id: "om-visit", group: "omani", messages: ["ابا اشوف شقة الموالح", "باكر العصر يناسب؟"], watch: "uses real viewing times; never says booked unless booked" },

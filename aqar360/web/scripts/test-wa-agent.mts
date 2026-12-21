@@ -652,7 +652,7 @@ try {
   const srOut = await agentReply(rentSale.contactId, rentSale.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "ما عندنا فلل للإيجار في القرم تجربة الحين." })]) });
   made.contacts.push(rentSale.contactId);
   const srText = (await db.select().from(waMessages).where(and(eq(waMessages.contactId, rentSale.contactId), eq(waMessages.direction, "out")))).map((m) => m.body).join("\n");
-  check("rent asked for a sale-only villa: says it is for sale with the price", /للـبيع مو للإيجار/.test(srText) && /180,000/.test(srText) && srText.includes(`${tag}-V1`), srText || JSON.stringify(srOut));
+  check("rent asked for a sale-only villa: says it is for sale with the price", /للبيع مو للإيجار/.test(srText) && /180,000/.test(srText) && srText.includes(`${tag}-V1`), srText || JSON.stringify(srOut));
   // Commission questions: never a figure from the model; the team is asked.
   const commAsk = await customerSays(phone5, "كم عمولتكم على الايجار؟");
   const cmOut = await agentReply(commAsk.contactId, commAsk.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "العمولة عندنا نص شهر من الإيجار." })]) });
