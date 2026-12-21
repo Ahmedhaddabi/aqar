@@ -196,5 +196,10 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   check("'we have flats for sale in Seeb' when Seeb has only rentals is still caught", !!s2, String(s2));
   check("'commercial' takes shops and offices", typeIs("Shop", "commercial") && typeIs("Office", "commercial") && typeIs("Commercial", "commercial") && !typeIs("Villa", "commercial") && !typeIs("Shop", "villa"));
 }
+{
+  const np = madeUpFact("السعر المحدد للغرفة هو 175 ر.ع شهريًا، وما يقبل التفاوض.", { tools: "175", said: "", customer: "ممكن تنزلون الغرفة لـ 150؟", rules: "",
+    listings: [{ code: "AQ-1003", area: "الخوض", areaNames: ["الخوض", "Al Khoudh"], priceOMR: 175, about: "غرفة مؤثثة بالكامل: 175 ر.ع شهريًا." }] as any });
+  check("'175 ر.ع، وما يقبل التفاوض' with no such line in the listing is caught", np === "price policy", String(np));
+}
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

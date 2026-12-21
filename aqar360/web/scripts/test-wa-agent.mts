@@ -941,6 +941,14 @@ try {
     check("one listing looked up, reply with no link: its page is added", new RegExp(`/properties/${tag}-A3`).test(lkOut.text ?? ""), lkOut.text);
   }
   {
+    const of = await customerSays("+96890000177", `ممكن تنزلون الفيلا ${tag}-V1 لـ 150000؟`);
+    made.contacts.push(of.contactId);
+    const ofOut = await agentReply(of.contactId, of.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "السعر 180000 ريال وما يقبل التفاوض." })]) });
+    const ofQ = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, of.contactId));
+    check("'lower the villa to 150000?' (by code, 'لـ' offer): listed price, offer to the team, no 'not negotiable'",
+      /180000/.test(ofOut.text ?? "") && !/يقبل التفاوض/.test(ofOut.text ?? "") && ofQ.length === 1, ofOut.text);
+  }
+  {
     const cd = await customerSays("+96890000175", "تقبلون دفع بالبطاقة؟");
     made.contacts.push(cd.contactId);
     const cdOut = await agentReply(cd.contactId, cd.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "نعتذر منك، هذي سياسة الإيجار المعتمدة عندنا." })]) });

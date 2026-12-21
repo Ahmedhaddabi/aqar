@@ -1167,7 +1167,8 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   // A listing's own text may say it ("strictly non-negotiable"), but only for that listing: the paragraph must be about it.
   const POLICY = /(\bfixed\b|negotia|\bfinal\b|ثابت|نهائي|تفاوض)/i;
   for (const para of text.split(/\n\s*\n/)) {
-    if (!/(price|rent|سعر|السعر|الإيجار|الايجار)[^.\n]{0,30}(\bis fixed\b|\bfixed\b|non-negotiable|\bnegotiable\b|\bfinal\b|ثابت|نهائي|قابل للتفاوض|غير قابل)/i.test(para)) continue;
+    // ("175 ر.ع" must not end the sentence: "السعر 175 ر.ع، وما يقبل التفاوض".)
+    if (!/(price|rent|سعر|السعر|الإيجار|الايجار)[^.\n]{0,40}(\bis fixed\b|\bfixed\b|non-negotiable|\bnegotiable\b|\bfinal\b|ثابت|نهائي|قابل للتفاوض|غير قابل|يقبل (ال)?تفاوض|مجال (لل)?تفاوض|بدون تفاوض|ما في تفاوض|مافي تفاوض)/i.test(para.replace(/ر\.ع\.?/g, "ريال"))) continue;
     if (/(السعر ثابت|السعر نهائي|غير قابل للتفاوض|price is fixed|prices are fixed|non-negotiable)/i.test(src.rules)) continue;
     // Repeating what was already said in this chat (the admin's own rule text, or our earlier line) is not new.
     if (/(قابل للتفاوض|negotia|ثابت|نهائي|fixed|final)/i.exec(para)?.[0] && new RegExp(/(قابل للتفاوض|negotia|ثابت|نهائي|fixed|final)/i.exec(para)![0], "i").test(src.said)) continue;
@@ -2036,7 +2037,10 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     text = lang === "ar" ? "حاضر، وصلت طلبك للفريق وبيتواصلون معك هني بخصوص الموعد قريب إن شاء الله." : "Sure, I've passed this to the team; they'll contact you here about the viewing shortly.";
   }
   // A price offer ("can I get it for 1000?", "تنزل لي؟"): give the listed price, pass the offer to the team; nothing else.
-  const offerNum = Number(LATIN(ctx.lastAsk ?? "").match(/(?:\bfor|\bat|(?:^|\s)بـ?|بس|اعطيك|أعطيك|اعطيكم|أعطيكم|بعطيك|ادفع|أدفع|بدفع|ندفع|i'?ll pay|i can pay|i will pay|i offer|my offer is|give you)\s*(\d{2,7})/i)?.[1]);
+  const offerAt = Number(LATIN(ctx.lastAsk ?? "").match(/(?:\bfor|\bat|(?:^|\s)بـ?|بس|اعطيك|أعطيك|اعطيكم|أعطيكم|بعطيك|ادفع|أدفع|بدفع|ندفع|i'?ll pay|i can pay|i will pay|i offer|my offer is|give you)\s*(\d{2,7})/i)?.[1]);
+  // "تنزلونها لـ 150؟": a number after لـ/إلى is an offer only next to a "lower it" word.
+  const offerTo = Number(LATIN(ctx.lastAsk ?? "").match(/(?:^|\s)(?:لـ?|الى|إلى|to)\s*(\d{2,7})/i)?.[1]);
+  const offerNum = offerAt || (/(تنزل|ينزل|نزّل|نزل|تخلي|تخليه|تخليها|خصم|discount|lower|reduce|drop)/i.test(ctx.lastAsk ?? "") ? offerTo : 0);
   if (v2 && text && !ctx.handedOver && (offerNum || /(خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower the price|negotia)/i.test(ctx.lastAsk ?? ""))
     && /(اعطيك|أعطيك|اعطيكم|أعطيكم|بعطيك|ادفع|أدفع|بدفع|ندفع|كثير|غالي|وتم|pay|give you|too much|expensive|deal|can i|could i|would you|accept|offer|why|cheaper|ليش|ليه|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|تعطوني|تعطيني|نفس السعر|وسيط|مكتب ثاني|broker|another agent|same price|match|اقدر|أقدر|ممكن|تقبل|يقبل|خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower|negotia)/i.test(ctx.lastAsk ?? "")) {
     const recent = [...turns.slice(-4).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
@@ -2044,7 +2048,10 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       ?? catalog.list.filter((x) => recent.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code).at(-1);
     const byArea = catalog.list.filter((l) => l.area && (ctx.lastAsk ?? "").toLowerCase().includes(String(l.area).replace(/\s*\(.*\)/, "").toLowerCase())
       || (l.areaNames ?? []).some((n) => (ctx.lastAsk ?? "").toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
-    const l = catalog.list.find((x) => x.code === byCode) ?? (byArea.length === 1 ? byArea[0] : undefined);
+    // Named by kind alone ("the room") when we have just one of that kind.
+    const kindsO = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => (ctx.lastAsk ?? "").toLowerCase().includes(w))).map(([k]) => k);
+    const byKind = kindsO.length === 1 ? catalog.list.filter((x) => typeIs(x.type, kindsO[0])) : [];
+    const l = catalog.list.find((x) => x.code === byCode) ?? (byArea.length === 1 ? byArea[0] : byKind.length === 1 ? byKind[0] : undefined);
     if (l && (!offerNum || !l.priceOMR || offerNum < Number(l.priceOMR))) {
       const rentL = l.purpose.startsWith("rent");
       const compare = !!offerNum && /(ليش|ليه|why|cheaper|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|شفت|saw|وسيط|مكتب ثاني|نفس السعر|broker|another agent|same price)/i.test(ctx.lastAsk ?? "");
