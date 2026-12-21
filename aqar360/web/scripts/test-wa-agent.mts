@@ -740,6 +740,20 @@ try {
     const cbOut = await agentReply(cb.contactId, cb.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "ما نقدر نتصل عليك." })]) });
     check("'call me on 99112233': the team gets it, the customer is told", /بيتصلون عليك على 99112233/.test(cbOut.text ?? ""), cbOut.text);
   }
+  {
+    const ig = await customerSays("+96890000103", "السلام عليكم شفت اعلانكم في الانستقرام عن شقة كم سعرها");
+    made.contacts.push(ig.contactId);
+    const igOut = await agentReply(ig.contactId, ig.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `الشقة ${tag}-A1 إيجارها حسب الإعلان. http://localhost:3000/ar/properties/${tag}-A1` })]) });
+    check("'saw your Instagram ad for a flat, how much?': the listing answer stays, not the Instagram line", /properties\//.test(igOut.text ?? "") && !/حسابنا في الانستقرام/.test(igOut.text ?? ""), igOut.text);
+    const ig2 = await customerSays("+96890000104", "عندكم انستقرام؟");
+    made.contacts.push(ig2.contactId);
+    const ig2Out = await agentReply(ig2.contactId, ig2.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "إيه عندنا." })]) });
+    check("'do you have Instagram?' with no link set: website + team asked", /حسابنا في الانستقرام/.test(ig2Out.text ?? ""), ig2Out.text);
+    const ur = await customerSays("+96890000105", "ابي سكن اليوم ضروري الليلة");
+    made.contacts.push(ur.contactId);
+    const urOut = await agentReply(ur.contactId, ur.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `عندنا شقة للإيجار. http://localhost:3000/ar/properties/${tag}-A1\n\nالحين أرتب لك المعاينة.` })]) });
+    check("'need a place tonight': no same-day promise, team told it's urgent", /بنفس اليوم ما أقدر أأكده/.test(urOut.text ?? "") && !/أرتب لك/.test(urOut.text ?? ""), urOut.text);
+  }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });

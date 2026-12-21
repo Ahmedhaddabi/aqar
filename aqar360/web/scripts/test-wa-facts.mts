@@ -42,5 +42,9 @@ const yr = madeUpFact("إجمالي السنة 2,400 ريال (200 × 12).", { t
 check("a year of the listed rent (×12) is fine", yr === null, String(yr));
 const yr2 = madeUpFact("إجمالي السنة 2,500 ريال.", { tools: "", said: "", customer: "كم السنة", rules: "", listings: [{ code: "AQ-1", area: "x", priceOMR: 200, purpose: "rent (OMR per month)", bedrooms: 2, bathrooms: 2, sizeSqm: 85 }] as never });
 check("a wrong yearly total is still caught", yr2 !== null, String(yr2));
+const pl = madeUpFact("الفيلا في بوشر فيها مسبح خاص.", { tools: '{"code":"AQ-1005","description":"بركة خاصة وحديقتان"}', said: "", customer: "فيلا فيها مسبح", rules: "" });
+check("'مسبح' when the listing says 'بركة' is fine (synonym)", pl === null, String(pl));
+const pl2 = madeUpFact("الفيلا فيها مسبح خاص.", { tools: '{"code":"AQ-1006","description":"تراس خارجي"}', said: "", customer: "فيها مسبح؟", rules: "" });
+check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity"), String(pl2));
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

@@ -889,7 +889,10 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   // A feature or what the rent includes ("electricity not included", "has a pool") that no tool gave.
   for (const part of text.split(/\n|(?<=[.!؟?])\s+/)) {
     const m = part.match(AMENITY);
-    if (m && !UNKNOWN_FRAME.test(part) && !/[؟?]\s*$/.test(part.trim()) && !new RegExp(m[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(`${src.tools} ${src.said}`)) return `amenity ${m[1]}`;
+    // A synonym in the source counts (the listing says بركة, the reply says مسبح).
+    const syn = AMENITY_SYN.find(([ask]) => ask.test(m?.[1] ?? ""));
+    if (m && !UNKNOWN_FRAME.test(part) && !/[؟?]\s*$/.test(part.trim()) && !new RegExp(m[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(`${src.tools} ${src.said}`)
+      && !(syn && syn[1].test(`${src.tools} ${src.said}`))) return `amenity ${m[1]}`;
   }
   // Price policy ("the price is fixed", "negotiable", "final") is never ours to state unless the rules say it.
   // A listing's own text may say it ("strictly non-negotiable"), but only for that listing: the paragraph must be about it.
@@ -1487,7 +1490,11 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     }
   }
   // Asked for our Instagram/social account when none is set: say so honestly with the website, and ask the team.
-  if (v2 && !ctx.handedOver && /(انستقرام|إنستقرام|انستغرام|إنستغرام|انستا|instagram|insta\b|تيك ?توك|tiktok|سناب|snapchat)/i.test(ctx.lastAsk ?? "")
+  // "I saw your Instagram ad for the villa, how much?" is a listing question, not a request for our account.
+  const socialAsk = ctx.lastAsk ?? "";
+  const aboutListing = /(فيلا|فلة|شق[ةه]|غرف[ةه]|محل|ارض|أرض|بيت|سعر|(?<![\p{L}])ب?كم(?![\p{L}])|وين|مكان|موقع|villa|flat|apartment|room|shop|price|how much|where)/iu.test(socialAsk)
+    && !/(حساب|رابط|لينك|يوزر|اسم الحساب|account|link|handle|username|follow)/i.test(socialAsk);
+  if (v2 && !ctx.handedOver && !aboutListing && /(انستقرام|إنستقرام|انستغرام|إنستغرام|انستا|instagram|insta\b|تيك ?توك|tiktok|سناب|snapchat)/i.test(socialAsk)
     && !/instagram\.com|tiktok\.com|snapchat\.com/i.test(text)) {
     const site = await siteContact().catch(() => null);
     if (!site?.instagram) {
@@ -1659,6 +1666,18 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`;
       text = lang === "ar" ? `${what} معروضة ومتاحة الحين حسب إعلاننا. تاريخ السكن بالضبط سألت عنه الفريق وبيردون عليك هني.\n${l.link}\n\nتبا أحجز لك معاينة؟`
         : `${what} is listed as available now. I've asked the team about the exact move-in date; they'll reply here.\n${l.link}\n\nShall I book you a viewing?`;
+    }
+  }
+  // "I need a place today / tonight": we can't promise same-day move-in; the team confirms. No "I'm arranging it now" promises.
+  if (v2 && text && !ctx.handedOver && /(اليوم|الليل[ةه]|هالليل[ةه]|tonight|today|ضروري|مستعجل|urgent|asap)/i.test(ctx.lastAsk ?? "")
+    && /(سكن|اسكن|أسكن|شق[ةه]|غرف[ةه]|بيت|مكان|فيلا|place|room|flat|apartment|stay|move)/i.test(ctx.lastAsk ?? "")) {
+    text = text.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => !/(أرتب لك|ارتب لك|بنرتب|الحين أحجز|نسكنك|تسكن الليل|تسكن اليوم|arrange it now|move in tonight|move in today)/i.test(x)).join(" ")).join("\n").trim();
+    if (!/(الفريق|team)/i.test(text)) {
+      if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500),
+        summary: "العميل يبا سكن بنفس اليوم (مستعجل)؛ تأكيد السكن الفوري عند الفريق (أُرسل تلقائيًا)." }, ctx).catch(() => null);
+      const line = lang === "ar" ? "السكن بنفس اليوم ما أقدر أأكده من عندي، بلغت الفريق إن طلبك مستعجل وبيردون عليك هني بأسرع وقت."
+        : "I can't confirm a same-day move-in myself; I've told the team it's urgent and they'll reply here as soon as possible.";
+      text = `${text}\n\n${line}`.trim();
     }
   }
   // "Is the area safe / quiet / good for families?": an opinion we have no data for. No verdict from the model; the team answers.
