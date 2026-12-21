@@ -710,7 +710,7 @@ const REGISTER_ASK = /(?<![\p{L}])(و?سجل|و?سجّل|سجلني|بلغني|�
 /** "Your request is registered / we will register it". */
 const CLAIMS_SAVED = /(سأقوم بتسجيل|بقوم بتسجيل|راح أسجل|بسجل طلبك|بسجّل طلبك|سجلت طلبك|سجّلت طلبك|تم تسجيل|راح نسجل|بنسجل|سنسجل|نسجل طلبك|سجلنا طلبك|طلبك مسجل|registered your request|saved your request|I've (registered|saved)|we'll (register|save) your)/i;
 /** The model talking about the system's nudges instead of to the customer. */
-const META_TALK = /(^\s*(الزبون|العميل)\s+(طلب|يريد|يبغى|يبي|يسأل)|^\s*the customer (wants|asked|is asking|requested)|صور لعرضها|أصحح الرد|اصحح الرد|تصحيح الرد|الرد المصحح|ألتزم بالمعلومات|التزم بالمعلومات|حسب التعليمات|\(system\)|corrected (reply|response)|I'll correct (my|the) (reply|response)|sticking to the (data|information)|as instructed|apologi[sz]e for the (oversight|confusion|error|mistake)|sorry for the (oversight|confusion|error|mistake)|corrected (comparison|list|version|details)|verified details|(don't|do not) have access to|ما عندي صلاحية|نعتذر عن الخطأ|أعتذر عن الخطأ|اعتذر عن الخطأ|آسف على الالتباس|اسف على الالتباس|عفوًا على الخطأ)/i;
+const META_TALK = /(apologi[sz]e for the confusion|apologies for the confusion|sorry for the confusion|^\s*(الزبون|العميل)\s+(طلب|يريد|يبغى|يبي|يسأل)|^\s*the customer (wants|asked|is asking|requested)|صور لعرضها|أصحح الرد|اصحح الرد|تصحيح الرد|الرد المصحح|ألتزم بالمعلومات|التزم بالمعلومات|حسب التعليمات|\(system\)|corrected (reply|response)|I'll correct (my|the) (reply|response)|sticking to the (data|information)|as instructed|apologi[sz]e for the (oversight|confusion|error|mistake)|sorry for the (oversight|confusion|error|mistake)|corrected (comparison|list|version|details)|verified details|(don't|do not) have access to|ما عندي صلاحية|نعتذر عن الخطأ|أعتذر عن الخطأ|اعتذر عن الخطأ|آسف على الالتباس|اسف على الالتباس|عفوًا على الخطأ)/i;
 /** The customer greeting us (then a greeting back is fine). */
 const GREETING_IN = /^\s*(هلا|هلو|السلام|سلام|مرحبا|أهلين|اهلين|صباح|مساء|hi\b|hello|hey|good (morning|evening)|salam)/i;
 /** A greeting clause at the start of our reply: "هلا والله،", "حيّاك الله.", "شحالك؟", "Hello!". */
@@ -1500,7 +1500,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   }
   // "ويش عندكم؟" with no filter and a small catalogue: every listing is shown; add any the reply left out.
   if (v2 && text && !ctx.handedOver && catalog.list.length <= 8 && !catalog.more
-    && /(ويش عندكم|وش عندكم|ايش عندكم|إيش عندكم|شو عندكم|شنو عندكم|الموجود|المتوفر|what do you have|what'?s available|what is available)/i.test(ctx.lastAsk ?? "")
+    && /(ويش عندكم|وش عندكم|ايش عندكم|إيش عندكم|شو عندكم|شنو عندكم|الموجود|المتوفر|(اي|أي) شي موجود|اللي موجود|كل اللي عندكم|what do you have|what'?s available|what is available|anything you have)/i.test(ctx.lastAsk ?? "")
     && !/(شق[ةه]|شقق|فيل[اه]|فلل|محل|غرف|ارض|أرض|مكتب|ايجار|إيجار|بيع|شراء|flat|apartment|villa|shop|room|land|office|rent|buy|sale|في\s+\S{3,})/i.test(ctx.lastAsk ?? "")) {
     const shown = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code)));
     const missing = catalog.list.filter((l) => !shown.includes(l));
