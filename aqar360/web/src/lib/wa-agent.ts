@@ -882,6 +882,18 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     const n = m[1].replace(",", ".");
     if (!new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}(?![\\d])`).test(LATIN(`${src.tools} ${src.said} ${src.customer}`))) return `distance ${m[0]}`;
   }
+  // "We have no flats for rent" while the catalogue has one: a false "nothing".
+  if (src.listings?.length) {
+    const TYPES: [RegExp, string][] = [[/شق[ةه]|شقق|flats?|apartments?/i, "apartment"], [/فيل[اه]|فلل|villas?/i, "villa"], [/محل|محلات|shops?/i, "shop"], [/غرف[ةه]?|rooms?/i, "room"]];
+    for (const m of text.matchAll(/(لا يوجد|لا توجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|ليس لدينا|no|don't have|do not have)\s([^.\n،,؟?]{0,40})/gi)) {
+      const t = TYPES.find(([re]) => re.test(m[2]));
+      if (!t || /(في|بـ?\s*\d|in\s|under|below|بأقل|اقل|أقل|ميزاني|budget|حدود)/i.test(m[2])) continue;
+      const rentW = /(إيجار|ايجار|rent)/i.test(m[2]), saleW = /(بيع|sale|buy)/i.test(m[2]);
+      const has = (src.listings as { type?: string | null; purpose?: string }[]).some((l) => String(l.type ?? "").toLowerCase() === t[1]
+        && (!rentW || String(l.purpose ?? "").startsWith("rent")) && (!saleW || !String(l.purpose ?? "").startsWith("rent")));
+      if (has) return `nothing-type ${t[1]}`;
+    }
+  }
   // A social handle (@name) is ours only if the rules or tools give it.
   for (const h of text.match(/(?<![\w.])@[A-Za-z0-9_.]{3,30}/g) ?? []) {
     const name = h.slice(1).replace(/\.$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1218,6 +1230,12 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         const arIn = (ask.match(/[\u0600-\u06FF]/g) ?? []).length, enIn = (ask.match(/[A-Za-z]/g) ?? []).length;
         const arOut = (text.match(/[\u0600-\u06FF]/g) ?? []).length, enOut = (text.replace(/https?:\S+/g, "").match(/[A-Za-z]/g) ?? []).length;
         const wantEn = enIn >= 8 && arIn === 0, wantAr = arIn >= 4 && enIn < arIn / 3;
+        const otherScript = /[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.exec(lastIn.body)?.[0];
+        if (v2 && !langAsk && step < 5 && otherScript && !new RegExp(`[${otherScript}]`).test(text) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(text)) {
+          langAsk = true;
+          messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) The customer wrote in their own language (not Arabic or English). Reply again in exactly the customer's language and script, with the same facts and links." });
+          continue;
+        }
         if (v2 && !langAsk && step < 5 && ((wantEn && arOut > enOut) || (wantAr && enOut > arOut * 2))) {
           langAsk = true;
           messages.push({ role: "assistant", content: text }, { role: "user", content: `(system) The customer wrote in ${wantEn ? "English" : "Arabic"}; reply again in ${wantEn ? "English" : "Omani Arabic"} with exactly the same facts and links.` });

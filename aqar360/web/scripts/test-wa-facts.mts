@@ -33,5 +33,10 @@ const dk2 = madeUpFact("جامع على بعد 92 متر من الشقة", { too
 check("a distance from the tools is fine", dk2 === null, String(dk2));
 const dk3 = madeUpFact("المساحة 85 متر مربع", { tools: "{\"sizeSqm\":85}", said: "", customer: "", rules: "" });
 check("a size in square metres is not a distance", dk3 === null, String(dk3));
+const LT = [{ code: "AQ-1001", type: "Apartment", purpose: "rent (OMR per month)", area: "الموالح", priceOMR: 200 }, { code: "AQ-1006", type: "Villa", purpose: "sale (OMR)", area: "MSQ", priceOMR: 220000 }];
+const nt = madeUpFact("اعتذر، لا يوجد لدينا شقق للإيجار متوفرة حاليًا.", { tools: "", said: "", customer: "flat for rent?", rules: "", listings: LT as never });
+check("a false 'no flats for rent' is caught", nt === "nothing-type apartment", String(nt));
+const nt2 = madeUpFact("ما عندنا شقق للبيع الحين.", { tools: "", said: "", customer: "flat to buy", rules: "", listings: LT as never });
+check("a true 'no flats for sale' is fine", nt2 === null, String(nt2));
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

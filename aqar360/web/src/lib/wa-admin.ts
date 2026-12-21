@@ -436,7 +436,13 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
     for (const call of calls) {
       let input: Record<string, unknown> = {};
       try { input = JSON.parse(call.function.arguments || "{}"); } catch { /* bad JSON: the tool says what is missing */ }
-      const out = await (deps.tool ? deps.tool(call.function.name, input) : runAdminTool(call.function.name, input, { contactId, download: deps.download })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
+      // A customer only ever gets the admin's own answer: the words sent must come from this admin message.
+      const words = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 2);
+      const ansWords = call.function.name === "answer_question" ? words(String(input.answer ?? "")) : [];
+      const fromAdmin = ansWords.length ? ansWords.filter((w) => words(text).includes(w)).length / ansWords.length : 1;
+      const out = call.function.name === "answer_question" && fromAdmin < 0.3
+        ? { error: "Not sent: the admin did not write this answer. Never answer a customer by yourself; only pass on the admin's own words when the admin is answering that question." }
+        : await (deps.tool ? deps.tool(call.function.name, input) : runAdminTool(call.function.name, input, { contactId, download: deps.download })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
       done.push(call.function.name);
       calls_made.push({ name: call.function.name, input });
       messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(out).slice(0, 6000) });
