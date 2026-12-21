@@ -493,6 +493,10 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
 
   if (name === "save_request") {
     if (input.customer_agreed !== true) return { ok: false, error: "Ask the customer to agree to be contacted first." };
+    // The customer's own words must say yes (or ask to be registered): a model's guess is not their agreement.
+    if (ctx.v2 && !REGISTER_ASK.test(ctx.lastAsk ?? "") && !/(?<![\p{L}])(ايوه|إيوه|ايه|أيوه|نعم|اوكي|أوكي|تمام|زين|اكيد|أكيد|يب|اي|yes|yeah|yep|ok|okay|sure|please do)(?![\p{L}])/iu.test(ctx.lastAsk ?? "")) {
+      return { ok: false, error: "Not saved: the customer has not agreed. Ask them first if they want their request registered." };
+    }
     const c = ctx.contact;
     const payload = { full_name: c.name, phone: c.phone, email: c.email ?? "", language: ctx.lang, source_channel: "WhatsApp", source_page: "whatsapp_agent",
       notes: input.notes ?? "", idempotency_key: `wa:${c.id}:search:${muscatDay(new Date())}`, purpose: input.purpose, property_type: input.property_type,
@@ -689,6 +693,8 @@ const ASKS_TEAM = (t: string) => (PROMISES_TEAM.test(t) && /(الفريق|فري
 const HANDS_OVER = /(أحولك|احولك|بحولك|نحولك|حولتك|حوّلتك|حولنا المحادثة|حوّلنا المحادثة|بيتواصل معك (موظف|زميل)|يكلمك (موظف|زميل)|(transfer|connect|pass)(ring)? you to|a colleague will (reply|contact|call))/i;
 /** The customer asks for a person. */
 const WANTS_HUMAN = /(ابي|أبي|ابغى|أبغى|اريد|أريد|ودي|ممكن)\s*(اكلم|أكلم|احاكي|أحاكي|اتكلم مع|أتكلم مع|اتواصل مع|أتواصل مع)?\s*(موظف|شخص|انسان|إنسان|بشر|احد من الفريق|أحد من الفريق|مسؤول|المدير)|\b(talk|speak|chat) (to|with) (a |an )?(human|person|agent|someone|staff|real)|\bhuman (agent|please)\b|(?<![\p{L}])(موظف|موظفة|المسؤول|المدير|شخص حقيقي|real person)(?![\p{L}])/iu;
+/** An offer to register ("if you like, we can register your request"), not a claim that it is done. */
+const OFFERS_SAVE = /((إذا|اذا|لو)\s*(تبا|تبي|تبغى|تبغي|حاب|تريد)|تبا\s*(أ|ا|ن)سجل|تبي\s*(أ|ا|ن)سجل|would you like|if you('d)? like|want me to|shall I)/i;
 /** The customer asks us to register their search / tell them later. */
 const REGISTER_ASK = /(?<![\p{L}])(و?سجل|و?سجّل|سجلني|بلغني|بلّغني|كلمني|تواصلوا معي|اتصلوا علي|register|let me know when|notify me|contact me|keep me posted)/iu;
 /** "Your request is registered / we will register it". */
@@ -1227,13 +1233,13 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           continue;
         }
         // Says the request is (or will be) registered without save_request: ask once to really call it.
-        if (!savedAsk && step < 5 && CLAIMS_SAVED.test(text) && !ctx.used?.includes("save_request")) {
+        if (!savedAsk && step < 5 && CLAIMS_SAVED.test(text) && !OFFERS_SAVE.test(text) && !ctx.used?.includes("save_request")) {
           savedAsk = true; forceTool = true;
           (ctx.guard ??= []).push(`saved without save_request ← ${text.slice(0, 120)}`);
           messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) You said the request is registered, but you did not call save_request. If the customer asked to be registered or contacted, call save_request now (purpose, property_type, customer_agreed true, plus areas/budget/bedrooms you know), then reply from its result. If they did not, don't say it is registered: ask if they want it." });
           continue;
         }
-        if (savedAsk && CLAIMS_SAVED.test(text) && !ctx.used?.includes("save_request")) {
+        if (savedAsk && CLAIMS_SAVED.test(text) && !OFFERS_SAVE.test(text) && !ctx.used?.includes("save_request")) {
           // Still only said it: register it from what the customer wrote, or stop claiming it.
           const said = turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" ");
           const r = REGISTER_ASK.test(said) ? await saveFromChat(said) : null;
