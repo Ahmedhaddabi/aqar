@@ -109,5 +109,14 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
     async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":3,"topic":"price"}]}' } }] }), "m");
   check("a dropped list line leaves no bare number behind", !!fc3 && !/^\s*2\.\s*$/m.test(fc3.text) && !/999/.test(fc3.text), fc3?.text);
 }
+{
+  // A rounded figure from a tool ("2.35" for 2.3529) and an honest "not specified" are never dropped.
+  const cmp = '{"listings":[{"code":"AQ-1001","pricePerSqm":2.3529,"sizeSqm":85},{"code":"AQ-1003","sizeSqm":null}]}';
+  check("rescue: a rounded price per m² from the tool", plainlyInSources("- Price per m²: 2.35 OMR", cmp));
+  check("no rescue: a different price per m²", !plainlyInSources("- Price per m²: 3.10 OMR", cmp));
+  const fc4 = await factCheck("1. Room in Al Khoudh\n   - Size: not specified\n2. Flat\n   - Price per m²: 2.35 OMR", { data: cmp, rules: "", chat: "" },
+    async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":2,"topic":"size"},{"n":4,"topic":"price per m²"}]}' } }] }), "m");
+  check("'Size: not specified' and a rounded tool figure stay", !!fc4 && /not specified/.test(fc4.text) && /2\.35/.test(fc4.text) && fc4.removed.length === 0, JSON.stringify(fc4));
+}
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

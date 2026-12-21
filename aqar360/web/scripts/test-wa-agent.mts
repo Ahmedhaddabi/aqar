@@ -720,6 +720,14 @@ try {
   const dr2 = await customerSays("+96890000131", "اكد لي الحجز");
   const dr2Out = await agentReply(dr2.contactId, dr2.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "عفواً، ما قدرت أسجل طلبك الحين. قول لي موافق عشان أسجله." })]) });
   check("'confirm it' after the form: the team confirms, the form again", /market-my-property/.test(dr2Out.text ?? "") && /الفريق/.test(dr2Out.text ?? "") && !/ما قدرت أسجل/.test(dr2Out.text ?? ""), dr2Out.text);
+  {
+    const sc = await customerSays("+96890000136", `مسموح القطط في ${tag}-A1؟`);
+    made.contacts.push(sc.contactId);
+    const scOut = await agentReply(sc.contactId, sc.messageId, { waitMs: 0, chat: fakeAi([
+      () => ({ tools: [{ name: "ask_team", input: { question: "القطط؟", property_code: `${tag}-A1`, summary: "قطط" } }] }),
+      () => ({ text: `الاعلان ما يذكر شي عن القطط في الشقة ${tag}-A1. بس إذا تبا، أقدر أتأكد من الفريق.\n\nتبا أسألهم؟` })]) });
+    check("team already asked: the reply says so, never offers to ask again", /سألت الفريق/.test(scOut.text ?? "") && !/تبا أسألهم|أقدر أتأكد/.test(scOut.text ?? ""), scOut.text);
+  }
   const age = await customerSays(phone5, `does ${tag}-A1 have a pool and how old is the building?`);
   const ageOut = await agentReply(age.contactId, age.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `Yes, ${tag}-A1 has a private pool and the building is 5 years old.` })]) });
   check("pool and building age, neither in the listing: both named as not mentioned, nothing guessed", /pool/.test(ageOut.text ?? "") && /building's age/.test(ageOut.text ?? "") && !/5 years/.test(ageOut.text ?? ""), JSON.stringify(ageOut.text));

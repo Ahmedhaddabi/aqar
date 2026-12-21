@@ -720,7 +720,7 @@ export function sentencesOf(reply: string) {
 /** The whole word the customer used for a feature ("electricity", "الكهرباء"), without "ال". */
 const askWord = (ask: string, re: RegExp) => (ask.match(new RegExp(`[\\p{L}-]*(?:${re.source})[\\p{L}-]*`, "iu"))?.[0] ?? "").replace(/^ال/, "");
 /** "The listing doesn't mention it" (an honest unknown, never a claim). */
-const NOT_MENTIONED = /(مو مذكور|غير مذكور|ما مذكور|مش مذكور|ما يذكر|ما تذكر|لا يذكر|ما ذكر|not mentioned|doesn't (say|mention|state)|does not (say|mention|state)|isn't (stated|listed|mentioned))/i;
+const NOT_MENTIONED = /(مو مذكور|غير مذكور|ما مذكور|مش مذكور|ما يذكر|ما تذكر|لا يذكر|ما ذكر|not mentioned|doesn't (say|mention|state)|does not (say|mention|state)|isn't (stated|listed|mentioned|specified)|not (specified|stated)|unspecified|غير محدد|مو محدد|ما محدد)/i;
 /** Lower case, Latin digits, no Arabic diacritics/tatweel, alef/ya/ta-marbuta forms unified, no thousands commas. */
 const normFact = (t: string) => LATIN(t).toLowerCase().replace(/[\u064B-\u065F\u0640]/g, "").replace(/[إأآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
   .replace(/(\d),(?=\d{3})/g, "$1").replace(/\*+/g, "");
@@ -735,7 +735,11 @@ export function plainlyInSources(sentence: string, sources: string) {
   const src = normFact(sources);
   const s = normFact(sentence.replace(/https?:\S+/g, "").replace(/^\s*(?:[-•*]|\d{1,2}[.)])\s*/, ""));
   const nums = s.match(/\d+(?:\.\d+)?/g) ?? [];
-  if (nums.some((n) => !new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}(?![\\d])`).test(src))) return false;
+  // A number counts when it is in the sources, or (a decimal) the same value rounded ("2.35" for 2.3529).
+  const srcNums = (src.match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+  const has = (n: string) => new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}(?![\\d])`).test(src)
+    || (n.includes(".") && srcNums.some((v) => Math.abs(v - Number(n)) <= Math.max(0.01, Number(n) * 0.01)));
+  if (nums.some((n) => !has(n))) return false;
   const words = s.split(/[^\p{L}\p{N}'-]+/u).filter(Boolean);
   for (let i = 0; i < words.length; i++) if (NEG_W.test(words[i]) && !src.includes(`${words[i]} ${words[i + 1] ?? ""}`.trim())) return false;
   const content = words.filter((w) => w.length >= 3 && !STOP_W.has(w) && !/^\d/.test(w)).map((w) => w.replace(/^(ال|وال|بال|لل)(?=\p{L}{3})/u, ""));
@@ -1648,8 +1652,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           summary: `${ar ? "سؤال ما عندنا جوابه في البيانات" : "Not in our data"}: ${topics} (${ar ? "أُرسل تلقائيًا بعد فحص الحقائق" : "sent automatically by the fact check"}).` }, ctx).catch(() => null);
       }
       const kept = fc.text.trim();
-      const line = ar ? `عن ${topics || "هالنقطة"}: ما عندي معلومة أكيدة، سألت الفريق وبرد عليك هني إن شاء الله.`
-        : `About ${topics || "that"}: I don't have confirmed details, so I've asked the AQAR team and will reply here.`;
+      const line = ar ? `${topics ? `${topics}: ` : ""}مو مذكور في بيانات الإعلان عندي، فسألت الفريق وبرد عليك هني إن شاء الله.`
+        : `${topics ? `${topics}: ` : ""}that's not in our listing details, so I've asked the AQAR team and will reply here.`;
       text = kept && ASKS_TEAM(kept) ? kept : kept ? `${kept}\n\n${line}` : line;
     } else if (fc) (ctx.guard ??= []).push(`fact-check ok (${Date.now() - t0} ms)`);
   }
@@ -2318,6 +2322,15 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     if (reminders.length) text = `${text.trim()}\n\n${[...new Set(reminders)].join("\n")}`;
     const fresh = notes.filter((n) => !text.includes(n.slice(0, 20)) && !before.includes(n.slice(0, 20)) && !/ما تناسبك|won't suit|doesn't suit|not suitable|ما تصلح/i.test(text));
     if (fresh.length) text = `${[...new Set(fresh)].map((n) => n.charAt(0).toUpperCase() + n.slice(1)).join("\n")}\n\n${text}`;
+  }
+  // The team was already asked (ask_team ran), but the reply only offers to ask ("تبا أسألهم؟"): say it was asked.
+  if (text && ctx.used?.includes("ask_team") && !ctx.handedOver) {
+    const OFFER = /(تبا(ني)?\s*(أ|ا)سأل|تبغى\s*(أ|ا)سأل|تبيني\s*(أ|ا)سأل|(أقدر|اقدر|ممكن|بقدر)\s*(أ|ا|ن)?(تأكد|سأل|تحقق)[^.؟?\n]{0,25}(الفريق|فريق)|(shall|should|can|may) I (ask|check with)[^.?\n]{0,15}team|want me to (ask|check)|I can (ask|check with) the team)/i;
+    if (OFFER.test(text)) {
+      const kept = text.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => !OFFER.test(x) && !/^\s*(تبا\s*(أ|ا)سألهم|shall I\b)[^\n]{0,20}[؟?]\s*$/i.test(x)).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+      const asked = lang === "ar" ? "سألت الفريق، وبيردون عليك هني إن شاء الله." : "I've asked the team and will reply here.";
+      text = ASKS_TEAM(kept) ? kept : `${kept}\n\n${asked}`.trim();
+    }
   }
   // A stray "لا" glued to the first word ("لابالطبع", "لابحث"): a model artefact, not a "no".
   text = text.replace(/^\s*لاب(?![\p{L}])[،,]?\s*/u, "").replace(/(^|\n)\s*لا(ب|بن العم|بي)[،,]\s*/gu, "$1");
