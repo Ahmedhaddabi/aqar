@@ -214,6 +214,8 @@ type Photo = { url: string; caption?: string };
 type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: string | null; contact: typeof contacts.$inferSelect; asked?: boolean;
   /** What really happened in this turn (tools that succeeded), to catch a reply that claims more. */
   booked?: boolean; saved?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[]; v2?: boolean; lastAsk?: string;
+  /** The whole chat so far (both sides), to check a listing was really talked about. */
+  convo?: string;
   /** The nearest listings found when the area asked for had none: code, area names and price, to see if the reply offers them. */
   nearest?: { code: string; names: string[]; price: number | null }[] };
 
@@ -449,6 +451,12 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (name === "viewing_times" || name === "book_viewing") {
     const row = await findListing(input.code);
     if (!row) return goneNote(await findAnyListing(input.code));
+    // A listing nobody mentioned (no code, no area in the chat): the customer hasn't said which property yet.
+    if (ctx.v2 && ctx.convo != null) {
+      const c = ctx.convo.toLowerCase();
+      const named = c.includes(row.p.code.toLowerCase()) || [row.a?.nameAr, row.a?.nameEn].some((n) => !!n && c.includes(n.replace(/\s*\(.*\)/, "").toLowerCase()));
+      if (!named) return { error: "The customer has not said which property they want to see. Ask which one (or list our listings with links); do not pick one for them." };
+    }
     const rules = await viewingRules();
     if (!rules.selfBooking) return { error: "Online booking is switched off. Use request_viewing instead." };
     const open = await staffFor(ctx.contactId);
@@ -1172,6 +1180,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // after it, as what the customer said next.
   const pending = done !== null ? rows.filter((m) => m.direction === "in" && m.id > done) : [];
   const turns = toTurns(pending.length ? [...rows.filter((m) => !pending.includes(m)), ...pending] : rows);
+  ctx.convo = turns.map((x) => String(x.content ?? "")).join("\n");
   if (!turns.length || turns[turns.length - 1].role !== "user") return skip("nothing_to_answer");
 
   const now = deps.now ?? new Date();
@@ -1678,6 +1687,16 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // A stray "لا" glued to the first word ("لابالطبع", "لابحث"): a model artefact, not a "no".
   text = text.replace(/^\s*لاب(?![\p{L}])[،,]?\s*/u, "").replace(/(^|\n)\s*لا(ب|بن العم|بي)[،,]\s*/gu, "$1");
   text = text.replace(/^\s*لا(?=بي[،,\s]|(بالطبع|بحث|ابحث|أبحث|سأ|سوف|حسنا|حسنًا|أكيد|اكيد|تمام|نعم|طيب|هلا|عندنا))/, "");
+  // A deadline we never promised ("if they don't call within two days") is made up: that sentence goes.
+  const DEADLINE = /(خلال\s*(\d+|يوم|يومين|ساعة|ساعتين|أسبوع|اسبوع|24|48)|within\s*(\d+|a|one|two)\s*(hours?|days?|weeks?))/i;
+  if (DEADLINE.test(text) && !DEADLINE.test(String(messages[0]?.content ?? "")) && !DEADLINE.test(messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")).join(" "))) {
+    const kept = text.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => !DEADLINE.test(x)).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    if (kept.length > 15) text = kept;
+  }
+  // Masculine/neutral address unless the customer said she is a woman.
+  if (lang === "ar" && !/(انا بنت|أنا بنت|انا امرأة|أنا امرأة|انا طالبة|أنا طالبة|انا موظفة|أنا موظفة|اختك|أختك)/.test(ctx.convo ?? "")) {
+    text = text.replace(/قوليلي|قولي لي/g, "قول لي").replace(/(?<![\p{L}])تبين(?![\p{L}])/gu, "تبا");
+  }
   // A JSON blob (tool arguments typed as text) never reaches the customer.
   if (/\{\s*"[a-z_]+"\s*:/i.test(text)) {
     text = text.replace(/(```\s*)?(\bjson\b\s*)?\{\s*"[a-z_]+"\s*:[\s\S]*?\}(\s*```)?/gi, "").trim();
