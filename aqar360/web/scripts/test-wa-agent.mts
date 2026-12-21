@@ -556,7 +556,7 @@ try {
   check("invented viewing times: made to read the real calendar first", rit.status === "sent" && rit.text?.startsWith("Free times") === true, JSON.stringify(rit));
   const bc = await waIn(phone2, { type: "text", text: { body: "Sunday 15:00 please" } });
   const rbc = await agentReply(voiceIn.contactId, bc.inbound[0].messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "Got it! One moment, please...\n(Booking confirmed!)\nYour viewing is now scheduled!" })]) });
-  check("'(Booking confirmed!)' without booking: never sent, a person takes over", rbc.status === "handover" && !rbc.text?.includes("confirmed"), JSON.stringify(rbc));
+  check("'(Booking confirmed!)' without booking: never sent; a team request or a person instead", (rbc.status === "handover" || /viewing request/.test(rbc.text ?? "")) && !rbc.text?.includes("confirmed"), JSON.stringify(rbc));
   await setPaused(voiceIn.contactId, false, null);
   const tc = toolCallInText('```json\n{"function": "search_properties", "parameters": {"purpose": "rent", "area_ids": [7]}}\n```', 0);
   check("tool call written as text: read as a real call", tc?.function.name === "search_properties" && JSON.parse(tc.function.arguments).area_ids[0] === 7);
@@ -758,7 +758,7 @@ try {
     const pc = await customerSays("+96890000106", `${tag}-A1 اقدر ادفع كل شهر كاش بدل الشيكات؟`);
     made.contacts.push(pc.contactId);
     const pcOut = await agentReply(pc.contactId, pc.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: "نأسف يا عزيزي، ما نقدر نستثني الدفع كاش." })]) });
-    check("'pay cash monthly instead of cheques?': no refusal from the model, owner's decision, team asked", /قرار المالك/.test(pcOut.text ?? "") && !/ما نقدر/.test(pcOut.text ?? ""), pcOut.text);
+    check("'pay cash monthly instead of cheques?': the client's rental policy line, plus transfer-before-deposit", /سياسة الإيجار المعتمدة/.test(pcOut.text ?? "") && /تحوّل الإيجار قبل إيداع الشيك/.test(pcOut.text ?? ""), pcOut.text);
   }
   {
     const br = await customerSays("+96890000107", "ابا شقة 4 غرف نوم للايجار");
@@ -797,7 +797,40 @@ try {
     const tr = await customerSays("+96890000113", `${tag}-A1 اقدر اسكن 6 شهور بس؟`);
     made.contacts.push(tr.contactId);
     const trOut = await agentReply(tr.contactId, tr.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: "ما نقدر نأجرها 6 شهور." })]) });
-    check("'only 6 months?': the owner decides, team asked, no refusal from the model", /مدة غير اللي في الإعلان قرار المالك/.test(trOut.text ?? "") && !/ما نقدر/.test(trOut.text ?? ""), trOut.text);
+    check("'only 6 months?': the client's rental policy line (full year minimum)", /سياسة الإيجار المعتمدة/.test(trOut.text ?? ""), trOut.text);
+  }
+  {
+    // The user's own chat (2026-12-21): the model writes its own numbered list; "اول خيار", "٣" and "الخميس" must pick from it.
+    const listOf = async () => ((await runTool("viewing_times", { code: `${tag}-A1` }, vctx)) as { times?: { time: string; say: string }[] }).times ?? [];
+    const t1 = await listOf();
+    const p1 = await customerSays("+96890000114", `ابا اشوف ${tag}-A1 متى اقدر امر؟`);
+    made.contacts.push(p1.contactId);
+    await agentReply(p1.contactId, p1.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A1` } }] }), () => ({ text: `هذي المواعيد المتاحة لمعاينة ${tag}-A1:\n\n1. ${t1[0]?.say}\n2. ${t1[1]?.say}\n3. ${t1[2]?.say}\n\nأي موعد يناسبك؟` })]) });
+    const p1b = await customerSays("+96890000114", "اول خيار");
+    const o1 = await agentReply(p1.contactId, p1b.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "الحين عندنا مواعيد متاحة:\n1. الخميس الساعة 10 الصباح\n2. السبت الساعة 11 الصباح" })]) });
+    check("'اول خيار' after our numbered list: the first listed time is booked", (o1.text ?? "").includes(`حجزت لك معاينة`) && (o1.text ?? "").includes(String(t1[0]?.say)), JSON.stringify({ want: t1[0]?.say, got: o1.text }));
+    const t2 = await listOf();
+    const p2 = await customerSays("+96890000115", `ابا اشوف الشقة ${tag}-A1 متى اقدر امر عليها؟`);
+    made.contacts.push(p2.contactId);
+    await agentReply(p2.contactId, p2.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A1` } }] }), () => ({ text: `المواعيد:\n1. ${t2[0]?.say}\n2. ${t2[1]?.say}\n3. ${t2[2]?.say}\n4. ${t2[3]?.say}` })]) });
+    const p2b = await customerSays("+96890000115", "٣");
+    const o2 = await agentReply(p2.contactId, p2b.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `تم حجز موعد المعاينة ${t2[3]?.say}` })]) });
+    check("'٣' after our list: line 3 is booked (not the model's pick)", (o2.text ?? "").includes(String(t2[2]?.say)) && /حجزت لك معاينة/.test(o2.text ?? ""), JSON.stringify({ want: t2[2]?.say, got: o2.text }));
+    const t3 = await listOf();
+    const muscatDay = (iso: string) => new Date(new Date(iso).getTime() + 4 * 3_600_000).getUTCDay();
+    const dayCount = new Map<number, number>();
+    for (const t of t3.slice(0, 6)) dayCount.set(muscatDay(t.time), (dayCount.get(muscatDay(t.time)) ?? 0) + 1);
+    const multi = [...dayCount.entries()].find(([, n]) => n > 1)?.[0];
+    if (multi != null) {
+      const p3 = await customerSays("+96890000116", `ابا اشوف ${tag}-A1`);
+      made.contacts.push(p3.contactId);
+      await agentReply(p3.contactId, p3.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A1` } }] }), () => ({ text: `المواعيد:\n${t3.slice(0, 6).map((t, i) => `${i + 1}. ${t.say}`).join("\n")}` })]) });
+      const dayAr = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"][multi];
+      const p3b = await customerSays("+96890000116", dayAr);
+      const o3 = await agentReply(p3.contactId, p3b.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `المواعيد:\n${t3.slice(0, 6).map((t, i) => `${i + 1}. ${t.say}`).join("\n")}` })]) });
+      const lines = (o3.text ?? "").split("\n").filter((x) => x.startsWith("- "));
+      check("a weekday alone after our list: only that day's times are shown", lines.length === dayCount.get(multi) && !/حجزت/.test(o3.text ?? ""), JSON.stringify({ dayAr, got: o3.text }));
+    }
   }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })

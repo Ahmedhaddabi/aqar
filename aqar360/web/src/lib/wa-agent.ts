@@ -957,7 +957,7 @@ const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|با�
 /** Named landmarks (a street, a mall, a hypermarket): never fine without property_details, even next to "nearest listings". */
 const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|next to|walking distance|opposite|\bmall\b|supermarket|hypermarket)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
-const FORMAL_AR = /(يمكنني|نعتذر منك|يسعدنا|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
+const FORMAL_AR = /(يمكنني|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
 const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة|pool/i, /مسبح|حمام سباحة|بركة|pool/i], [/حديق|garden/i, /حديق|garden/i], [/موقف|مواقف|باركنق|parking/i, /موقف|مواقف|parking/i],
   [/تكييف|مكيف|a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
   [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i]];
@@ -1160,7 +1160,8 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     return skip("daily_cap");
   }
 
-  const lang = languageOf(rows.filter((m) => m.direction === "in").slice(-2).map((m) => m.body.replace(/^🎤\s*/, "")).join(" "));
+  // The last messages that have letters ("٣" or "👍" alone keep the chat's language).
+  const lang = languageOf(rows.filter((m) => m.direction === "in" && /\p{L}/u.test(m.body.replace(/^🎤\s*/, ""))).slice(-2).map((m) => m.body.replace(/^🎤\s*/, "")).join(" ") || " ");
   if (state.language !== lang) await savePrefs(contactId, {}, lang);
   const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [], lastAsk: lastIn.body.replace(/^🎤\s*/, "") };
   // Registers the customer's search from what they wrote (when the model said or was asked to, but never called the tool).
@@ -1193,17 +1194,22 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     const ours = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
     const listed = /(المواعيد|مواعيد|viewing times|free times|available viewing)/i.test(ours);
     if (!listed || /(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|reschedule|postpone)/i.test(ask)) return null;
-    const ORD: [RegExp, number][] = [[/(اول|أول|الأول|الاول|first|1st|earliest|أقرب|اقرب)/i, 0], [/(ثاني|الثاني|second|2nd)/i, 1], [/(ثالث|الثالث|third|3rd)/i, 2], [/(رابع|الرابع|fourth|4th)/i, 3]];
+    const ORD: [RegExp, number][] = [[/(اول|أول|الأول|الاول|first|1st|earliest|أقرب|اقرب)/i, 0], [/(ثاني|الثاني|second|2nd)/i, 1], [/(ثالث|الثالث|third|3rd)/i, 2], [/(رابع|الرابع|fourth|4th)/i, 3], [/(خامس|الخامس|fifth|5th)/i, 4], [/(سادس|السادس|sixth|6th)/i, 5]];
+    const words = ask.trim().split(/\s+/).filter(Boolean).length;
+    // A bare number ("3", "٣", "رقم 2", "option 1") right after our list picks that line.
+    const bare = ask.trim().match(/^(?:رقم|الخيار|خيار|الموعد|موعد|option|no\.?|#)?\s*(\d)\s*[.!]?$/i);
+    if (bare && Number(bare[1]) >= 1) return { idx: Number(bare[1]) - 1 } as { idx?: number; day?: number; hour?: number };
     const ord = ORD.find(([re]) => re.test(ask));
-    const intent = /(احجز|أحجز|حجز|ثبت|ثبّت|يناسبني|\bbook|\breserve)/i.test(ask) || /(موعد|الوقت|\bone\b|\btime\b|\bslot\b)/i.test(ask);
-    if (ord && intent) return { idx: ord[1] };
-    // "الخميس الساعة 9", "Thursday 10am": a weekday plus an hour that we listed.
+    const intent = /(احجز|أحجز|حجز|ثبت|ثبّت|يناسبني|\bbook|\breserve)/i.test(ask) || /(موعد|الوقت|خيار|اختيار|option|choice|\bone\b|\btime\b|\bslot\b)/i.test(ask) || words <= 3;
+    if (ord && intent) return { idx: ord[1] } as { idx?: number; day?: number; hour?: number };
+    // "الخميس الساعة 9", "Thursday 10am": a weekday plus an hour that we listed; a weekday alone ("الخميس") narrows the list.
     const WD: [RegExp, number][] = [[/(الأحد|الاحد|sunday)/i, 0], [/(الإثنين|الاثنين|monday)/i, 1], [/(الثلاثاء|tuesday)/i, 2], [/(الأربعاء|الاربعاء|wednesday)/i, 3], [/(الخميس|thursday)/i, 4], [/(الجمع[ةه]|friday)/i, 5], [/(السبت|saturday)/i, 6]];
     const wd = WD.find(([re]) => re.test(ask))?.[1];
     const h = Number(ask.match(/(?:الساعة|الساعه|at|@)?\s*(\d{1,2})(?::00)?\s*(?:ص|م|am|pm|الصبح|العصر|المغرب|مساء)?/i)?.[1]);
+    if (wd != null && !h && words <= 4) return { day: wd } as { idx?: number; day?: number; hour?: number };
     if (wd == null || !h || h > 23) return null;
     const pm = /(\bpm\b|(?<![\p{L}])م(?![\p{L}])|العصر|المغرب|مساء|الليل)/iu.test(ask);
-    return { day: wd, hour: pm && h < 12 ? h + 12 : h };
+    return { day: wd, hour: pm && h < 12 ? h + 12 : h } as { idx?: number; day?: number; hour?: number };
   })();
   if (!turns.length || turns[turns.length - 1].role !== "user") return skip("nothing_to_answer");
 
@@ -1429,23 +1435,66 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   {
     const ord = pickOrd;
     if (v2 && ord && !ctx.handedOver && !ctx.booked && !ctx.used?.includes("book_viewing")) {
+      // Which listing: a code in our list message, else the one the customer asked to see (by code, or area + kind).
+      const userRecent = turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ");
+      const kindsV: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "apartment"], [/فيل[اه]|فلل|villa/i, "villa"], [/محل|shop/i, "shop"], [/غرف[ةه]|room/i, "room"]];
+      const byPlace = (t: string) => {
+        const kind = kindsV.find(([re]) => re.test(t))?.[1];
+        const hits = catalog.list.filter((l) => [l.area, ...(l.areaNames ?? [])].some((n) => !!n && t.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase()))
+          && (!kind || String(l.type ?? "").toLowerCase() === kind));
+        return hits.length === 1 ? hits[0].code : undefined;
+      };
       const code = catalog.list.filter((x) => lastOurs.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code).at(-1)
-        ?? [...turns.slice(-6).map((x) => String(x.content ?? "")).join(" ").matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1);
+        ?? catalog.list.filter((x) => userRecent.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code).at(-1)
+        ?? byPlace(lastOurs) ?? byPlace(userRecent);
       const r = code ? await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { time: string; say: string }[] } | null : null;
       const muscat = (iso: string) => new Date(new Date(iso).getTime() + 4 * 3_600_000);
-      const pick = ord.idx != null ? r?.times?.[ord.idx]
-        : r?.times?.find((t) => muscat(t.time).getUTCDay() === ord.day && muscat(t.time).getUTCHours() === ord.hour);
+      // The times exactly as we listed them (the model may have written its own list): match each line to a real free time.
+      const listed = lastOurs.split("\n").map((x) => x.trim()).filter((x) => /^(?:-|•|\d+[.)-])\s*\S/.test(LATIN(x)) && /\d/.test(LATIN(x).replace(/^\d+[.)-]/, "")))
+        .map((x) => LATIN(x).replace(/^(?:-|•|\d+[.)-])\s*/, ""));
+      const norm = (x: string) => LATIN(x).replace(/[\s،,.]/g, "");
+      const lineTime = (line: string) => {
+        const exact = r?.times?.find((t) => norm(t.say) === norm(line));
+        if (exact) return exact;
+        // "الأربعاء ٩ ص", "Wednesday 10am": weekday + hour.
+        const WDN: [RegExp, number][] = [[/(الأحد|الاحد|sunday)/i, 0], [/(الإثنين|الاثنين|monday)/i, 1], [/(الثلاثاء|tuesday)/i, 2], [/(الأربعاء|الاربعاء|wednesday)/i, 3], [/(الخميس|thursday)/i, 4], [/(الجمع[ةه]|friday)/i, 5], [/(السبت|saturday)/i, 6]];
+        const lwd = WDN.find(([re]) => re.test(line))?.[1];
+        const lpm = /(\bpm\b|(?<![\p{L}])م(?![\p{L}])|العصر|المغرب|مساء)/iu.test(line);
+        const lh = Number(line.match(/(\d{1,2})(?::\d\d)?\s*(?:ص|م|am|pm|الصباح|الصبح|العصر|المغرب|مساء)/i)?.[1] ?? line.match(/(?:الساعة|الساعه|at)\s*(\d{1,2})/i)?.[1]);
+        const byWd = lwd != null && lh ? r?.times?.filter((t) => muscat(t.time).getUTCDay() === lwd && muscat(t.time).getUTCHours() === (lpm && lh < 12 ? lh + 12 : lh)) : [];
+        const dom = Number(line.match(/(\d{1,2})\s*(?:ديسمبر|يناير|فبراير|مارس|أبريل|ابريل|مايو|يونيو|يوليو|أغسطس|اغسطس|سبتمبر|أكتوبر|اكتوبر|نوفمبر|dec|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov)/i)?.[1]);
+        const hm = line.match(/(?:في|الساعة|الساعه|at)\s*(\d{1,2})/i);
+        if (!dom || !hm) return byWd?.length === 1 ? byWd[0] : undefined;
+        let hr = Number(hm[1]);
+        if (/(\bpm\b|(?<![\p{L}])م(?![\p{L}])|العصر|المغرب|مساء)/iu.test(line) && hr < 12) hr += 12;
+        return r?.times?.find((t) => muscat(t.time).getUTCDate() === dom && muscat(t.time).getUTCHours() === hr);
+      };
+      let pick: { time: string; say: string } | undefined;
+      let several: { time: string; say: string }[] = [];
+      if (ord.idx != null) pick = listed.length ? (listed[ord.idx] ? lineTime(listed[ord.idx]) : undefined) : r?.times?.[ord.idx];
+      else if (ord.hour != null) pick = r?.times?.find((t) => muscat(t.time).getUTCDay() === ord.day && muscat(t.time).getUTCHours() === ord.hour);
+      else {
+        const pool = (listed.length ? listed.map(lineTime).filter((t): t is { time: string; say: string } => !!t) : r?.times ?? []);
+        several = pool.filter((t) => muscat(t.time).getUTCDay() === ord.day);
+        if (several.length === 1) { pick = several[0]; several = []; }
+      }
+      if (code && several.length > 1) {
+        (ctx.guard ??= []).push(`weekday picked, its times listed ← ${text.slice(0, 100)}`);
+        const list = several.map((t) => `- ${t.say}`).join("\n");
+        text = lang === "ar" ? `هذي المواعيد الفاضية في هاليوم:\n${list}\n\nأي وقت يناسبك؟` : `These are the free times that day:\n${list}\n\nWhich time suits you?`;
+      }
       if (code && pick) {
         const b = await runTool("book_viewing", { code, time: pick.time, customer_agreed: true }, ctx).catch(() => null) as { ok?: boolean; see_or_change?: string } | null;
         if (b?.ok) {
           const l = catalog.list.find((x) => x.code === code);
           const what = l ? (lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`) : code;
           (ctx.guard ??= []).push(`picked time booked in code ← ${text.slice(0, 100)}`);
-          text = lang === "ar" ? `تم، حجزت لك معاينة ${what} يوم ${pick.say} 👍${b.see_or_change ? `\nتقدر تشوف الموعد أو تغيره من هني: ${b.see_or_change}` : ""}`
+          const callNote = String(messages[0]?.content ?? "").match(/نرجو الاتصال على (\d{8,12}) قبل الموعد بساعتين/)?.[1];
+          text = lang === "ar" ? `تم، حجزت لك معاينة ${what} يوم ${pick.say} 👍${callNote ? `\nنرجو الاتصال على ${callNote} قبل الموعد بساعتين لتأكيده.` : ""}${b.see_or_change ? `\nتقدر تشوف الموعد أو تغيره من هني: ${b.see_or_change}` : ""}`
             : `Done, your viewing of ${what} is booked for ${pick.say} 👍${b.see_or_change ? `\nYou can see or change it here: ${b.see_or_change}` : ""}`;
         }
       }
-      if (code && !pick && !ctx.booked) {
+      if (code && !pick && !ctx.booked && !several.length) {
         // A day/time we did not list: the team gets a request for it (they confirm), never a fake booking.
         const q = await runTool("request_viewing", { code, preferred_time: (ctx.lastAsk ?? "").slice(0, 200) }, ctx).catch(() => null) as { ok?: boolean } | null;
         if (q?.ok) text = lang === "ar" ? "هالوقت مو من المواعيد الفاضية عندي، فأرسلته للفريق كطلب معاينة، وبيأكدون لك هني قريب إن شاء الله."
@@ -1765,12 +1814,23 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const inOurs = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));
     const l = inAsk.length === 1 ? inAsk[0] : !inAsk.length && inOurs.length === 1 ? inOurs[0] : undefined;
     const payLine = l ? (String(l.about ?? "").split(/(?<=[.!؟?])\s+/).filter((x) => /(العقد|شيك|cheque|contract|مقدم|advance|payable|يُدفع|يدفع)/i.test(x)).join(" ").trim()) : "";
-    if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l?.code,
-      summary: termAsk ? "العميل يبا مدة عقد غير المذكورة في الإعلان؛ القرار عند المالك (أُرسل تلقائيًا)." : "العميل يسأل عن طريقة دفع غير المذكورة في الإعلان (كاش / تحويل / بدون شيكات)؛ القرار عند المالك (أُرسل تلقائيًا)." }, ctx).catch(() => null);
-    const ask2 = lang === "ar" ? (termAsk ? "مدة غير اللي في الإعلان قرار المالك" : "الدفع بطريقة ثانية قرار المالك") : (termAsk ? "A different lease length is the owner's decision" : "Paying another way is the owner's decision");
-    text = lang === "ar"
-      ? `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}${ask2}، فسألت الفريق عن طلبك وبيردون عليك هني إن شاء الله.${l ? `\n${l.link}` : ""}`
-      : `${payLine ? `The listing says: ${payLine}\n\n` : ""}${ask2}, so I've asked the team and they'll reply here.${l ? `\n${l.link}` : ""}`;
+    // The client's rental policy (in the fixed rules) answers it: no exception, no discussion; cheques are required but
+    // the rent may be transferred before the cheque is deposited.
+    const rulesTxt = String(messages[0]?.content ?? "");
+    const policy = /(الشيكات إلزامية|سياسة الإيجار)/.test(rulesTxt) && (!l || /rent/i.test(String(l.purpose ?? "")));
+    if (policy) {
+      const transfer = !termAsk && /يمكن تحويل الإيجار قبل إيداع الشيك/.test(rulesTxt);
+      text = lang === "ar"
+        ? `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}نعتذر منك، هذي سياسة الإيجار المعتمدة عندنا.${transfer ? " بس تقدر تحوّل الإيجار قبل إيداع الشيك، ويرجع لك الشيك بعد ما يتأكد الاستلام عند فريق المالك." : ""}${l ? `\n${l.link}` : ""}`
+        : `${payLine ? `The listing says: ${payLine}\n\n` : ""}Sorry, this is our approved rental policy.${transfer ? " You can transfer the rent before the cheque is deposited, and the cheque is returned once the owner's team confirms receipt." : ""}${l ? `\n${l.link}` : ""}`;
+    } else {
+      if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l?.code,
+        summary: termAsk ? "العميل يبا مدة عقد غير المذكورة في الإعلان؛ القرار عند المالك (أُرسل تلقائيًا)." : "العميل يسأل عن طريقة دفع غير المذكورة في الإعلان (كاش / تحويل / بدون شيكات)؛ القرار عند المالك (أُرسل تلقائيًا)." }, ctx).catch(() => null);
+      const ask2 = lang === "ar" ? (termAsk ? "مدة غير اللي في الإعلان قرار المالك" : "الدفع بطريقة ثانية قرار المالك") : (termAsk ? "A different lease length is the owner's decision" : "Paying another way is the owner's decision");
+      text = lang === "ar"
+        ? `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}${ask2}، فسألت الفريق عن طلبك وبيردون عليك هني إن شاء الله.${l ? `\n${l.link}` : ""}`
+        : `${payLine ? `The listing says: ${payLine}\n\n` : ""}${ask2}, so I've asked the team and they'll reply here.${l ? `\n${l.link}` : ""}`;
+    }
   }
   // Deposit / insurance amount: only if the listing says it; otherwise the team answers (never "one month" from the model).
   const DEPOSIT = /(تأمين|التامين|تامين|عربون|deposit)/i;
