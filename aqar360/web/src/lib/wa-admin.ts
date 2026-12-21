@@ -404,7 +404,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - If unclear, ask one short question. Plain text, no markdown tables.` }, ...history, { role: "user", content: text }];
   const done: string[] = [];
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
-  let retried = false, langFixed = false, dealRefused = false, fakeFixed = false;
+  let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false;
   for (let step = 0; step < 6; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
     const msg = res.choices?.[0]?.message;
@@ -448,6 +448,22 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
           continue;
         }
         reply = "ما تم التغيير، ما قدرت أنفذه من هنا. جرب تكتب الطلب مع رمز العقار، مثلًا: «غير سعر AQ-1001 إلى 220».";
+      }
+      // Asked for a clear action and answered without doing it ("سيتم تغيير…، هل تريد…؟", "I'll look for them first"):
+      // push once to really do it with the tool.
+      const lastBot = String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
+      const wantsPrice = /(غير|غيّر|عدل|عدّل|خل|خلي|حط|نزل|ارفع|change|set|make|update|lower|raise)[^\n]{0,40}(سعر|ايجار|إيجار|price|rent)[^\n]{0,40}\d/i.test(text)
+        || /(سعر|ايجار|إيجار|price|rent)[^\n]{0,40}(الى|إلى|to)\s*\d/i.test(text);
+      const wantsSend = /(ارسل|أرسل|ابعث|send)[^\n]{0,40}(للعملاء|العملاء|عملاء|الزبائن|customers|clients)/i.test(text)
+        || (YES.test(text) && /(العملاء|عملاء|الزبائن|customers|clients)/i.test(lastBot) && /(ارسل|أرسل|ابعث|send|ابحث|أبحث|look|find)/i.test(`${text} ${lastBot}`));
+      const has = (...n: string[]) => calls_made.some((c) => n.includes(c.name));
+      const need = wantsPrice && !has("set_listing_price") ? "price" : wantsSend && !has("matching_customers", "send_listing") ? "send" : null;
+      if (need && !pushed && !failedTool && !fakeFixed && !dealRefused) {
+        pushed = true;
+        messages.push({ role: "assistant", content: reply }, { role: "user", content: need === "price"
+          ? "(system) The admin asked you to change that price, and has not been asked anything else. Do it now: find the listing's code with our_listings if you don't have it, call set_listing_price with the new price, then confirm in one line. Only ask a question if several listings match."
+          : "(system) The admin wants this listing sent to matching customers. Do it now: find its code with our_listings if needed, call matching_customers, and show the names. If the admin already saw those names and said yes, call send_listing with admin_confirmed true. Never say nobody matches without calling matching_customers." });
+        continue;
       }
       if (invented && !retried) {
         retried = true;

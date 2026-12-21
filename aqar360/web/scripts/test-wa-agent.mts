@@ -418,6 +418,20 @@ try {
     () => ({ text: "غيرت السعر إلى 334 ✅" })]);
   check("control: after the nudge the real tool runs and the price changes", fake2.status === "assistant" && Number((await db.select().from(properties).where(eq(properties.id, vprop.id)))[0].rentPrice) === 334 && /334/.test(sent[sent.length - 1].text ?? ""), sent[sent.length - 1].text);
   await db.update(properties).set({ rentPrice: vprop.rentPrice, salePrice: vprop.salePrice }).where(eq(properties.id, vprop.id));
+  // "Change the rent to 335" answered with "سيتم تغيير…، هل تريد…؟" and no tool: pushed once, then the price really changes.
+  const will = await say("غير ايجار الشقة الى 335", [() => ({ tools: [{ name: "our_listings", input: { purpose: "rent" } }] }),
+    () => ({ text: "سيتم تغيير الإيجار إلى 335. هل تريد أن أبحث عن العملاء المهتمين؟" }),
+    (req) => ({ tools: JSON.stringify(req.messages).includes("asked you to change that price") ? [{ name: "set_listing_price", input: { code: `${tag}-A1`, rent_price: 335 } }] : [] }),
+    () => ({ text: "غيرت الإيجار إلى 335 ✅" })]);
+  check("control: a price change promised but not done is pushed until the tool runs", will.status === "assistant" && Number((await db.select().from(properties).where(eq(properties.id, vprop.id)))[0].rentPrice) === 335, sent[sent.length - 1].text);
+  await db.update(properties).set({ rentPrice: vprop.rentPrice, salePrice: vprop.salePrice }).where(eq(properties.id, vprop.id));
+  // "Send the villa to matching customers" answered with "shall I look for them?": pushed to call matching_customers.
+  let matched = false;
+  await say("ارسل الشقة للعملاء المناسبين", [() => ({ tools: [{ name: "our_listings", input: { purpose: "rent" } }] }),
+    () => ({ text: "عندنا الشقة متاحة. هل تريد أن أبحث عن العملاء المناسبين؟" }),
+    (req) => { matched = JSON.stringify(req.messages).includes("wants this listing sent"); return { tools: matched ? [{ name: "matching_customers", input: { code: `${tag}-A1` } }] : [] }; },
+    () => ({ text: "ما في عملاء ينتظرون يناسبهم هالعقار، فما انرسل شي." })]);
+  check("control: 'send to matching customers' looks them up instead of asking", matched && requests.some((r) => (r.messages ?? []).some((m) => m.role === "tool" && /customers|matches|"error"/.test(String(m.content ?? "")))), sent[sent.length - 1].text);
   // "ايه ارسل" and the model also creates a listing, turns rules off and changes a price: none of that runs.
   await setBot({ waBotAvoid: "Never mention discounts." });
   const propsBefore = (await db.select({ id: properties.id }).from(properties)).length;
