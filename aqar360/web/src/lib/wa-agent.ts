@@ -800,7 +800,10 @@ export async function factCheck(reply: string, sources: { data: string; rules: s
     // "Not in the listing / I've asked the team" with no claim of its own ("no fees", "not included") in it.
     const noClaim = (ASKS_TEAM(x) || PROMISES_TEAM.test(x) || NOT_MENTIONED.test(x)) && !/\d/.test(LATIN(x)) && x.length < 220
       && !/(ما عند(ها|ه)|ما فيها|ما فيه|ما في\s|لا يوجد|لا توجد|ليس|ليست|بدون|مو شامل|غير شامل|\bno\b|not included|isn't included|aren't included|without)/i.test(x);
-    return !(/[؟?]\s*$/.test(x) || noClaim || plainlyInSources(x, against));
+    // "No free time at 6am / on Friday" after the calendar was read: the free times are in the sources, so it is not made up.
+    const noSlot = /"times":\[/.test(all) && /(ما (شي|في|فيه|عندنا|عندي)|مافي|ماشي|لا يوجد|لا توجد|ليس|\bno\b|\bnot\b|isn'?t|aren'?t)[^.\n]{0,30}(موعد|مواعيد|وقت|أوقات|اوقات|slot|time)/i.test(LATIN(x))
+      && !/(ريال|ر\.ع|omr|م²|sqm|غرف|bedroom)/i.test(x);
+    return !(/[؟?]\s*$/.test(x) || noClaim || noSlot || plainlyInSources(x, against));
   });
   removed.splice(0, removed.length, ...kept);
   if (!removed.length) return { text: reply, removed: [] };
@@ -1786,24 +1789,35 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     }
   }
   // The model listed viewing times itself, but the customer asked for a day / part of day none of them is on
-  // ("tomorrow afternoon"): say so plainly first, and offer to send that time to the team.
+  // ("tomorrow afternoon", "only Friday morning"): say so plainly first; when only that day suits, the team gets a request.
   if (v2 && text && !ctx.handedOver && !ctx.booked && ctx.used?.includes("viewing_times") && !ctx.used?.includes("request_viewing") && !ctx.used?.includes("book_viewing")) {
     const ask = ctx.lastAsk ?? "";
     const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ask) ? 1 : /(اليوم|today)/i.test(ask) ? 0 : -1;
+    const WD: [RegExp, number, string, string][] = [[/(الأحد|الاحد|sunday)/i, 0, "الأحد", "Sunday"], [/(الإثنين|الاثنين|monday)/i, 1, "الاثنين", "Monday"], [/(الثلاثاء|tuesday)/i, 2, "الثلاثاء", "Tuesday"],
+      [/(الأربعاء|الاربعاء|wednesday)/i, 3, "الأربعاء", "Wednesday"], [/(الخميس|thursday)/i, 4, "الخميس", "Thursday"], [/(الجمع[ةه]|friday)/i, 5, "الجمعة", "Friday"], [/(السبت|saturday)/i, 6, "السبت", "Saturday"]];
+    const wd = rel < 0 ? WD.find(([re]) => re.test(ask)) : undefined;
     const pm = /(العصر|عصر|المغرب|المسا|مساء|بالليل|بعد الظهر|afternoon|evening|\bpm\b)/i.test(ask);
     const am = !pm && /(الصبح|الصباح|صباح|morning|\bam\b)/i.test(ask);
     const codes = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()) || ask.toUpperCase().includes(String(l.code).toUpperCase())).map((l) => l.code);
-    if ((rel >= 0 || pm || am) && codes.length === 1 && !/(ما (عندنا|عندي|في|فيه) (مواعيد|موعد|وقت)|مو متاح|غير متاح|مافي وقت|not available|no (free )?(slots?|times?)|isn'?t free|fully booked)/i.test(text)) {
-      const r = await runTool("viewing_times", { code: codes[0] }, ctx).catch(() => null) as { times?: { say: string; time?: string }[] } | null;
+    const fromWords = codes.length ? undefined : (await findListing(ask, ctx).catch(() => null))?.p.code;
+    const code = codes.length === 1 ? codes[0] : fromWords;
+    if ((rel >= 0 || wd || pm || am) && code) {
+      const r = await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { say: string; time?: string }[] } | null;
       const muscat = (t: { time?: string }) => t.time ? new Date(new Date(t.time).getTime() + 4 * 3_600_000) : null;
       const day0 = new Date(Date.now() + 4 * 3_600_000 + Math.max(rel, 0) * 86_400_000).toISOString().slice(0, 10);
       const fits = (t: { time?: string }) => { const d = muscat(t); if (!d) return false; const h = d.getUTCHours();
-        return (rel < 0 || d.toISOString().slice(0, 10) === day0) && (!pm || h >= 12) && (!am || h < 12); };
+        return (rel < 0 || d.toISOString().slice(0, 10) === day0) && (!wd || d.getUTCDay() === wd[1]) && (!pm || h >= 12) && (!am || h < 12); };
       if (r?.times?.length && !r.times.some(fits)) {
-        const when = lang === "ar" ? `${rel === 1 ? "باكر" : rel === 0 ? "اليوم" : ""}${pm ? " العصر" : am ? " الصبح" : ""}`.trim() : `${rel === 1 ? "tomorrow" : rel === 0 ? "today" : ""}${pm ? " afternoon" : am ? " morning" : ""}`.trim();
-        text = lang === "ar" ? `${when} ما عندي وقت فاضي للمعاينة. هذي أقرب المواعيد، وإذا تبا ${when} بالذات قول لي الساعة وأرسلها للفريق يأكدونها.\n\n${text}`
-          : `There's no free viewing time ${when}. These are the nearest ones; if you want ${when} specifically, tell me the hour and I'll send it to the team to confirm.\n\n${text}`;
-        (ctx.guard ??= []).push(`asked ${when}, listed times don't fit`);
+        const when = lang === "ar" ? `${rel === 1 ? "باكر" : rel === 0 ? "اليوم" : wd ? `يوم ${wd[2]}` : ""}${pm ? " العصر" : am ? " الصبح" : ""}`.trim()
+          : `${rel === 1 ? "tomorrow" : rel === 0 ? "today" : wd ? `on ${wd[3]}` : ""}${pm ? " afternoon" : am ? " morning" : ""}`.trim();
+        const only = /(الا|إلا|بس |فقط|ما يناسبني غير|only|just)/i.test(ask);
+        const q = only ? await runTool("request_viewing", { code, preferred_time: ask.slice(0, 200) }, ctx).catch(() => null) as { ok?: boolean } | null : null;
+        if (q?.ok) text = lang === "ar" ? `${when} ما عندي وقت فاضي في التقويم، فأرسلت طلب معاينة بهالوقت للفريق، وبيأكدون لك الموعد هني إن شاء الله.`
+          : `There's no free calendar time ${when}, so I've sent a viewing request for that time to the team; they'll confirm with you here.`;
+        else if (!/(ما (عندنا|عندي|في|فيه) (مواعيد|موعد|وقت)|لا يوجد موعد|مو متاح|غير متاح|مافي وقت|not available|no (free )?(slots?|times?)|isn'?t free|fully booked)/i.test(text))
+          text = lang === "ar" ? `${when} ما عندي وقت فاضي للمعاينة. هذي أقرب المواعيد، وإذا تبا ${when} بالذات قول لي الساعة وأرسلها للفريق يأكدونها.\n\n${text}`
+            : `There's no free viewing time ${when}. These are the nearest ones; if you want ${when} specifically, tell me the hour and I'll send it to the team to confirm.\n\n${text}`;
+        (ctx.guard ??= []).push(`asked ${when}, listed times don't fit${q?.ok ? " → team request" : ""}`);
       }
     }
   }

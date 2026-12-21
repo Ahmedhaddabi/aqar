@@ -588,6 +588,12 @@ try {
       (req) => ({ text: `المواعيد المتاحة:\n1. ${String(lastToolResults(req)[0]?.times?.[0]?.say ?? "")}\nأي وقت يناسبك؟ ${tag}-A1` })]) });
     check("asked 'tomorrow afternoon', none free then: said plainly before the other times", /^باكر العصر ما عندي وقت فاضي/.test(taOut.text ?? ""), taOut.text);
     await db.delete(settings).where(eq(settings.key, "viewingBlocks"));
+    // "Only Friday morning suits me" and the model lists other days: the team gets a request for Friday.
+    const fo = await customerSays("+96890000140", `ابا معاينة ${tag}-A1 بس ما يناسبني الا يوم الجمعة الصبح`);
+    made.contacts.push(fo.contactId);
+    const foOut = await agentReply(fo.contactId, fo.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A1` } }] }),
+      (req) => ({ text: `المواعيد:\n1. ${String(lastToolResults(req)[0]?.times?.[0]?.say ?? "")}\nللأسف لا يوجد موعد يوم الجمعة. ${tag}-A1` })]) });
+    check("only Friday suits, the model listed other days: the team gets a Friday request", /أرسلت طلب معاينة/.test(foOut.text ?? ""), foOut.text);
   }
   const bc = await waIn(phone2, { type: "text", text: { body: "Sunday 15:00 please" } });
   const rbc = await agentReply(voiceIn.contactId, bc.inbound[0].messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "Got it! One moment, please...\n(Booking confirmed!)\nYour viewing is now scheduled!" })]) });

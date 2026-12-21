@@ -118,5 +118,10 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
     async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":2,"topic":"size"},{"n":4,"topic":"price per m²"}]}' } }] }), "m");
   check("'Size: not specified' and a rounded tool figure stay", !!fc4 && /not specified/.test(fc4.text) && /2\.35/.test(fc4.text) && fc4.removed.length === 0, JSON.stringify(fc4));
 }
+{
+  const fc5 = await factCheck("عندك هالمواعيد:\n1. الأربعاء ٩ ص\nما شي موعد في ٦ الصبح.", { data: '{"code":"AQ-1005","times":[{"say":"الأربعاء ٩ ص"}]}', rules: "", chat: "" },
+    async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":3,"topic":"no 6am slot"}]}' } }] }), "m");
+  check("'no slot at 6am' after the calendar was read stays", !!fc5 && /٦ الصبح/.test(fc5.text) && fc5.removed.length === 0, JSON.stringify(fc5));
+}
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);
