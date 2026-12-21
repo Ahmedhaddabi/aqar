@@ -515,6 +515,9 @@ try {
   const dists = none2.nearestElsewhere.map((x) => x.distanceKm ?? 999);
   check("nothing in the area: nearest real listings elsewhere, nearest first, with distance", none2.count === 0 && none2.nearestElsewhere.length > 0
     && dists.every((d, i) => i === 0 || d >= dists[i - 1]) && none2.nearestElsewhere.every((x) => !x.code.endsWith("-H1")) && none2.note.includes("nearest"), JSON.stringify(none2).slice(0, 300));
+  const villaCtx = { ...vctx, lastAsk: "ابي فيلا للايجار في القرم" };
+  const none3 = await runTool("search_properties", { purpose: "rent", area_ids: [qurum.id] }, villaCtx) as { count: number; nearestElsewhere: { code: string; type: string }[] };
+  check("nothing in the area: nearest are only the type asked (a villa seeker never gets flats, shops or rooms)", none3.count === 0 && none3.nearestElsewhere.every((x) => /villa/i.test(x.type)), JSON.stringify(none3).slice(0, 300));
   const anyRes = await runTool("search_properties", { purpose: "any", area_ids: [khoudh.id, qurum.id], max_price: 500 }, vctx) as { listings: { code: string; purpose: string }[] };
   const anyCodes = anyRes.listings.map((l) => l.code);
   check("rent or buy ('any'): both rentals and sales, budget not mixed across them", anyCodes.includes(`${tag}-A1`) && anyCodes.includes(`${tag}-V1`)
@@ -872,6 +875,19 @@ try {
     ]) });
     const upQ = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, up.contactId));
     check("offer + 6 months upfront: listed price, offer to the team, no 'budget' talk, no lease-policy refusal", /380/.test(upOut.text ?? "") && !/budget|سياسة الإيجار|policy/i.test(upOut.text ?? "") && upQ.length === 1, JSON.stringify({ t: upOut.text, q: upQ.map((q) => q.summary) }));
+  }
+  {
+    // "انا رجال" + a women-only room, with photos sent: it is not offered (and no photos of it).
+    await db.update(properties).set({ descriptionAr: "غرفة للطالبات والموظفات فقط", descriptionEn: "For female students and employees only" }).where(eq(properties.code, `${tag}-A3`));
+    const mr = await customerSays("+96890000125", "انا رجال وابي غرفة للايجار في الخوض");
+    made.contacts.push(mr.contactId);
+    const mrOut = await agentReply(mr.contactId, mr.messageId, { waitMs: 0, chat: fakeAi([
+      () => ({ tools: [{ name: "search_properties", input: { purpose: "rent", areas: ["Al Khoudh"] } }] }),
+      () => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A3` } }] }),
+      () => ({ text: `الغرفة للإيجار في الخوض: الإيجار 300 ريال بالشهر.\nhttp://localhost:3000/ar/properties/${tag}-A3\n\nتبا صور أو موعد معاينة؟` }),
+    ]) });
+    check("man + women-only room (photos path): not offered as fitting, says women only", /(للطالبات والموظفات|للنساء|women)/.test(mrOut.text ?? "") && !(mrOut.photos ?? 0), JSON.stringify({ t: mrOut.text, p: mrOut.photos, g: mrOut.guard }));
+    await db.update(properties).set({ descriptionAr: "", descriptionEn: "" }).where(eq(properties.code, `${tag}-A3`));
   }
   {
     // The fact check (second AI look) drops a sentence nothing backs up, asks the team, and tells the customer.

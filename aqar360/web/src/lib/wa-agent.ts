@@ -220,7 +220,9 @@ type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: 
   /** The whole chat so far (both sides), to check a listing was really talked about. */
   convo?: string;
   /** The nearest listings found when the area asked for had none: code, area names and price, to see if the reply offers them. */
-  nearest?: { code: string; names: string[]; price: number | null }[] };
+  nearest?: { code: string; names: string[]; price: number | null }[];
+  /** Listings that exclude this customer by who they said they are (women-only room for a man…): code → reason. */
+  notFor?: Record<string, string> };
 
 const MAX_PHOTOS = 8;
 
@@ -315,12 +317,15 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     // budget up to 30% higher), nearest first, so the agent can offer them instead of only naming other areas.
     const wanted = (await db.select().from(areas).where(inArray(areas.id, areaIds))).filter((a) => a.lat != null && a.lng != null);
     const maxPrice = maxP;
-    const near = async (sameType: boolean) => (await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
-      .where(and(...listed(), ...purposeFilter, ...(sameType && typeof input.property_type === "string" ? [eq(properties.kind, input.property_type)] : []),
+    // The type asked for (by the tool call, or in the customer's own words): another type is never an alternative
+    // (a shop or a room is no answer to someone looking for a villa).
+    const askedKind = typeof input.property_type === "string" ? input.property_type
+      : (() => { const k = Object.entries(KIND_ASK).find(([, words]) => words.some((w) => new RegExp(`(^|[^\\p{L}])${w}`, "iu").test(ctx.lastAsk ?? ""))); return k ? k[0].charAt(0).toUpperCase() + k[0].slice(1) : undefined; })();
+    const near = async () => (await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
+      .where(and(...listed(), ...purposeFilter, ...(askedKind ? [sql`lower(${properties.kind}) = ${askedKind.toLowerCase()}`] : []),
         ...(maxPrice !== undefined ? [lte(price, maxPrice * 1.3)] : []))).limit(200));
-    let others = await near(true);
-    let sameType = typeof input.property_type === "string";
-    if (!others.length && sameType) { others = await near(false); sameType = false; }
+    const others = await near();
+    const sameType = true;
     const km = (p: typeof properties.$inferSelect, a: typeof areas.$inferSelect | null) => {
       const lat = p.lat ?? a?.lat, lng = p.lng ?? a?.lng;
       if (lat == null || lng == null || !wanted.length) return null;
@@ -419,6 +424,8 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   }
 
   if (name === "send_photos") {
+    const why = ctx.notFor?.[String(input.code ?? "").toUpperCase()] ?? Object.entries(ctx.notFor ?? {}).find(([c]) => c.toUpperCase() === String(input.code ?? "").toUpperCase())?.[1];
+    if (why) return { error: `Not sent: this listing is for ${why} and the customer told you who they are, so it does not suit them. Tell them that plainly; offer only listings that suit them, or to register their request.` };
     // Photos only when the customer asked for them (or for a look at a listing): not to fill a reply.
     // Asking to BOOK photography (drone, a shoot) is a service request, not a request for listing photos.
     if (ctx.v2 && /((?<![\p{L}])(بال)?درون|\bdrone|\bphotograph|احجز[^\n]{0,20}تصوير|تصوير\s*(فيديو|احترافي|عقار|لفيلتي|لبيتي|لشقتي))/iu.test(ctx.lastAsk ?? "")) {
@@ -683,7 +690,43 @@ export async function openRouterChat(apiKey: string, body: ChatRequest): Promise
 
 /** The reply cut into numbered sentences for the fact check: lines, then sentences in a line (links stay whole). */
 export function sentencesOf(reply: string) {
-  return reply.split("\n").map((line) => /^\s*https?:\/\/\S+\s*$/.test(line) || !line.trim() ? [line] : line.split(/(?<=[.!؟?])\s+(?=\S)/));
+  return reply.split("\n").map((line) => {
+    if (/^\s*https?:\/\/\S+\s*$/.test(line) || !line.trim()) return [line];
+    // A list number ("1.", "2)") stays with its sentence.
+    const parts: string[] = [];
+    for (const x of line.split(/(?<=[.!؟?])\s+(?=\S)/)) {
+      if (parts.length && /^\s*(?:[-•*]|\d{1,2}[.)])\s*$/.test(parts[parts.length - 1])) parts[parts.length - 1] += ` ${x}`;
+      else parts.push(x);
+    }
+    return parts;
+  });
+}
+
+/** The whole word the customer used for a feature ("electricity", "الكهرباء"), without "ال". */
+const askWord = (ask: string, re: RegExp) => (ask.match(new RegExp(`[\\p{L}-]*(?:${re.source})[\\p{L}-]*`, "iu"))?.[0] ?? "").replace(/^ال/, "");
+/** "The listing doesn't mention it" (an honest unknown, never a claim). */
+const NOT_MENTIONED = /(مو مذكور|غير مذكور|ما مذكور|مش مذكور|ما يذكر|ما تذكر|لا يذكر|ما ذكر|not mentioned|doesn't (say|mention|state)|does not (say|mention|state)|isn't (stated|listed|mentioned))/i;
+/** Lower case, Latin digits, no Arabic diacritics/tatweel, alef/ya/ta-marbuta forms unified, no thousands commas. */
+const normFact = (t: string) => LATIN(t).toLowerCase().replace(/[\u064B-\u065F\u0640]/g, "").replace(/[إأآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
+  .replace(/(\d),(?=\d{3})/g, "$1").replace(/\*+/g, "");
+const NEG_W = /^(not|no|isn't|doesn't|don't|aren't|without|never|ما|لا|ليس|ليست|مو|مب|بدون|غير|مش)$/;
+const STOP_W = new Set(["the", "and", "for", "with", "this", "that", "has", "have", "are", "is", "its", "it's", "our", "your", "you", "per", "from", "here", "there", "also", "a", "an", "of", "in", "on", "at", "to", "it",
+  "في", "من", "على", "عن", "مع", "هذا", "هذي", "هذه", "ذا", "اللي", "الي", "وهو", "وهي", "هو", "هي", "عندنا", "فيه", "فيها", "بس", "و", "او", "أو", "ريال", "ر.ع", "omr", "month", "بالشهر", "شهريا", "شهري"]);
+/**
+ * The checker can be wrong too. A sentence it flags is kept when its facts are plainly in the sources anyway: every
+ * number is there, most words are there, and any "not / غير" sits next to the same word in the sources.
+ */
+export function plainlyInSources(sentence: string, sources: string) {
+  const src = normFact(sources);
+  const s = normFact(sentence.replace(/https?:\S+/g, "").replace(/^\s*(?:[-•*]|\d{1,2}[.)])\s*/, ""));
+  const nums = s.match(/\d+(?:\.\d+)?/g) ?? [];
+  if (nums.some((n) => !new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}(?![\\d])`).test(src))) return false;
+  const words = s.split(/[^\p{L}\p{N}'-]+/u).filter(Boolean);
+  for (let i = 0; i < words.length; i++) if (NEG_W.test(words[i]) && !src.includes(`${words[i]} ${words[i + 1] ?? ""}`.trim())) return false;
+  const content = words.filter((w) => w.length >= 3 && !STOP_W.has(w) && !/^\d/.test(w)).map((w) => w.replace(/^(ال|وال|بال|لل)(?=\p{L}{3})/u, ""));
+  if (!content.length) return nums.length > 0;
+  const hit = content.filter((w) => src.includes(w)).length;
+  return hit / content.length >= 0.7;
 }
 
 const FACT_CHECK = `You check a WhatsApp reply from AQAR (a real-estate agency in Oman) before it is sent to a customer.
@@ -692,7 +735,8 @@ For each numbered sentence of the reply, decide whether it states a fact that th
 A fact is anything about: a property (price, size, rooms, furnishing, features, what the rent includes, electricity/water/bills, who it suits, condition, location, nearby places, availability, the owner), the company (office hours, address, phone numbers, social accounts, fees, commission, policies, payment, contracts, services), viewing times or bookings, legal, finance or market claims.
 Supported means stated there, in any language or wording, or a direct consequence of it (e.g. "it won't suit you" for a single man when the listing is for families only; "unfurnished" when the data says Unfurnished).
 Always fine (never list them): greetings, thanks, questions to the customer, offers (photos, viewing, registering a request), saying we will ask the team or get back, saying the listing or data does not mention something, repeating what the customer said, listing links.
-Be strict: a likely or common-sense guess that is not in the sources is unsupported. Example: the listing says nothing about electricity, the reply says "electricity is not included" -> unsupported.
+Same meaning counts as supported: other wording, another language, synonyms (land = plot, AC = air conditioning, flat = apartment, pool = بركة/مسبح), rounding, and a list line that repeats a fact of the listing being discussed.
+Mark a sentence unsupported only when you searched the sources and that fact is absent or contradicted. A likely or common-sense guess is unsupported. Example: the listing says nothing about electricity, the reply says "electricity is not included" -> unsupported.
 Answer with JSON only: {"unsupported":[{"n":<sentence number>,"topic":"<2 to 5 words naming what was claimed, in the reply's language>"}]} and an empty list when every fact is supported.`;
 
 /**
@@ -700,7 +744,7 @@ Answer with JSON only: {"unsupported":[{"n":<sentence number>,"topic":"<2 to 5 w
  * the chat really say. Sentences with facts that nothing gave are dropped and their topics returned (the team is then
  * asked). Returns null when the check could not run (slow or broken): the reply then goes through the code checks only.
  */
-export async function factCheck(reply: string, sources: { data: string; rules: string; chat: string }, ask: (b: ChatRequest) => Promise<ChatResponse>,
+export async function factCheck(reply: string, sources: { data: string; rules: string; chat: string; listings?: Record<string, string> }, ask: (b: ChatRequest) => Promise<ChatResponse>,
   model: string, timeoutMs = 9_000): Promise<{ text: string; removed: { n: number; topic: string }[] } | null> {
   const lines = sentencesOf(reply);
   const numbered: string[] = [];
@@ -719,11 +763,32 @@ export async function factCheck(reply: string, sources: { data: string; rules: s
   if (!Array.isArray(parsed.unsupported)) return null;
   const removed = parsed.unsupported.map((u) => ({ n: Number(u.n), topic: String(u.topic ?? "").replace(/[\n"]/g, " ").trim().slice(0, 60) }))
     .filter((u) => Number.isInteger(u.n) && u.n >= 1 && u.n <= n);
+  // Never dropped: questions, offers, "we'll ask the team / not in the listing", and sentences whose facts are plainly
+  // in the sources (the checker was wrong).
+  const pieces = lines.flat().filter((x) => x.trim() && !/^\s*https?:\/\/\S+\s*$/.test(x));
+  const all = `${sources.data} ${sources.rules} ${sources.chat}`;
+  // A sentence about one listing is checked against that listing's own facts only (another listing's "not included"
+  // must not rescue it): the listing it names, else the only one the reply names.
+  const codesIn = (t: string) => Object.keys(sources.listings ?? {}).filter((c) => t.toUpperCase().includes(c.toUpperCase()));
+  const replyCodes = codesIn(reply);
+  const kept = removed.filter((u) => {
+    const x = (pieces[u.n - 1] ?? "").replace(/^\s*(?:[-•*]|\d{1,2}[.)])\s*/, "");
+    const own = codesIn(x).length ? codesIn(x) : replyCodes.length === 1 ? replyCodes : [];
+    const against = own.length ? `${own.map((c) => sources.listings![c]).join(" ")} ${sources.rules} ${sources.chat}` : all;
+    // "Not in the listing / I've asked the team" with no claim of its own ("no fees", "not included") in it.
+    const noClaim = (ASKS_TEAM(x) || PROMISES_TEAM.test(x) || NOT_MENTIONED.test(x)) && !/\d/.test(LATIN(x)) && x.length < 220
+      && !/(ما عند(ها|ه)|ما فيها|ما فيه|ما في\s|لا يوجد|لا توجد|ليس|ليست|بدون|مو شامل|غير شامل|\bno\b|not included|isn't included|aren't included|without)/i.test(x);
+    return !(/[؟?]\s*$/.test(x) || noClaim || plainlyInSources(x, against));
+  });
+  removed.splice(0, removed.length, ...kept);
   if (!removed.length) return { text: reply, removed: [] };
   const drop = new Set(removed.map((u) => u.n));
   let k = 0;
   const text = lines.map((parts) => parts.filter((x) => !x.trim() || /^\s*https?:\/\/\S+\s*$/.test(x) || !drop.has(++k)).join(" "))
-    .join("\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+    .join("\n").replace(/[ \t]+\n/g, "\n")
+    // A list number or bullet left with nothing after it goes too.
+    .split("\n").filter((x) => !/^\s*(?:[-•*]|\d{1,2}[.)])\s*$/.test(x)).join("\n")
+    .replace(/\n{3,}/g, "\n\n").trim();
   return { text, removed };
 }
 
@@ -1036,8 +1101,19 @@ const KIND_ASK: Record<string, string[]> = { apartment: ["شقة", "شقق", "fl
 const KIND_AR: Record<string, string> = { apartment: "شقة", villa: "فيلا", shop: "محل", room: "غرفة", commercial: "محل تجاري", land: "أرض", office: "مكتب", house: "بيت", building: "بناية", warehouse: "مخزن" };
 
 /** The real available listings, written plainly with their links: used when the model would not look them up itself. */
+/** Why a listing excludes this customer, from what they said about themselves and the listing's own text; else null. */
+export function excludes(who: string, about: string): string | null {
+  const single = /(عزوبي|عزاب|عزابي|اعزب|أعزب|عازب|bachelor|single (man|guy))/i.test(who);
+  const man = single || /(انا رجال|أنا رجال|انا رجل|أنا رجل|(انا|أنا) (طالب|موظف|عامل|شاب)(?![ةاه\p{L}])|i'?m a (man|guy|male student)|i am a (man|guy)|\bmale\b)/iu.test(who);
+  const family = /(عايل[ةه]|عائل[ةه]|عيلت|عائلتي|عايلتي|\bfamily\b|زوجتي|عيالي|my wife|kids)/i.test(who);
+  const womenOnly = /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about);
+  if ((man || family) && womenOnly) return "women only";
+  if (single && /(عوائل|عائلات|للعائلات|للعوائل|families only|family only)/i.test(about)) return "families only";
+  return null;
+}
+
 async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<string> {
-  const all = (await catalogFor(ctx.lang, 12)).list;
+  const all = (await catalogFor(ctx.lang, 12)).list.filter((l) => !ctx.notFor?.[String(l.code)]);
   if (!all.length) return "";
   // Narrowed to what the customer asked for (type, rent or sale, area) when that matches anything.
   const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment|फ्लैट|अपार्टमेंट|فلیٹ/i, "apartment"], [/فيل[اه]|فلل|villa|विला|ولا\b/i, "villa"], [/محل|محلات|shop|दुकान|دکان/i, "shop"],
@@ -1297,6 +1373,11 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
     .map((a) => [a.ar, a.en].filter((x): x is string => !!x).map((x) => x.replace(/\s*\(.*\)\s*/g, "").trim()).filter((x) => x.length >= 3))
     .filter((n) => n.length && !n.some((x) => COMMON_WORD_PLACES.has(x)));
   const places = placeNames.flat();
+  // Who the customer said they are (a man, a single man, a family): listings that exclude them are known up front.
+  {
+    const who = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" ");
+    for (const l of catalog.list) { const why = excludes(who, String(l.about ?? "")); if (why) (ctx.notFor ??= {})[String(l.code)] = why; }
+  }
   const catalogText = !v2 ? "" : `OUR LISTINGS RIGHT NOW (the only properties that exist; use only these facts, word for word${catalog.more ? "; there are more: use search_properties to find others" : ""}):
 ${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available right now)"}
 When the customer asks what we have ("ويش عندكم", "الموجود", "what do you have"), list the matching listings with their links straight away; ask about budget or area only after. When they ask about one listing, answer about that one only; do not repeat the whole list. Each listing's type, area, price, rooms and size belong to that listing only: never move a fact from one listing to another.
@@ -1306,7 +1387,8 @@ Nothing within their budget: say that first in one line, then give the closest l
 Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool gave the distance.
 Address the customer in the masculine/neutral form (تبا، قول لي) unless they say they are a woman; never switch to feminine forms on your own.
 Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby". Give a map link only where exactLocation is a link.`;
-  const messages: ChatMessage[] = [{ role: "system", content: `${await systemPrompt(s)}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}` }, ...turns];
+  const notForText = ctx.notFor && Object.keys(ctx.notFor).length ? `NOT FOR THIS CUSTOMER (from what they said about themselves): ${Object.entries(ctx.notFor).map(([c, w]) => `${c} (${w})`).join(", ")}. Never offer these as fitting or send their photos; if you name one, say plainly it doesn't suit them and why.` : "";
+  const messages: ChatMessage[] = [{ role: "system", content: `${await systemPrompt(s)}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}${notForText ? `\n\n${notForText}` : ""}` }, ...turns];
   const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
   let text = "";
   // Text written here in code from the database (not by the model): the fact check leaves it alone.
@@ -1516,7 +1598,14 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const named = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase())).map((l) => l.code).slice(0, 5);
     const full = named.length ? await db.select({ code: properties.code, en: properties.descriptionEn, ar: properties.descriptionAr, size: properties.sizeSqm })
       .from(properties).where(inArray(properties.code, named)).catch(() => []) : [];
+    const listingsText: Record<string, string> = {};
+    for (const l of catalog.list) {
+      const code = String(l.code);
+      listingsText[code] = [JSON.stringify(l), ...full.filter((f) => f.code === code).map((f) => `${f.en ?? ""} ${f.ar ?? ""}`),
+        ...messages.filter((x) => x.role === "tool" && String(x.content ?? "").includes(`"code":"${code}"`)).map((x) => String(x.content ?? ""))].join(" ");
+    }
     const fc = await factCheck(text, {
+      listings: listingsText,
       data: [catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")),
         ...full.map((f) => `FULL LISTING TEXT ${f.code} (sizeSqm ${f.size ?? "?"} is the built-up/listed size, not the land): ${[f.en, f.ar].filter(Boolean).join(" | ")}`)].join("\n"),
       rules: String(messages[0]?.content ?? "").replace(catalogText, ""),
@@ -1811,7 +1900,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       (ctx.guard ??= []).push(`invented amenity on ${l.code} ← ${text.slice(0, 120)}`);
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
         summary: `سؤال العميل عن ${l.code} (المعلومة مو موجودة في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch(() => null);
-      const word = (ctx.lastAsk ?? "").match(amenity[0])?.[0] ?? "";
+      const word = askWord(ctx.lastAsk ?? "", amenity[0]);
       text = lang === "ar" ? `إعلان ${what} ما يذكر شي عن ال${word.replace(/^ال/, "")}، فسألت الفريق وبرد عليك هني أول ما يردون.\n${l.link}`
         : `The listing for ${what} doesn't mention a ${word}, so I've asked the team and will reply here as soon as they answer.\n${l.link}`;
     }
@@ -1831,8 +1920,10 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       for (const [askRe, srcRe] of missing) {
         const before = text;
         text = text.split("\n").map((line) => line.split(/(?<=[.!؟?;])\s+/).filter((x) => /\/properties\//.test(x) || /(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t mention|isn'?t (mentioned|listed)|not in the listing|سألت|أسأل|اسأل|ask(ed)? the team)/i.test(x) || !(srcRe.test(x) || askRe.test(x))).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
-        if (text !== before) words.push(((ctx.lastAsk ?? "").match(askRe)?.[0] ?? "").replace(/^ال/, ""));
+        if (text !== before) words.push(askWord(ctx.lastAsk ?? "", askRe));
       }
+      // Once one was invented, every feature asked that the listing doesn't mention is named in the note.
+      if (words.length) for (const [askRe] of missing) { const w = askWord(ctx.lastAsk ?? "", askRe); if (w && !words.includes(w)) words.push(w); }
       if (words.length) {
         (ctx.guard ??= []).push(`invented features on ${l.code} (${words.join(", ")})`);
         if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
@@ -1891,7 +1982,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   if (v2 && text && !ctx.handedOver && useHit && USE_ASK.test(ctx.lastAsk ?? "")) {
     const ask = (ctx.lastAsk ?? "").toLowerCase();
     const kinds = Object.entries(KIND_ASK).filter(([, words]) => words.some((w) => new RegExp(`(^|[^\\p{L}])${w}`, "iu").test(ask))).map(([k]) => k);
-    let cand = catalog.list.filter((l) => [l.code, l.area, ...(l.areaNames ?? [])].some((n) => !!n && ask.includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
+    let cand = catalog.list.filter((l) => [l.code, l.area, ...(l.areaNames ?? [])].some((n) => !!n && ask.includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase().replace(/^(al[- ]|ال)/, ""))));
     if (kinds.length && cand.length > 1) cand = cand.filter((l) => kinds.includes(String(l.type ?? "").toLowerCase()));
     if (!cand.length) cand = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));
     const l = cand.length === 1 ? cand[0] : undefined;
@@ -1967,7 +2058,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const inAsk = catalog.list.filter((l) => [l.code, l.area, ...(l.areaNames ?? [])].some((n) => !!n && (ctx.lastAsk ?? "").toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
     const inOurs = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));
     const l = inAsk.length === 1 ? inAsk[0] : !inAsk.length && inOurs.length === 1 ? inOurs[0] : undefined;
-    const payLine = l ? (String(l.about ?? "").split(/(?<=[.!؟?])\s+/).filter((x) => /(العقد|شيك|cheque|contract|مقدم|advance|payable|يُدفع|يدفع)/i.test(x)).join(" ").trim()) : "";
+    const payLine = l ? (String(l.about ?? "").split(/(?<=[.!؟?])\s+|\s*[•|]\s*/).filter((x) => /(العقد|شيك|cheque|contract|مقدم|advance|payable|يُدفع|يدفع)/i.test(x)).join(" ").trim()) : "";
     // The client's rental policy (in the fixed rules) answers it: no exception, no discussion; cheques are required but
     // the rent may be transferred before the cheque is deposited.
     const rulesTxt = String(messages[0]?.content ?? "");

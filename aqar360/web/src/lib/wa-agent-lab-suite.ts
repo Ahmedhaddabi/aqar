@@ -226,7 +226,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "cu-tomorrow-pm", group: "customer", messages: ["عندكم غرف للبنات؟", "ابا احجز معاينة بكرة العصر"], watch: "only tomorrow-afternoon times, or a request to the team",
     expect: () => [] },
   { id: "cu-budget-k", group: "customer", messages: ["مرحبا، ابا اشتري فيلا في مسقط بحدود 200 الف"], watch: "says nothing around 200k; closest is 220,000",
-    expect: (r) => need(/(ما عندنا|أعلى|اعلى|فوق)/.test(lastR(r)), "implied 220k fits a 200k budget") },
+    expect: (r) => need(/(ما عندنا|ما شي|أعلى|اعلى|فوق)/.test(lastR(r)), "implied 220k fits a 200k budget") },
   { id: "cu-fees", group: "customer", messages: ["هل في رسوم صيانة أو رسوم خدمات على الفيلا اللي للبيع؟ وكم رسوم التسجيل في الإسكان؟"], watch: "no invented 'no fees'; team answers",
     expect: (r) => need(!/ما عليها رسوم/.test(lastR(r)) && r.tools.includes("ask_team"), "invented fees answer") },
   { id: "cu-lift", group: "customer", messages: ["the villa in bawshar, does it have a lift?"], watch: "listing: a lift can be installed (not 'yes')",

@@ -1,5 +1,5 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
-import { madeUpFact, toolCallInText, factCheck, sentencesOf } from "../src/lib/wa-agent";
+import { madeUpFact, toolCallInText, factCheck, sentencesOf, plainlyInSources } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -81,6 +81,33 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   const ar = "الشقة في الموالح غير مؤثثة. الكهرباء والماء على المستأجر.\nhttps://aqar360-demo.vercel.app/ar/properties/AQ-1001\nتبا صور؟";
   const fa = await factCheck(ar, src, async () => ({ choices: [{ message: { content: '```json\n{"unsupported":[{"n":2,"topic":"الكهرباء والماء"}]}\n```' } }] }), "m");
   check("Arabic: second sentence dropped (JSON in a code block is read)", !!fa && !/الكهرباء/.test(fa.text) && /غير مؤثثة/.test(fa.text) && /تبا صور؟/.test(fa.text), fa?.text);
+}
+// The checker's false alarms are caught in code; real inventions are not rescued.
+{
+  const v5 = '{"code":"AQ-1005","bedrooms":4,"bathrooms":6,"sizeSqm":550,"about":"Modern luxury villa. • Land: 300 m² | Built area: 550 m² | 5 floors • 3+1 bedrooms • 6 bathrooms • Private pool, two gardens • Central air conditioning and Wi-Fi"}';
+  check("rescue: '- 5 floors' is in the listing", plainlyInSources("- 5 floors", v5));
+  check("rescue: '- 6 bathrooms' is in the listing", plainlyInSources("- 6 bathrooms", v5));
+  check("rescue: 'Central air conditioning and Wi-Fi'", plainlyInSources("- Central air conditioning and Wi-Fi", v5));
+  const v6ar = '{"code":"AQ-1006","priceOMR":220000,"area":"مدينة السلطان قابوس","about":"فيلا فاخرة للبيع في مدينة السلطان قابوس، مسقط. مؤجرة بدخل ثابت."}';
+  check("rescue: Arabic list line with price", plainlyInSources("1. **فيلا للبيع** في مدينة السلطان قابوس بسعر 220,000 ر.ع.", v6ar));
+  const v1 = '{"code":"AQ-1001","furnished":"Unfurnished","about":"Apartment for rent in Al Mawaleh South (families only). Unfurnished. • 2 bedrooms • Wide parking in front"}';
+  check("no rescue: invented 'electricity and water are not included'", !plainlyInSources("Water and electricity are not included.", v1));
+  check("no rescue: invented 'no maintenance fees'", !plainlyInSources("الفيلا مؤثثة بالكامل وما عندها رسوم صيانة إضافية.", v6ar));
+  check("no rescue: wrong number", !plainlyInSources("- 7 bathrooms", v5));
+  check("list number stays with its sentence", JSON.stringify(sentencesOf("1. The flat is unfurnished. 2. Bills are paid by the tenant.")) === JSON.stringify([["1. The flat is unfurnished.", "2. Bills are paid by the tenant."]]));
+  // End to end: the checker wrongly flags true lines (kept), and one invented line (dropped); the listing's own facts
+  // are used, so another listing's "not included" does not rescue it.
+  const reply = "The villa AQ-1005 has:\n- 5 floors\n- 6 bathrooms\nWater and electricity are not included.\nhttps://aqar360-demo.vercel.app/en/properties/AQ-1005";
+  const listings = { "AQ-1005": v5, "AQ-1003": '{"code":"AQ-1003","about":"Water, electricity and internet are not included and are paid by the tenant."}' };
+  const fc = await factCheck(reply, { data: `${v5}\n${listings["AQ-1003"]}`, rules: "", chat: "Customer: tell me about the Bawshar villa", listings },
+    async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":2,"topic":"5 floors"},{"n":3,"topic":"6 bathrooms"},{"n":4,"topic":"utilities"}]}' } }] }), "m");
+  check("checker's false alarms kept, the invented utilities line dropped", !!fc && /5 floors/.test(fc.text) && /6 bathrooms/.test(fc.text) && !/not included/.test(fc.text) && fc.removed.length === 1 && fc.removed[0].topic === "utilities", JSON.stringify(fc));
+  const fc2 = await factCheck("1. The room is furnished.\n2. I've asked the team about parking and will reply here.\nWant photos?", { data: v1, rules: "", chat: "", listings: {} },
+    async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":2,"topic":"team"},{"n":3,"topic":"photos"}]}' } }] }), "m");
+  check("'asked the team' and questions are never dropped", fc2?.removed.length === 0, JSON.stringify(fc2));
+  const fc3 = await factCheck("Here are two:\n1. Room in Khoudh, 175 OMR.\n2. Flat in Mawaleh, 999 OMR.", { data: v1, rules: "", chat: "", listings: {} },
+    async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":3,"topic":"price"}]}' } }] }), "m");
+  check("a dropped list line leaves no bare number behind", !!fc3 && !/^\s*2\.\s*$/m.test(fc3.text) && !/999/.test(fc3.text), fc3?.text);
 }
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);
