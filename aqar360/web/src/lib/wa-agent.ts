@@ -1857,7 +1857,10 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => ask.includes(w))).map(([k]) => k);
     const fits = kinds.length !== 1 ? [] : catalog.list.filter((l) => String(l.type ?? "").toLowerCase() === kinds[0]
       && (wantsRent === wantsBuy || (wantsRent ? l.purpose.startsWith("rent") : !l.purpose.startsWith("rent"))));
-    if (fits.length && /[؟?]/.test(text)) {
+    // Not when the question was passed to the team (a pets/rules question about one listing), and not when a place was
+    // named (that listing, or "nothing in Sohar", is answered by the place checks).
+    const namedPlace = places.some((p) => p.length >= 3 && ask.includes(p.toLowerCase().replace(/^(al[- ]|ال)/, "")));
+    if (fits.length && /[؟?]/.test(text) && !ASKS_TEAM(text) && !ctx.used?.includes("ask_team") && !namedPlace) {
       const lines = fits.slice(0, 5).map((l) => {
         const rent = l.purpose.startsWith("rent"), price = Number(l.priceOMR ?? 0).toLocaleString("en-US");
         return lang === "ar" ? `- ${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""} بـ ${price} ريال${rent ? " بالشهر" : ""}:\n${l.link}`
