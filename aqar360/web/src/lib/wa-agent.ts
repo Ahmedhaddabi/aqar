@@ -666,13 +666,13 @@ export type AgentDeps = {
 };
 /** A reply that talks about sending photos, in Arabic or English. */
 /** The reply says the team will be asked / will get back (so a question must reach the admin). */
-const PROMISES_TEAM = /(check|confirm|ask|verify)[^.\n]{0,30}\b(team|colleagues)\b|\bteam\b[^.\n]{0,25}(notified|informed|will (get back|reply|confirm|let you know))|get back to you|(أتحقق|أتأكد|أسأل|سأسأل|راح أسأل|بسأل|أراجع|أرجع|سأرجع|أتواصل)[^.\n]{0,30}(الفريق|فريق|الإدارة|الزملاء)|(الفريق|فريق عقار)[^.\n]{0,25}(بيرد|سيرد|سيتواصل|سيؤكد|يرد عليك|بيرجع)|أرجع لك|ارجع لك|أعود إليك|(أ|ا)رد عليك|وأرد|وارد عليك|برد عليك|بخبرك/i;
+const PROMISES_TEAM = /(check|confirm|ask|verify)[^.\n]{0,30}\b(team|colleagues)\b|\bteam\b[^.\n]{0,25}(notified|informed|will (get back|reply|confirm|let you know))|get back to you|(أتحقق|أتأكد|أسأل|سأسأل|راح أسأل|بسأل|أراجع|أرجع|سأرجع|أتواصل)[^.\n]{0,30}(الفريق|فريق|الإدارة|الزملاء)|(الفريق|فريق عقار)[^.\n]{0,25}(بيرد|سيرد|سيتواصل|سيؤكد|يرد عليك|بيرجع)|(نوصل|أوصل|اوصل|بوصل|نرفع|أرفع|نحول|أحول|بحول)[^.\n]{0,30}(الفريق|للفريق)|(الفريق|للفريق)[^.\n]{0,25}(يواصلون|بيتواصلون|يتواصلون|يتواصل|بيتواصل|يكلمك)|أرجع لك|ارجع لك|أعود إليك|(أ|ا)رد عليك|وأرد|وارد عليك|برد عليك|بخبرك/i;
 /** Says it is checking WITH THE TEAM (then the team really is asked): not a stall. */
 const ASKS_TEAM = (t: string) => PROMISES_TEAM.test(t) && /(الفريق|فريق|الإدارة|\bteam\b)/i.test(t);
 /** "Your request is registered / we will register it". */
 const CLAIMS_SAVED = /(سجلت طلبك|سجّلت طلبك|تم تسجيل|راح نسجل|بنسجل|سنسجل|نسجل طلبك|سجلنا طلبك|طلبك مسجل|registered your request|saved your request|I've (registered|saved)|we'll (register|save) your)/i;
 /** The model talking about the system's nudges instead of to the customer. */
-const META_TALK = /(أصحح الرد|اصحح الرد|تصحيح الرد|الرد المصحح|ألتزم بالمعلومات|التزم بالمعلومات|حسب التعليمات|\(system\)|corrected (reply|response)|I'll correct (my|the) (reply|response)|sticking to the (data|information)|as instructed)/i;
+const META_TALK = /(^\s*(الزبون|العميل)\s+(طلب|يريد|يبغى|يبي|يسأل)|^\s*the customer (wants|asked|is asking|requested)|صور لعرضها|أصحح الرد|اصحح الرد|تصحيح الرد|الرد المصحح|ألتزم بالمعلومات|التزم بالمعلومات|حسب التعليمات|\(system\)|corrected (reply|response)|I'll correct (my|the) (reply|response)|sticking to the (data|information)|as instructed)/i;
 const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|بأرسل|بطرش|اطرش|أطرش)[^.\n]{0,25}(صور|الصور)|(صور|الصور)[^.\n]{0,20}(👇|تحت)|\b(send|sending|sent)\b[^.\n]{0,25}\b(photos?|pictures?|images?)\b|\b(photos?|pictures?)\b[^.\n]{0,15}(below|👇)/i;
 
 /** A customer message about property, prices, availability or viewings: the agent must check the data before replying. */
@@ -1257,7 +1257,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     if (lines.length) text = `${lines.join("\n")}\n\n${text}`;
   }
   // Talk about our own corrections ("OK, correcting the reply and sticking to the data:") never reaches the customer.
-  text = text.split("\n").filter((line) => !META_TALK.test(line)).join("\n").replace(/^\s+/, "");
+  text = text.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => !META_TALK.test(x)).join(" "))
+    .filter((line, i, all) => line.trim() || (i > 0 && all[i - 1].trim())).join("\n").replace(/^\s+/, "");
   // Photos with no words, when the customer asked about listings rather than for photos: say what they are.
   if (v2 && !text.trim() && ctx.photos.length && !ctx.handedOver && !ASKS_PHOTOS.test(ctx.lastAsk ?? "")) {
     text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "");
