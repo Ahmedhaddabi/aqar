@@ -839,6 +839,30 @@ try {
     check("two features asked, listing silent on bills: the invented 'not included' never reaches the customer", !/paid by the tenant|not included/.test(fzOut.text ?? ""), fzOut.text);
   }
   {
+    // A feature of one listing (central AC on A3) claimed for another (A1) never reaches the customer.
+    await db.update(properties).set({ descriptionEn: "Central air conditioning throughout", descriptionAr: "تكييف مركزي في كل المكان" }).where(eq(properties.code, `${tag}-A3`));
+    const ac = await customerSays("+96890000122", `الشقة ${tag}-A1 اللي في الخوض فيها تكييف مركزي؟`);
+    made.contacts.push(ac.contactId);
+    const acOut = await agentReply(ac.contactId, ac.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `نعم، الشقة ${tag}-A1 في الخوض فيها تكييف مركزي يغطي المكان بالكامل.\nhttp://localhost:3000/ar/properties/${tag}-A1` })]) });
+    check("AC of one listing claimed for another: no 'yes', the customer hears it's not in the listing", !/(نعم|إيه)[،,]?\s*الشقة/.test(acOut.text ?? "") && /(ما يذكر|مو مذكور|سألت الفريق|ما عندي معلومة)/.test(acOut.text ?? ""), acOut.text);
+    await db.update(properties).set({ descriptionEn: "", descriptionAr: "" }).where(eq(properties.code, `${tag}-A3`));
+  }
+  {
+    // The built-up size called the land size is caught; the plot size comes from the listing text.
+    await db.update(properties).set({ descriptionEn: "Villa plot: 200 m². Built-up area: 400 m²." }).where(eq(properties.code, `${tag}-V1`));
+    const ld = await customerSays("+96890000123", `what's the land size of ${tag}-V1 villa?`);
+    made.contacts.push(ld.contactId);
+    let nudge = "";
+    const ldOut = await agentReply(ld.contactId, ld.messageId, { waitMs: 0, chat: fakeAi([
+      () => ({ text: `The villa ${tag}-V1 has a land size of 400 m².\nhttp://localhost:3000/en/properties/${tag}-V1` }),
+      (req) => { nudge = String(req.messages.at(-1)?.content ?? ""); return { tools: [{ name: "property_details", input: { code: `${tag}-V1` } }] }; },
+      () => ({ text: `The plot of ${tag}-V1 is 200 m² and the built-up area is 400 m².\nhttp://localhost:3000/en/properties/${tag}-V1` }),
+    ]) });
+    check("land size = built-up size: caught and sent back to check the listing", /land size 400/.test(nudge) && /built-up/.test(nudge), nudge);
+    check("land size: the real plot size reaches the customer", /plot of .* is 200 m²/.test(ldOut.text ?? "") && !/land size of 400/.test(ldOut.text ?? ""), JSON.stringify({ t: ldOut.text, g: ldOut.guard }));
+    await db.update(properties).set({ descriptionEn: "" }).where(eq(properties.code, `${tag}-V1`));
+  }
+  {
     // The fact check (second AI look) drops a sentence nothing backs up, asks the team, and tells the customer.
     const vf = await customerSays("+96890000120", `is ${tag}-A1 new? is it furnished?`);
     made.contacts.push(vf.contactId);

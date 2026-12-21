@@ -142,7 +142,10 @@ export async function catalogFor(lang: "ar" | "en", cap = 30) {
       photos: (counts.find((c) => c.id === p.id)?.n ?? 0) + (p.coverImage ? 1 : 0) > 0 ? "yes (send_photos)" : "none",
       exactLocation: p.lat != null && p.lng != null && p.showExactLocation ? `https://www.google.com/maps?q=${p.lat},${p.lng}` : "not shared (area only)",
       // The listing's own text (who it is for, what the rent includes, contract terms), shortened.
-      about: ((lang === "ar" ? p.descriptionAr || p.descriptionEn : p.descriptionEn || p.descriptionAr) ?? "").replace(/\s+/g, " ").trim().slice(0, 420) || null };
+      about: (() => {
+        const t = ((lang === "ar" ? p.descriptionAr || p.descriptionEn : p.descriptionEn || p.descriptionAr) ?? "").replace(/\s+/g, " ").trim();
+        return !t ? null : t.length <= 420 ? t : `${t.slice(0, 420)}… (more in property_details)`;
+      })() };
   });
   return { list, more: rows.length > cap };
 }
@@ -864,7 +867,7 @@ function hasPlace(text: string, place: string) {
  * Facts mixed up between listings: a block of the reply about one listing (its code or link) that gives another
  * listing's price, size, rooms or area; or an intro that places listings in an area ("in Bawshar we have…") they are not in.
  */
-function crossCheck(reply: string, listings: ListingFacts[], places: string[]): string | null {
+function crossCheck(reply: string, listings: ListingFacts[], places: string[], tools = ""): string | null {
   const text = LATIN(reply);
   // Blocks: blank-line or numbered sections; a section naming several listings is split into its lines.
   const blocks = text.split(/\n\s*\n|\n(?=\s*(?:\d+[.)]|[٠-٩]+[.)])\s)/).flatMap((b) => {
@@ -901,7 +904,10 @@ function crossCheck(reply: string, listings: ListingFacts[], places: string[]): 
     }
     for (const x of b.matchAll(SIZE)) {
       const n = Number(x[1].replace(/[,٬]/g, ""));
-      if (l.sizeSqm != null && n !== Math.round(l.sizeSqm) && n !== l.sizeSqm) return `${l.code} size ${x[1]}`;
+      // Sizes written in that listing's own text (its "about", or its details from a tool: "Villa plot: 150 m²") are real too.
+      const own = [l.about ?? "", ...[...tools.matchAll(new RegExp(`"code":"${l.code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[\\s\\S]*?(?="code":"|$)`, "gi"))].map((m) => m[0])].join(" ").replace(/[,٬]/g, "");
+      const inOwn = new RegExp(`(^|[^\\d.])${n}\\s*(m²|m2|sqm|sq\\.?\\s*m|square|متر|م²|م2)`, "i").test(LATIN(own));
+      if (l.sizeSqm != null && n !== Math.round(l.sizeSqm) && n !== l.sizeSqm && !inOwn) return `${l.code} size ${x[1]}`;
     }
     for (const x of b.matchAll(ROOMS)) {
       const n = Number(x[1]);
@@ -984,7 +990,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   if (/(ما عندنا|ماعندنا|ليس لدينا|لا يوجد|ما في|we don't have|we do not have|no)\s[^.\n]{0,15}(حساب|انستقرام|إنستقرام|انستغرام|تيك ?توك|سناب|instagram|tiktok|snapchat|social)/i.test(text)) return "social claim";
   // Guessing ("probably has a pool", "احتمال كبير فيها مسبح") is not a fact either.
   if (GUESS.test(text)) return "guess";
-  if (src.listings?.length) { const mixed = crossCheck(reply, src.listings, src.places ?? []); if (mixed) return mixed; }
+  if (src.listings?.length) { const mixed = crossCheck(reply, src.listings, src.places ?? [], src.tools); if (mixed) return mixed; }
   // Rooms and sizes: the tool gives "bedrooms":3 / "bathrooms":2 / "sizeSqm":120; we or the customer may have said the number.
   const said = ` ${LATIN(src.said)} ${LATIN(src.customer)} `;
   const inWords = (n: string) => new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}([^\\d]|$)`).test(said);
@@ -993,7 +999,17 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   }
   for (const x of text.matchAll(SIZE)) {
     const n = num(x[1]);
-    if (!new RegExp(`"(sizeSqm|plotSqm|landSqm|builtUpSqm)":${n.replace(".", "\\.")}(\\.0+)?\\b`).test(flat(src.tools)) && !inWords(n)) return `size ${x[1]}`;
+    // A size written in the listing's own text ("Villa plot: 150 m²") is real too.
+    if (!new RegExp(`"(sizeSqm|plotSqm|landSqm|builtUpSqm)":${n.replace(".", "\\.")}(\\.0+)?\\b`).test(flat(src.tools)) && !inWords(n)
+      && !new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}\\s*(m²|m2|sqm|sq\\.?\\s*m|square|متر|م²|م2)`, "i").test(flat(src.tools))) return `size ${x[1]}`;
+  }
+  // A land or plot size must be one the listing text gives as land/plot ("Villa plot: 150 m²"); the listed size (sizeSqm)
+  // is the built-up size, never the land.
+  const LAND_W = "(land|plot|أرض|الأرض|ارض|الارض|قطع[ةه])";
+  const toolsFlat = LATIN(src.tools).replace(/,(?=\d{3})/g, "");
+  for (const x of text.replace(/,(?=\d{3})/g, "").matchAll(new RegExp(`${LAND_W}[^\\d\\n]{0,25}?(\\d+(?:\\.\\d+)?)\\s*(m²|m2|sqm|square|متر|م²|م2)`, "gi"))) {
+    const n = x[2];
+    if (!new RegExp(`${LAND_W}[^\\d\\n]{0,40}?${n.replace(".", "\\.")}(?!\\d)`, "i").test(toolsFlat) && !inWords(n)) return `land size ${n}`;
   }
   return null;
 }
@@ -1284,6 +1300,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
   const catalogText = !v2 ? "" : `OUR LISTINGS RIGHT NOW (the only properties that exist; use only these facts, word for word${catalog.more ? "; there are more: use search_properties to find others" : ""}):
 ${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available right now)"}
 When the customer asks what we have ("ويش عندكم", "الموجود", "what do you have"), list the matching listings with their links straight away; ask about budget or area only after. When they ask about one listing, answer about that one only; do not repeat the whole list. Each listing's type, area, price, rooms and size belong to that listing only: never move a fact from one listing to another.
+"sizeSqm" is the listed (built-up) size, never the land or plot size. Land or plot size, year built, floors and any detail not in a listing's row: call property_details and answer only from its description; if it is not there, say the listing does not mention it and ask_team.
 Conditions in a listing's "about" (who it is for, e.g. women only; what the rent includes; contract terms) are facts: mention the ones that matter to the customer's question (e.g. a women-only room for someone asking for bachelors).
 Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
 Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool gave the distance.
@@ -1428,6 +1445,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           messages.push({ role: "assistant", content: text }, { role: "user", content: fakeBooking
             ? "(system) Your reply talks about viewing times or says a viewing is booked, but you did not call viewing_times / book_viewing in this turn, so those times or that booking are not real. Call viewing_times now (and book_viewing for the time the customer chose, or request_viewing), then reply again using only the times the tool returned. Never say booked unless book_viewing returned ok."
             : / (placed in|is not in) /.test(madeUpWhat ?? "") || madeUpWhat?.startsWith("nothing-in") ? "(system) " + madeUpWhat + ": each listing's area is only the one shown for it. Reply again: give each listing with its own area exactly as shown, and do not say any listing is near or next to a place unless a tool gave the distance. If we have nothing where they asked, say that in one line first."
+            : madeUpWhat?.startsWith("land size") ? "(system) " + madeUpWhat + " is not a land or plot size any listing gives: \"sizeSqm\" is the built-up size, not the land. Call property_details for that listing and give the land/plot size only as its description writes it; if it does not say, tell the customer the listing does not mention it and call ask_team."
             : madeUpWhat?.startsWith("amenity") ? "(system) Your reply states a feature or what the rent includes (" + madeUpWhat.slice(8) + ") that no tool returned, so it is a guess. Call property_details for that listing; if it does not say, tell the customer it is not in the listing and call ask_team so the team answers."
             : nearMadeUp ? "(system) Your reply describes the surroundings (streets, shops, landmarks, distances), but you have not called property_details, so that is made up. Call property_details for that listing and use only its \"nearby\" and \"location\"; if they are empty, say only the area."
             : "(system) Your reply names listings, prices, links or placeholders that no tool returned (or pretends to search). Links you may give: listing links and map links from tool results, our website and Instagram from your rules; nothing else. Call search_properties / recommend_properties / property_details now and answer only from their results. Never write placeholders like (searching…)." });
@@ -1494,8 +1512,13 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   const verifyModel = String(vRows.find((r) => r.key === "waAgentVerifyModel")?.value ?? "").trim();
   if (v2 && verifyOn && text && !codeWrote && !ctx.handedOver) {
     const t0 = Date.now();
+    // The full listing text from the database for every listing the reply names (the catalogue only has a shortened one).
+    const named = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase())).map((l) => l.code).slice(0, 5);
+    const full = named.length ? await db.select({ code: properties.code, en: properties.descriptionEn, ar: properties.descriptionAr, size: properties.sizeSqm })
+      .from(properties).where(inArray(properties.code, named)).catch(() => []) : [];
     const fc = await factCheck(text, {
-      data: [catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join("\n"),
+      data: [catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")),
+        ...full.map((f) => `FULL LISTING TEXT ${f.code} (sizeSqm ${f.size ?? "?"} is the built-up/listed size, not the land): ${[f.en, f.ar].filter(Boolean).join(" | ")}`)].join("\n"),
       rules: String(messages[0]?.content ?? "").replace(catalogText, ""),
       chat: turns.map((x) => `${x.role === "user" ? "Customer" : "AQAR"}: ${String(x.content ?? "")}`).join("\n"),
     }, ask, verifyModel || model).catch(() => null);

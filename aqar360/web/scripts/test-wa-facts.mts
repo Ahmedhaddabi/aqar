@@ -46,6 +46,18 @@ const pl = madeUpFact("الفيلا في بوشر فيها مسبح خاص.", { 
 check("'مسبح' when the listing says 'بركة' is fine (synonym)", pl === null, String(pl));
 const pl2 = madeUpFact("الفيلا فيها مسبح خاص.", { tools: '{"code":"AQ-1006","description":"تراس خارجي"}', said: "", customer: "فيها مسبح؟", rules: "" });
 check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity"), String(pl2));
+// Land/plot size: only a figure the listing gives as land or plot, never the built-up size.
+{
+  const t6 = '{"code":"AQ-1006","sizeSqm":300,"about":"Areas: • Whole development plot: 1,978 m² (10 villas) • Villa plot: 150 m² • Registered built-up area: 300 m²"}';
+  const l1 = madeUpFact("The MSQ villa (AQ-1006) has a land size of 300 m².", { tools: t6, said: "", customer: "land size of the MSQ villa?", rules: "" });
+  check("built-up 300 m² called the land size is caught", l1 === "land size 300", String(l1));
+  const l2 = madeUpFact("The villa plot is 150 m², and the built-up area is 300 m².", { tools: t6, said: "", customer: "land size?", rules: "" });
+  check("plot 150 m² from the listing text is fine", l2 === null, String(l2));
+  const l3 = madeUpFact("مساحة الأرض 300 متر والبناء 550 م².", { tools: '{"code":"AQ-1005","sizeSqm":550,"about":"Land: 300 m² | Built area: 550 m²"}', said: "", customer: "كم مساحة الأرض؟", rules: "" });
+  check("Arabic land size that the listing gives is fine", l3 === null, String(l3));
+  const l4 = madeUpFact("The whole development plot is 1,978 m².", { tools: t6, said: "", customer: "plot?", rules: "" });
+  check("plot with a thousands comma is matched", l4 === null, String(l4));
+}
 // The fact check before sending (a second AI look), with a stand-in for the model.
 {
   const reply = "The apartment in Al Mawaleh is unfurnished, and water and electricity are not included. It is for families only.\nhttps://aqar360-demo.vercel.app/en/properties/AQ-1001\n\nWould you like photos?";
