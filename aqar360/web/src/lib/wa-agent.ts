@@ -962,8 +962,27 @@ function hasPlace(text: string, place: string) {
  * Facts mixed up between listings: a block of the reply about one listing (its code or link) that gives another
  * listing's price, size, rooms or area; or an intro that places listings in an area ("in Bawshar we have…") they are not in.
  */
+function purposeByPlace(text: string, listings: ListingFacts[], places: string[]): string | null {
+  // "We have villas for rent in Bawshar and MSQ" when the MSQ villa is for sale: a place named in a rent (or sale)
+  // sentence must have a listing for that purpose there (of the kind named, if any).
+  const KINDS: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "apartment"], [/فيل[اه]|فلل|فيلات|villa/i, "villa"], [/محل|محلات|shop/i, "shop"], [/غرف[ةه]|غرف|room/i, "room"]];
+  for (const sent of text.split(/(?<=[.!؟?\n])\s*/)) {
+    const rent = /(للإيجار|للايجار|إيجار|ايجار|for rent|to rent)/i.test(sent), sale = /(للبيع|بيع|for sale|to buy)/i.test(sent);
+    if (rent === sale || /(ما (عندنا|في|شي)|مافي|لا يوجد|nothing|don'?t have|no )/i.test(sent)) continue;
+    const kind = KINDS.find(([re]) => re.test(sent))?.[1];
+    for (const p of places.filter((q) => hasPlace(sent, q))) {
+      const here = listings.filter((l) => [l.area, ...(l.areaNames ?? []), ...(l.wilayatNames ?? [])].some((n) => !!n && (n.includes(p) || p.includes(String(n).replace(/\s*\(.*\)/, ""))))
+        && (!kind || String(l.type ?? "").toLowerCase() === kind));
+      const fits = here.filter((l) => !l.purpose || (rent ? /rent/i.test(l.purpose) || l.alsoForRentOMR != null : /sale|buy/i.test(l.purpose)));
+      if (here.length && !fits.length) return `${p}: nothing ${rent ? "for rent" : "for sale"} there${kind ? ` (${kind})` : ""}`;
+    }
+  }
+  return null;
+}
+
 function crossCheck(reply: string, listings: ListingFacts[], places: string[], tools = ""): string | null {
   const text = LATIN(reply);
+  { const wrong = purposeByPlace(text, listings, places); if (wrong) return wrong; }
   // Blocks: blank-line or numbered sections; a section naming several listings is split into its lines.
   const blocks = text.split(/\n\s*\n|\n(?=\s*(?:\d+[.)]|[٠-٩]+[.)])\s)/).flatMap((b) => {
     const n = listings.filter((l) => b.includes(l.code)).length;

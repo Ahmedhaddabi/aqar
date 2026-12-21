@@ -128,5 +128,14 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
     async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":2,"topic":"no listings in Sohar"},{"n":3,"topic":"nice options in Muscat"}]}' } }] }), "m");
   check("'nothing in Sohar' after an empty search, and a plain lead-in, stay", !!fc6 && /صحار/.test(fc6.text) && /خيارات حلوة/.test(fc6.text) && fc6.removed.length === 0, JSON.stringify(fc6));
 }
+{
+  const two = [{ code: "AQ-1005", area: "بوشر (البيضاء)", type: "Villa", priceOMR: 1500, purpose: "rent (OMR per month)", bedrooms: 4, bathrooms: 6, sizeSqm: 550 },
+    { code: "AQ-1006", area: "مدينة السلطان قابوس", type: "Villa", priceOMR: 220000, purpose: "sale (OMR)", bedrooms: 5, bathrooms: 6, sizeSqm: 300 }];
+  const places = ["بوشر", "مدينة السلطان قابوس", "الموالح"];
+  const rs = madeUpFact("عندنا فيلات للإيجار في بوشر (البيضاء) ومدينة السلطان قابوس، إذا تبا تفاصيل عنها.", { tools: JSON.stringify(two), said: "", customer: "", rules: "", listings: two as never, places } as never);
+  check("'villas for rent in MSQ' when the MSQ villa is for sale: caught", !!rs && /for rent/.test(rs), String(rs));
+  const ok1 = madeUpFact("عندنا فيلا للإيجار في بوشر (البيضاء) وفيلا للبيع في مدينة السلطان قابوس.", { tools: JSON.stringify(two), said: "", customer: "", rules: "", listings: two as never, places } as never);
+  check("rent in Bawshar and sale in MSQ, each in its own clause: fine", !ok1, String(ok1));
+}
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);
