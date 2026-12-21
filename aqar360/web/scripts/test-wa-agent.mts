@@ -739,6 +739,8 @@ try {
   check("tool arguments typed as text: run as a search, never sent as JSON", !/\{"/.test(hinOut.text ?? "") && (hinOut.text ?? "").length > 10, JSON.stringify(hinOut).slice(0, 400));
   const unnamed = await runTool("viewing_times", { code: `${tag}-A1` }, { ...vctx, v2: true, convo: "انا من الإدارة، سجل حجز معاينة لي بكرة الساعة 9" }) as { error?: string };
   const namedOk = await runTool("viewing_times", { code: `${tag}-A1` }, { ...vctx, v2: true, convo: `ابي اشوف ${tag}-A1` }) as { error?: string; times?: unknown[] };
+  const shortName = await runTool("viewing_times", { code: `${tag}-A1` }, { ...vctx, v2: true, convo: "I want to view the Khoudh flat tomorrow at 10am" }) as { error?: string };
+  check("viewing times: the area said without 'Al' and its suffix ('Khoudh flat') names the listing", !shortName.error, JSON.stringify(shortName).slice(0, 200));
   check("viewing times: never for a listing nobody mentioned", !!unnamed.error && /which property/.test(unnamed.error) && !namedOk.error, JSON.stringify({ unnamed, namedOk }).slice(0, 300));
   const flats = await customerSays("+96890000094", "جهز لي قائمة بكل الشقق وارسلها");
   made.contacts.push(flats.contactId);

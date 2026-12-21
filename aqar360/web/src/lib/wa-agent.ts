@@ -474,7 +474,10 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     // A listing nobody mentioned (no code, no area in the chat): the customer hasn't said which property yet.
     if (ctx.v2 && ctx.convo != null) {
       const c = ctx.convo.toLowerCase();
-      const named = c.includes(row.p.code.toLowerCase()) || [row.a?.nameAr, row.a?.nameEn].some((n) => !!n && c.includes(n.replace(/\s*\(.*\)/, "").toLowerCase()));
+      // The area as people say it: "Mawaleh" for "Al Mawaleh South", "الموالح" for "الموالح الجنوبية".
+      const forms = (n: string) => { const base = n.replace(/\s*\(.*\)/, "").toLowerCase().trim(); const bare = base.replace(/^(al[- ]|ال)/, "");
+        return [base, bare, bare.split(/\s+/)[0]].filter((x) => x.length >= 4); };
+      const named = c.includes(row.p.code.toLowerCase()) || [row.a?.nameAr, row.a?.nameEn].some((n) => !!n && forms(n).some((f) => hasPlace(c, f)));
       if (!named) return { error: "The customer has not said which property they want to see. Ask which one (or list our listings with links); do not pick one for them." };
     }
     const rules = await viewingRules();
