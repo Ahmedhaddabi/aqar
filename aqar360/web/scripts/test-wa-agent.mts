@@ -754,6 +754,22 @@ try {
     const urOut = await agentReply(ur.contactId, ur.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `عندنا شقة للإيجار. http://localhost:3000/ar/properties/${tag}-A1\n\nالحين أرتب لك المعاينة.` })]) });
     check("'need a place tonight': no same-day promise, team told it's urgent", /بنفس اليوم ما أقدر أأكده/.test(urOut.text ?? "") && !/أرتب لك/.test(urOut.text ?? ""), urOut.text);
   }
+  {
+    const pc = await customerSays("+96890000106", `${tag}-A1 اقدر ادفع كل شهر كاش بدل الشيكات؟`);
+    made.contacts.push(pc.contactId);
+    const pcOut = await agentReply(pc.contactId, pc.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: "نأسف يا عزيزي، ما نقدر نستثني الدفع كاش." })]) });
+    check("'pay cash monthly instead of cheques?': no refusal from the model, owner's decision, team asked", /قرار المالك/.test(pcOut.text ?? "") && !/ما نقدر/.test(pcOut.text ?? ""), pcOut.text);
+  }
+  {
+    const br = await customerSays("+96890000107", "ابا شقة 4 غرف نوم للايجار");
+    made.contacts.push(br.contactId);
+    const brOut = await agentReply(br.contactId, br.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `السعر 380 ر.ع بالشهر. http://localhost:3000/ar/properties/${tag}-A1` })]) });
+    check("'3-bedroom flat' answered with a 2-bedroom one: the difference is said", /ما عندنا شي بـ 4 غرف نوم/.test(brOut.text ?? ""), brOut.text);
+    const us = await customerSays("+96890000108", `${tag}-A1 can i open restaurant there? how much`);
+    made.contacts.push(us.contactId);
+    const usOut = await agentReply(us.contactId, us.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "ask_team", input: { question: "restaurant?" } }] }), () => ({ text: "Thank you for your patience! I'm checking with the team." })]) });
+    check("'can I open a restaurant?': price, link and an honest answer from the listing", /properties\//.test(usOut.text ?? "") && /(listing says|doesn't say)/.test(usOut.text ?? ""), usOut.text);
+  }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });

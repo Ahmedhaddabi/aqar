@@ -957,7 +957,7 @@ const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|با�
 /** Named landmarks (a street, a mall, a hypermarket): never fine without property_details, even next to "nearest listings". */
 const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|next to|walking distance|opposite|\bmall\b|supermarket|hypermarket)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
-const FORMAL_AR = /(يمكنني|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
+const FORMAL_AR = /(يمكنني|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
 const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة|pool/i, /مسبح|حمام سباحة|بركة|pool/i], [/حديق|garden/i, /حديق|garden/i], [/موقف|مواقف|باركنق|parking/i, /موقف|مواقف|parking/i],
   [/تكييف|مكيف|a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
   [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i]];
@@ -1680,6 +1680,46 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       text = `${text}\n\n${line}`.trim();
     }
   }
+  // "Can I open a restaurant there?": answered from the listing's own "suitable for" text, with its price and link; else the team.
+  const USES: [RegExp, string, string][] = [[/restaurant|مطعم/i, "مطعم", "restaurant"], [/caf[eé]|coffee|كوفي|مقهى|كافيه|كافي/i, "كوفي شوب", "coffee shop"],
+    [/salon|صالون/i, "صالون", "salon"], [/showroom|صال[ةه] عرض|معرض/i, "صالة عرض", "showroom"], [/car ?wash|polish|detailing|تلميع|غسيل سيارات|عناي[ةه] بالسيار/i, "تلميع وعناية بالسيارات", "car care"],
+    [/workshop|مشغل/i, "مشغل", "workshop"], [/office|مكتب/i, "مكتب", "office"], [/clinic|عياد[ةه]/i, "عيادة", "clinic"], [/\bgym\b|جيم|نادي رياضي/i, "نادي رياضي", "gym"],
+    [/grocery|supermarket|بقال[ةه]|سوبر ?ماركت|هايبر/i, "بقالة", "grocery"], [/pharmacy|صيدلي[ةه]/i, "صيدلية", "pharmacy"], [/bakery|مخبز/i, "مخبز", "bakery"]];
+  const USE_ASK = /(can i (open|use|run|do|start|make)|could i (open|use|run)|suitable|allowed|good for|ينفع|يصلح|مناسب|اقدر افتح|أقدر أفتح|نقدر نفتح|افتح فيه|أفتح فيه|اسوي فيه|أسوي فيه|يسمح|مسموح)/i;
+  const useHit = USES.find(([re]) => re.test(ctx.lastAsk ?? ""));
+  if (v2 && text && !ctx.handedOver && useHit && USE_ASK.test(ctx.lastAsk ?? "")) {
+    const ask = (ctx.lastAsk ?? "").toLowerCase();
+    const kinds = Object.entries(KIND_ASK).filter(([, words]) => words.some((w) => new RegExp(`(^|[^\\p{L}])${w}`, "iu").test(ask))).map(([k]) => k);
+    let cand = catalog.list.filter((l) => [l.code, l.area, ...(l.areaNames ?? [])].some((n) => !!n && ask.includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
+    if (kinds.length && cand.length > 1) cand = cand.filter((l) => kinds.includes(String(l.type ?? "").toLowerCase()));
+    if (!cand.length) cand = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));
+    const l = cand.length === 1 ? cand[0] : undefined;
+    if (l) {
+      const yes = useHit[0].test(String(l.about ?? ""));
+      const price = l.priceOMR != null ? (lang === "ar" ? `${Number(l.priceOMR).toLocaleString("en")} ر.ع${/rent/i.test(String(l.purpose ?? "")) ? " بالشهر" : ""}` : `${Number(l.priceOMR).toLocaleString("en")} OMR${/rent/i.test(String(l.purpose ?? "")) ? " per month" : ""}`) : "";
+      const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${String(l.type ?? "").toLowerCase()}${l.area ? ` in ${l.area}` : ""}`;
+      if (!yes && !ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
+        summary: `العميل يسأل إذا ${l.code} يصلح لـ ${useHit[1]}؛ الإعلان ما يذكر هالنشاط (أُرسل تلقائيًا).` }, ctx).catch(() => null);
+      text = lang === "ar"
+        ? `${what}${price ? ` إيجاره ${price}` : ""}.\n${yes ? `وإيه، الإعلان يذكر إنه مناسب لـ${useHit[1]}.` : `الإعلان ما يذكر إذا يصلح لـ${useHit[1]}، سألت الفريق وبيردون عليك هني.`}\n${l.link}\n\nتبا أحجز لك معاينة؟`
+        : `${what.charAt(0).toUpperCase()}${what.slice(1)}${price ? ` is ${price}` : ""}.\n${yes ? `Yes, the listing says it suits a ${useHit[2]}.` : `The listing doesn't say whether it suits a ${useHit[2]}; I've asked the team and they'll reply here.`}\n${l.link}\n\nShall I book you a viewing?`;
+      if (!/rent/i.test(String(l.purpose ?? "")) && lang === "ar") text = text.replace(" إيجاره ", " سعره ");
+    }
+  }
+  // "3-bedroom flat" but what we show has another number of bedrooms: say so plainly, so the customer isn't misled.
+  {
+    const WORDN: Record<string, number> = { "غرفتين": 2, "غرفتين نوم": 2, "ثلاث": 3, "ثلاثة": 3, "ثلاثه": 3, "اربع": 4, "أربع": 4, "اربعة": 4, "أربعة": 4, "خمس": 5, "خمسة": 5, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5 };
+    const ask = ctx.lastAsk ?? "";
+    const m = ask.match(/(\d)\s*(?:غرف|غرفة|غرفه|bed|br\b|bhk|bedroom)/i) ?? ask.match(/(ثلاث[ةه]?|[اأ]ربع[ةه]?|خمس[ةه]?|one|two|three|four|five)\s*(?:غرف|bed|bedroom)/i) ?? ask.match(/(غرفتين)/);
+    const want = m ? (/^\d$/.test(m[1]) ? Number(m[1]) : WORDN[m[1].toLowerCase()]) : undefined;
+    const shown = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()) && l.bedrooms != null);
+    if (v2 && text && !ctx.handedOver && want && shown.length && shown.every((l) => Number(l.bedrooms) !== want)
+      && !/(ما عندنا|ما في|مو متوفر|we don't have|no .{0,20}bedroom|not .{0,10}available)/i.test(text.slice(0, 160))) {
+      const has = [...new Set(shown.map((l) => Number(l.bedrooms)))].sort().join(lang === "ar" ? " و" : " and ");
+      text = lang === "ar" ? `ما عندنا شي بـ ${want} غرف نوم الحين. أقرب شي عندنا (${has} غرف نوم):\n\n${text}`
+        : `We don't have anything with ${want} bedrooms right now. The closest we have (${has} bedrooms):\n\n${text}`;
+    }
+  }
   // "Is the area safe / quiet / good for families?": an opinion we have no data for. No verdict from the model; the team answers.
   const AREA_Q = /(امان|أمان|آمن[ةه]?|امن[ةه]?(?![\p{L}])|safe|crime|هادي[ةه]|هادئ[ةه]?|quiet|زحم[ةه]|traffic|ناس المنطق|الجيران|neighbo)/iu;
   if (v2 && text && !ctx.handedOver && AREA_Q.test(ctx.lastAsk ?? "")) {
@@ -1697,6 +1737,20 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       summary: `العميل يطلب اتصال${phone ? ` على ${phone}` : " على رقمه في الواتساب"} (أُرسل تلقائيًا).` }, ctx).catch(() => null);
     text = lang === "ar" ? `أكيد، وصلت طلبك للفريق وبيتصلون عليك${phone ? ` على ${phone}` : " على رقمك هذا"} إن شاء الله. وإذا عندك سؤال الحين، أنا هني.`
       : `Sure, I've passed your request to the team and they'll call you${phone ? ` on ${phone}` : " on this number"}. If you have a question now, I'm here.`;
+  }
+  // "Can I pay cash monthly instead of cheques?": an exception only the owner can allow. We say what the listing says and ask the team;
+  // never a refusal ("we can't") or an approval from the model.
+  const PAY_Q = /(كاش|(?<![\p{L}])نقد[اًا]?(?![\p{L}])|\bcash\b|تحويل بنكي|تحويل|bank transfer|transfer|بطاق[ةه]|\bcard\b|بدل الشيكات|بدون شيكات|بدون شيك|without (a )?cheques?|instead of (the )?cheques?|ادفع كل شهر|أدفع كل شهر|pay (every|each) month|pay monthly|ادفع كل|أدفع كل|ادفع سن|أدفع سن|pay (the )?(whole )?year)/iu;
+  if (v2 && text && !ctx.handedOver && PAY_Q.test(ctx.lastAsk ?? "") && !/(عمول|تمويل|قرض|فائدة|فايدة|commission|mortgage|\bloan|financing)/i.test(ctx.lastAsk ?? "")) {
+    const inAsk = catalog.list.filter((l) => [l.code, l.area, ...(l.areaNames ?? [])].some((n) => !!n && (ctx.lastAsk ?? "").toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
+    const inOurs = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));
+    const l = inAsk.length === 1 ? inAsk[0] : !inAsk.length && inOurs.length === 1 ? inOurs[0] : undefined;
+    const payLine = l ? (String(l.about ?? "").split(/(?<=[.!؟?])\s+/).filter((x) => /(العقد|شيك|cheque|contract|مقدم|advance|payable|يُدفع|يدفع)/i.test(x)).join(" ").trim()) : "";
+    if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l?.code,
+      summary: "العميل يسأل عن طريقة دفع غير المذكورة في الإعلان (كاش / تحويل / بدون شيكات)؛ القرار عند المالك (أُرسل تلقائيًا)." }, ctx).catch(() => null);
+    text = lang === "ar"
+      ? `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}الدفع بطريقة ثانية قرار المالك، فسألت الفريق عن طلبك وبيردون عليك هني إن شاء الله.${l ? `\n${l.link}` : ""}`
+      : `${payLine ? `The listing says: ${payLine}\n\n` : ""}Paying another way is the owner's decision, so I've asked the team and they'll reply here.${l ? `\n${l.link}` : ""}`;
   }
   // Deposit / insurance amount: only if the listing says it; otherwise the team answers (never "one month" from the model).
   const DEPOSIT = /(تأمين|التامين|تامين|عربون|deposit)/i;
