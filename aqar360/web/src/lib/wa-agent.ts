@@ -1859,7 +1859,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       && (wantsRent === wantsBuy || (wantsRent ? l.purpose.startsWith("rent") : !l.purpose.startsWith("rent"))));
     // Not when the question was passed to the team (a pets/rules question about one listing), and not when a place was
     // named (that listing, or "nothing in Sohar", is answered by the place checks).
-    const namedPlace = places.some((p) => p.length >= 3 && ask.includes(p.toLowerCase().replace(/^(al[- ]|ال)/, "")));
+    const namedPlace = places.some((p) => p.length >= 3 && (hasPlace(ask, p.toLowerCase()) || hasPlace(ask, p.toLowerCase().replace(/^(al[- ]|ال)/, ""))));
     if (fits.length && /[؟?]/.test(text) && !ASKS_TEAM(text) && !ctx.used?.includes("ask_team") && !namedPlace) {
       const lines = fits.slice(0, 5).map((l) => {
         const rent = l.purpose.startsWith("rent"), price = Number(l.priceOMR ?? 0).toLocaleString("en-US");
@@ -1949,7 +1949,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   if (v2 && text && !ctx.handedOver && !SELLER.test(ctx.lastAsk ?? "")) {
     const ask = (ctx.lastAsk ?? "").toLowerCase();
     const ours = (n: string) => catalog.list.some((l) => [l.area, ...(l.areaNames ?? []), ...(l.wilayatNames ?? [])].some((x) => !!x && String(x).replace(/\s*\(.*\)/, "").toLowerCase().includes(n.toLowerCase())));
-    const empty = placeNames.map((g) => g.find((n) => n.length >= 3 && ask.includes(n.toLowerCase()))).filter((n): n is string => !!n && !ours(n) && !/^(مسقط|muscat|عمان|oman|السلطنة)$/i.test(n.trim()));
+    const empty = placeNames.map((g) => g.find((n) => n.length >= 3 && hasPlace(ask, n.toLowerCase()))).filter((n): n is string => !!n && !ours(n) && !/^(مسقط|muscat|عمان|oman|السلطنة)$/i.test(n.trim()));
     for (const n of [...new Set(empty)].slice(0, 2)) {
       const said = new RegExp(`(لا يوجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|ما لقيت|we don't have|we do not have|nothing|no listings|none)[^.\\n]{0,50}${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(text);
       if (!said) {

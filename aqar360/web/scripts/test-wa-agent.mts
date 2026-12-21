@@ -608,6 +608,13 @@ try {
   const ro3 = await agentReply(o3.contactId, o3.messageId, { waitMs: 0, chat: fakeAi([
     () => ({ text: "عندنا عدة خيارات في السيب تجربة وغيرها. للإيجار أو البيع؟" })]) });
   check("offers an area we have nothing in: never sent; real listings instead", ro3.status === "sent" && !(ro3.text ?? "").includes("السيب") && (ro3.text ?? "").includes("/properties/"), JSON.stringify(ro3));
+  // "الموجود" (what's available) is not the place "الموج" (Al Mouj): no "nothing in Al Mouj" line.
+  const [mouj] = await db.insert(areas).values({ slug: `${tag}-mouj`, nameEn: "Mouj Test", nameAr: "الموج" }).returning();
+  made.areas.push(mouj.id);
+  const o4 = await customerSays(phone4, "الموجود يخوي", "Omani Customer");
+  const ro4 = await agentReply(o4.contactId, o4.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "any" } }] }),
+    (req) => ({ text: `هذي الموجودة عندنا:\n1. ${tag}-A1 ${JSON.stringify(req.messages).match(/https?:[^"\\]+properties\/[^"\\]+/)?.[0] ?? ""}` })]) });
+  check("'الموجود' is not read as the place 'الموج'", ro4.status === "sent" && !(ro4.text ?? "").includes("ما عندنا شي في الموج"), JSON.stringify(ro4));
   const o5 = await customerSays(phone4, "وين موقعها؟", "Omani Customer");
   const ro5 = await agentReply(o5.contactId, o5.messageId, { waitMs: 0, chat: fakeAi([
     () => ({ text: "الشقة قريبة من الطريق الرئيسي وهايبر ماركت." })]) });
