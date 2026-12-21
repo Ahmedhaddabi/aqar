@@ -935,6 +935,12 @@ try {
     check("'pay cash monthly instead of cheques?': the client's rental policy line, plus transfer-before-deposit", /سياسة الإيجار المعتمدة/.test(pcOut.text ?? "") && /تحوّل الإيجار قبل إيداع الشيك/.test(pcOut.text ?? ""), pcOut.text);
   }
   {
+    const lk = await customerSays("+96890000176", `كم مساحة الشقة ${tag}-A3؟`);
+    made.contacts.push(lk.contactId);
+    const lkOut = await agentReply(lk.contactId, lk.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A3` } }] }), () => ({ text: "مساحتها 90 م²." })]) });
+    check("one listing looked up, reply with no link: its page is added", new RegExp(`/properties/${tag}-A3`).test(lkOut.text ?? ""), lkOut.text);
+  }
+  {
     const cd = await customerSays("+96890000175", "تقبلون دفع بالبطاقة؟");
     made.contacts.push(cd.contactId);
     const cdOut = await agentReply(cd.contactId, cd.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "نعتذر منك، هذي سياسة الإيجار المعتمدة عندنا." })]) });

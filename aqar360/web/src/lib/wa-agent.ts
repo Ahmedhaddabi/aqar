@@ -2652,6 +2652,14 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     (ctx.guard ??= []).push(`fragment reply ← ${text}`);
     text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "") || text;
   }
+  // One listing looked up this turn and talked about with no link to it ("send me the location"): the customer
+  // always gets the listing's own page as well.
+  if (v2 && text && !ctx.handedOver && !/\/properties\//.test(text) && ctx.used?.includes("property_details")) {
+    const lastUser = messages.map((x) => x.role).lastIndexOf("user");
+    const links = [...new Set(messages.slice(lastUser + 1).filter((x) => x.role === "tool")
+      .flatMap((x) => String(x.content ?? "").match(/https?:\/\/[^\s"]+\/properties\/[A-Za-z0-9-]+/g) ?? []))];
+    if (links.length === 1) text = `${text.trimEnd()}\n${links[0]}`;
+  }
   text = greetingFirst(forWhatsApp(text));
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
