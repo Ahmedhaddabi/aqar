@@ -1062,6 +1062,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
 ${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available right now)"}
 When the customer asks what we have ("ويش عندكم", "الموجود", "what do you have"), list the matching listings with their links straight away; ask about budget or area only after. When they ask about one listing, answer about that one only; do not repeat the whole list. Each listing's type, area, price, rooms and size belong to that listing only: never move a fact from one listing to another.
 Conditions in a listing's "about" (who it is for, e.g. women only; what the rent includes; contract terms) are facts: mention the ones that matter to the customer's question (e.g. a women-only room for someone asking for bachelors).
+Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
 Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool gave the distance.
 Address the customer in the masculine/neutral form (تبا، قول لي) unless they say they are a woman; never switch to feminine forms on your own.
 Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby". Give a map link only where exactLocation is a link.`;
@@ -1131,7 +1132,9 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         // A promise to come back after asking the team is kept (the team is then asked automatically, below).
         if (v2 && SAYS_CHECKING.test(text) && !ASKS_TEAM(text)) {
           // Whole lines that are only a stall or a "(searching…)" note go; a stall opening a line with facts loses that clause.
-          const kept = text.split(/\n/).filter((line) => !/^\s*\(.*\)\s*$/.test(line) && !(SAYS_CHECKING.test(line) && !/\d|https?:/.test(line)))
+          const kept = text.split(/\n/).filter((line) => !/^\s*\(.*\)\s*$/.test(line))
+            .map((line) => SAYS_CHECKING.test(line) && !/\d|https?:/.test(line) ? line.split(/(?<=[.!؟?])\s+/).filter((x) => !SAYS_CHECKING.test(x)).join(" ") : line)
+            .filter((line, i, all) => line.trim() || (i > 0 && all[i - 1].trim()))
             .map((line) => SAYS_CHECKING.test(line) ? line.replace(/^\s*[^،,:\n]*?(?<![\p{L}])(لحظة|جاري|let me check|one moment)[^،,:\n]*[،,:]\s*/iu, "") : line)
             .join("\n").replace(/\n{3,}/g, "\n\n").trim();
           if (kept.length > 40 && /\/properties\/|maps\?q=|ر\.ع|ريال|OMR/.test(kept) && text.split(/\n/).length - kept.split(/\n/).length <= 3) text = kept;
@@ -1235,6 +1238,17 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     await setPaused(contactId, true, ctx.handedOver);
     await tellStaff(ctx, "wa_handover", `${contact.name} needs a person: ${ctx.handedOver}`.slice(0, 200), `wa_hand:${lastIn.id}`);
     if (!text) text = lang === "ar" ? "شكرًا لك، سيتواصل معك أحد أعضاء فريق عقار قريبًا." : "Thanks! One of our team will reply to you shortly.";
+  }
+  // Photos sent on their own initiative with no listing line (no price, no link): add the listing so the reply says what it is.
+  if (v2 && ctx.photos.length && text.trim() && !ASKS_PHOTOS.test(ctx.lastAsk ?? "") && !/\/properties\//.test(text)) {
+    const codes = [...new Set(ctx.photos.map((ph) => (ph.caption ?? "").split(/[ ·\n]/)[0]))];
+    const lines = catalog.list.filter((l) => codes.includes(String(l.code))).map((l) => {
+      const rent = l.purpose.startsWith("rent");
+      const kind = lang === "ar" ? KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type : l.type;
+      return lang === "ar" ? `${kind} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""}، ${l.priceOMR} ريال${rent ? " بالشهر" : ""}: ${l.link}`
+        : `${kind} for ${rent ? "rent" : "sale"}${l.area ? ` in ${l.area}` : ""}, ${l.priceOMR} OMR${rent ? " a month" : ""}: ${l.link}`;
+    });
+    if (lines.length) text = `${lines.join("\n")}\n\n${text}`;
   }
   // Talk about our own corrections ("OK, correcting the reply and sticking to the data:") never reaches the customer.
   text = text.split("\n").filter((line) => !META_TALK.test(line)).join("\n").replace(/^\s+/, "");
