@@ -1725,7 +1725,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           (ctx.guard ??= []).push(`picked time booked in code ← ${text.slice(0, 100)}`);
           const callNote = String(messages[0]?.content ?? "").match(/نرجو الاتصال على (\d{8,12}) قبل الموعد بساعتين/)?.[1];
           text = lang === "ar" ? `تم، حجزت لك معاينة ${what} يوم ${pick.say} 👍${callNote ? `\nنرجو الاتصال على ${callNote} قبل الموعد بساعتين لتأكيده.` : ""}${b.see_or_change ? `\nتقدر تشوف الموعد أو تغيره من هني: ${b.see_or_change}` : ""}`
-            : `Done, your viewing of ${what} is booked for ${pick.say} 👍${b.see_or_change ? `\nYou can see or change it here: ${b.see_or_change}` : ""}`;
+            : `Done, your viewing of ${what} is booked for ${pick.say} 👍${callNote ? `\nPlease call ${callNote} two hours before the viewing to confirm.` : ""}${b.see_or_change ? `\nYou can see or change it here: ${b.see_or_change}` : ""}`;
         }
       }
       if (code && !pick && !ctx.booked && !several.length) {
