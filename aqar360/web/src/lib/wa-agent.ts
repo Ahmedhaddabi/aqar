@@ -80,7 +80,9 @@ async function savePrefs(contactId: number, patch: WaPreferences, language?: "ar
 export const languageOf = (text: string): "ar" | "en" => {
   const ar = (text.match(/[؀-ۿ]/g) ?? []).length;
   const en = (text.match(/[A-Za-z]/g) ?? []).length;
-  return ar === 0 && en === 0 ? "ar" : ar >= en ? "ar" : "en";
+  // Neither Arabic nor Latin (Hindi, Bengali, …): English is the better fallback for code-written replies.
+  if (ar === 0 && en === 0) return /[\u0900-\u0DFF\u0E00-\u0FFF\u1000-\u109F\u0400-\u04FF]/.test(text) ? "en" : "ar";
+  return ar >= en ? "ar" : "en";
 };
 const r0 = (v: number) => Math.round(v);
 /** Straight-line distance in metres. */
@@ -921,10 +923,10 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
   const all = (await catalogFor(ctx.lang, 12)).list;
   if (!all.length) return "";
   // Narrowed to what the customer asked for (type, rent or sale, area) when that matches anything.
-  const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "apartment"], [/فيل[اه]|فلل|villa/i, "villa"], [/محل|محلات|shop/i, "shop"],
-    [/غرف[ةه]|غرف\b|سكن|room/i, "room"], [/تجاري|commercial|مكتب|office/i, "commercial"]];
+  const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment|फ्लैट|अपार्टमेंट|فلیٹ/i, "apartment"], [/فيل[اه]|فلل|villa|विला|ولا\b/i, "villa"], [/محل|محلات|shop|दुकान|دکان/i, "shop"],
+    [/غرف[ةه]|غرف\b|سكن|room|कमरा|کمرہ/i, "room"], [/تجاري|commercial|مكتب|office/i, "commercial"]];
   const kind = kinds.find(([re]) => re.test(asked))?.[1];
-  const rent = /(ايجار|إيجار|للايجار|للإيجار|rent|شهري)/i.test(asked), sale = /(بيع|للبيع|شراء|اشتري|أشتري|buy|sale)/i.test(asked);
+  const rent = /(ايجار|إيجار|للايجار|للإيجار|rent|شهري|किराए|किराया|کرایہ|کرائے)/i.test(asked), sale = /(بيع|للبيع|شراء|اشتري|أشتري|buy|sale)/i.test(asked);
   let list = all.filter((l) => (!kind || String(l.type ?? "").toLowerCase() === kind)
     && (!rent || l.purpose.startsWith("rent") || l.alsoForRentOMR) && (!sale || !l.purpose.startsWith("rent")));
   const byArea = list.filter((l) => l.area && asked.includes(l.area.replace(/\s*\(.*\)/, "")));
