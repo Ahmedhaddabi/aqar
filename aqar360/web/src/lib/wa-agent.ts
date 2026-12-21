@@ -703,7 +703,7 @@ export const forWhatsApp = (t: string) => t
 const CLAIMS_BOOKING = /(تم\s*(حجز|تسجيل|تأكيد)\s*(موعد|المعاينة|الزيارة|زيارة|الحجز)|تم\s*الحجز|حجزت\s*لك|موعدك\s*(مؤكد|محجوز)|\b(is|been|have|has|I've|I have)\s+(now\s+)?(booked|scheduled|confirmed)\b|\bbooked (it|your|a|the|you)\b|booking (is )?confirmed|viewing is (now )?(confirmed|scheduled|set))/i;
 /** Play-acting a search or a check instead of calling a tool: "(جاري البحث…)", "(searching…)". */
 /** "لحظة، سأتحقق…", "خليني أشوف لك", "let me check": says it is checking, without having checked. */
-const SAYS_CHECKING = /(أتأكد|اتأكد|بتأكد|سأتأكد|أشيك|بشيك|لحظة|جاري|سأتحقق|بتحقق|اتحقق لك|أتحقق لك|سأبحث|ببحث|أبحث لك|ابحث لك|خليني أشوف|خلني أشوف|بشوف لك|أشوف لك|بجيب لك|سأجلب|let me (check|look|search|see)|I('ll| will) (check|look|search))/i;
+const SAYS_CHECKING = /(?<![\p{L}])و?(أتأكد|اتأكد|بتأكد|سأتأكد|أشيك|بشيك|لحظة|جاري|سأتحقق|بتحقق|اتحقق لك|أتحقق لك|سأبحث|ببحث|أبحث لك|ابحث لك|خليني أشوف|خلني أشوف|بشوف لك|أشوف لك|بجيب لك|سأجلب|let me (check|look|search|see)|I('ll| will) (check|look|search))/iu;
 const ACTS_OUT = /(\((جاري|بعد\s|لحظة|تم\s|searching|checking|after|booking|booked|confirmed|one moment)[^)]{0,40}\)|^\s*(one moment|just a moment|لحظة واحدة|لحظة من فضلك)[^\n]{0,20}$)/im;
 /** Talk about a viewing or an appointment. */
 const VIEWING_TALK = /(معاين|زيار|موعد|مواعيد|حجز|viewing|visit|appointment|book|slot)/i;
@@ -791,7 +791,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   for (const u of text.match(/https?:\/\/[^\s)>\]]+/g) ?? []) {
     if (!`${LATIN(src.tools)} ${LATIN(src.said)} ${src.rules}`.includes(u.replace(/[.,!?؟،]+$/, "").replace(/&amp;/g, "&"))) return `link ${u}`;
   }
-  if (/\[[^\]\n]{2,40}\]/.test(text) || /example\.(com|org)|goo\.gl\/example/i.test(text)) return "placeholder";
+  if (/\[[^\]\n]{2,40}\](?!\(https?:)/.test(text) || /example\.(com|org)|goo\.gl\/example/i.test(text)) return "placeholder";
   // Social handles ("@aqar360") must come from the rules (our real accounts) or a tool.
   for (const h of text.match(/(?<![\w.])@[A-Za-z0-9_.]{3,30}/g) ?? []) if (!`${src.tools} ${src.rules}`.toLowerCase().includes(h.slice(1).toLowerCase())) return `handle ${h}`;
   // Area names (from our areas list) that neither a tool, we, nor the customer mentioned: offering places we have nothing in.
@@ -829,7 +829,7 @@ const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|با�
 /** Named landmarks (a street, a mall, a hypermarket): never fine without property_details, even next to "nearest listings". */
 const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|next to|walking distance|opposite|\bmall\b|supermarket|hypermarket)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
-const FORMAL_AR = /(يمكنني|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور)/;
+const FORMAL_AR = /(يمكنني|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا)/;
 const KIND_AR: Record<string, string> = { apartment: "شقة", villa: "فيلا", shop: "محل", room: "غرفة", commercial: "محل تجاري", land: "أرض", office: "مكتب", house: "بيت", building: "بناية", warehouse: "مخزن" };
 
 /** The real available listings, written plainly with their links: used when the model would not look them up itself. */
@@ -879,7 +879,9 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
     const kind = ar ? KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type : l.type;
     const price = l.priceOMR ? (ar ? `${l.priceOMR} ريال${rent ? " بالشهر" : ""}` : `${l.priceOMR} OMR${rent ? " a month" : ""}`) : "";
     const what = ar ? `${kind} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""}` : `${kind} for ${rent ? "rent" : "sale"}${l.area ? ` in ${l.area}` : ""}`;
-    return `- ${[what, price].filter(Boolean).join(ar ? "، " : ", ")}: ${l.link}`;
+    const map = LOCATION_ASK.test(q) ? (/^https?:/.test(String(l.exactLocation)) ? (ar ? `\n  الموقع: ${l.exactLocation}` : `\n  Map: ${l.exactLocation}`)
+      : (ar ? "\n  الموقع: المنطقة بس، والموقع بالضبط مع الفريق عند المعاينة" : "\n  Map: area only; the team shares the exact spot for a viewing")) : "";
+    return `- ${[what, price].filter(Boolean).join(ar ? "، " : ", ")}: ${l.link}${map}`;
   });
   return ar ? `${narrowed ? "هذا اللي يناسب طلبك عندنا الحين" : "هذا الموجود عندنا الحين"}:\n${lines.join("\n")}\n\nتبا تفاصيل أو صور عن أي وحدة؟`
     : `${narrowed ? "Here's what matches what you asked for" : "Here's what we have available now"}:\n${lines.join("\n")}\n\nWould you like details or photos of any of them?`;
@@ -1102,7 +1104,9 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         // "One moment, let me check" in front of a real answer (links, figures): drop those lines and keep the answer.
         // A promise to come back after asking the team is kept (the team is then asked automatically, below).
         if (v2 && SAYS_CHECKING.test(text) && !ASKS_TEAM(text)) {
-          const kept = text.split(/\n/).map((line) => line.split(/(?<=[.!؟?،])\s+/).filter((part) => !SAYS_CHECKING.test(part) && !/^\(.*\)$/.test(part.trim())).join(" "))
+          // Whole lines that are only a stall or a "(searching…)" note go; a stall opening a line with facts loses that clause.
+          const kept = text.split(/\n/).filter((line) => !/^\s*\(.*\)\s*$/.test(line) && !(SAYS_CHECKING.test(line) && !/\d|https?:/.test(line)))
+            .map((line) => SAYS_CHECKING.test(line) ? line.replace(/^\s*[^،,:\n]*?(?<![\p{L}])(لحظة|جاري|let me check|one moment)[^،,:\n]*[،,:]\s*/iu, "") : line)
             .join("\n").replace(/\n{3,}/g, "\n\n").trim();
           if (kept.length > 40 && /https?:|\d/.test(kept)) text = kept;
         }
