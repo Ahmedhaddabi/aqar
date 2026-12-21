@@ -17,7 +17,7 @@ import { portalLink } from "./doc-link";
 import { uploadImage } from "./storage";
 import { integrationConfig } from "./integrations";
 import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBlock, viewingRules } from "./viewings";
-import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, openRouterChat, relayAnswer } from "./wa-agent";
+import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, madeUpFact, openRouterChat, relayAnswer } from "./wa-agent";
 import { downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
 const OFFSET = 4 * 3_600_000;
@@ -381,12 +381,15 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
     if (!calls.length) {
       let reply = (msg?.content ?? "").trim();
       // A price or listing in the reply that no tool returned is invented: ask once more, then refuse to send it.
-      const seen = messages.filter((x) => x.role === "tool").map((x) => x.content ?? "").join(" ");
-      const prices = [...reply.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial)/gi)].map((x) => x[1].replace(/[,٬]/g, ""));
-      const invented = prices.some((n) => !seen.includes(n.replace(/\.0+$/, ""))) || (/AQ-\d/i.test(reply) && !/AQ-\d/i.test(seen));
+      // (The admin's own words count as a source here: "set AQ-1001 to 400" may be repeated back.)
+      const invented = !!madeUpFact(reply, {
+        tools: messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")).join(" "),
+        said: [...history.map((x) => String(x.content ?? "")), text].join(" "),
+        customer: "", rules: String(messages[0]?.content ?? ""),
+      });
       if (invented && !retried) {
         retried = true;
-        messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) Your reply names listings or prices that no tool returned, so they are not real. Call our_listings (or the right tool) and answer only from its result, or say you do not have that information." });
+        messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) Your reply names listings, prices, sizes, rooms or links that no tool returned, so they are not real. Call our_listings (or the right tool) and answer only from its result, or say you do not have that information." });
         continue;
       }
       if (invented) reply = "ما عندي معلومة مؤكدة عن هذا من النظام. اكتب لي طلبك بشكل أوضح، أو جرّب: «اعرض العقارات المتاحة».";

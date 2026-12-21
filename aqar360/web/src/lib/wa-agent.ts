@@ -620,6 +620,8 @@ export type AgentDeps = {
   transcribe?: (mediaId: string) => Promise<string | null>;
   /** Test run with the real AI: answers as in auto mode but sends nothing on WhatsApp and tells no admin. */
   dryRun?: boolean;
+  /** How long to wait for another answer to the same chat to finish (tests make it short). */
+  lockWaitMs?: number;
 };
 /** A reply that talks about sending photos, in Arabic or English. */
 /** The reply says the team will be asked / will get back (so a question must reach the admin). */
@@ -668,6 +670,39 @@ const VIEWING_TALK = /(معاين|زيار|موعد|مواعيد|حجز|viewing|
 /** A reply that offers or names viewing times (clock times, AM/PM, صباحًا/مساءً). */
 const NAMES_TIMES = /(\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s?(am|pm)\b|صباحًا|صباحا|مساءً|مساء|الساعة\s*\d)/i;
 
+const LATIN = (t: string) => t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
+const ROOMS = /(\d{1,2})\s*(?:-\s*)?(?:غرف|غرفة|غرفه|حمام|حمامات|دورات?\s*مياه|bed(?:room)?s?|BR\b|BHK|rooms?|bath(?:room)?s?)/gi;
+const SIZE = /(\d[\d,٬.]*)\s*(?:م²|م2|متر\s*مربع|مترمربع|m²|m2|sqm|sq\.?\s*m|square\s*met)/gi;
+
+/**
+ * Finds a fact in a reply that nothing backs up: a price, listing code, link, room count or size that no tool returned
+ * this turn, that we did not already tell the customer, and (for rooms and sizes) that the customer did not say;
+ * or a "[placeholder]". Returns what was made up, or null.
+ */
+export function madeUpFact(reply: string, src: { tools: string; said: string; customer: string; rules: string }): string | null {
+  const text = LATIN(reply);
+  const flat = (t: string) => LATIN(t).replace(/[,٬]/g, "");
+  const known = `${flat(src.tools)} ${flat(src.said)}`;
+  const num = (v: string) => v.replace(/[,٬]/g, "").replace(/\.0+$/, "");
+  for (const x of text.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial|RO\b)/gi)) if (!known.includes(num(x[1]))) return `price ${x[1]}`;
+  for (const x of text.matchAll(/\b([A-Z]{2,5}-[\w-]+)\b/g)) if (!known.includes(x[1])) return `code ${x[1]}`;
+  for (const u of text.match(/https?:\/\/[^\s)>\]]+/g) ?? []) {
+    if (!`${LATIN(src.tools)} ${LATIN(src.said)} ${src.rules}`.includes(u.replace(/[.,!?؟،]+$/, "").replace(/&amp;/g, "&"))) return `link ${u}`;
+  }
+  if (/\[[^\]\n]{2,40}\]/.test(text) || /example\.(com|org)|goo\.gl\/example/i.test(text)) return "placeholder";
+  // Rooms and sizes: the tool gives "bedrooms":3 / "bathrooms":2 / "sizeSqm":120; we or the customer may have said the number.
+  const said = ` ${LATIN(src.said)} ${LATIN(src.customer)} `;
+  const inWords = (n: string) => new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}([^\\d]|$)`).test(said);
+  for (const x of text.matchAll(ROOMS)) {
+    if (!new RegExp(`"(bedrooms|bathrooms)":${x[1]}\\b`).test(src.tools) && !inWords(x[1])) return `rooms ${x[1]}`;
+  }
+  for (const x of text.matchAll(SIZE)) {
+    const n = num(x[1]);
+    if (!new RegExp(`"(sizeSqm|plotSqm|landSqm|builtUpSqm)":${n.replace(".", "\\.")}(\\.0+)?\\b`).test(flat(src.tools)) && !inWords(n)) return `size ${x[1]}`;
+  }
+  return null;
+}
+
 export type AgentResult = { status: "sent" | "draft" | "handover" | "skipped" | "failed"; reason?: string; text?: string; photos?: number; tools?: string[] };
 
 const STOP = /^(stop|unsubscribe|ايقاف|إيقاف|الغاء|إلغاء|توقف)$/i;
@@ -677,6 +712,55 @@ async function takeTurn(dailyCap: number) {
   const [row] = await db.insert(chatUsage).values({ day, key: "wa_bot", count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: sql`${chatUsage.count} + 1` } }).returning();
   return row.count <= dailyCap;
+}
+
+// One answer at a time per chat. Two webhook calls can arrive together (quick messages, Meta retries, many customers at
+// once), each on its own server instance: a short lease row in the database makes the second one wait its turn, so a
+// customer never gets two answers to the same message or answers built from half the chat. PgBouncer (Neon's pooled
+// connection) can't hold session advisory locks, hence a row. Leases expire on their own if an instance dies.
+const LOCK_DAY = "2000-01-01";
+const LEASE_SECS = 240;
+const EPOCH = sql`(extract(epoch from now())::int - 1700000000)`;
+const lockKey = (contactId: number) => `wa_turn:${contactId}`;
+const doneKey = (contactId: number) => `wa_done:${contactId}`;
+
+/** Takes the chat's lease if it is free (or expired); returns its expiry stamp, or null when another answer is running. */
+async function claimChat(contactId: number): Promise<number | null> {
+  const rows = await db.insert(chatUsage).values({ day: LOCK_DAY, key: lockKey(contactId), count: sql`${EPOCH} + ${LEASE_SECS}` })
+    .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: sql`${EPOCH} + ${LEASE_SECS}` }, setWhere: sql`${chatUsage.count} < ${EPOCH}` })
+    .returning({ count: chatUsage.count });
+  return rows[0]?.count ?? null;
+}
+
+async function releaseChat(contactId: number, stamp: number) {
+  await db.delete(chatUsage).where(and(eq(chatUsage.day, LOCK_DAY), eq(chatUsage.key, lockKey(contactId)), eq(chatUsage.count, stamp)));
+}
+
+/** Runs fn holding the chat's lease, waiting up to maxWaitMs for an answer already running; null if it never freed up. */
+export async function oneAtATime<T>(contactId: number, fn: () => Promise<T>, maxWaitMs = 200_000, stepMs = 1_500): Promise<T | null> {
+  const until = Date.now() + maxWaitMs;
+  let stamp = await claimChat(contactId);
+  while (stamp === null && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, stepMs));
+    stamp = await claimChat(contactId);
+  }
+  if (stamp === null) return null;
+  try {
+    return await fn();
+  } finally {
+    await releaseChat(contactId, stamp).catch(() => undefined);
+  }
+}
+
+/** The newest customer message the agent has already answered (or drafted an answer to) in this chat. */
+async function answeredUpTo(contactId: number): Promise<number | null> {
+  const [row] = await db.select({ count: chatUsage.count }).from(chatUsage).where(and(eq(chatUsage.day, LOCK_DAY), eq(chatUsage.key, doneKey(contactId))));
+  return row?.count ?? null;
+}
+
+async function markAnswered(contactId: number, inboundId: number) {
+  await db.insert(chatUsage).values({ day: LOCK_DAY, key: doneKey(contactId), count: inboundId })
+    .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: sql`greatest(${chatUsage.count}, ${inboundId})` } });
 }
 
 /** Decides whether the agent answers this chat now, then writes (and in auto mode sends) the reply. */
@@ -705,7 +789,14 @@ export async function agentReply(contactId: number, triggerId: number | null, de
     // A short pause so several quick messages get one answer.
     const wait = deps.waitMs ?? s.delay * 1000;
     if (wait) await new Promise((r) => setTimeout(r, wait));
-    return await answer(contactId, triggerId, deps, s, ai, model, contact, state);
+    // Dry runs (the admin test page) use made-up chats and never wait for a lease.
+    if (deps.dryRun) return await answer(contactId, triggerId, deps, s, ai, model, contact, state);
+    const res = await oneAtATime(contactId, async () => {
+      // Paused while waiting (a person took over)? Then stay quiet.
+      const fresh = await botState(contactId);
+      return fresh.paused ? skip("paused") : answer(contactId, triggerId, deps, s, ai, model, contact, fresh);
+    }, deps.lockWaitMs);
+    return res ?? skip("busy");
   } finally {
     clearInterval(keepTyping);
   }
@@ -720,8 +811,11 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const lastIn = [...rows].reverse().find((m) => m.direction === "in");
   if (!lastIn) return skip("nothing_to_answer");
   if (triggerId && lastIn.id !== triggerId) return skip("newer_message"); // a later message answers everything together
-  const lastSent = [...rows].reverse().find((m) => m.direction === "out" && m.status !== "discarded");
-  if (lastSent && lastSent.id > lastIn.id) return skip("already_answered");
+  // Answered already: by staff after this message, or by the agent for this message (an agent reply written while this
+  // message was arriving was built without it, so only the saved mark counts for agent replies).
+  const done = deps.dryRun ? null : await answeredUpTo(contactId);
+  const sentAfter = rows.filter((m) => m.direction === "out" && m.status !== "discarded" && m.id > lastIn.id);
+  if (sentAfter.some((m) => !m.bot) || (done !== null ? done >= lastIn.id : sentAfter.length > 0)) return skip("already_answered");
   if (STOP.test(lastIn.body.trim())) return skip("stop");
   if (!(await windowOpen(contactId))) return skip("window_closed");
   if (s.hours === "after_hours" && inOfficeHours(deps.now ?? new Date())) return skip("office_hours");
@@ -736,7 +830,10 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const lang = languageOf(rows.filter((m) => m.direction === "in").slice(-2).map((m) => m.body.replace(/^🎤\s*/, "")).join(" "));
   if (state.language !== lang) await savePrefs(contactId, {}, lang);
   const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [] };
-  const turns = toTurns(rows);
+  // Messages that came in while the last answer was being written sit before that answer in time; the AI reads them
+  // after it, as what the customer said next.
+  const pending = done !== null ? rows.filter((m) => m.direction === "in" && m.id > done) : [];
+  const turns = toTurns(pending.length ? [...rows.filter((m) => !pending.includes(m)), ...pending] : rows);
   if (!turns.length || turns[turns.length - 1].role !== "user") return skip("nothing_to_answer");
 
   const now = deps.now ?? new Date();
@@ -790,12 +887,12 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
           || (NAMES_TIMES.test(text) && VIEWING_TALK.test(text) && !ctx.used?.includes("viewing_times") && !ctx.booked);
         // Every price and listing code in the reply must come from a tool result (this turn) or from what we already told
         // the customer earlier: anything else was made up.
-        const known = [...messages.filter((x) => x.role === "tool"), ...turns.filter((x) => x.role === "assistant")].map((x) => x.content ?? "").join(" ").replace(/[,٬]/g, "");
-        const madeUp = [...text.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial)/gi)].some((x) => !known.includes(x[1].replace(/[,٬]/g, "").replace(/\.0+$/, "")))
-          || [...text.matchAll(/\b([A-Z]{2,5}-[\w-]+)\b/g)].some((x) => !known.includes(x[1]))
-          // A link not given by a tool, the rules (our site, Instagram) or earlier in the chat; or a "[street name]" placeholder.
-          || (text.match(/https?:\/\/[^\s)>\]]+/g) ?? []).some((u) => !`${known} ${messages[0]?.content ?? ""}`.includes(u.replace(/[.,!?؟،]+$/, "").replace(/&amp;/g, "&")))
-          || /\[[^\]\n]{2,40}\]/.test(text) || /example\.(com|org)|goo\.gl\/example/i.test(text);
+        const madeUp = !!madeUpFact(text, {
+          tools: messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")).join(" "),
+          said: turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join(" "),
+          customer: turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" "),
+          rules: String(messages[0]?.content ?? ""),
+        });
         const fakeSearch = madeUp || (!ctx.looked && (ACTS_OUT.test(text) || /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text)));
         if ((fakeBooking || fakeSearch) && checks < 2 && step < 5) {
           checks++;
@@ -841,6 +938,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
   if (deps.dryRun) return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, tools: ctx.used, reason: ctx.handedOver ?? undefined };
+  await markAnswered(contactId, lastIn.id);
   if (s.mode === "approve") {
     await db.insert(waMessages).values({ contactId, direction: "out", phone: contact.phone, body: text, status: "draft", bot: true, media: ctx.photos });
     await tellStaff(ctx, "wa_draft", `${contact.name}: the WhatsApp agent drafted a reply`, `wa_draft:${lastIn.id}`);
@@ -1057,7 +1155,13 @@ export async function saveKnowledge(questionId: number, scope: "property" | "all
 }
 
 /** A message from the admin's own WhatsApp: an answer to a question (a reply to the agent's message, or "#12 …"), or 1/2/3. */
-export async function adminMessage(contactId: number, messageId: number, replyTo: string | null, deps: Pick<AgentDeps, "chat" | "transcribe" | "download" | "readBrochure"> = {}) {
+export async function adminMessage(contactId: number, messageId: number, replyTo: string | null, deps: Pick<AgentDeps, "chat" | "transcribe" | "download" | "readBrochure" | "lockWaitMs"> = {}) {
+  // The admin's messages are handled one at a time, in order, even when they arrive in separate webhook calls.
+  const res = await oneAtATime(contactId, () => adminTurn(contactId, messageId, replyTo, deps), deps.lockWaitMs ?? 280_000);
+  return res ?? { status: "skipped" as const };
+}
+
+async function adminTurn(contactId: number, messageId: number, replyTo: string | null, deps: Pick<AgentDeps, "chat" | "transcribe" | "download" | "readBrochure">) {
   const s = await botSettings();
   await transcribeVoices(contactId, s, deps);
   const [m] = await db.select().from(waMessages).where(eq(waMessages.id, messageId));

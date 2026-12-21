@@ -27,13 +27,17 @@ export async function POST(request: NextRequest) {
     const { inbound, admin } = await handleWebhook(payload as Parameters<typeof handleWebhook>[0]);
     after(() => maybeSendReport().then(() => undefined).catch((error) => console.error("daily report:", (error as Error).message)));
     if (inbound.length || admin.length) {
+      // Customers are answered side by side (one slow answer never holds up the others); within one chat the agent takes
+      // one message at a time (see oneAtATime in wa-agent).
       after(async () => {
-        for (const m of admin) {
-          await adminMessage(m.contactId, m.messageId, m.replyTo).catch((error) => console.error("whatsapp admin:", (error as Error).message));
-        }
-        for (const m of inbound) {
-          await agentReply(m.contactId, m.messageId).catch((error) => console.error("whatsapp agent:", (error as Error).message));
-        }
+        await Promise.allSettled([
+          (async () => {
+            for (const m of admin) {
+              await adminMessage(m.contactId, m.messageId, m.replyTo).catch((error) => console.error("whatsapp admin:", (error as Error).message));
+            }
+          })(),
+          ...inbound.map((m) => agentReply(m.contactId, m.messageId).catch((error) => console.error("whatsapp agent:", (error as Error).message))),
+        ]);
       });
     }
     return NextResponse.json({ ok: true });

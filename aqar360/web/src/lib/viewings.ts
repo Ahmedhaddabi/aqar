@@ -136,6 +136,8 @@ export async function bookOnline(contactId: number, matchId: number, slotIso: st
   if (Number.isNaN(at.getTime())) return { ok: false, reason: "invalid" };
   const result = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${7_302_000_000 + row.p.id})`);
+    // The same agent can't be in two places: a second lock per agent (always taken after the property's, so no deadlock).
+    if (row.r.assignedTo) await tx.execute(sql`select pg_advisory_xact_lock(${7_303_000_000 + row.r.assignedTo})`);
     const [{ n }] = await tx.select({ n: count() }).from(activities).where(and(eq(activities.contactId, contactId), eq(activities.type, "viewing"),
       eq(activities.done, false), eq(activities.source, "online"), gt(activities.dueAt, new Date())));
     if (n - (replaces ? 1 : 0) >= rules.maxUpcoming) return { ok: false as const, reason: "limit" as const };
@@ -171,6 +173,7 @@ export async function bookForChat(opts: { contactId: number; propertyId: number;
   if (!rules.selfBooking) return { ok: false, reason: "closed" };
   const result = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${7_302_000_000 + opts.propertyId})`);
+    if (opts.agentId) await tx.execute(sql`select pg_advisory_xact_lock(${7_303_000_000 + opts.agentId})`);
     const [{ n }] = await tx.select({ n: count() }).from(activities).where(and(eq(activities.contactId, opts.contactId), eq(activities.type, "viewing"),
       eq(activities.done, false), gt(activities.dueAt, new Date())));
     if (n >= rules.maxUpcoming) return { ok: false as const, reason: "limit" as const };

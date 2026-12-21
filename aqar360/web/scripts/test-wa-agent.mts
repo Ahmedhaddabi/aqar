@@ -41,7 +41,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 
 // ---- Pretend AI (OpenRouter's chat format): a script of turns; each turn sees the request and answers with tool calls or text --
 type Req = ChatRequest;
-type Turn = (req: Req) => { tools?: { name: string; input: Record<string, unknown> }[]; text?: string; filtered?: boolean };
+type TurnOut = { tools?: { name: string; input: Record<string, unknown> }[]; text?: string; filtered?: boolean };
+type Turn = (req: Req) => TurnOut | Promise<TurnOut>;
 const requests: Req[] = [];
 /** A price the (pretend) AI may quote: the first one the real search returned in this request. */
 const realPrice = (req: Req) => JSON.stringify(req.messages).match(/priceOMR\\":(\d+(?:\.\d+)?)/)?.[1] ?? "0";
@@ -49,7 +50,7 @@ function fakeAi(turns: Turn[]) {
   let i = 0;
   return async (req: Req): Promise<ChatResponse> => {
     requests.push(structuredClone(req));
-    const turn = turns[Math.min(i++, turns.length - 1)](req);
+    const turn = await turns[Math.min(i++, turns.length - 1)](req);
     const tool_calls = (turn.tools ?? []).map((t, n) => ({ id: `call_${i}_${n}`, type: "function" as const, function: { name: t.name, arguments: JSON.stringify(t.input) } }));
     return { choices: [{ finish_reason: turn.filtered ? "content_filter" : tool_calls.length ? "tool_calls" : "stop",
       message: { content: turn.text ?? null, ...(tool_calls.length ? { tool_calls } : {}) } }] };
@@ -287,6 +288,7 @@ try {
   await db.update(waMessages).set({ createdAt: new Date(Date.now() - 25 * 3_600_000) }).where(eq(waMessages.contactId, first.contactId));
   await setBot({ waBotDailyCap: 200 });
   await db.delete(chatUsage).where(eq(chatUsage.key, "wa_bot"));
+  if (made.contacts.length) await db.delete(chatUsage).where(and(eq(chatUsage.day, "2000-01-01"), inArray(chatUsage.key, made.contacts.flatMap((id) => [`wa_turn:${id}`, `wa_done:${id}`]))));
   check("24-hour window closed: no reply", (await agentReply(first.contactId, null, { waitMs: 0, chat: fakeAi([() => ({ text: "x" })]) })).reason === "window_closed");
   const failing = await customerSays(phone, "ok");
   const r6 = await agentReply(first.contactId, failing.messageId, { waitMs: 0, chat: async () => { throw new Error("overloaded"); } });
@@ -569,6 +571,43 @@ try {
     () => ({ text: "Our team will call you to confirm the time." })]) });
   const viewingToAdmin = sent.slice(sentBeforeRv).find((x) => x.to === adminNumber.slice(1));
   check("viewing request: the admin gets it on WhatsApp", !!viewingToAdmin?.text?.includes(`${tag}-A1`) && viewingToAdmin.text.includes("📅"), JSON.stringify(viewingToAdmin));
+
+  // ---- Many at once: one answer at a time per chat, never two answers to one message ---------------------------------
+  const phone3 = "+96890000077";
+  const slowAi = (label: string, ms = 300) => fakeAi([async () => { await new Promise((r) => setTimeout(r, ms)); return { text: label }; }]);
+  const c1 = await customerSays(phone3, "hello there", "Busy Customer");
+  made.contacts.push(c1.contactId);
+  const sentBeforeC = sent.length;
+  // The same message handled twice at the same moment (e.g. on two servers): only one answer goes out.
+  const [dup1, dup2] = await Promise.all([
+    agentReply(c1.contactId, c1.messageId, { waitMs: 0, lockWaitMs: 5_000, chat: slowAi("Hi! How can I help?") }),
+    agentReply(c1.contactId, c1.messageId, { waitMs: 0, lockWaitMs: 5_000, chat: slowAi("Hi! How can I help?") }),
+  ]);
+  const toC = () => sent.slice(sentBeforeC).filter((x) => x.to === phone3.slice(1));
+  check("same message twice at once: exactly one answer", toC().length === 1 && [dup1.status, dup2.status].sort().join() === "sent,skipped", JSON.stringify([dup1, dup2, toC()]));
+  // A second message arrives while the first answer is still being written: it waits its turn and still gets its own answer.
+  const c2 = await customerSays(phone3, "do you have villas?", "Busy Customer");
+  const c3p = (async () => {
+    const first = agentReply(c1.contactId, c2.messageId, { waitMs: 0, lockWaitMs: 5_000, chat: slowAi("Let me know the area you like.", 600) });
+    await new Promise((r) => setTimeout(r, 150));
+    const c3 = await customerSays(phone3, "in Qurum please", "Busy Customer");
+    const second = agentReply(c1.contactId, c3.messageId, { waitMs: 0, lockWaitMs: 5_000, chat: slowAi("Sure, Qurum it is.", 50) });
+    return Promise.all([first, second]);
+  })();
+  const [e1, e2] = await c3p;
+  const cTexts = toC().map((x) => x.text);
+  check("message during an answer: waits, then answered in order", e1.status === "sent" && e2.status === "sent"
+    && cTexts.join("|") === "Hi! How can I help?|Let me know the area you like.|Sure, Qurum it is.", JSON.stringify([e1, e2, cTexts]));
+  const c3req = requests[requests.length - 1];
+  check("message during an answer: second answer sees the first reply", JSON.stringify(c3req.messages).includes("Let me know the area you like."));
+  check("nothing left to answer afterwards", (await agentReply(c1.contactId, null, { waitMs: 0, chat: slowAi("x") })).reason === "already_answered");
+  // A lease left behind by a crashed server expires on its own.
+  await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
+    .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });
+  const c4 = await customerSays(phone3, "thanks", "Busy Customer");
+  const e4 = await agentReply(c1.contactId, c4.messageId, { waitMs: 0, lockWaitMs: 1_000, chat: slowAi("You're welcome!", 0) });
+  check("stale lease from a crashed server: does not block", e4.status === "sent", JSON.stringify(e4));
+  check("lease released after answering", !(await db.select().from(chatUsage).where(eq(chatUsage.key, `wa_turn:${c1.contactId}`))).length);
 } finally {
   globalThis.fetch = realFetch;
   if (made.contacts.length) {
