@@ -1082,6 +1082,15 @@ try {
       () => ({ text: `The apartment ${tag}-A1 is OMR 300 a month.\nhttp://localhost:3000/en/properties/${tag}-A1` }),
       () => { throw new Error("ai_503 checker down"); },
     ]) });
+    // The removed sentence was followed by "If you'd like, I can ask the team": the offer goes and the note names the topic.
+    const vf3 = await customerSays("+96890000122", `who owns ${tag}-A1?`);
+    made.contacts.push(vf3.contactId);
+    const vf3Out = await agentReply(vf3.contactId, vf3.messageId, { waitMs: 0, verify: true, chat: fakeAi([
+      () => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }),
+      () => ({ text: `The owner of ${tag}-A1 lives in Dubai. If you'd like, I can ask the team for more details.\nhttp://localhost:3000/en/properties/${tag}-A1` }),
+      () => ({ text: '{"unsupported":[{"n":1,"topic":"owner in Dubai"}]}' }),
+    ]) });
+    check("fact check: an offer to ask is replaced by the note naming what was asked", /owner in Dubai: that's not in our listing details/.test(vf3Out.text ?? "") && !/If you'd like, I can ask/.test(vf3Out.text ?? "") && !/lives in Dubai/.test(vf3Out.text ?? ""), vf3Out.text);
     check("fact check down: the reply still goes out unchanged", /OMR 300 a month/.test(vf2Out.text ?? "") && vf2Out.status !== "failed", vf2Out.text);
   }
   {

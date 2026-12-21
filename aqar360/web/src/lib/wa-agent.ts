@@ -1789,7 +1789,10 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       const kept = fc.text.trim();
       const line = ar ? `${topics ? `${topics}: ` : ""}مو مذكور في بيانات الإعلان عندي، فسألت الفريق وبرد عليك هني إن شاء الله.`
         : `${topics ? `${topics}: ` : ""}that's not in our listing details, so I've asked the AQAR team and will reply here.`;
-      text = kept && ASKS_TEAM(kept) ? kept : kept ? `${kept}\n\n${line}` : line;
+      // An offer to ask ("If you'd like, I can ask the team") is not the answer: the team was asked, so the note says what.
+      const OFFER_ASK = /(if you(\'d| would)? like,? i can (ask|check)|want me to ask|shall i ask|should i ask|i can ask the team|إذا تبا|اذا تبا|إذا تبي|اذا تبي|تبا أسأل|تبا اسأل|تبي أسأل|أقدر أسأل|اقدر اسأل)/i;
+      const kept2 = kept.split("\n").map((ln) => ln.split(/(?<=[.!؟?])\s+/).filter((x) => !(OFFER_ASK.test(x) && /(team|الفريق|اسأل|أسأل|ask)/i.test(x))).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+      text = kept2 && ASKS_TEAM(kept2) && !OFFER_ASK.test(kept2) ? kept2 : kept2 ? `${kept2}\n\n${line}` : line;
     } else if (fc) (ctx.guard ??= []).push(`fact-check ok (${Date.now() - t0} ms)`);
   }
 
