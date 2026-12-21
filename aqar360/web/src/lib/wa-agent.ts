@@ -416,7 +416,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (name === "send_photos") {
     // Photos only when the customer asked for them (or for a look at a listing): not to fill a reply.
     // Asking to BOOK photography (drone, a shoot) is a service request, not a request for listing photos.
-    if (ctx.v2 && /(درون|drone|photograph|احجز[^\n]{0,20}تصوير|تصوير\s*(فيديو|احترافي|عقار|لفيلتي|لبيتي|لشقتي))/i.test(ctx.lastAsk ?? "")) {
+    if (ctx.v2 && /((?<![\p{L}])(بال)?درون|\bdrone|\bphotograph|احجز[^\n]{0,20}تصوير|تصوير\s*(فيديو|احترافي|عقار|لفيلتي|لبيتي|لشقتي))/iu.test(ctx.lastAsk ?? "")) {
       return { error: "Not sent: the customer wants to BOOK a photography/drone service, not to see listing photos. Reply in the customer's language: say it can't be booked in this chat and give the marketing form link from your rules now (or save_request / ask_team). Do not mention photos or anything 'shared earlier'." };
     }
     // Unasked, one listing's photos at most per reply (a recommendation may show its cover), never a burst.
@@ -930,6 +930,9 @@ const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|با�
 const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|next to|walking distance|opposite|\bmall\b|supermarket|hypermarket)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
 const FORMAL_AR = /(يمكنني|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
+const KIND_ASK: Record<string, string[]> = { apartment: ["شقة", "شقق", "flat", "apartment"], villa: ["فيلا", "فلة", "فله", "فلل", "villa"],
+  shop: ["محل", "محلات", "shop"], room: ["غرفة", "غرف", "room"], commercial: ["تجاري", "commercial"], land: ["أرض", "ارض", "land"], office: ["مكتب", "office"],
+  house: ["بيت", "house"], building: ["بناية", "عمارة", "building"], warehouse: ["مخزن", "warehouse"] };
 const KIND_AR: Record<string, string> = { apartment: "شقة", villa: "فيلا", shop: "محل", room: "غرفة", commercial: "محل تجاري", land: "أرض", office: "مكتب", house: "بيت", building: "بناية", warehouse: "مخزن" };
 
 /** The real available listings, written plainly with their links: used when the model would not look them up itself. */
@@ -1419,7 +1422,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       : `Great 👍 we can market your property and find a tenant or buyer. Fill in its details at this link (area, type, your price, photos) and the team will contact you:\n${form}`;
   }
   // Booking a drone / photo shoot is a marketing service: always point to the real form, never "the link above".
-  if (v2 && text && !ctx.handedOver && /(درون|drone|photograph|احجز[^\n]{0,20}تصوير|تصوير\s*(فيديو|احترافي|عقار|لفيلتي|لبيتي|لشقتي))/i.test(ctx.lastAsk ?? "")
+  if (v2 && text && !ctx.handedOver && /((?<![\p{L}])(بال)?درون|\bdrone|\bphotograph|احجز[^\n]{0,20}تصوير|تصوير\s*(فيديو|احترافي|عقار|لفيلتي|لبيتي|لشقتي))/iu.test(ctx.lastAsk ?? "")
     && !/market-my-property/.test(text)) {
     const form = `${siteUrl}/${lang}/market-my-property`;
     text = lang === "ar" ? `تصوير الدرون والتصوير الاحترافي من خدمات التسويق عندنا 👍 ما أقدر أثبت موعد التصوير هني، بس عبّي طلبك من هالرابط والفريق يتواصل معك ويرتب الموعد:\n${form}`
@@ -1459,6 +1462,41 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       text = lang === "ar"
         ? `ال${what} معروضة ب${l.priceOMR} ريال${rentL ? " بالشهر" : ""}. ${fixed ? "وحسب الإعلان السعر غير قابل للتفاوض." : `وصلت عرضك${offerNum ? ` (${offerNum} ريال)` : ""} للفريق، وبيردون عليك هني إن شاء الله.`}\n${l.link}`
         : `The ${what} is listed at ${l.priceOMR} OMR${rentL ? " a month" : ""}. ${fixed ? "The listing says the price is non-negotiable." : `I've passed your offer${offerNum ? ` (${offerNum} OMR)` : ""} to the team; they'll reply here.`}\n${l.link}`;
+    }
+  }
+  // Commission, fees, bank finance, interest: nothing in our data; the team answers. Never a figure from the model.
+  const MONEY_Q = /(عمول|سعي|السمسر|رسوم (الوكال|المكتب|السمسر|الخدم)|تمويل|قرض|فائدة|فايدة|تقسيط|أقساط|اقساط|commission|agency fee|broker(age)? fee|mortgage|\bloan|interest rate|financing|installment)/i;
+  if (v2 && text && !ctx.handedOver && MONEY_Q.test(ctx.lastAsk ?? "")) {
+    const known = [context, catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join(" ");
+    if (!MONEY_Q.test(known)) {
+      if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500),
+        summary: "سؤال العميل عن العمولة / الرسوم / التمويل (أُرسل تلقائيًا)." }, ctx).catch(() => null);
+      const rest = text.split(/\n\s*\n/).filter((p) => !MONEY_Q.test(p) && !/%|نسبة|بنك|bank|rate/i.test(p) && /\/properties\//.test(p)).join("\n\n");
+      const line = lang === "ar" ? "سؤالك عن هالشي وصلته للفريق، وبيردون عليك هني إن شاء الله." : "I've passed your question to the team; they'll reply here shortly.";
+      text = rest ? `${line}\n\n${rest}` : line;
+    }
+  }
+  // Asked to RENT a listing that is only for SALE (or the reverse) in the place they named: say so with its real price.
+  if (v2 && text && !ctx.handedOver) {
+    const ask = ctx.lastAsk ?? "";
+    const wantsRent = /(ايجار|إيجار|أجار|اجار|للايجار|بالشهر|شهري|\brent)/i.test(ask) && !/(بيع|شراء|اشتري|أشتري|\bbuy|\bsale)/i.test(ask);
+    const wantsBuy = /(بيع|شراء|اشتري|أشتري|\bbuy|for sale|\bsale)/i.test(ask) && !/(ايجار|إيجار|\brent)/i.test(ask);
+    if (wantsRent || wantsBuy) {
+      const named = catalog.list.filter((l) => [l.area, ...(l.areaNames ?? [])].some((n) => !!n && ask.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase()))
+        && (KIND_ASK[String(l.type ?? "").toLowerCase()] ?? [String(l.type ?? "").toLowerCase()]).some((w) => ask.toLowerCase().includes(w)));
+      const other = named.filter((l) => wantsRent ? !l.purpose.startsWith("rent") : l.purpose.startsWith("rent"));
+      if (other.length && named.every((l) => other.includes(l))) {
+        const l = other[0];
+        if (!text.toUpperCase().includes(String(l.code)) || !/(بيع|sale|ايجار|إيجار|rent)/i.test(text)) {
+          const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `The ${l.type}${l.area ? ` in ${l.area}` : ""}`;
+          const price = Number(l.priceOMR ?? 0).toLocaleString("en-US");
+          const note = lang === "ar"
+            ? `${what} للـ${wantsRent ? "بيع مو للإيجار" : "إيجار مو للبيع"}، سعرها ${price} ريال${wantsRent ? "" : " بالشهر"}:\n${l.link}`
+            : `${what} is for ${wantsRent ? "sale, not rent" : "rent, not sale"}: ${price} OMR${wantsRent ? "" : " a month"}.\n${l.link}`;
+          const paras = text.split(/\n\s*\n/).filter((p) => !/(لا يوجد|ما عندنا|ماعندنا|ما في|مافي|we don't have|no )/i.test(p) || /\/properties\//.test(p));
+          text = [note, ...paras.filter((p) => !p.includes(String(l.link)))].join("\n\n").trim();
+        }
+      }
     }
   }
   // Told the customer a colleague takes over (or they asked for a person) without calling handover: hand over for real.
@@ -1536,6 +1574,23 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       paras.splice(i, 1);
       text = paras.join("\n\n").trim();
     }
+  }
+  // The customer told us who they are (single man, man) and a listing we offer excludes them: say so plainly first.
+  if (v2 && text.trim()) {
+    const who = [...turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
+    const single = /(عزوبي|عزاب|عزابي|اعزب|أعزب|عازب|bachelor|single (man|guy))/i.test(who);
+    const man = single || /(انا رجال|أنا رجال|انا رجل|أنا رجل|i'?m a (man|guy)|i am a (man|guy)|\bmale\b)/i.test(who);
+    const notes: string[] = [];
+    for (const l of catalog.list.filter((x) => text.toUpperCase().includes(String(x.code)))) {
+      const about = String(l.about ?? "");
+      const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`;
+      if (single && /(عوائل|عائلات|للعائلات|للعوائل|families only|family only)/i.test(about))
+        notes.push(lang === "ar" ? `${what} للعوائل بس، فللأسف ما تناسبك.` : `${what} is for families only, so it won't suit you.`);
+      if (man && /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about))
+        notes.push(lang === "ar" ? `${what} للطالبات والموظفات بس، فللأسف ما تناسبك.` : `${what} is for women only, so it won't suit you.`);
+    }
+    const fresh = notes.filter((n) => !text.includes(n.slice(0, 20)) && !/ما تناسبك|won't suit|doesn't suit|not suitable|ما يناسبك|ما تصلح/i.test(text));
+    if (fresh.length) text = `${[...new Set(fresh)].join("\n")}\n\n${text}`;
   }
   // A stray "لا" glued to the first word ("لابالطبع", "لابحث"): a model artefact, not a "no".
   text = text.replace(/^\s*لاب(?![\p{L}])[،,]?\s*/u, "").replace(/(^|\n)\s*لا(ب|بن العم|بي)[،,]\s*/gu, "$1");
