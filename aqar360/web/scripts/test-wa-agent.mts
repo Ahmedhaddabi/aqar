@@ -662,6 +662,11 @@ try {
   const depOut = await agentReply(dep.contactId, dep.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "التأمين شهر واحد مقدم." })]) });
   const depText = depOut.text ?? JSON.stringify(depOut);
   check("deposit not in the listing: no amount from the model, the team is asked", /مو مذكور في الإعلان/.test(depText) && !/شهر واحد/.test(depText), depText);
+  const sch = await customerSays(phone5, "في مدارس قريبة من الشقة؟");
+  const schOut = await agentReply(sch.contactId, sch.messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ tools: [{ name: "ask_team", input: { question: "مدارس قريبة؟" } }] }),
+    () => ({ text: "ما عندي معلومة عن المدارس القريبة الحين.\n\nإذا تبا، أسأل الفريق وأخبرك. قول لي." })]) });
+  check("team already asked: no 'shall I ask the team?'", /سألت الفريق/.test(schOut.text ?? "") && !/إذا تبا/.test(schOut.text ?? ""), schOut.text);
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });

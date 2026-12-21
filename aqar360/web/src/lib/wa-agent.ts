@@ -1465,6 +1465,15 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         : `The ${what} is listed at ${l.priceOMR} OMR${rentL ? " a month" : ""}. ${fixed ? "The listing says the price is non-negotiable." : (compare ? `I've passed your note about the price (${offerNum} OMR) to the team; they'll reply here.` : `I've passed your offer${offerNum ? ` (${offerNum} OMR)` : ""} to the team; they'll reply here.`)}\n${l.link}`;
     }
   }
+  // The team was already asked this turn: never "shall I ask the team?" (the question is on its way).
+  if (text && ctx.used?.includes("ask_team") && /(إذا تبا|اذا تبا|إذا تبي|اذا تبي|تبا أسأل|تبا اسأل|تبي أسأل|ابغى|تبغى أسأل|want me to ask|shall i ask|should i ask|if you like,? i can ask)/i.test(text)
+    && /(الفريق|team)/i.test(text)) {
+    const done = lang === "ar" ? "سألت الفريق وبرد عليك هني أول ما يردون." : "I've asked the team and will reply here as soon as they answer.";
+    const kept = text.split(/\n/).map((line) => line.split(/(?<=[.!؟?])\s+/)
+      .filter((x) => !(/(الفريق|team)/i.test(x) && /(إذا|اذا|تبا|تبي|تبغى|want|shall|should|if you|قول لي|\?|؟)/i.test(x)) && !/^\s*قول لي[.!]?\s*$/.test(x)).join(" ")).join("\n")
+      .replace(/\n{3,}/g, "\n\n").trim();
+    text = kept ? `${kept.split(/\n\s*\n/)[0]}\n\n${done}${kept.includes("\n\n") ? `\n\n${kept.split(/\n\s*\n/).slice(1).join("\n\n")}` : ""}` : done;
+  }
   // "ويش عندكم؟" with no filter and a small catalogue: every listing is shown; add any the reply left out.
   if (v2 && text && !ctx.handedOver && catalog.list.length <= 8 && !catalog.more
     && /(ويش عندكم|وش عندكم|ايش عندكم|إيش عندكم|شو عندكم|شنو عندكم|الموجود|المتوفر|what do you have|what'?s available|what is available)/i.test(ctx.lastAsk ?? "")
