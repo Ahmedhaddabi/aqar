@@ -829,7 +829,7 @@ const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|با�
 /** Named landmarks (a street, a mall, a hypermarket): never fine without property_details, even next to "nearest listings". */
 const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|next to|walking distance|opposite|\bmall\b|supermarket|hypermarket)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
-const FORMAL_AR = /(يمكنني|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا)/;
+const FORMAL_AR = /(يمكنني|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
 const KIND_AR: Record<string, string> = { apartment: "شقة", villa: "فيلا", shop: "محل", room: "غرفة", commercial: "محل تجاري", land: "أرض", office: "مكتب", house: "بيت", building: "بناية", warehouse: "مخزن" };
 
 /** The real available listings, written plainly with their links: used when the model would not look them up itself. */
@@ -1038,6 +1038,8 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
   const catalogText = !v2 ? "" : `OUR LISTINGS RIGHT NOW (the only properties that exist; use only these facts, word for word${catalog.more ? "; there are more: use search_properties to find others" : ""}):
 ${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available right now)"}
 When the customer asks what we have ("ويش عندكم", "الموجود", "what do you have"), list the matching listings with their links straight away; ask about budget or area only after. When they ask about one listing, answer about that one only; do not repeat the whole list. Each listing's type, area, price, rooms and size belong to that listing only: never move a fact from one listing to another.
+Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool gave the distance.
+Address the customer in the masculine/neutral form (تبا، قول لي) unless they say they are a woman; never switch to feminine forms on your own.
 Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby". Give a map link only where exactLocation is a link.`;
   const messages: ChatMessage[] = [{ role: "system", content: `${await systemPrompt(s)}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}` }, ...turns];
   const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
@@ -1108,7 +1110,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           const kept = text.split(/\n/).filter((line) => !/^\s*\(.*\)\s*$/.test(line) && !(SAYS_CHECKING.test(line) && !/\d|https?:/.test(line)))
             .map((line) => SAYS_CHECKING.test(line) ? line.replace(/^\s*[^،,:\n]*?(?<![\p{L}])(لحظة|جاري|let me check|one moment)[^،,:\n]*[،,:]\s*/iu, "") : line)
             .join("\n").replace(/\n{3,}/g, "\n\n").trim();
-          if (kept.length > 40 && /https?:|\d/.test(kept)) text = kept;
+          if (kept.length > 40 && /\/properties\/|maps\?q=|ر\.ع|ريال|OMR/.test(kept) && text.split(/\n/).length - kept.split(/\n/).length <= 3) text = kept;
         }
         // Claimed a booking, or acted out a search, without using the tools: ask again (twice at most), then a person takes over.
         const fakeBooking = (CLAIMS_BOOKING.test(text) && !ctx.booked)
@@ -1128,7 +1130,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           .test(text.replace(/(nearby|close|near)\s+(areas?|options?|listings?|places)|(other\s+)?areas?\s+(nearby|close by)|(مناطق|خيارات|عقارات)\s+(ثانية\s+)?قريب\S*/gi, ""));
         // With the listings already in front of it, a property answer without a tool call is fine as long as every fact
         // checks out; only play-acting a search still counts.
-        const fakeSearch = madeUp || (!ctx.looked && ((!catalog.list.length && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || ACTS_OUT.test(text) || (SAYS_CHECKING.test(text) && !ASKS_TEAM(text)) || (!catalog.list.length && /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text))))
+        const fakeSearch = madeUp || (!ctx.looked && ((!catalog.list.length && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || ACTS_OUT.test(text) || (SAYS_CHECKING.test(text) && !ASKS_TEAM(text) && !/[؟?]/.test(text)) || (!catalog.list.length && /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text))))
           // Surroundings ("near the main road and a hypermarket") are only known from property_details' "nearby".
           || nearMadeUp
           // A reply that is only "one moment, I'll check" (nothing follows it in WhatsApp).
