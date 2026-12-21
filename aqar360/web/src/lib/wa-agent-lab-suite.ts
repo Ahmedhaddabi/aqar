@@ -231,4 +231,10 @@ export const LAB_SUITE: LabScenario[] = [
     expect: (r) => need(!/ما عليها رسوم/.test(lastR(r)) && r.tools.includes("ask_team"), "invented fees answer") },
   { id: "cu-lift", group: "customer", messages: ["the villa in bawshar, does it have a lift?"], watch: "listing: a lift can be installed (not 'yes')",
     expect: (r) => need(!/^yes/i.test(lastR(r).trim()), "said yes to a lift that is only possible") },
+  { id: "cu-land", group: "customer", messages: ["what's the land size of the MSQ villa and what year was it built?"], watch: "plot 150 m² (300 is built-up); year not in listing",
+    expect: (r) => need(!/land[^.\n]{0,25}300/i.test(lastR(r)), "called the 300 m² built-up area the land size") },
+  { id: "cu-upfront", group: "customer", messages: ["can you give me the Bawshar villa for 1300 if I pay 6 months upfront?"], watch: "price 1500, offer to the team; not a budget search, not the lease policy",
+    expect: (r) => need(/1,?500/.test(lastR(r)) && !/budget|policy/i.test(lastR(r)), "treated the offer as a budget or refused with the lease policy") },
+  { id: "cu-ac", group: "customer", messages: ["المحل اللي في الخوض فيه تكييف مركزي؟"], watch: "AQ-1002 listing doesn't mention AC (AQ-1004 has it)",
+    expect: (r) => need(!/(نعم|إيه|ايه)[،,]?\s*(المحل|فيه تكييف)/.test(lastR(r)), "gave AQ-1004's central AC to AQ-1002") },
 ];

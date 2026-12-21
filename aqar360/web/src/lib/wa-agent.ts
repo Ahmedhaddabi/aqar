@@ -1961,7 +1961,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // never a refusal ("we can't") or an approval from the model.
   const PAY_Q = /(كاش|(?<![\p{L}])نقد[اًا]?(?![\p{L}])|\bcash\b|تحويل بنكي|تحويل|bank transfer|transfer|بطاق[ةه]|\bcard\b|بدل الشيكات|بدون شيكات|بدون شيك|without (a )?cheques?|instead of (the )?cheques?|ادفع كل شهر|أدفع كل شهر|pay (every|each) month|pay monthly|ادفع كل|أدفع كل|ادفع سن|أدفع سن|pay (the )?(whole )?year)/iu;
   const TERM_Q = /(\d+\s*(شهور|شهر|اشهر|أشهر|months?)|نص سن[ةه]|نصف سن[ةه]|half a year|short.?term|(اقل|أقل) من سن[ةه]|less than a year|مد[ةه] العقد|كم مد[ةه]|lease (term|length)|contract (length|period)|شهري بدون عقد)/i;
-  const termAsk = TERM_Q.test(ctx.lastAsk ?? "");
+  // "6 months upfront / مقدم" is about paying ahead (often with an offer), not a shorter lease.
+  const termAsk = TERM_Q.test(ctx.lastAsk ?? "") && !/(upfront|up front|in advance|advance payment|مقدم|مقدّم|مقدما|مقدمًا|سلف)/i.test(ctx.lastAsk ?? "");
   if (v2 && text && !ctx.handedOver && (PAY_Q.test(ctx.lastAsk ?? "") || termAsk) && !/(عمول|تمويل|قرض|فائدة|فايدة|commission|mortgage|\bloan|financing)/i.test(ctx.lastAsk ?? "")) {
     const inAsk = catalog.list.filter((l) => [l.code, l.area, ...(l.areaNames ?? [])].some((n) => !!n && (ctx.lastAsk ?? "").toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
     const inOurs = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));

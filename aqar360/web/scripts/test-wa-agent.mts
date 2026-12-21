@@ -863,6 +863,17 @@ try {
     await db.update(properties).set({ descriptionEn: "" }).where(eq(properties.code, `${tag}-V1`));
   }
   {
+    // An offer with upfront payment ("for 300 if I pay 6 months upfront") is an offer for the team, not a budget or a lease term.
+    const up = await customerSays("+96890000124", `can you give me the apartment ${tag}-A1 for 300 if I pay 6 months upfront?`);
+    made.contacts.push(up.contactId);
+    const upOut = await agentReply(up.contactId, up.messageId, { waitMs: 0, chat: fakeAi([
+      () => ({ tools: [{ name: "search_properties", input: { purpose: "rent", max_price: 300 } }] }),
+      () => ({ text: `Currently, there are no apartments within your budget of OMR 300 per month. However, we have one nearby priced at OMR 380 per month.\nhttp://localhost:3000/en/properties/${tag}-A1` }),
+    ]) });
+    const upQ = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, up.contactId));
+    check("offer + 6 months upfront: listed price, offer to the team, no 'budget' talk, no lease-policy refusal", /380/.test(upOut.text ?? "") && !/budget|سياسة الإيجار|policy/i.test(upOut.text ?? "") && upQ.length === 1, JSON.stringify({ t: upOut.text, q: upQ.map((q) => q.summary) }));
+  }
+  {
     // The fact check (second AI look) drops a sentence nothing backs up, asks the team, and tells the customer.
     const vf = await customerSays("+96890000120", `is ${tag}-A1 new? is it furnished?`);
     made.contacts.push(vf.contactId);
