@@ -1181,6 +1181,16 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const pending = done !== null ? rows.filter((m) => m.direction === "in" && m.id > done) : [];
   const turns = toTurns(pending.length ? [...rows.filter((m) => !pending.includes(m)), ...pending] : rows);
   ctx.convo = turns.map((x) => String(x.content ?? "")).join("\n");
+  // The customer picks one of the times we just listed ("اول موعد احجزه", "book the second one"): [regex, index] or null.
+  const pickOrd = (() => {
+    const ask = lastIn.body;
+    const ours = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
+    const ORD: [RegExp, number][] = [[/(اول|أول|الأول|الاول|first|1st|earliest|أقرب|اقرب)/i, 0], [/(ثاني|الثاني|second|2nd)/i, 1], [/(ثالث|الثالث|third|3rd)/i, 2], [/(رابع|الرابع|fourth|4th)/i, 3]];
+    const ord = ORD.find(([re]) => re.test(ask));
+    const intent = /(احجز|أحجز|حجز|ثبت|ثبّت|يناسبني|\bbook|\breserve)/i.test(ask) || /(موعد|الوقت|\bone\b|\btime\b|\bslot\b)/i.test(ask);
+    const listed = /(المواعيد|مواعيد|viewing times|free times|available viewing)/i.test(ours);
+    return ord && intent && listed && !/(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|reschedule|postpone)/i.test(ask) ? ord : null;
+  })();
   if (!turns.length || turns[turns.length - 1].role !== "user") return skip("nothing_to_answer");
 
   const now = deps.now ?? new Date();
@@ -1360,6 +1370,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
             String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "")).catch(() => "");
           if (text) break;
         }
+        // The customer picked one of our listed times: it is booked in code after the loop, never by the model's word.
+        if (fakeBooking && pickOrd) { text = ""; break; }
         if (fakeBooking && !fakeSearch) {
           // Kept claiming a booking it never made: send the team a real viewing request for the listing we were talking
           // about (they confirm it) and tell the customer exactly that, instead of a fake "booked".
@@ -1399,6 +1411,27 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // Asked to see a listing (a viewing) but the calendar was never checked: check it in code and offer the real free
   // times, or send the team a viewing request when there are none. Never "no times" or "booked" from the model's head.
   const lastOurs = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
+  // "Book the first one" / "اول موعد احجزه" right after we listed real times: book that time in code.
+  {
+    const ord = pickOrd;
+    if (v2 && (text || ord) && !ctx.handedOver && !ctx.booked && ord && !ctx.used?.includes("book_viewing")) {
+      const code = catalog.list.filter((x) => lastOurs.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code).at(-1)
+        ?? [...turns.slice(-6).map((x) => String(x.content ?? "")).join(" ").matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1);
+      const r = code ? await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { time: string; say: string }[] } | null : null;
+      const pick = r?.times?.[ord[1]];
+      if (code && pick) {
+        const b = await runTool("book_viewing", { code, time: pick.time, customer_agreed: true }, ctx).catch(() => null) as { ok?: boolean; see_or_change?: string } | null;
+        if (b?.ok) {
+          const l = catalog.list.find((x) => x.code === code);
+          const what = l ? (lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`) : code;
+          (ctx.guard ??= []).push(`picked time ${ord[1] + 1} booked in code ← ${text.slice(0, 100)}`);
+          text = lang === "ar" ? `تم، حجزت لك معاينة ${what} يوم ${pick.say} 👍${b.see_or_change ? `\nتقدر تشوف الموعد أو تغيره من هني: ${b.see_or_change}` : ""}`
+            : `Done, your viewing of ${what} is booked for ${pick.say} 👍${b.see_or_change ? `\nYou can see or change it here: ${b.see_or_change}` : ""}`;
+        }
+      }
+      if (!text) ctx.handedOver = "the customer picked a viewing time and it could not be booked";
+    }
+  }
   const picksTime = TIME_WORDS.test(ctx.lastAsk ?? "") && /(المواعيد|موعد|معاين|viewing|times)/i.test(lastOurs);
   if (v2 && text && !ctx.handedOver && !ctx.booked && (VIEWING_ASK.test(ctx.lastAsk ?? "") || picksTime) && !/(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|اأجل|أأجل|أجل|reschedule|postpone)/i.test(ctx.lastAsk ?? "")
     && !["viewing_times", "book_viewing", "request_viewing"].some((t) => ctx.used?.includes(t))) {

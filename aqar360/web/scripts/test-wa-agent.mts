@@ -683,6 +683,15 @@ try {
   made.contacts.push(flats.contactId);
   const flatsOut = await agentReply(flats.contactId, flats.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { property_type: "Apartment" } }] }), () => ({ text: "ابشر، تبا للإيجار ولا للبيع؟ وكم ميزانيتك؟" })]) });
   check("asked for a kind, reply only asked back: real listings shown first", (flatsOut.text ?? "").includes(`${tag}-A1`) && /تبا للإيجار/.test(flatsOut.text ?? ""), flatsOut.text);
+  {
+    const ph = "+96890000095";
+    const a = await customerSays(ph, `ابا اشوف ${tag}-A3`);
+    made.contacts.push(a.contactId);
+    const t1 = await agentReply(a.contactId, a.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A3` } }] }), () => ({ text: `أقرب المواعيد الفاضية للمعاينة لـ ${tag}-A3:\n- الأربعاء ٩ ص\n- الأربعاء ١٠ ص` })]) });
+    const b = await customerSays(ph, "اول موعد يناسبني احجزه");
+    const t2 = await agentReply(a.contactId, b.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "تم حجز موعد المعاينة! رابط: [رابط]" })]) });
+    check("'book the first one' after real times: booked in code", t1.status === "sent" && /حجزت لك معاينة/.test(t2.text ?? ""), JSON.stringify({ t1: t1.text?.slice(0, 80), t2: t2.text }));
+  }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });
