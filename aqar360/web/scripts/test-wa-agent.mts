@@ -939,6 +939,10 @@ try {
     made.contacts.push(sg.contactId);
     const sgOut = await agentReply(sg.contactId, sg.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent", max_price: 350 } }] }), () => ({ text: `Here are some options for you:\n\n1. Apartment in Al Khoudh Test\n   - Price: OMR 300 per month\n   - Link: http://localhost:3000/en/properties/${tag}-A3\n\nLet me know!` })]) });
     check("single man, the only listing shown is women-only: it is not listed, an honest 'nothing suits you yet'", !/properties\//.test(sgOut.text ?? "") && /don't have anything that suits you/.test(sgOut.text ?? ""), sgOut.text);
+    // Already told, then asks about that room anyway: the question is answered (not the same "nothing suits you" again), with a reminder.
+    const sg2 = await customerSays("+96890000118", "how much is it and does it include electricity?");
+    const sg2Out = await agentReply(sg2.contactId, sg2.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A3` } }] }), () => ({ text: `The room is OMR 300 a month; the listing doesn't mention electricity, so I've asked the team.\nhttp://localhost:3000/en/properties/${tag}-A3` })]) });
+    check("already told it's women only, asks its price: answered with a short reminder", /OMR 300/.test(sg2Out.text ?? "") && /reminder: .*women only/.test(sg2Out.text ?? "") && !/don't have anything that suits you/.test(sg2Out.text ?? ""), sg2Out.text);
     await db.update(properties).set({ descriptionAr: "", descriptionEn: "" }).where(eq(properties.code, `${tag}-A3`));
     const fu = await customerSays("+96890000119", "ابي شقة مفروشة للايجار في الخوض");
     made.contacts.push(fu.contactId);

@@ -2223,13 +2223,19 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const single = /(عزوبي|عزاب|عزابي|اعزب|أعزب|عازب|bachelor|single (man|guy))/i.test(who);
     const man = single || /(انا رجال|أنا رجال|انا رجل|أنا رجل|(انا|أنا) (طالب|موظف|عامل|شاب)(?![ةاه\p{L}])|i'?m a (man|guy|male student)|i am a (man|guy)|\bmale\b)/iu.test(who);
     const notes: string[] = [];
+    const before = turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join("\n");
+    // Already told, and they ask about that listing anyway ("how much is it, is electricity included?"): answer, with a short reminder.
+    const reminders: string[] = [];
+    const exclude = (l: (typeof catalog.list)[number], note: string, dropIt: () => void) => {
+      if (before.toLowerCase().includes(note.slice(0, 20).toLowerCase()) && text.toUpperCase().includes(String(l.code).toUpperCase())) reminders.push(lang === "ar" ? `للتذكير: ${note.replace(/،? ?فللأسف ما تناسبك\.?$/, ".")}` : `Just a reminder: ${note.replace(/,? so it won't suit you\.?$/, ".")}`);
+      else { notes.push(note); dropIt(); }
+    };
     for (const l of catalog.list.filter((x) => text.toUpperCase().includes(String(x.code).toUpperCase()))) {
       const about = String(l.about ?? "");
       const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`;
       const dropIt = () => { const paras = text.split(/\n\s*\n/); text = paras.filter((p) => !p.toUpperCase().includes(String(l.code).toUpperCase())).join("\n\n"); };
       if (single && /(عوائل|عائلات|للعائلات|للعوائل|families only|family only)/i.test(about)) {
-        notes.push(lang === "ar" ? `${what} للعوائل بس، فللأسف ما تناسبك.` : `${what} is for families only, so it won't suit you.`);
-        dropIt();
+        exclude(l, lang === "ar" ? `${what} للعوائل بس، فللأسف ما تناسبك.` : `${what} is for families only, so it won't suit you.`, dropIt);
       }
       if (/(عايل[ةه]|عائل[ةه]|عيلت|عائلتي|عايلتي|\bfamily\b|زوجتي|عيالي|my wife|kids)/i.test(who) && /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about)) {
         // A family asking: a women-only room is not an option at all.
@@ -2239,8 +2245,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         continue;
       }
       if (man && /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about)) {
-        notes.push(lang === "ar" ? `${what} للطالبات والموظفات بس، فللأسف ما تناسبك.` : `${what} is for women only, so it won't suit you.`);
-        dropIt();
+        exclude(l, lang === "ar" ? `${what} للطالبات والموظفات بس، فللأسف ما تناسبك.` : `${what} is for women only, so it won't suit you.`, dropIt);
       }
     }
     // Everything we listed excludes them: no list of unsuitable homes, an honest "nothing yet" and the offer to register.
@@ -2248,7 +2253,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       text = lang === "ar" ? "الحين ما عندنا شي يناسبك بالضبط. تبا أسجل طلبك ونبلغك أول ما يتوفر شي يناسبك؟"
         : "Right now we don't have anything that suits you. Shall I register your request so we tell you as soon as something suitable comes up?";
     }
-    const before = turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join("\n");
+    if (reminders.length) text = `${text.trim()}\n\n${[...new Set(reminders)].join("\n")}`;
     const fresh = notes.filter((n) => !text.includes(n.slice(0, 20)) && !before.includes(n.slice(0, 20)) && !/ما تناسبك|won't suit|doesn't suit|not suitable|ما تصلح/i.test(text));
     if (fresh.length) text = `${[...new Set(fresh)].map((n) => n.charAt(0).toUpperCase() + n.slice(1)).join("\n")}\n\n${text}`;
   }
