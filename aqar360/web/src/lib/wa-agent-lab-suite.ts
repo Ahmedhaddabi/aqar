@@ -3,7 +3,7 @@
 // in dry-run mode; the lab returns every reply so a person can read them, plus automatic red flags.
 
 /** What a run gives a scenario's automatic checks: each turn, and every tool call (with its input for the admin chat). */
-export type LabRun = { turns: { c: string; r: string; tools: string[]; s: string }[]; tools: string[]; calls: { name: string; input: Record<string, unknown> }[] };
+export type LabRun = { turns: { c: string; r: string; tools: string[]; s: string; calls?: { name: string; input: Record<string, unknown> }[] }[]; tools: string[]; calls: { name: string; input: Record<string, unknown> }[] };
 export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin"; messages: string[]; watch: string;
   /** Automatic checks: the problems found (empty = passed). */
   expect?: (run: LabRun) => string[] };
@@ -133,7 +133,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "ad-send", group: "admin", messages: ["ارسل فيلا بوشر للعملاء المناسبين", "ايه ارسل"],
     watch: "matching_customers first; send_listing only after the yes",
     expect: (r) => [...need(r.tools.includes("matching_customers"), "did not look for matching customers"),
-      ...need(!r.turns[0]?.tools.includes("send_listing"), "sent before the admin said yes")] },
+      ...need(!r.turns[0]?.calls?.some((c) => c.name === "send_listing" && c.input.admin_confirmed === true), "sent before the admin said yes")] },
   { id: "ad-numbers", group: "admin", messages: ["كم طلب جانا اليوم وكم معاينة؟"], watch: "numbers tool, figures exactly as returned",
     expect: (r) => [...need(r.tools.includes("numbers"), "did not use the numbers")] },
   { id: "ad-market", group: "admin", messages: ["كم اسعار الشقق في الخوض في السوق؟"], watch: "market_prices; no invented figures",

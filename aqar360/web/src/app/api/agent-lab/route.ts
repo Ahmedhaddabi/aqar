@@ -66,7 +66,7 @@ export async function GET(request: NextRequest) {
       try {
         if (sc.group === "admin") {
           const turns = await runAdminConversation(sc.messages, { name: `Lab ${sc.id}` });
-          const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status })), tools: turns.flatMap((t) => t.tools), calls: turns.flatMap((t) => t.calls) };
+          const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status, calls: t.calls })), tools: turns.flatMap((t) => t.tools), calls: turns.flatMap((t) => t.calls) };
           const failed = sc.expect?.(run) ?? [];
           return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, calls: t.calls })) };
         }

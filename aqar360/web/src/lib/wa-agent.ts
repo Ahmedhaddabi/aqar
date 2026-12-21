@@ -933,6 +933,12 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
       return ar ? `${price}${price ? "وباقي سؤالك" : "هالمعلومة"} مو مذكور${price ? "" : "ة"} في إعلان ال${what}، سألت فريق عقار وبرد عليك هني أول ما يردون.\n${l.link}`
         : `${price}${price ? "The rest isn't" : "That isn't"} in the listing for the ${what}; I've asked the AQAR team and will reply here as soon as they answer.\n${l.link}`;
     }
+    // Price, rooms, size: the listing's own facts, all of them, so whatever was asked is answered.
+    const facts = ar
+      ? [l.priceOMR && `${rent ? "الإيجار" : "السعر"} ${l.priceOMR} ريال${rent ? " بالشهر" : ""}`, l.bedrooms != null && `${l.bedrooms} غرف نوم`, l.bathrooms != null && `${l.bathrooms} دورات مياه`, l.sizeSqm && `المساحة ${l.sizeSqm} م²`]
+      : [l.priceOMR && `${l.priceOMR} OMR${rent ? " a month" : ""}`, l.bedrooms != null && `${l.bedrooms} bedrooms`, l.bathrooms != null && `${l.bathrooms} bathrooms`, l.sizeSqm && `${l.sizeSqm} m²`];
+    return ar ? `ال${what}: ${facts.filter(Boolean).join("، ")}.\n${l.link}\n\nتبا صور أو موعد معاينة؟`
+      : `The ${what}: ${facts.filter(Boolean).join(", ")}.\n${l.link}\n\nWould you like photos or a viewing?`;
   }
   const lines = list.map((l) => {
     const rent = l.purpose.startsWith("rent");
@@ -1348,6 +1354,17 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   if (turns.some((x) => x.role === "assistant") && !GREETING_IN.test(lastIn.body.replace(/^🎤\s*/, ""))) {
     for (let n = 0; n < 3 && GREETING_OUT.test(text); n++) text = text.replace(GREETING_OUT, "");
     text = text.replace(/^\s+/, "");
+  }
+  // The customer gave a top budget and everything we offer costs more: say so plainly first, never imply it fits.
+  if (v2 && text.trim()) {
+    const asked = LATIN(turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ") + " " + (ctx.lastAsk ?? ""));
+    const m = [...asked.matchAll(/(أقل من|اقل من|تحت|ما يتعدى|ما يزيد عن|لين|ميزانيتي|ميزانيتنا|ميزانية|under|below|less than|max(?:imum)?|budget(?: is)?)\s*(\d{2,7})\s*(الف|ألف|آلاف|الاف|k\b|thousand)?/gi)].at(-1);
+    const cap = m ? Number(m[2]) * (m[3] ? 1000 : 1) : 0;
+    const prices = [...LATIN(text).matchAll(/(\d[\d,]{1,9})\s*(ر\.ع|ريال|OMR|rial)/gi)].map((m) => Number(m[1].replace(/,/g, ""))).filter((n) => n > 0);
+    if (cap && prices.length && prices.every((n) => n > cap)
+      && !/(فوق|أعلى|اعلى|أكثر من|اكثر من|ما عندنا|ما شي|ماشي|ما في|مافي|ما يوجد|لا يوجد|أغلى|اغلى|above|over|more than|nothing|don't have|do not have|no .{0,20}(under|below))/i.test(text)) {
+      text = (lang === "ar" ? `ما عندنا شي بأقل من ${cap} ريال الحين، وأقرب شي لميزانيتك:\n\n` : `We don't have anything under ${cap} OMR right now; the closest to your budget:\n\n`) + text;
+    }
   }
   // Model markup that slipped through (tool-call tokens): never sent.
   if (/<｜[^｜]{1,40}｜>|tool▁(sep|calls)/.test(text)) {
