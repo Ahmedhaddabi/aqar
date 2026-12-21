@@ -38,5 +38,9 @@ const nt = madeUpFact("اعتذر، لا يوجد لدينا شقق للإيجا
 check("a false 'no flats for rent' is caught", nt === "nothing-type apartment", String(nt));
 const nt2 = madeUpFact("ما عندنا شقق للبيع الحين.", { tools: "", said: "", customer: "flat to buy", rules: "", listings: LT as never });
 check("a true 'no flats for sale' is fine", nt2 === null, String(nt2));
+const yr = madeUpFact("إجمالي السنة 2,400 ريال (200 × 12).", { tools: "", said: "", customer: "كم السنة", rules: "", listings: [{ code: "AQ-1", area: "x", priceOMR: 200, purpose: "rent (OMR per month)", bedrooms: 2, bathrooms: 2, sizeSqm: 85 }] as never });
+check("a year of the listed rent (×12) is fine", yr === null, String(yr));
+const yr2 = madeUpFact("إجمالي السنة 2,500 ريال.", { tools: "", said: "", customer: "كم السنة", rules: "", listings: [{ code: "AQ-1", area: "x", priceOMR: 200, purpose: "rent (OMR per month)", bedrooms: 2, bathrooms: 2, sizeSqm: 85 }] as never });
+check("a wrong yearly total is still caught", yr2 !== null, String(yr2));
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

@@ -714,6 +714,32 @@ try {
     const qpOut = await agentReply(qp.contactId, qp.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { property_type: "Villa" } }] }), () => ({ text: `عندنا فيلا للبيع بـ 180000: http://localhost:3000/ar/properties/${tag}-V1` })]) });
     check("named place with nothing there: said plainly first", /ما عندنا شي في/.test(qpOut.text ?? "") || !/الحيل/.test(JSON.stringify(await db.select({ n: areas.nameAr }).from(areas))), qpOut.text);
   }
+  {
+    const ph = "+96890000100";
+    const a = await customerSays(ph, `ابا اشوف ${tag}-A2`);
+    made.contacts.push(a.contactId);
+    await agentReply(a.contactId, a.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), () => ({ text: `أقرب المواعيد الفاضية للمعاينة لـ ${tag}-A2:\n- موعد 1\n- موعد 2` })]) });
+    const slots = await runTool("viewing_times", { code: `${tag}-A2` }, vctx) as { times?: { time: string }[] };
+    const second = slots.times?.[1];
+    if (second) {
+      const m = new Date(new Date(second.time).getTime() + 4 * 3_600_000);
+      const dayAr = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"][m.getUTCDay()];
+      const hr = m.getUTCHours(), say = `${dayAr} الساعة ${hr > 12 ? hr - 12 : hr}${hr >= 12 ? " العصر" : ""}`;
+      const b = await customerSays(ph, say);
+      const out = await agentReply(a.contactId, b.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "تم حجز الموعد!" })]) });
+      check("'Thursday at 9' after real times: that slot is booked in code", /حجزت لك معاينة/.test(out.text ?? ""), JSON.stringify({ say, out: out.text }));
+    }
+  }
+  {
+    const sa = await customerSays("+96890000101", "منطقة الخوض تجربة امان؟");
+    made.contacts.push(sa.contactId);
+    const saOut = await agentReply(sa.contactId, sa.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { area_ids: [khoudh.id] } }] }), () => ({ text: `الخوض منطقة آمنة وهادئة للعوائل. http://localhost:3000/ar/properties/${tag}-A1` })]) });
+    check("'is the area safe?': no verdict from the model, the team is asked", /ما أقدر أعطيك رأي/.test(saOut.text ?? "") && !/آمنة وهادئة/.test(saOut.text ?? ""), saOut.text);
+    const cb = await customerSays("+96890000102", "ممكن تتصلون فيني؟ رقمي 99112233");
+    made.contacts.push(cb.contactId);
+    const cbOut = await agentReply(cb.contactId, cb.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "ما نقدر نتصل عليك." })]) });
+    check("'call me on 99112233': the team gets it, the customer is told", /بيتصلون عليك على 99112233/.test(cbOut.text ?? ""), cbOut.text);
+  }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });

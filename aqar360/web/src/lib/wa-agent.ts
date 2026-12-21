@@ -796,7 +796,7 @@ const SIZE = /(\d[\d,٬.]*)\s*(?:م²|م2|متر\s*مربع|مترمربع|m²|m
  * this turn, that we did not already tell the customer, and (for rooms and sizes) that the customer did not say;
  * or a "[placeholder]". Returns what was made up, or null.
  */
-type ListingFacts = { code: string; area: string | null; areaNames?: string[]; wilayatNames?: string[]; priceOMR: number | null; alsoForRentOMR?: number | null; bedrooms: number | null; bathrooms: number | null; sizeSqm: number | null; type?: string | null; about?: string | null };
+type ListingFacts = { code: string; area: string | null; areaNames?: string[]; wilayatNames?: string[]; priceOMR: number | null; alsoForRentOMR?: number | null; bedrooms: number | null; bathrooms: number | null; sizeSqm: number | null; type?: string | null; about?: string | null; purpose?: string };
 
 /** Area names that are also everyday words ("صور" = photos as well as Sur): never treated as a place mention. */
 const COMMON_WORD_PLACES = new Set(["صور", "غلا", "روي", "Sur", "Ruwi"]);
@@ -865,7 +865,9 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   const num = (v: string) => v.replace(/[,٬]/g, "").replace(/\.0+$/, "");
   // The customer's own figures (a budget: "150 الف" = 150000) may be repeated back.
   const theirs = flat(src.customer).replace(/(\d+(?:\.\d+)?)\s*(الف|ألف|آلاف|k\b|thousand)/gi, (_, n) => ` ${Math.round(Number(n) * 1000)} `);
-  for (const x of text.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial|RO\b)/gi)) if (!known.includes(num(x[1])) && !new RegExp(`(^|\\D)${num(x[1]).replace(".", "\\.")}(\\D|$)`).test(theirs)) return `price ${x[1]}`;
+  // A year of a listed monthly rent (×12) is plain arithmetic on a real price, not a new figure.
+  const yearly = new Set((src.listings ?? []).filter((l) => String(l.purpose ?? "").startsWith("rent") && l.priceOMR).map((l) => String(Number(l.priceOMR) * 12)));
+  for (const x of text.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial|RO\b)/gi)) if (!yearly.has(num(x[1])) && !known.includes(num(x[1])) && !new RegExp(`(^|\\D)${num(x[1]).replace(".", "\\.")}(\\D|$)`).test(theirs)) return `price ${x[1]}`;
   for (const x of text.matchAll(/\b([A-Z]{2,5}-[\w-]+)\b/g)) if (!known.includes(x[1]) && !LATIN(src.customer).toUpperCase().includes(x[1])) return `code ${x[1]}`;
   for (const u of text.match(/https?:\/\/[^\s)>\]]+/g) ?? []) {
     if (!`${LATIN(src.tools)} ${LATIN(src.said)} ${src.rules}`.includes(u.replace(/[.,!?؟،]+$/, "").replace(/&amp;/g, "&"))) return `link ${u}`;
@@ -1183,13 +1185,21 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   ctx.convo = turns.map((x) => String(x.content ?? "")).join("\n");
   // The customer picks one of the times we just listed ("اول موعد احجزه", "book the second one"): [regex, index] or null.
   const pickOrd = (() => {
-    const ask = lastIn.body;
+    const ask = LATIN(lastIn.body);
     const ours = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
+    const listed = /(المواعيد|مواعيد|viewing times|free times|available viewing)/i.test(ours);
+    if (!listed || /(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|reschedule|postpone)/i.test(ask)) return null;
     const ORD: [RegExp, number][] = [[/(اول|أول|الأول|الاول|first|1st|earliest|أقرب|اقرب)/i, 0], [/(ثاني|الثاني|second|2nd)/i, 1], [/(ثالث|الثالث|third|3rd)/i, 2], [/(رابع|الرابع|fourth|4th)/i, 3]];
     const ord = ORD.find(([re]) => re.test(ask));
     const intent = /(احجز|أحجز|حجز|ثبت|ثبّت|يناسبني|\bbook|\breserve)/i.test(ask) || /(موعد|الوقت|\bone\b|\btime\b|\bslot\b)/i.test(ask);
-    const listed = /(المواعيد|مواعيد|viewing times|free times|available viewing)/i.test(ours);
-    return ord && intent && listed && !/(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|reschedule|postpone)/i.test(ask) ? ord : null;
+    if (ord && intent) return { idx: ord[1] };
+    // "الخميس الساعة 9", "Thursday 10am": a weekday plus an hour that we listed.
+    const WD: [RegExp, number][] = [[/(الأحد|الاحد|sunday)/i, 0], [/(الإثنين|الاثنين|monday)/i, 1], [/(الثلاثاء|tuesday)/i, 2], [/(الأربعاء|الاربعاء|wednesday)/i, 3], [/(الخميس|thursday)/i, 4], [/(الجمع[ةه]|friday)/i, 5], [/(السبت|saturday)/i, 6]];
+    const wd = WD.find(([re]) => re.test(ask))?.[1];
+    const h = Number(ask.match(/(?:الساعة|الساعه|at|@)?\s*(\d{1,2})(?::00)?\s*(?:ص|م|am|pm|الصبح|العصر|المغرب|مساء)?/i)?.[1]);
+    if (wd == null || !h || h > 23) return null;
+    const pm = /(\bpm\b|(?<![\p{L}])م(?![\p{L}])|العصر|المغرب|مساء|الليل)/iu.test(ask);
+    return { day: wd, hour: pm && h < 12 ? h + 12 : h };
   })();
   if (!turns.length || turns[turns.length - 1].role !== "user") return skip("nothing_to_answer");
 
@@ -1414,20 +1424,28 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // "Book the first one" / "اول موعد احجزه" right after we listed real times: book that time in code.
   {
     const ord = pickOrd;
-    if (v2 && (text || ord) && !ctx.handedOver && !ctx.booked && ord && !ctx.used?.includes("book_viewing")) {
+    if (v2 && ord && !ctx.handedOver && !ctx.booked && !ctx.used?.includes("book_viewing")) {
       const code = catalog.list.filter((x) => lastOurs.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code).at(-1)
         ?? [...turns.slice(-6).map((x) => String(x.content ?? "")).join(" ").matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1);
       const r = code ? await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { time: string; say: string }[] } | null : null;
-      const pick = r?.times?.[ord[1]];
+      const muscat = (iso: string) => new Date(new Date(iso).getTime() + 4 * 3_600_000);
+      const pick = ord.idx != null ? r?.times?.[ord.idx]
+        : r?.times?.find((t) => muscat(t.time).getUTCDay() === ord.day && muscat(t.time).getUTCHours() === ord.hour);
       if (code && pick) {
         const b = await runTool("book_viewing", { code, time: pick.time, customer_agreed: true }, ctx).catch(() => null) as { ok?: boolean; see_or_change?: string } | null;
         if (b?.ok) {
           const l = catalog.list.find((x) => x.code === code);
           const what = l ? (lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`) : code;
-          (ctx.guard ??= []).push(`picked time ${ord[1] + 1} booked in code ← ${text.slice(0, 100)}`);
+          (ctx.guard ??= []).push(`picked time booked in code ← ${text.slice(0, 100)}`);
           text = lang === "ar" ? `تم، حجزت لك معاينة ${what} يوم ${pick.say} 👍${b.see_or_change ? `\nتقدر تشوف الموعد أو تغيره من هني: ${b.see_or_change}` : ""}`
             : `Done, your viewing of ${what} is booked for ${pick.say} 👍${b.see_or_change ? `\nYou can see or change it here: ${b.see_or_change}` : ""}`;
         }
+      }
+      if (code && !pick && !ctx.booked) {
+        // A day/time we did not list: the team gets a request for it (they confirm), never a fake booking.
+        const q = await runTool("request_viewing", { code, preferred_time: (ctx.lastAsk ?? "").slice(0, 200) }, ctx).catch(() => null) as { ok?: boolean } | null;
+        if (q?.ok) text = lang === "ar" ? "هالوقت مو من المواعيد الفاضية عندي، فأرسلته للفريق كطلب معاينة، وبيأكدون لك هني قريب إن شاء الله."
+          : "That time isn't one of the free slots, so I've sent it to the team as a viewing request; they'll confirm here shortly.";
       }
       if (!text) ctx.handedOver = "the customer picked a viewing time and it could not be booked";
     }
@@ -1642,6 +1660,24 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       text = lang === "ar" ? `${what} معروضة ومتاحة الحين حسب إعلاننا. تاريخ السكن بالضبط سألت عنه الفريق وبيردون عليك هني.\n${l.link}\n\nتبا أحجز لك معاينة؟`
         : `${what} is listed as available now. I've asked the team about the exact move-in date; they'll reply here.\n${l.link}\n\nShall I book you a viewing?`;
     }
+  }
+  // "Is the area safe / quiet / good for families?": an opinion we have no data for. No verdict from the model; the team answers.
+  const AREA_Q = /(امان|أمان|آمن[ةه]?|امن[ةه]?(?![\p{L}])|safe|crime|هادي[ةه]|هادئ[ةه]?|quiet|زحم[ةه]|traffic|ناس المنطق|الجيران|neighbo)/iu;
+  if (v2 && text && !ctx.handedOver && AREA_Q.test(ctx.lastAsk ?? "")) {
+    const OPINION = /(آمن|امن[ةه]?(?![\p{L}])|أمان|امان|safe|هادي|هادئ|quiet|زين[ةه]? للعوائل|مناسب[ةه]? للعوائل|family.friendly|راقي[ةه]?|حلو[ةه]?)/iu;
+    const kept = text.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => !OPINION.test(x) || /\/properties\//.test(x)).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500),
+      summary: "العميل يسأل عن المنطقة (الأمان / الجيران / الهدوء)؛ ما عندنا معلومة عنها في الإعلانات (أُرسل تلقائيًا)." }, ctx).catch(() => null);
+    const line = lang === "ar" ? "عن المنطقة نفسها (الأمان والجيران) ما أقدر أعطيك رأي من عندي، سألت الفريق وبيردون عليك هني." : "About the area itself (safety, neighbours) I can't give my own opinion; I've asked the team and they'll reply here.";
+    text = kept.length > 15 ? `${line}\n\n${kept}` : line;
+  }
+  // "Call me on 9xxxxxxx": staff call back; the team gets the request with the number.
+  if (v2 && text && !ctx.handedOver && /(تتصلون|اتصلوا|اتصل(وا)? علي|اتصل فيني|كلموني|تكلموني|دقوا علي|call me|ring me|give me a call|call back)/i.test(ctx.lastAsk ?? "")) {
+    const phone = LATIN(ctx.lastAsk ?? "").match(/(?:\+?968)?\s*([279]\d{7})/)?.[1];
+    if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500),
+      summary: `العميل يطلب اتصال${phone ? ` على ${phone}` : " على رقمه في الواتساب"} (أُرسل تلقائيًا).` }, ctx).catch(() => null);
+    text = lang === "ar" ? `أكيد، وصلت طلبك للفريق وبيتصلون عليك${phone ? ` على ${phone}` : " على رقمك هذا"} إن شاء الله. وإذا عندك سؤال الحين، أنا هني.`
+      : `Sure, I've passed your request to the team and they'll call you${phone ? ` on ${phone}` : " on this number"}. If you have a question now, I'm here.`;
   }
   // Deposit / insurance amount: only if the listing says it; otherwise the team answers (never "one month" from the model).
   const DEPOSIT = /(تأمين|التامين|تامين|عربون|deposit)/i;
