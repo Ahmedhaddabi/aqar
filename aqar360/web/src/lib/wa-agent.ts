@@ -123,14 +123,17 @@ function summary(p: typeof properties.$inferSelect, a: typeof areas.$inferSelect
  * Capped so a big catalogue does not crowd the prompt; past the cap the model must search.
  */
 export async function catalogFor(lang: "ar" | "en", cap = 30) {
-  const rows = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
+  const rows = await db.select({ p: properties, a: areas, w: wilayats }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
+    .leftJoin(wilayats, eq(areas.wilayatId, wilayats.id))
     .where(and(...listed())).orderBy(desc(properties.createdAt)).limit(cap + 1);
   const counts = rows.length ? await db.select({ id: images.ownerId, n: sql<number>`count(*)::int` }).from(images)
     .where(and(eq(images.ownerType, "property"), inArray(images.ownerId, rows.map((r) => r.p.id)))).groupBy(images.ownerId) : [];
-  const list = rows.slice(0, cap).map(({ p, a }) => {
+  const list = rows.slice(0, cap).map(({ p, a, w }) => {
     const both = p.purpose === "sale_or_rent";
     const purpose = purposeOf(p);
     return { ...summary(p, a, lang, purpose), ...(both ? { alsoForRentOMR: p.rentPrice, forSaleAndRent: true } : {}),
+      areaNames: [a?.nameAr, a?.nameEn].filter(Boolean) as string[],
+      wilayat: w ? (lang === "ar" ? w.nameAr : w.nameEn) : null, wilayatNames: w ? [w.nameAr, w.nameEn] : [],
       photos: (counts.find((c) => c.id === p.id)?.n ?? 0) + (p.coverImage ? 1 : 0) > 0 ? "yes (send_photos)" : "none",
       exactLocation: p.lat != null && p.lng != null && p.showExactLocation ? `https://www.google.com/maps?q=${p.lat},${p.lng}` : "not shared (area only)" };
   });
@@ -407,7 +410,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     // Photos only when the customer asked for them (or for a look at a listing): not to fill a reply.
     // Asking to BOOK photography (drone, a shoot) is a service request, not a request for listing photos.
     if (ctx.v2 && /(درون|drone|photograph|احجز[^\n]{0,20}تصوير|تصوير\s*(فيديو|احترافي|عقار|لفيلتي|لبيتي|لشقتي))/i.test(ctx.lastAsk ?? "")) {
-      return { error: "The customer wants to book a photography/drone service, not to see listing photos. Do not send photos; follow the services rule (form link or save_request / ask_team)." };
+      return { error: "Not sent: the customer wants to BOOK a photography/drone service, not to see listing photos. Reply in the customer's language: say it can't be booked in this chat and give the marketing form link from your rules now (or save_request / ask_team). Do not mention photos or anything 'shared earlier'." };
     }
     // Unasked, one listing's photos at most per reply (a recommendation may show its cover), never a burst.
     if (ctx.v2 && !ASKS_PHOTOS.test(ctx.lastAsk ?? "") && (ctx.used?.filter((u) => u === "send_photos").length ?? 0) > 1) {
@@ -698,7 +701,7 @@ export const forWhatsApp = (t: string) => t
 const CLAIMS_BOOKING = /(تم\s*(حجز|تسجيل|تأكيد)\s*(موعد|المعاينة|الزيارة|زيارة|الحجز)|تم\s*الحجز|حجزت\s*لك|موعدك\s*(مؤكد|محجوز)|\b(is|been|have|has|I've|I have)\s+(now\s+)?(booked|scheduled|confirmed)\b|\bbooked (it|your|a|the|you)\b|booking (is )?confirmed|viewing is (now )?(confirmed|scheduled|set))/i;
 /** Play-acting a search or a check instead of calling a tool: "(جاري البحث…)", "(searching…)". */
 /** "لحظة، سأتحقق…", "خليني أشوف لك", "let me check": says it is checking, without having checked. */
-const SAYS_CHECKING = /(سأتحقق|بتحقق|اتحقق لك|أتحقق لك|سأبحث|ببحث|أبحث لك|ابحث لك|خليني أشوف|خلني أشوف|بشوف لك|أشوف لك|بجيب لك|سأجلب|let me (check|look|search|see)|I('ll| will) (check|look|search))/i;
+const SAYS_CHECKING = /(أتأكد|اتأكد|بتأكد|سأتأكد|أشيك|بشيك|لحظة|جاري|سأتحقق|بتحقق|اتحقق لك|أتحقق لك|سأبحث|ببحث|أبحث لك|ابحث لك|خليني أشوف|خلني أشوف|بشوف لك|أشوف لك|بجيب لك|سأجلب|let me (check|look|search|see)|I('ll| will) (check|look|search))/i;
 const ACTS_OUT = /(\((جاري|بعد\s|لحظة|تم\s|searching|checking|after|booking|booked|confirmed|one moment)[^)]{0,40}\)|^\s*(one moment|just a moment|لحظة واحدة|لحظة من فضلك)[^\n]{0,20}$)/im;
 /** Talk about a viewing or an appointment. */
 const VIEWING_TALK = /(معاين|زيار|موعد|مواعيد|حجز|viewing|visit|appointment|book|slot)/i;
@@ -706,7 +709,7 @@ const VIEWING_TALK = /(معاين|زيار|موعد|مواعيد|حجز|viewing|
 const NAMES_TIMES = /(\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s?(am|pm)\b|صباحًا|صباحا|مساءً|مساء|الساعة\s*\d)/i;
 
 const LATIN = (t: string) => t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
-const ROOMS = /(\d{1,2})\s*(?:-\s*)?(?:غرف|غرفة|غرفه|حمام|حمامات|دورات?\s*مياه|bed(?:room)?s?|BR\b|BHK|rooms?|bath(?:room)?s?)/gi;
+const ROOMS = /(?<![\d\w-])(\d{1,2})\s*(?:-\s*)?(?:غرف|غرفة|غرفه|حمام|حمامات|دورات?\s*مياه|bed(?:room)?s?|BR\b|BHK|rooms?|bath(?:room)?s?)/gi;
 const SIZE = /(\d[\d,٬.]*)\s*(?:م²|م2|متر\s*مربع|مترمربع|m²|m2|sqm|sq\.?\s*m|square\s*met)/gi;
 
 /**
@@ -714,7 +717,16 @@ const SIZE = /(\d[\d,٬.]*)\s*(?:م²|م2|متر\s*مربع|مترمربع|m²|m
  * this turn, that we did not already tell the customer, and (for rooms and sizes) that the customer did not say;
  * or a "[placeholder]". Returns what was made up, or null.
  */
-type ListingFacts = { code: string; area: string | null; priceOMR: number | null; alsoForRentOMR?: number | null; bedrooms: number | null; bathrooms: number | null; sizeSqm: number | null; type?: string | null };
+type ListingFacts = { code: string; area: string | null; areaNames?: string[]; wilayatNames?: string[]; priceOMR: number | null; alsoForRentOMR?: number | null; bedrooms: number | null; bathrooms: number | null; sizeSqm: number | null; type?: string | null };
+
+/** Area names that are also everyday words ("صور" = photos as well as Sur): never treated as a place mention. */
+const COMMON_WORD_PLACES = new Set(["صور", "غلا", "روي", "Sur", "Ruwi"]);
+/** The place named as a whole word (Arabic may carry a ب / و / ل / ف prefix). */
+function hasPlace(text: string, place: string) {
+  if (COMMON_WORD_PLACES.has(place)) return false;
+  const esc = place.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^\\p{L}])[وبلف]?${esc}($|[^\\p{L}])`, "u").test(text);
+}
 
 /**
  * Facts mixed up between listings: a block of the reply about one listing (its code or link) that gives another
@@ -722,19 +734,26 @@ type ListingFacts = { code: string; area: string | null; priceOMR: number | null
  */
 function crossCheck(reply: string, listings: ListingFacts[], places: string[]): string | null {
   const text = LATIN(reply);
-  const blocks = text.split(/\n\s*\n|\n(?=\s*(?:\d+[.)\-]|[-•*]|[٠-٩]+[.)]))/);
+  // Blocks: blank-line or numbered sections; a section naming several listings is split into its lines.
+  const blocks = text.split(/\n\s*\n|\n(?=\s*(?:\d+[.)]|[٠-٩]+[.)])\s)/).flatMap((b) => {
+    const n = listings.filter((l) => b.includes(l.code)).length;
+    return n > 1 ? b.split("\n") : [b];
+  });
   // Places named in a "we have nothing in X" clause are not claims about a listing.
   const NEG = /(ما\s*(عندنا|في|فيه|حصلت|لقيت)|مافي|لا\s*يوجد|ليس\s*لدينا|\bno\b|\bnot\b|nothing|don't have|do not have|instead|بدل|بدال|قريب|على\s*بعد|away|from)/i;
   const placesIn = (t: string) => {
     const said = t.split(/[،,.؛;!?؟\n]|\s(?:لكن|بس|but|however)\s/).filter((c) => !NEG.test(c)).join(" ");
-    return places.filter((p) => said.includes(p));
+    return places.filter((p) => hasPlace(said, p));
   };
-  const inArea = (l: ListingFacts, p: string) => !!l.area && (l.area.includes(p) || p.includes(l.area.replace(/\s*\(.*\)/, "")));
+  const inArea = (l: ListingFacts, p: string) => [l.area, ...(l.areaNames ?? []), ...(l.wilayatNames ?? [])].some((n) => !!n && (n.includes(p) || p.includes(n.replace(/\s*\(.*\)/, ""))));
   const ofBlock = (b: string) => listings.filter((l) => b.includes(l.code) || b.includes(encodeURIComponent(l.code)));
   const firstListing = blocks.findIndex((b) => ofBlock(b).length > 0);
   if (firstListing < 0) return null;
   // The intro: "عندنا هذي الخيارات في بوشر:" then listings that are not in Bawshar.
-  const intro = blocks.slice(0, firstListing).join(" ");
+  // The intro is what comes before the first list item or listing ("عندنا في بوشر:"), never a list item's own header.
+  const firstItem = text.search(/(^|\n)\s*(?:\d+[.)]|[٠-٩]+[.)]|[-•*])\s/);
+  const firstCode = Math.min(...listings.map((l) => text.indexOf(l.code)).filter((i) => i >= 0), text.length);
+  const intro = text.slice(0, Math.min(firstItem >= 0 ? firstItem : text.length, firstCode));
   // ("ما عندنا شي في القرم، بس عندنا هذي:" names a place we are NOT offering: no area claim then.)
   const introPlaces = NEG.test(intro) ? [] : placesIn(intro);
   for (const b of blocks.slice(firstListing)) {
@@ -766,7 +785,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   const known = `${flat(src.tools)} ${flat(src.said)}`;
   const num = (v: string) => v.replace(/[,٬]/g, "").replace(/\.0+$/, "");
   for (const x of text.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial|RO\b)/gi)) if (!known.includes(num(x[1]))) return `price ${x[1]}`;
-  for (const x of text.matchAll(/\b([A-Z]{2,5}-[\w-]+)\b/g)) if (!known.includes(x[1])) return `code ${x[1]}`;
+  for (const x of text.matchAll(/\b([A-Z]{2,5}-[\w-]+)\b/g)) if (!known.includes(x[1]) && !LATIN(src.customer).toUpperCase().includes(x[1])) return `code ${x[1]}`;
   for (const u of text.match(/https?:\/\/[^\s)>\]]+/g) ?? []) {
     if (!`${LATIN(src.tools)} ${LATIN(src.said)} ${src.rules}`.includes(u.replace(/[.,!?؟،]+$/, "").replace(/&amp;/g, "&"))) return `link ${u}`;
   }
@@ -775,7 +794,9 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   for (const h of text.match(/(?<![\w.])@[A-Za-z0-9_.]{3,30}/g) ?? []) if (!`${src.tools} ${src.rules}`.toLowerCase().includes(h.slice(1).toLowerCase())) return `handle ${h}`;
   // Area names (from our areas list) that neither a tool, we, nor the customer mentioned: offering places we have nothing in.
   const heard = `${src.tools} ${src.said} ${src.customer}`;
-  for (const place of src.places ?? []) if (place.length >= 3 && reply.includes(place) && !heard.includes(place)) return `place ${place}`;
+  for (const place of src.places ?? []) if (place.length >= 3 && hasPlace(reply, place) && !heard.includes(place)) return `place ${place}`;
+  // Guessing ("probably has a pool", "احتمال كبير فيها مسبح") is not a fact either.
+  if (GUESS.test(text)) return "guess";
   if (src.listings?.length) { const mixed = crossCheck(reply, src.listings, src.places ?? []); if (mixed) return mixed; }
   // Rooms and sizes: the tool gives "bedrooms":3 / "bathrooms":2 / "sizeSqm":120; we or the customer may have said the number.
   const said = ` ${LATIN(src.said)} ${LATIN(src.customer)} `;
@@ -790,6 +811,8 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   return null;
 }
 
+/** Hedged guesses presented to the customer. */
+const GUESS = /(احتمال\s*(كبير|وارد)?\s*(يكون|انه|إنه|أنه|فيها|فيه)|غالب[اًا]?\s*(فيها|فيه|يكون)|على\s*الأغلب|أكيد\s*فيها|أظن|اظن|أعتقد|اعتقد|يمكن\s*(فيها|فيه)|\bprobably\b|\blikely\b|\bI (think|believe|guess)\b|should (have|include)|most villas)/i;
 /** Talk about what is near a property: streets, shops, landmarks, minutes away. */
 const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|بالقرب|مقابل|دقائق\s+(من|عن)|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|\bnear(by)?\b|next to|walking distance|minutes? (from|away)|close to|opposite)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
@@ -1044,7 +1067,9 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         // checks out; only play-acting a search still counts.
         const fakeSearch = madeUp || (!ctx.looked && ((!catalog.list.length && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || ACTS_OUT.test(text) || SAYS_CHECKING.test(text) || (!catalog.list.length && /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text))))
           // Surroundings ("near the main road and a hypermarket") are only known from property_details' "nearby".
-          || nearMadeUp;
+          || nearMadeUp
+          // A reply that is only "one moment, I'll check" (nothing follows it in WhatsApp).
+          || (text.length < 110 && SAYS_CHECKING.test(text) && !/\d|https?:/.test(text));
         if (fakeBooking || fakeSearch) {
           // Why the reply was stopped: kept for the agent lab and the logs.
           (ctx.guard ??= []).push([fakeBooking && "booking/times", madeUpWhat, nearMadeUp && "surroundings", !madeUpWhat && !nearMadeUp && !fakeBooking && "no lookup"].filter(Boolean).join(", ") + ` ← ${text.slice(0, 160)}`);
