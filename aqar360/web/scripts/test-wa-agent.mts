@@ -717,6 +717,11 @@ try {
   made.contacts.push(flats.contactId);
   const flatsOut = await agentReply(flats.contactId, flats.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { property_type: "Apartment" } }] }), () => ({ text: "ابشر، تبا للإيجار ولا للبيع؟ وكم ميزانيتك؟" })]) });
   check("asked for a kind, reply only asked back: real listings shown first", (flatsOut.text ?? "").includes(`${tag}-A1`) && /تبا للإيجار/.test(flatsOut.text ?? ""), flatsOut.text);
+  const flats2 = await customerSays("+96890000133", "ابي شقة");
+  made.contacts.push(flats2.contactId);
+  const flats2Out = await agentReply(flats2.contactId, flats2.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "هلا والله. عندنا شقق للإيجار. كم ميزانيتك؟" })]) });
+  const f2 = flats2Out.text ?? "";
+  check("greeting, then the list, then the model's question (never the list above the greeting)", f2.indexOf("هلا والله") === 0 && f2.indexOf(`${tag}-A1`) > 0 && f2.trim().endsWith("كم ميزانيتك؟"), f2);
   {
     const ph = "+96890000095";
     const a = await customerSays(ph, `ابا اشوف ${tag}-A3`);

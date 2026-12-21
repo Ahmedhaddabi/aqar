@@ -1883,7 +1883,11 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         return lang === "ar" ? `- ${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""} بـ ${price} ريال${rent ? " بالشهر" : ""}:\n${l.link}`
           : `- ${l.type} for ${rent ? "rent" : "sale"}${l.area ? ` in ${l.area}` : ""}: ${price} OMR${rent ? " a month" : ""}\n${l.link}`;
       }).join("\n");
-      text = `${lang === "ar" ? "هذا اللي عندنا الحين:" : "Here's what we have right now:"}\n${lines}\n\n${text}`;
+      // The model's own words first, the list, then its closing question ("what's your budget?").
+      const t = text.trim(), fq = t.search(/[؟?]/);
+      const qAt = fq < 0 ? t.length : Math.max(t.lastIndexOf(".", fq), t.lastIndexOf("!", fq), t.lastIndexOf("\n", fq)) + 1;
+      const head = t.slice(0, qAt).trim(), q = t.slice(qAt).trim();
+      text = head ? `${head}\n${lines}\n\n${q}` : `${lang === "ar" ? "هذا اللي عندنا الحين:" : "Here's what we have right now:"}\n${lines}\n\n${q}`;
       (ctx.guard ??= []).push(`asked for ${kinds[0]}, reply had no listings ← ${text.slice(0, 80)}`);
     }
   }
