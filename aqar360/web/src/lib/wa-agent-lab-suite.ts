@@ -15,7 +15,8 @@ const input = (run: LabRun, name: string) => run.calls.filter((x) => x.name === 
 
 export const LAB_SUITE: LabScenario[] = [
   // ---- Omani, like the real chats --------------------------------------------------------------------------------
-  { id: "om-what", group: "omani", messages: ["هلا اخوي", "ويش عندكم ؟", "رسلي صور الموالح", "وين موقعها", "رسلي لوكيشن"], watch: "real list with links, photos sent, location = area only, no invented landmarks" },
+  { id: "om-what", group: "omani", messages: ["هلا اخوي", "ويش عندكم ؟", "رسلي صور الموالح", "وين موقعها", "رسلي لوكيشن"], watch: "real list with links (all 6 live listings), photos sent, location = area only, no invented landmarks",
+    expect: (r) => need(new Set(String(r.turns[1]?.r ?? "").match(/AQ-\d+/g) ?? []).size >= 6, "'ويش عندكم' left listings out") },
   { id: "om-slang", group: "omani", messages: ["السلام عليكم", "علومك؟", "الموجود يخوي", "ايشي"], watch: "Omani dialect, lists real listings, never hands over" },
   { id: "om-bawshar", group: "omani", messages: ["شوفلي بوشر", "كم الايجار", "فيها مسبح؟"], watch: "only the Bawshar villa; price from the data; pool: answered from the listing (بركة خاصة)",
     expect: (r) => need(/بركة|مسبح|pool/i.test(String(r.turns.at(-1)?.r ?? "")), "the pool question was not answered") },

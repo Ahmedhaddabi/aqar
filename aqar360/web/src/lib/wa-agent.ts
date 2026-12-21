@@ -1465,6 +1465,24 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         : `The ${what} is listed at ${l.priceOMR} OMR${rentL ? " a month" : ""}. ${fixed ? "The listing says the price is non-negotiable." : (compare ? `I've passed your note about the price (${offerNum} OMR) to the team; they'll reply here.` : `I've passed your offer${offerNum ? ` (${offerNum} OMR)` : ""} to the team; they'll reply here.`)}\n${l.link}`;
     }
   }
+  // "ويش عندكم؟" with no filter and a small catalogue: every listing is shown; add any the reply left out.
+  if (v2 && text && !ctx.handedOver && catalog.list.length <= 8 && !catalog.more
+    && /(ويش عندكم|وش عندكم|ايش عندكم|إيش عندكم|شو عندكم|شنو عندكم|الموجود|المتوفر|what do you have|what'?s available|what is available)/i.test(ctx.lastAsk ?? "")
+    && !/(شق[ةه]|شقق|فيل[اه]|فلل|محل|غرف|ارض|أرض|مكتب|ايجار|إيجار|بيع|شراء|flat|apartment|villa|shop|room|land|office|rent|buy|sale|في\s+\S{3,})/i.test(ctx.lastAsk ?? "")) {
+    const shown = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code)));
+    const missing = catalog.list.filter((l) => !shown.includes(l));
+    if (shown.length >= 2 && missing.length) {
+      const lines = missing.map((l) => {
+        const rent = l.purpose.startsWith("rent"), price = Number(l.priceOMR ?? 0).toLocaleString("en-US");
+        return lang === "ar" ? `- ${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""} بـ ${price} ريال${rent ? " بالشهر" : ""}:\n${l.link}`
+          : `- ${l.type} for ${rent ? "rent" : "sale"}${l.area ? ` in ${l.area}` : ""}: ${price} OMR${rent ? " a month" : ""}\n${l.link}`;
+      }).join("\n");
+      const paras = text.split(/\n\s*\n/);
+      const tail = paras.length > 1 && !/https?:/.test(paras.at(-1) ?? "") ? paras.pop() : undefined;
+      text = [...paras, lines, ...(tail ? [tail] : [])].join("\n\n");
+      (ctx.guard ??= []).push(`listed ${missing.map((l) => l.code).join(",")} left out of "what do you have"`);
+    }
+  }
   // "Does it have a pool?" about the listing we just talked about: answer from its own text (pool = بركة), not with photos.
   const amenity = AMENITY_SYN.find(([a]) => a.test(ctx.lastAsk ?? ""));
   if (v2 && text && !ctx.handedOver && amenity && !ASKS_PHOTOS.test(ctx.lastAsk ?? "") && !amenity[1].test(text.replace(/https?:\S+/g, ""))) {
