@@ -352,6 +352,23 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
  * One message from the admin, answered by the control assistant. null when no AI is connected (the caller then keeps
  * the old behaviour: the text answers the waiting customer question).
  */
+/** What the admin's own message must say before each write tool may run (Arabic/Gulf and English). */
+const WRITE_INTENT: Record<string, RegExp> = {
+  set_listing_price: /(سعر|ايجار|إيجار|بيع|ريال|خصم|نزل|ارفع|price|rent|\d)/i,
+  set_listing_status: /(مؤجر|مأجر|تأجر|انأجر|استأجر|انباع|مباع|بيع|تباع|متاح|متوفر|رجع|اخف|أخف|وقف الإعلان|نشر|انشر|rented|sold|available|publish|hide|status)/i,
+  create_listing: /(جديد|جديدة|ضيف|أضف|اضف|نزل|سجل|عقار|إعلان|اعلان|new|add|draft|listing)/i,
+  add_instruction: /(قول|تقول|يقول|قل|لا تذكر|ما تذكر|تذكر|خل الوكيل|خلي الوكيل|قاعدة|قاعده|اسلوب|أسلوب|ممنوع|تكلم|يتكلم|رد|يرد|رسمي|مختصر|كن|خلك|rule|say|mention|tell|speak|tone|reply|never|always|avoid|don'?t)/i,
+  remove_instruction: /(احذف|حذف|شيل|امسح|الغ|ألغ|remove|delete)/i,
+  set_agent: /(وقف|أوقف|اوقف|شغل|شغّل|طف|اطفي|سكر الوكيل|الوكيل|البوت|stop|start|pause|resume|turn|\bon\b|\boff\b|agent|bot)/i,
+  close_times: /(سكر|اقفل|أقفل|قفل|اغلق|أغلق|سد|لا تسمح|ما تسمح|ما ابا حجز|block|close|no booking)/i,
+  reopen_times: /(افتح|فتح|رجع|الغ|ألغ|open|reopen|unblock)/i,
+  set_viewing_hours: /(ساعات|ساعة|الساعه|من\s*\d|الى\s*\d|إلى\s*\d|hours|from\s*\d|to\s*\d)/i,
+  move_viewing: /(انقل|نقل|غير|غيّر|أجل|اجل|قدم|بدل|move|reschedule|change|postpone)/i,
+  cancel_viewing: /(الغ|ألغ|إلغ|كنسل|شيل|احذف|cancel|delete|remove)/i,
+  send_listing: /(ارسل|أرسل|ارسله|أرسله|ابعث|send)/i,
+};
+const YES = /^(\s*)(اي|إي|ايه|إيه|ايوه|أيوه|نعم|اوكي|أوكي|تمام|يلا|اوك|ok|okay|yes|yep|sure|go ahead)\b/i;
+
 export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"];
   /** The agent lab: runs tool calls instead of runAdminTool (so changes can be simulated). */
   tool?: (name: string, input: Record<string, unknown>) => Promise<unknown> } = {}) {
@@ -422,7 +439,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       }
       // Said it changed something although no write tool went through: ask once to really do it, then say it wasn't done.
       const WRITES = ["set_listing_price", "set_listing_status", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question"];
-      const claimsChange = /(غيرت|غيّرت|تم تغيير|تم تعديل|عدلت|عدّلت|حدثت|حدّثت|تم تحديث|نقلت|تم نقل|ألغيت|الغيت|تم إلغاء|تم الغاء|سكرت|قفلت|أغلقت|اغلقت|تم إغلاق|تم اغلاق|فتحت|أوقفت|اوقفت|تم إيقاف|شغلت|شغّلت|تم تشغيل|أضفت|اضفت|تمت إضافة|تمت اضافة|حذفت|تم حذف|أرسلت|ارسلت|تم إرسال|تم ارسال|صار السعر|السعر الحين|\b(changed|updated|moved|cancelled|canceled|closed|reopened|added|removed|deleted|sent|set to|turned (on|off))\b)/i.test(reply);
+      const claimsChange = /(تم إبلاغ|تم ابلاغ|بلغت|أبلغت|ابلغت|غيرت|غيّرت|تم تغيير|تم تعديل|عدلت|عدّلت|حدثت|حدّثت|تم تحديث|نقلت|تم نقل|ألغيت|الغيت|تم إلغاء|تم الغاء|سكرت|قفلت|أغلقت|اغلقت|تم إغلاق|تم اغلاق|فتحت|أوقفت|اوقفت|تم إيقاف|شغلت|شغّلت|تم تشغيل|أضفت|اضفت|تمت إضافة|تمت اضافة|حذفت|تم حذف|أرسلت|ارسلت|تم إرسال|تم ارسال|صار السعر|السعر الحين|\b(changed|updated|moved|cancelled|canceled|closed|reopened|added|removed|deleted|sent|set to|turned (on|off))\b)/i.test(reply);
       const wrote = calls_made.some((c) => WRITES.includes(c.name));
       if (claimsChange && !wrote && !dealRefused && !failedTool && !/(مشكلة|خطأ|ما تم|لم يتم|ما قدرت|لم أستطع|not done|couldn'?t|could not|\?|؟)/i.test(reply)) {
         if (!fakeFixed) {
@@ -457,7 +474,13 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // changes the listing price for that). "Don't mention discounts" is fine.
       const NEG = /(لا |ما |مب |لاتقول|ممنوع|تجنب|don'?t|do not|never|avoid|stop)/i;
       const fakeDeal = call.function.name === "add_instruction" && /(خصم|تخفيض|عرض خاص|مجان|discount|% ?off|\d+\s*%|free)/i.test(text) && !NEG.test(text);
-      const out = fakeDeal
+      // A write the admin's message didn't ask for ("ايه ارسل" → also created a listing, removed a rule…) is refused.
+      const asked = WRITE_INTENT[call.function.name];
+      const unasked = !!asked && !asked.test(text) && !(call.function.name === "send_listing" && YES.test(text));
+      const tooMany = !!asked && !unasked && calls_made.filter((c) => WRITE_INTENT[c.name]).length >= 3;
+      const out = unasked || tooMany
+        ? { error: "Not done: the admin did not ask for this change in this message. Do only what the admin asked; never change rules, listings, viewings or the agent on your own." }
+        : fakeDeal
         ? { error: "Not saved: a rule can't make the agent tell customers about a discount or offer, because the listings don't show it and it would be untrue. Tell the admin (in Arabic) to change the listing's price instead (e.g. 'غير سعر AQ-1001 إلى 180'), and that nothing was saved." }
         : call.function.name === "answer_question" && fromAdmin < 0.3
         ? { error: "Not sent: the admin did not write this answer. Never answer a customer by yourself; only pass on the admin's own words when the admin is answering that question." }

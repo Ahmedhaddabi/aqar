@@ -418,6 +418,14 @@ try {
     () => ({ text: "غيرت السعر إلى 334 ✅" })]);
   check("control: after the nudge the real tool runs and the price changes", fake2.status === "assistant" && Number((await db.select().from(properties).where(eq(properties.id, vprop.id)))[0].rentPrice) === 334 && /334/.test(sent[sent.length - 1].text ?? ""), sent[sent.length - 1].text);
   await db.update(properties).set({ rentPrice: vprop.rentPrice, salePrice: vprop.salePrice }).where(eq(properties.id, vprop.id));
+  // "ايه ارسل" and the model also creates a listing, turns rules off and changes a price: none of that runs.
+  await setBot({ waBotAvoid: "Never mention discounts." });
+  const propsBefore = (await db.select({ id: properties.id }).from(properties)).length;
+  await say("ايه ارسل", [() => ({ tools: [{ name: "remove_instruction", input: { kind: "avoid", line: 1 } }, { name: "create_listing", input: { kind: "Villa", purpose: "rent", price: 1500, area: "Al Mouj", description_ar: "فيلا" } },
+    { name: "set_listing_price", input: { code: `${tag}-A1`, rent_price: 1 } }] }), () => ({ text: "ما في عملاء مناسبين، فما انرسل شي." })]);
+  check("admin 'yes, send': writes the admin never asked for are refused (no rule removed, no listing made, no price changed)",
+    (await botSettings()).avoid === "Never mention discounts." && (await db.select({ id: properties.id }).from(properties)).length === propsBefore
+    && Number((await db.select().from(properties).where(eq(properties.id, vprop.id)))[0].rentPrice) === Number(vprop.rentPrice));
   await db.delete(activities).where(eq(activities.id, cvisit.id));
   await db.delete(settings).where(inArray(settings.key, ["waBotAdminRules", "waBotInstructions", "waBotAvoid", "viewingBlocks", "waBotEnabled"]));
   if (keep.length) await db.insert(settings).values(keep);
