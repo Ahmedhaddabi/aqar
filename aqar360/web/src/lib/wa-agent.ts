@@ -1438,7 +1438,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // Told the customer a colleague takes over (or they asked for a person) without calling handover: hand over for real.
   if (text && !ctx.handedOver && (HANDS_OVER.test(text) || WANTS_HUMAN.test(ctx.lastAsk ?? ""))) {
     ctx.handedOver = WANTS_HUMAN.test(ctx.lastAsk ?? "") ? "the customer asked to talk to a person" : "the assistant passed the chat to the team";
-    if (!HANDS_OVER.test(text)) text = lang === "ar" ? "أكيد، حوّلت المحادثة لزميل من فريق عقار وبيرد عليك هني قريب إن شاء الله." : "Sure, I've passed the chat to a colleague from the AQAR team; they'll reply here shortly.";
+    if (!HANDS_OVER.test(text) || lang === "ar") text = lang === "ar" ? "أكيد، حوّلت المحادثة لزميل من فريق عقار وبيرد عليك هني قريب إن شاء الله." : "Sure, I've passed the chat to a colleague from the AQAR team; they'll reply here shortly.";
   }
   // Said it would check with the team but never asked: ask now, so the admin always gets the question.
   if (text && !ctx.handedOver && !ctx.used?.includes("ask_team") && PROMISES_TEAM.test(text)) {

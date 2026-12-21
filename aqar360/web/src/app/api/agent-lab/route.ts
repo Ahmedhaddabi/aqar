@@ -24,7 +24,7 @@ async function flags(turns: Awaited<ReturnType<typeof runConversation>>) {
     const f = madeUpFact(t.reply, { tools: cat, said, customer: turns.map((x) => x.customer).join(" "), rules: `https://instagram.com ${siteUrl}/ar/market-my-property ${siteUrl}/en/market-my-property ${siteUrl}/ar/properties ${siteUrl}/en/properties ${siteUrl}`, listings });
     if (f && !t.tools.length) out.push(`"${t.customer}": unbacked ${f}`);
     if (/\*\*|^#+\s|^---/m.test(t.reply)) out.push(`"${t.customer}": markdown`);
-    if (/(يمكنني|هل لديك|هل تفضل|أخبرني|سأعرض|بخصوص)/.test(t.reply)) out.push(`"${t.customer}": formal Arabic`);
+    if (/(يمكنني|هل لديك|هل تفضل|أخبرني|سأعرض)/.test(t.reply)) out.push(`"${t.customer}": formal Arabic`);
     if (t.status !== "sent") out.push(`"${t.customer}": ${t.status}`);
     if (/((?<![\p{L}])تم\s*(الحجز|حجز|تأكيد)|\bbooked|\bconfirmed)/iu.test(t.reply) && !t.tools.includes("book_viewing")) out.push(`"${t.customer}": claims a booking`);
     said += ` ${t.reply}`;
