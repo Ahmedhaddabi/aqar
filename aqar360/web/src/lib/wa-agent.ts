@@ -962,6 +962,47 @@ function hasPlace(text: string, place: string) {
  * Facts mixed up between listings: a block of the reply about one listing (its code or link) that gives another
  * listing's price, size, rooms or area; or an intro that places listings in an area ("in Bawshar we have…") they are not in.
  */
+/**
+ * A listing link the reply never introduces ("رابط الفيلا:" + the Bawshar villa's link under an answer about the MSQ
+ * villa): when the reply has two or more listing links and one listing's code and area are named nowhere else in the
+ * reply while another linked listing's are, that stray link (and its bare label line) goes.
+ */
+export function dropStrayLinks(text: string, listings: ListingFacts[]): string {
+  const lines = text.split("\n");
+  const linkOf = (line: string) => listings.filter((l) => new RegExp(`/properties/${l.code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(line));
+  const linked = listings.filter((l) => lines.some((x) => linkOf(x).includes(l)));
+  if (linked.length < 2) return text;
+  const forms = (n: string) => { const base = n.replace(/\s*\(.*\)/, "").toLowerCase().trim(); const bare = base.replace(/^(al[- ]|ال)/, ""); return [base, bare, bare.split(/\s+/)[0]].filter((x) => x.length >= 4); };
+  // The lines that belong to a listing's link: the link line, and a bare label just above it ("رابط الفيلا:").
+  const own = (l: ListingFacts) => {
+    const idx = new Set<number>();
+    lines.forEach((x, i) => {
+      if (!linkOf(x).includes(l)) return;
+      idx.add(i);
+      const prev = lines[i - 1]?.trim() ?? "";
+      if (i > 0 && prev.length < 40 && /[:：]$/.test(prev) && !/\d|https?:/.test(prev)) idx.add(i - 1);
+    });
+    return idx;
+  };
+  const named = (l: ListingFacts) => {
+    const idx = own(l);
+    const rest = lines.filter((x) => !linkOf(x).includes(l)).join("\n").replace(/https?:\/\/\S+/g, " ").toLowerCase();
+    if (rest.includes(l.code.toLowerCase())) return true;
+    // A link right under its own description ("1. فيلا بـ 220,000 ريال") is introduced, area or not.
+    const isLabel = (x: string) => x.trim().length < 40 && /[:：]\s*$/.test(x.trim()) && !/\d|https?:/.test(x);
+    if ([...idx].some((i) => { if (!linkOf(lines[i]).includes(l)) return false; let j = i - 1; if (j >= 0 && isLabel(lines[j])) j--; return j >= 0 && lines[j].trim() !== "" && !linkOf(lines[j]).length; })) return true;
+    return [l.area, ...(l.areaNames ?? [])].filter(Boolean).flatMap((n) => forms(String(n))).some((f) => hasPlace(rest, f));
+  };
+  const stray = linked.filter((l) => !named(l));
+  if (!stray.length || stray.length === linked.length) return text;
+  const drop = new Set<number>();
+  for (const l of stray) {
+    // Only a link line that is just the link (plus a label), never a line that also carries the listing's facts.
+    for (const i of own(l)) if (!/\d[\d,.]*\s*(ر\.ع|ريال|OMR|rial)/i.test(lines[i].replace(/https?:\/\/\S+/g, ""))) drop.add(i);
+  }
+  return lines.filter((_, i) => !drop.has(i)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 function purposeByPlace(text: string, listings: ListingFacts[], places: string[]): string | null {
   // "We have villas for rent in Bawshar and MSQ" when the MSQ villa is for sale: a place named in a rent (or sale)
   // sentence must have a listing for that purpose there (of the kind named, if any).
@@ -2346,6 +2387,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       text = paras.join("\n\n").trim();
     }
   }
+  // A listing link the reply never introduces (the Bawshar villa's link under an answer about the MSQ villa) goes.
+  if (v2 && text.trim()) text = dropStrayLinks(text, catalog.list) || text;
   // The customer told us who they are (single man, man) and a listing we offer excludes them: say so plainly first.
   if (v2 && text.trim()) {
     const who = [...turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");

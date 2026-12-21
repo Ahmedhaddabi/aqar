@@ -1,5 +1,5 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
-import { madeUpFact, toolCallInText, factCheck, sentencesOf, plainlyInSources } from "../src/lib/wa-agent";
+import { madeUpFact, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -136,6 +136,19 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   check("'villas for rent in MSQ' when the MSQ villa is for sale: caught", !!rs && /for rent/.test(rs), String(rs));
   const ok1 = madeUpFact("عندنا فيلا للإيجار في بوشر (البيضاء) وفيلا للبيع في مدينة السلطان قابوس.", { tools: JSON.stringify(two), said: "", customer: "", rules: "", listings: two as never, places } as never);
   check("rent in Bawshar and sale in MSQ, each in its own clause: fine", !ok1, String(ok1));
+}
+{
+  const two = [{ code: "AQ-1005", area: "بوشر (البيضاء)", type: "Villa", priceOMR: 1500 }, { code: "AQ-1006", area: "مدينة السلطان قابوس", type: "Villa", priceOMR: 220000 }] as never[];
+  const u = "https://aqar360-demo.vercel.app/ar/properties/";
+  const r1 = dropStrayLinks(`الفيلا في مدينة السلطان قابوس للبيع مو للإيجار، سعرها 220,000 ريال:\n${u}AQ-1006\n\nرابط الفيلا: \n${u}AQ-1005`, two);
+  check("a stray link to the Bawshar villa under the MSQ answer goes", r1.includes("AQ-1006") && !r1.includes("AQ-1005") && !/رابط الفيلا/.test(r1), r1);
+  const r2 = dropStrayLinks(`عندنا فيلتين:\n1. فيلا للإيجار 1,500 ريال\n${u}AQ-1005\n2. فيلا في مدينة السلطان قابوس للبيع\n${u}AQ-1006`, two);
+  check("a link right under its own description stays", r2.includes("AQ-1005") && r2.includes("AQ-1006"), r2);
+  const r3 = dropStrayLinks(`فيلا بوشر:\n${u}AQ-1005\nوفيلا مدينة السلطان قابوس:\n${u}AQ-1006`, two);
+  check("both named: both links stay", r3.includes("AQ-1005") && r3.includes("AQ-1006"), r3);
+  const three = [...two, { code: "AQ-1002", area: "الخوض", type: "Shop", priceOMR: 400 }] as never[];
+  const r4 = dropStrayLinks(`فيلا بوشر:\n${u}AQ-1005\nفيلا مدينة السلطان قابوس:\n${u}AQ-1006\nرابط المحل:\n${u}AQ-1002`, three);
+  check("labels naming the area keep their links; the unnamed one goes", r4.includes("AQ-1005") && r4.includes("AQ-1006") && !r4.includes("AQ-1002"), r4);
 }
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);
