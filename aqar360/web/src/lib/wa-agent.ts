@@ -951,7 +951,7 @@ const GUESS = /(احتمال\s*(كبير|وارد)?\s*(يكون|انه|إنه|أ
 /** Features and what the rent includes: only known from a tool (description, property_details), never assumed. */
 const AMENITY = /(كهرب|مياه|الماء|ماء\s|انترنت|إنترنت|واي\s?فاي|wifi|wi-fi|مسبح|حمام سباحة|حديق[ةه]|موقف|مواقف|باركنق|مصعد|جيم|نادي|تكييف|مكيف|مكيفات|غاز|بلكون|شرف[ةه]|غرف[ةه] خادم|خادمة|electricity|utilities|\bwater\b|internet|\bpool\b|garden|parking|elevator|\blift\b|\bgym\b|air[- ]?con|\bAC\b|balcony|maid)/i;
 /** "That's not in the listing / I'll ask" framing: an amenity named only to say we don't know it. */
-const UNKNOWN_FRAME = /(ما عند(ي|نا) (تفاصيل|معلوم)|مو مذكور|غير مذكور|ما مذكور|مش مذكور|ما في معلوم|أسأل|اسأل|سألت|أتأكد|اتأكد|بتأكد|الفريق|فريق|not (in|listed|mentioned|stated)|don't have (that|details|info)|I'll (ask|check)|asked the|team)/i;
+const UNKNOWN_FRAME = /(ما عند(ي|نا) (تفاصيل|معلوم)|مو مذكور|غير مذكور|ما مذكور|مش مذكور|ما في معلوم|أسأل|اسأل|سألت|أتأكد|اتأكد|بتأكد|الفريق|فريق|not (in the (listing|ad|details)|listed|mentioned|stated)|don't have (that|details|info)|I'll (ask|check)|asked the|team)/i;
 const LOCATION_ASK = /(وين|موقع|لوكيشن|لوكيشين|location|where|map|خريط)/i;
 const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|بالقرب|مقابل|دقائق\s+(من|عن)|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|\bnear(by)?\b|next to|walking distance|minutes? (from|away)|close to|opposite)/i;
 /** Named landmarks (a street, a mall, a hypermarket): never fine without property_details, even next to "nearest listings". */
@@ -1704,6 +1704,33 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       const word = (ctx.lastAsk ?? "").match(amenity[0])?.[0] ?? "";
       text = lang === "ar" ? `إعلان ${what} ما يذكر شي عن ال${word.replace(/^ال/, "")}، فسألت الفريق وبرد عليك هني أول ما يردون.\n${l.link}`
         : `The listing for ${what} doesn't mention a ${word}, so I've asked the team and will reply here as soon as they answer.\n${l.link}`;
+    }
+  }
+  // Several features asked at once ("furnished? electricity included?"): each one the listing doesn't mention is not
+  // answered by the model either way; that sentence goes and the team is asked.
+  const allAmen = AMENITY_SYN.filter(([a]) => a.test(ctx.lastAsk ?? ""));
+  if (v2 && text && !ctx.handedOver && allAmen.length >= 2 && !ASKS_PHOTOS.test(ctx.lastAsk ?? "")) {
+    const codesIn = (t: string) => catalog.list.filter((x) => t.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code);
+    const asked = codesIn(ctx.lastAsk ?? ""), inText = codesIn(text), prev = codesIn(lastOurs);
+    const code = asked.length === 1 ? asked[0] : !asked.length && inText.length === 1 ? inText[0] : !asked.length && !inText.length && prev.length === 1 ? prev[0] : undefined;
+    const l = catalog.list.find((x) => x.code === code);
+    if (l) {
+      const about = `${l.about ?? ""} ${(l as { furnished?: string | null }).furnished ? `furnished: ${(l as { furnished?: string | null }).furnished} مؤثث` : ""}`;
+      const missing = allAmen.filter(([, src]) => !src.test(about));
+      const words: string[] = [];
+      for (const [askRe, srcRe] of missing) {
+        const before = text;
+        text = text.split("\n").map((line) => line.split(/(?<=[.!؟?;])\s+/).filter((x) => /\/properties\//.test(x) || /(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t mention|isn'?t (mentioned|listed)|not in the listing|سألت|أسأل|اسأل|ask(ed)? the team)/i.test(x) || !(srcRe.test(x) || askRe.test(x))).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+        if (text !== before) words.push(((ctx.lastAsk ?? "").match(askRe)?.[0] ?? "").replace(/^ال/, ""));
+      }
+      if (words.length) {
+        (ctx.guard ??= []).push(`invented features on ${l.code} (${words.join(", ")})`);
+        if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
+          summary: `سؤال العميل عن ${l.code}: ${words.join("، ")} (مو مذكور في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch(() => null);
+        const note = lang === "ar" ? `الإعلان ما يذكر شي عن ${words.map((w) => `ال${w}`).join(" و")}، فسألت الفريق وبرد عليك هني.` : `The listing doesn't mention ${words.join(" or ")}, so I've asked the team and will reply here.`;
+        text = `${text}\n\n${note}`.trim();
+        if (!text.includes(String(l.link))) text += `\n${l.link}`;
+      }
     }
   }
   // The customer named a place where we have nothing ("فيلا القرم"): say so plainly, never let another listing stand in for it.

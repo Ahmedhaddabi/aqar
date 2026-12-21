@@ -832,6 +832,12 @@ try {
       check("a weekday alone after our list: only that day's times are shown", lines.length === dayCount.get(multi) && !/حجزت/.test(o3.text ?? ""), JSON.stringify({ dayAr, got: o3.text }));
     }
   }
+  {
+    const fz = await customerSays("+96890000117", `is ${tag}-A1 furnished? and are electricity and water included?`);
+    made.contacts.push(fz.contactId);
+    const fzOut = await agentReply(fz.contactId, fz.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `The apartment ${tag}-A1 is near the university.\n\nElectricity and water are not included in the rent; these bills are paid by the tenant.\n\nhttp://localhost:3000/en/properties/${tag}-A1` })]) });
+    check("two features asked, listing silent on bills: the invented 'not included' never reaches the customer", !/paid by the tenant|not included/.test(fzOut.text ?? ""), fzOut.text);
+  }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });
