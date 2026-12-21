@@ -779,6 +779,16 @@ try {
     const acOut = await agentReply(ac.contactId, ac.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A2` } }] }), () => ({ text: `Yes, ${tag}-A2 has central air conditioning.` })]) });
     check("two features asked, one in the listing: that one is answered from it, the other goes to the team", /(The listing says: Lift|says: Lift)/.test(acOut.text ?? "") && /doesn.t mention/.test(acOut.text ?? "") && !/central air/.test(acOut.text ?? ""), JSON.stringify(acOut));
   }
+  {
+    const [a2] = await db.select().from(properties).where(eq(properties.code, `${tag}-A2`));
+    await db.update(properties).set({ descriptionEn: "Shared pool and gym. Lift (مصعد). Behind Sultan Qaboos University." }).where(eq(properties.id, a2.id));
+    const nq = await customerSays("+96890000123", "anything near Sultan Qaboos University?");
+    made.contacts.push(nq.contactId);
+    const nqOut = await agentReply(nq.contactId, nq.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }, { name: "property_details", input: { code: `${tag}-A2` } }] }),
+      () => ({ text: `These are near Sultan Qaboos University:\n1. Apartment in Al Khoudh Test, OMR 380\nhttp://localhost:3000/en/properties/${tag}-A1\n2. Apartment in Al Khoudh Test, OMR 450\nhttp://localhost:3000/en/properties/${tag}-A2\n3. Apartment in Al Khoudh Test, OMR 300\nhttp://localhost:3000/en/properties/${tag}-A3\n\nWant photos?` })]) });
+    check("'near the university': only the listing whose text says so stays under that claim", (nqOut.text ?? "").includes(`${tag}-A2`) && !(nqOut.text ?? "").includes(`${tag}-A1`) && !(nqOut.text ?? "").includes(`${tag}-A3`) && /don't say they are near/.test(nqOut.text ?? "") && /^1\./m.test(nqOut.text ?? ""), JSON.stringify(nqOut.text));
+    await db.update(properties).set({ descriptionEn: a2.descriptionEn }).where(eq(properties.id, a2.id));
+  }
   check("invented amenity (pool not in the listing): not claimed, the team is asked", /doesn.t mention a pool/.test(poolOut.text ?? "") && !/has a private pool/.test(poolOut.text ?? ""), JSON.stringify(poolOut));
   // A drone shoot: the services form; "confirm it" afterwards never gets a "couldn't save your request" or a fake booking.
   const dr = await customerSays("+96890000131", "ابغى احجز تصوير درون لفيلتي باكر الساعة 10");

@@ -1249,7 +1249,7 @@ const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئي
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
 const FORMAL_AR = /(يمكنني|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
 const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة|pool/i, /مسبح|حمام سباحة|بركة|pool/i], [/حديق|garden/i, /حديق|garden/i], [/موقف|مواقف|باركنق|parking/i, /موقف|مواقف|parking/i],
-  [/تكييف|مكيف|a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
+  [/تكييف|مكيف|(?<![a-z\d])a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
   [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/مطبخ|kitchen/i, /مطبخ|kitchen/i], [/بلكون|شرف[ةه]|balcony/i, /بلكون|شرف[ةه]|balcony/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i],
   [/كم عمر|عمر (ال)?(بنا|مبنى|المبنى|بيت|فيلا|فله|عمار|شق)|متى (انبن|بني|تبن)|how old|year built|when was it built|age of the/i, /عمر (ال)?(بنا|مبنى)|سنة البناء|بني عام|بناء جديد|جديد[ةه]? (البناء|بالكامل)|built in|year built|years? old|brand new|newly built|new build/i]];
 /** How a feature asked about is named in a note ("the building's age", not "old"). */
@@ -2155,6 +2155,39 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     }
     return fullAbouts[l.code];
   };
+  // "Anything near Sultan Qaboos University?" answered with every listing under "these are near SQU": only listings
+  // whose own text names that place stay under that claim; the rest go, and we say so honestly.
+  {
+    const nm = (ctx.lastAsk ?? "").match(/(?:قريب[ةه]?|بالقرب|جنب|يم|near|close to|next to)\s*(?:من|to|from)?\s+([^؟?.!,،\n]{3,40})/i);
+    const phrase = nm?.[1]?.trim().replace(/\s+(ولا|او|أو|or)\s.*$/i, "") ?? "";
+    const isArea = !!phrase && catalog.list.some((l) => [l.area, ...(l.areaNames ?? [])].some((n) => !!n && phrase.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase().replace(/^(al[- ]|ال)/, ""))));
+    const words = phrase.split(/\s+/).map((w) => w.replace(/^(ال|al-?)/i, "").toLowerCase()).filter((w) => w.length >= 3);
+    const listed = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()));
+    if (v2 && text && !ctx.handedOver && phrase && !isArea && words.length && listed.length >= 2) {
+      const near: string[] = [];
+      for (const l of listed) {
+        const t = `${await aboutOf(l)} ${JSON.stringify((l as { nearby?: unknown }).nearby ?? "")}`.toLowerCase();
+        if (words.every((w) => t.includes(w))) near.push(String(l.code));
+      }
+      const parts = text.split(/\n(?=\s*(?:\d+[.)]|[٠-٩]+[.)])\s)/);
+      if (near.length < listed.length && parts.length > 1) {
+        const codeOf = (b: string) => listed.find((l) => b.toUpperCase().includes(String(l.code).toUpperCase()));
+        const head = parts[0], items = parts.slice(1);
+        const keep = items.filter((b) => { const l = codeOf(b); return !l || near.includes(String(l.code)); });
+        const tail = (items.at(-1) ?? "").split(/\n\s*\n/).slice(1).join("\n\n");
+        const ar = lang === "ar";
+        if (keep.length) {
+          let n = 0;
+          const body = keep.map((b, i) => (i === keep.length - 1 && tail ? b.split(/\n\s*\n/)[0] : b).replace(/^\s*(?:\d+|[٠-٩]+)([.)])/, () => `${++n}.`)).join("\n");
+          text = `${head}\n${body}\n\n${ar ? `وباقي عقاراتنا ما يذكر إعلانها إنها قريبة من ${phrase}.` : `Our other listings don't say they are near ${phrase}.`}${tail ? `\n\n${tail}` : ""}`;
+        } else {
+          const cleanHead = head.split(/(?<=[.!؟?:])\s+|\n/).filter((x) => !/(قريب|بالقرب|جنب|near|close)/i.test(x)).join(" ").trim();
+          text = `${ar ? `إعلاناتنا ما تذكر قربها من ${phrase}، بس هذي اللي عندنا:` : `Our listings don't say how close they are to ${phrase}, but here is what we have:`}${cleanHead ? `\n${cleanHead}` : ""}\n${items.join("\n")}`;
+        }
+        (ctx.guard ??= []).push(`near ${phrase}: kept ${near.join(",") || "none"}`);
+      }
+    }
+  }
   // "Does it have a pool?" about the listing we just talked about: answer from its own text (pool = بركة), not with photos.
   const amenity = AMENITY_SYN.find(([a]) => a.test(ctx.lastAsk ?? ""));
   if (v2 && text && !ctx.handedOver && amenity && !ASKS_PHOTOS.test(ctx.lastAsk ?? "")) {
