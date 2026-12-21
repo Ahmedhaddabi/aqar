@@ -752,6 +752,8 @@ const CLAIMS_BOOKING = /((?<![\p{L}])تم\s*(حجز|تسجيل|تأكيد|تحد
 const SAYS_CHECKING = /(?<![\p{L}])و?(أتأكد|اتأكد|بتأكد|سأتأكد|أشيك|بشيك|لحظة|جاري|سأتحقق|بتحقق|أتحقق|اتحقق|سأبحث|ببحث|أبحث لك|ابحث لك|أبحث عن|ابحث عن|بحث عن|بدور لك|أدور لك|خليني أشوف|خلني أشوف|بشوف لك|أشوف لك|بجيب لك|سأجلب|let me (check|look|search|see)|I('ll| will) (check|look|search))/iu;
 const ACTS_OUT = /(\((جاري|بعد\s|لحظة|تم\s|searching|checking|after|booking|booked|confirmed|one moment)[^)]{0,40}\)|^\s*(one moment|just a moment|لحظة واحدة|لحظة من فضلك)[^\n]{0,20}$)/im;
 /** Talk about a viewing or an appointment. */
+/** A day or time of day: in a chat about viewings, this picks a viewing time. */
+const TIME_WORDS = /(باكر|بكرة|بكره|اليوم|الحين|العصر|عصر|الصبح|صباح|الظهر|المغرب|الليل|مساء|الساعة|السبت|الأحد|الاحد|الاثنين|الإثنين|الثلاثاء|الاربعاء|الأربعاء|الخميس|الجمعة|tomorrow|today|morning|afternoon|evening|\b\d{1,2}\s?(am|pm)\b|\b\d{1,2}[:.]\d{2}\b|(saturday|sunday|monday|tuesday|wednesday|thursday|friday))/i;
 /** The customer asks to view a place. */
 const VIEWING_ASK = /(معاين|زيار|موعد|(ابا|ابي|أبي|أبا|ابغى|أبغى|اريد|أريد|ودي)\s+(اشوف|أشوف|اطالع|أطالع)|\b(viewing|visit|see it|see the|view the|appointment)\b)/i;
 const VIEWING_TALK = /(معاين|زيار|موعد|مواعيد|حجز|viewing|visit|appointment|book|slot)/i;
@@ -954,7 +956,7 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
     if (line) {
       return ar ? `إيه، مذكور في إعلان ال${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `Yes, the listing for the ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
     }
-    if (AMENITY.test(q) || (/[؟?]|\b(does|is there|has it)\b|فيها|فيه\s|في\s+\S+\s*[؟?]/i.test(q) && !NEEDS_DATA.test(q))) {
+    if (AMENITY.test(q) || (/[؟?]|\b(does|is there|has it)\b|فيها|فيه\s|في\s+\S+\s*[؟?]/i.test(q) && !NEEDS_DATA.test(q) && !TIME_WORDS.test(q))) {
       await runTool("ask_team", { question: q.slice(0, 1000), property_code: l.code,
         summary: `سؤال العميل عن ${l.code} (المعلومة مو موجودة في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch((e) => console.error("auto ask_team failed:", (e as Error).message));
       const price = l.priceOMR && /(كم|سعر|السعر|ايجار|إيجار|الإيجار|price|rent|how much|cost)/i.test(q) ? (ar ? `${rent ? "الإيجار" : "السعر"} ${l.priceOMR} ريال${rent ? " بالشهر" : ""}. ` : `It's ${l.priceOMR} OMR${rent ? " a month" : ""}. `) : "";
@@ -1342,7 +1344,9 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
 
   // Asked to see a listing (a viewing) but the calendar was never checked: check it in code and offer the real free
   // times, or send the team a viewing request when there are none. Never "no times" or "booked" from the model's head.
-  if (v2 && text && !ctx.handedOver && !ctx.booked && VIEWING_ASK.test(ctx.lastAsk ?? "") && !/(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|اأجل|أأجل|أجل|reschedule|postpone)/i.test(ctx.lastAsk ?? "")
+  const lastOurs = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
+  const picksTime = TIME_WORDS.test(ctx.lastAsk ?? "") && /(المواعيد|موعد|معاين|viewing|times)/i.test(lastOurs);
+  if (v2 && text && !ctx.handedOver && !ctx.booked && (VIEWING_ASK.test(ctx.lastAsk ?? "") || picksTime) && !/(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|اأجل|أأجل|أجل|reschedule|postpone)/i.test(ctx.lastAsk ?? "")
     && !["viewing_times", "book_viewing", "request_viewing"].some((t) => ctx.used?.includes(t))) {
     const recent = [...turns.slice(-4).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
     const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "apartment"], [/فيل[اه]|فلل|villa/i, "villa"], [/محل|shop/i, "shop"], [/غرف[ةه]|room/i, "room"]];
@@ -1354,7 +1358,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     if (code) {
       const l = catalog.list.find((x) => x.code === code);
       const what = l ? (lang === "ar" ? `${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `${l.type}${l.area ? ` in ${l.area}` : ""}`) : code;
-      const r = await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { say: string }[] } | null;
+      const r = picksTime ? null : await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { say: string }[] } | null;
       if (r?.times?.length) {
         (ctx.guard ??= []).push(`viewing asked, calendar checked in code ← ${text.slice(0, 120)}`);
         const list = r.times.slice(0, 4).map((t) => `- ${t.say}`).join("\n");
