@@ -698,6 +698,12 @@ try {
     const frOut = await agentReply(fr.contactId, fr.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "أكيد، الشقة حلوة." })]) });
     check("only Friday suits and no Friday time is free: the team gets a viewing request", /وصل طلب معاينة/.test(frOut.text ?? ""), frOut.text);
   }
+  {
+    const pc = await customerSays("+96890000097", `ارسل صور ${tag}-A1`);
+    made.contacts.push(pc.contactId);
+    const pcOut = await agentReply(pc.contactId, pc.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `http://localhost:3000/ar/properties/${tag}-A1` })]) });
+    check("photos asked, none sent by the model: sent in code with a caption", (pcOut.photos ?? 0) > 0 && /(هذي صور|Here are the photos)/.test(pcOut.text ?? ""), JSON.stringify(pcOut).slice(0, 300));
+  }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });

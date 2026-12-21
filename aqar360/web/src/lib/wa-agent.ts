@@ -1572,6 +1572,27 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       (ctx.guard ??= []).push(`asked for ${kinds[0]}, reply had no listings ← ${text.slice(0, 80)}`);
     }
   }
+  // Asked for photos of one listing and none were sent: send them in code.
+  if (v2 && text && !ctx.handedOver && ASKS_PHOTOS.test(ctx.lastAsk ?? "") && !ctx.photos.length && !/((?<![\p{L}])(بال)?درون|\bdrone|احجز[^\n]{0,20}تصوير)/iu.test(ctx.lastAsk ?? "")) {
+    const ask = ctx.lastAsk ?? "";
+    const byCode = catalog.list.filter((l) => ask.toUpperCase().includes(String(l.code).toUpperCase()));
+    const kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => ask.toLowerCase().includes(w))).map(([k]) => k);
+    const byArea = catalog.list.filter((l) => [l.area, ...(l.areaNames ?? [])].some((n) => !!n && ask.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase()))
+      && (!kinds.length || kinds.includes(String(l.type ?? "").toLowerCase())));
+    const inOurs = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code).toUpperCase()));
+    const l = byCode.length === 1 ? byCode[0] : byArea.length === 1 ? byArea[0] : !byCode.length && !byArea.length && inOurs.length === 1 ? inOurs[0] : undefined;
+    if (l && l.photos !== "none") {
+      await runTool("send_photos", { code: l.code }, ctx).catch(() => null);
+      if (ctx.photos.length) {
+        const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`;
+        const rent = l.purpose.startsWith("rent");
+        const rest = text.replace(/https?:\S+/g, "").trim();
+        text = (lang === "ar" ? `هذي صور ${what} 👆 ${rent ? "للإيجار" : "للبيع"} بـ ${Number(l.priceOMR ?? 0).toLocaleString("en-US")} ريال${rent ? " بالشهر" : ""}:\n${l.link}`
+          : `Here are the photos of ${what} 👆 for ${rent ? "rent" : "sale"} at ${Number(l.priceOMR ?? 0).toLocaleString("en-US")} OMR${rent ? " a month" : ""}:\n${l.link}`)
+          + (rest.length > 20 && !/(صور|photo)/i.test(rest) ? `\n\n${text}` : "");
+      }
+    }
+  }
   // "Does it have a pool?" about the listing we just talked about: answer from its own text (pool = بركة), not with photos.
   const amenity = AMENITY_SYN.find(([a]) => a.test(ctx.lastAsk ?? ""));
   if (v2 && text && !ctx.handedOver && amenity && !ASKS_PHOTOS.test(ctx.lastAsk ?? "")) {
@@ -1645,8 +1666,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     }
   }
   // Told the customer a colleague takes over (or they asked for a person) without calling handover: hand over for real.
-  if (text && !ctx.handedOver && (HANDS_OVER.test(text) || WANTS_HUMAN.test(ctx.lastAsk ?? ""))) {
-    ctx.handedOver = WANTS_HUMAN.test(ctx.lastAsk ?? "") ? "the customer asked to talk to a person" : "the assistant passed the chat to the team";
+  if (text && (!ctx.handedOver || (lang === "ar" && WANTS_HUMAN.test(ctx.lastAsk ?? ""))) && (HANDS_OVER.test(text) || WANTS_HUMAN.test(ctx.lastAsk ?? ""))) {
+    ctx.handedOver ??= WANTS_HUMAN.test(ctx.lastAsk ?? "") ? "the customer asked to talk to a person" : "the assistant passed the chat to the team";
     if (!HANDS_OVER.test(text) || lang === "ar") text = lang === "ar" ? "أكيد، حوّلت المحادثة لزميل من فريق عقار وبيرد عليك هني قريب إن شاء الله." : "Sure, I've passed the chat to a colleague from the AQAR team; they'll reply here shortly.";
   }
   // Said it would check with the team but never asked: ask now, so the admin always gets the question.
@@ -1733,6 +1754,13 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`;
       if (single && /(عوائل|عائلات|للعائلات|للعوائل|families only|family only)/i.test(about))
         notes.push(lang === "ar" ? `${what} للعوائل بس، فللأسف ما تناسبك.` : `${what} is for families only, so it won't suit you.`);
+      if (/(عايل[ةه]|عائل[ةه]|عيلت|عائلتي|عايلتي|\bfamily\b|زوجتي|عيالي|my wife|kids)/i.test(who) && /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about)) {
+        // A family asking: a women-only room is not an option at all.
+        const paras = text.split(/\n\s*\n/);
+        const kept = paras.filter((p) => !p.toUpperCase().includes(String(l.code)));
+        if (kept.some((p) => /\/properties\//.test(p))) text = kept.join("\n\n");
+        continue;
+      }
       if (man && /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about))
         notes.push(lang === "ar" ? `${what} للطالبات والموظفات بس، فللأسف ما تناسبك.` : `${what} is for women only, so it won't suit you.`);
     }
