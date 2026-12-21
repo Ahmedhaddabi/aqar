@@ -1789,6 +1789,14 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     text = lang === "ar" ? `تصوير الدرون والتصوير الاحترافي من خدمات التسويق عندنا 👍 ما أقدر أثبت موعد التصوير هني، بس عبّي طلبك من هالرابط والفريق يتواصل معك ويرتب الموعد:\n${form}`
       : `Drone and professional shoots are part of our marketing services 👍 I can't fix the shoot time here, but fill in your request at this link and the team will contact you to arrange it:\n${form}`;
   }
+  // After the form link, "confirm the booking": nothing can be confirmed here; the form again and the team.
+  if (v2 && text && !ctx.handedOver && /market-my-property/.test(lastOurs) && /(اكد|أكد|ثبت|ثبّت|احجز|confirm|book it|go ahead)/i.test(ctx.lastAsk ?? "")
+    && !/market-my-property/.test(text) && !/\/properties\//.test(lastOurs)) {
+    const form = `${siteUrl}/${lang}/market-my-property`;
+    if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 300), summary: "العميل يبا يثبت طلب خدمة تسويق/تصوير (أُرسل تلقائيًا)." }, ctx).catch(() => null);
+    text = lang === "ar" ? `ما أقدر أثبت الموعد من هني، الفريق هو اللي يثبته معك. عبّي الطلب من هالرابط وبلغت الفريق، وبيتواصلون معك هني:\n${form}`
+      : `I can't confirm it from here; the team confirms the time with you. Fill in the request at this link; I've told the team and they'll contact you here:\n${form}`;
+  }
   // The customer asked to be registered / told later, and the model never called save_request: register it now.
   if (v2 && text && !ctx.handedOver && REGISTER_ASK.test(ctx.lastAsk ?? "") && !ctx.saved && !VIEWING_ASK.test(ctx.lastAsk ?? "")) {
     const said = turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" ");
