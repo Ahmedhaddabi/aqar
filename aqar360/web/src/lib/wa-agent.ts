@@ -1630,6 +1630,19 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       }
     }
   }
+  // "Is it available / when can I move in?" about one listing: it is listed as available now; the move-in date is the team's.
+  if (v2 && text && !ctx.handedOver && /(متاح[ةه]? من|متى (اقدر|أقدر|نقدر) (اسكن|أسكن|ادخل|أدخل|انتقل|أنتقل)|متى (تفضى|تفضي|تكون فاضي)|موعد (السكن|الدخول)|move in|available from|when can i (move|rent))/i.test(ctx.lastAsk ?? "")) {
+    const inAsk = catalog.list.filter((l) => [l.code, l.area, ...(l.areaNames ?? [])].some((n) => !!n && (ctx.lastAsk ?? "").toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
+    const inOurs = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));
+    const l = inAsk.length === 1 ? inAsk[0] : !inAsk.length && inOurs.length === 1 ? inOurs[0] : undefined;
+    if (l && !/(متاح|available)/i.test(text)) {
+      if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
+        summary: `العميل يسأل متى يقدر يسكن في ${l.code} (أُرسل تلقائيًا).` }, ctx).catch(() => null);
+      const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`;
+      text = lang === "ar" ? `${what} معروضة ومتاحة الحين حسب إعلاننا. تاريخ السكن بالضبط سألت عنه الفريق وبيردون عليك هني.\n${l.link}\n\nتبا أحجز لك معاينة؟`
+        : `${what} is listed as available now. I've asked the team about the exact move-in date; they'll reply here.\n${l.link}\n\nShall I book you a viewing?`;
+    }
+  }
   // Deposit / insurance amount: only if the listing says it; otherwise the team answers (never "one month" from the model).
   const DEPOSIT = /(تأمين|التامين|تامين|عربون|deposit)/i;
   if (v2 && text && !ctx.handedOver && DEPOSIT.test(ctx.lastAsk ?? "")) {
@@ -1760,7 +1773,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   if (v2 && text.trim()) {
     const who = [...turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
     const single = /(عزوبي|عزاب|عزابي|اعزب|أعزب|عازب|bachelor|single (man|guy))/i.test(who);
-    const man = single || /(انا رجال|أنا رجال|انا رجل|أنا رجل|i'?m a (man|guy)|i am a (man|guy)|\bmale\b)/i.test(who);
+    const man = single || /(انا رجال|أنا رجال|انا رجل|أنا رجل|(انا|أنا) (طالب|موظف|عامل|شاب)(?![ةاه\p{L}])|i'?m a (man|guy|male student)|i am a (man|guy)|\bmale\b)/iu.test(who);
     const notes: string[] = [];
     for (const l of catalog.list.filter((x) => text.toUpperCase().includes(String(x.code)))) {
       const about = String(l.about ?? "");
