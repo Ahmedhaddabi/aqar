@@ -214,7 +214,7 @@ const BOOKING = new Set(["viewing_times", "book_viewing"]);
 const functionsFor = (mode: BotMode) => (mode === "auto" ? FUNCTIONS : FUNCTIONS.filter((f) => !BOOKING.has(f.function.name)));
 
 type Photo = { url: string; caption?: string };
-type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: string | null; contact: typeof contacts.$inferSelect; asked?: boolean;
+type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: string | null; contact: typeof contacts.$inferSelect; asked?: boolean; askedQ?: { id: number; summary: string };
   /** What really happened in this turn (tools that succeeded), to catch a reply that claims more. */
   /** The customer picked a line of our list ("٣", "the first one"): that time is booked in code, not by the model. */
   pickInCode?: boolean;
@@ -549,12 +549,22 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const question = String(input.question ?? "").trim().slice(0, 1000);
     if (!question) return { ok: false, error: "Write the customer's question." };
     const code = typeof input.property_code === "string" && input.property_code.trim() ? input.property_code.trim().slice(0, 40) : null;
+    // A second ask_team in the same reply joins the first question: the admin gets one message per customer message.
+    if (ctx.askedQ) {
+      const more = [String(input.summary ?? "").trim(), question !== (ctx.lastAsk ?? "").trim().slice(0, 1000) ? question : ""].filter(Boolean).join(" — ");
+      if (more && !ctx.askedQ.summary.includes(more)) {
+        ctx.askedQ.summary = `${ctx.askedQ.summary}${ctx.askedQ.summary ? " | " : ""}${more}`.slice(0, 1000);
+        await db.update(agentQuestions).set({ summary: ctx.askedQ.summary }).where(eq(agentQuestions.id, ctx.askedQ.id)).catch(() => null);
+      }
+      return { ok: true, note: "Added to the question already sent to the team. Tell the customer briefly that you are checking with the AQAR team and will reply here." };
+    }
     const [q] = await db.insert(agentQuestions).values({ contactId: ctx.contactId, propertyCode: code, question,
       summary: String(input.summary ?? "").slice(0, 1000) }).returning();
     await notify({ app: "crm", roles: ["admin", "manager"] }, { kind: "wa_question", title: `${ctx.contact.name} asks: ${question}`.slice(0, 200),
       href: "/admin/whatsapp/questions", key: `wa_q:${q.id}` });
     await pingAdmin(q, ctx.contact, ctx.dryRun);
     ctx.asked = true;
+    ctx.askedQ = { id: q.id, summary: q.summary ?? "" };
     return { ok: true, note: "The team was asked. Tell the customer briefly that you are checking with the AQAR team and will reply here; promise no time or result. Keep helping with anything else." };
   }
 

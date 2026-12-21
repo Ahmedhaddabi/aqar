@@ -433,10 +433,14 @@ try {
   const pet = await waIn(phone2, { type: "text", text: { body: `Are pets allowed in ${tag}-A1?` } });
   const sentBeforeQ = sent.length;
   const rq = await agentReply(voiceIn.contactId, pet.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
-    () => ({ tools: [{ name: "ask_team", input: { question: `Are pets allowed in ${tag}-A1?`, property_code: `${tag}-A1`, summary: "عميل يسأل عن قطة" } }] }),
+    () => ({ tools: [{ name: "ask_team", input: { question: `Are pets allowed in ${tag}-A1?`, property_code: `${tag}-A1`, summary: "عميل يسأل عن قطة" } },
+      { name: "ask_team", input: { question: `Are pets allowed in ${tag}-A1?`, summary: "والمواقف؟" } }] }),
     () => ({ text: "I'll check with the AQAR team and get back to you here." })]) });
-  const [question] = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, voiceIn.contactId));
+  const qRows = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, voiceIn.contactId));
+  const [question] = qRows;
   const toAdmin = sent.slice(sentBeforeQ).find((x) => x.to === adminNumber.slice(1));
+  check("ask_team twice in one reply: one question (second joins it), one admin message", qRows.length === 1 && !!question.summary?.includes("والمواقف")
+    && sent.slice(sentBeforeQ).filter((x) => x.to === adminNumber.slice(1)).length === 1, JSON.stringify(qRows.map((q) => q.summary)));
   check("ask_team: question saved, chat not paused", rq.status === "sent" && !!question && question.status === "open" && !(await botState(voiceIn.contactId)).paused);
   check("ask_team: admin gets it on WhatsApp with name, number and question", !!toAdmin && toAdmin.text!.includes(`#${question.id}`) && toAdmin.text!.includes("Voice Customer")
     && toAdmin.text!.includes(phone2) && !!question.adminWaId, JSON.stringify(toAdmin));
