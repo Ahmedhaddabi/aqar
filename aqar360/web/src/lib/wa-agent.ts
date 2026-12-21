@@ -700,7 +700,7 @@ const REGISTER_ASK = /(?<![\p{L}])(و?سجل|و?سجّل|سجلني|بلغني|�
 /** "Your request is registered / we will register it". */
 const CLAIMS_SAVED = /(سأقوم بتسجيل|بقوم بتسجيل|راح أسجل|بسجل طلبك|بسجّل طلبك|سجلت طلبك|سجّلت طلبك|تم تسجيل|راح نسجل|بنسجل|سنسجل|نسجل طلبك|سجلنا طلبك|طلبك مسجل|registered your request|saved your request|I've (registered|saved)|we'll (register|save) your)/i;
 /** The model talking about the system's nudges instead of to the customer. */
-const META_TALK = /(^\s*(الزبون|العميل)\s+(طلب|يريد|يبغى|يبي|يسأل)|^\s*the customer (wants|asked|is asking|requested)|صور لعرضها|أصحح الرد|اصحح الرد|تصحيح الرد|الرد المصحح|ألتزم بالمعلومات|التزم بالمعلومات|حسب التعليمات|\(system\)|corrected (reply|response)|I'll correct (my|the) (reply|response)|sticking to the (data|information)|as instructed)/i;
+const META_TALK = /(^\s*(الزبون|العميل)\s+(طلب|يريد|يبغى|يبي|يسأل)|^\s*the customer (wants|asked|is asking|requested)|صور لعرضها|أصحح الرد|اصحح الرد|تصحيح الرد|الرد المصحح|ألتزم بالمعلومات|التزم بالمعلومات|حسب التعليمات|\(system\)|corrected (reply|response)|I'll correct (my|the) (reply|response)|sticking to the (data|information)|as instructed|apologi[sz]e for the (oversight|confusion|error|mistake)|sorry for the (oversight|confusion|error|mistake)|corrected (comparison|list|version|details)|verified details|(don't|do not) have access to|ما عندي صلاحية|نعتذر عن الخطأ|أعتذر عن الخطأ|اعتذر عن الخطأ|آسف على الالتباس|اسف على الالتباس|عفوًا على الخطأ)/i;
 /** The customer greeting us (then a greeting back is fine). */
 const GREETING_IN = /^\s*(هلا|هلو|السلام|سلام|مرحبا|أهلين|اهلين|صباح|مساء|hi\b|hello|hey|good (morning|evening)|salam)/i;
 /** A greeting clause at the start of our reply: "هلا والله،", "حيّاك الله.", "شحالك؟", "Hello!". */
@@ -814,7 +814,7 @@ function crossCheck(reply: string, listings: ListingFacts[], places: string[]): 
     const l = ls[0];
     if (introPlaces.length && !introPlaces.some((p) => inArea(l, p)) && !placesIn(b).length) return `${l.code} is not in ${introPlaces[0]}`;
     for (const p of placesIn(b)) if (!inArea(l, p) && !places.some((q) => q !== p && q.includes(p) && inArea(l, q))) return `${l.code} placed in ${p}`;
-    const prices = [l.priceOMR, l.alsoForRentOMR].filter((x): x is number => typeof x === "number").map((x) => String(Math.round(x * 1000) / 1000));
+    const prices = [l.priceOMR, l.alsoForRentOMR, (l as { pricePerSqm?: number | null }).pricePerSqm].filter((x): x is number => typeof x === "number").map((x) => String(Math.round(x * 1000) / 1000));
     for (const x of b.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial|RO\b)/gi)) {
       const n = x[1].replace(/[,٬]/g, "").replace(/\.0+$/, "");
       if (prices.length && !prices.includes(n)) return `${l.code} price ${x[1]}`;
@@ -1412,6 +1412,26 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     && /(موعد|معاين|زيار|حجز|viewing|visit|appointment|booking)/i.test(ctx.lastAsk ?? "") && !ctx.used?.includes("ask_team")) {
     ctx.handedOver = "the customer wants to cancel or change a viewing";
     text = lang === "ar" ? "حاضر، وصلت طلبك للفريق وبيتواصلون معك هني بخصوص الموعد قريب إن شاء الله." : "Sure, I've passed this to the team; they'll contact you here about the viewing shortly.";
+  }
+  // A price offer ("can I get it for 1000?", "تنزل لي؟"): give the listed price, pass the offer to the team; nothing else.
+  const offerNum = Number(LATIN(ctx.lastAsk ?? "").match(/(?:\bfor|\bat|(?:^|\s)بـ?|بس)\s*(\d{2,7})/i)?.[1]);
+  if (v2 && text && !ctx.handedOver && (offerNum || /(خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower the price|negotia)/i.test(ctx.lastAsk ?? ""))
+    && /(can i|could i|would you|accept|offer|اقدر|أقدر|ممكن|تقبل|يقبل|خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower|negotia)/i.test(ctx.lastAsk ?? "")) {
+    const recent = [...turns.slice(-4).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
+    const byCode = [...recent.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1);
+    const byArea = catalog.list.filter((l) => l.area && (ctx.lastAsk ?? "").toLowerCase().includes(String(l.area).replace(/\s*\(.*\)/, "").toLowerCase())
+      || (l.areaNames ?? []).some((n) => (ctx.lastAsk ?? "").toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
+    const l = catalog.list.find((x) => x.code === byCode) ?? (byArea.length === 1 ? byArea[0] : undefined);
+    if (l && (!offerNum || !l.priceOMR || offerNum < Number(l.priceOMR))) {
+      const rentL = l.purpose.startsWith("rent");
+      const fixed = /(non-negotiable|غير قابل للتفاوض|نهائي)/i.test(String(l.about ?? ""));
+      if (!fixed) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
+        summary: `عرض سعر من العميل على ${l.code}${offerNum ? `: ${offerNum} ريال` : ""} (السعر المعلن ${l.priceOMR}). أُرسل تلقائيًا.` }, ctx).catch(() => null);
+      const what = lang === "ar" ? `${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `${l.type}${l.area ? ` in ${l.area}` : ""}`;
+      text = lang === "ar"
+        ? `ال${what} معروضة ب${l.priceOMR} ريال${rentL ? " بالشهر" : ""}. ${fixed ? "وحسب الإعلان السعر غير قابل للتفاوض." : `وصلت عرضك${offerNum ? ` (${offerNum} ريال)` : ""} للفريق، وبيردون عليك هني إن شاء الله.`}\n${l.link}`
+        : `The ${what} is listed at ${l.priceOMR} OMR${rentL ? " a month" : ""}. ${fixed ? "The listing says the price is non-negotiable." : `I've passed your offer${offerNum ? ` (${offerNum} OMR)` : ""} to the team; they'll reply here.`}\n${l.link}`;
+    }
   }
   // Told the customer a colleague takes over (or they asked for a person) without calling handover: hand over for real.
   if (text && !ctx.handedOver && (HANDS_OVER.test(text) || WANTS_HUMAN.test(ctx.lastAsk ?? ""))) {
