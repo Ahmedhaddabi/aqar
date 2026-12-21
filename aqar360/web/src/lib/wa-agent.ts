@@ -211,7 +211,7 @@ const functionsFor = (mode: BotMode) => (mode === "auto" ? FUNCTIONS : FUNCTIONS
 type Photo = { url: string; caption?: string };
 type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: string | null; contact: typeof contacts.$inferSelect; asked?: boolean;
   /** What really happened in this turn (tools that succeeded), to catch a reply that claims more. */
-  booked?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[]; v2?: boolean; lastAsk?: string;
+  booked?: boolean; saved?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[]; v2?: boolean; lastAsk?: string;
   /** The nearest listings found when the area asked for had none: code, area names and price, to see if the reply offers them. */
   nearest?: { code: string; names: string[]; price: number | null }[] };
 
@@ -499,6 +499,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       areas: ids(input.area_ids).map(String), budget_max: input.budget_max, bedrooms_min: input.bedrooms, timing: input.timing ?? "Not Urgent",
       preferred_channel: "WhatsApp", match_alerts: true };
     const result = await submitForm("search", payload, undefined, { viaChat: true });
+    if (result.ok) ctx.saved = true;
     return result.ok ? { ok: true, request_number: result.data.request_number } : { ok: false, error: result.error.message, fields: result.error.fields ?? null };
   }
 
@@ -1327,7 +1328,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     }
   }
   // The customer asked to be registered / told later, and the model never called save_request: register it now.
-  if (v2 && text && !ctx.handedOver && REGISTER_ASK.test(ctx.lastAsk ?? "") && !ctx.used?.includes("save_request") && !VIEWING_ASK.test(ctx.lastAsk ?? "")) {
+  if (v2 && text && !ctx.handedOver && REGISTER_ASK.test(ctx.lastAsk ?? "") && !ctx.saved && !VIEWING_ASK.test(ctx.lastAsk ?? "")) {
     const said = turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" ");
     const r = await saveFromChat(said);
     if (r?.ok) {
@@ -1374,14 +1375,16 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const asked = LATIN(turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ") + " " + (ctx.lastAsk ?? ""));
     const m = [...asked.matchAll(/(أقل من|اقل من|تحت|ما يتعدى|ما يزيد عن|لين|ميزانيتي|ميزانيتنا|ميزانية|under|below|less than|max(?:imum)?|budget(?: is)?)\s*(\d{2,7})\s*(الف|ألف|آلاف|الاف|k\b|thousand)?/gi)].at(-1);
     const cap = m ? Number(m[2]) * (m[3] ? 1000 : 1) : 0;
-    const prices = [...LATIN(text).matchAll(/(\d[\d,]{1,9})\s*(ر\.ع|ريال|OMR|rial)/gi)].map((m) => Number(m[1].replace(/,/g, ""))).filter((n) => n > 0);
+    const prices = [...LATIN(text).matchAll(/(\d[\d,]{1,9})\s*(ر\.ع|ريال|OMR|rial)/gi)].map((m) => Number(m[1].replace(/,/g, ""))).filter((n) => n > 0 && n !== cap);
     if (cap && prices.length && prices.every((n) => n > cap)
       && !/(فوق|أعلى|اعلى|أكثر من|اكثر من|ما عندنا|ما شي|ماشي|ما في|مافي|ما يوجد|لا يوجد|أغلى|اغلى|above|over|more than|nothing|don't have|do not have|no .{0,20}(under|below))/i.test(text)) {
+      // A line claiming these are "under the budget" is false: it goes.
+      text = text.split("\n").filter((line) => !new RegExp(`(أقل من|اقل من|تحت|بحدود|ضمن|under|below|within)[^\\n]{0,25}${cap}`, "i").test(LATIN(line))).join("\n").trim();
       text = (lang === "ar" ? `ما عندنا شي بأقل من ${cap} ريال الحين، وأقرب شي لميزانيتك:\n\n` : `We don't have anything under ${cap} OMR right now; the closest to your budget:\n\n`) + text;
     }
   }
   // A stray "لا" glued to the first word ("لابالطبع", "لابحث"): a model artefact, not a "no".
-  text = text.replace(/^\s*لا(?=(بالطبع|بحث|ابحث|أبحث|سأ|سوف|حسنا|حسنًا|أكيد|اكيد|تمام|نعم|طيب|هلا|عندنا))/, "");
+  text = text.replace(/^\s*لا(?=بي[،,\s]|(بالطبع|بحث|ابحث|أبحث|سأ|سوف|حسنا|حسنًا|أكيد|اكيد|تمام|نعم|طيب|هلا|عندنا))/, "");
   // Model markup that slipped through (tool-call tokens): never sent.
   if (/<｜[^｜]{1,40}｜>|tool▁(sep|calls)/.test(text)) {
     text = text.replace(/[^\n]*<｜[\s\S]*$/, "").trim();
