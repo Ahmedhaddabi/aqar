@@ -719,6 +719,21 @@ export function toolCallInText(text: string, step: number, names: string[] = TOO
   if (ds && names.includes(ds[1])) {
     try { JSON.parse(ds[2]); return { id: `text_${step}`, type: "function", function: { name: ds[1], arguments: ds[2] } }; } catch { /* not valid JSON */ }
   }
+  // Bare arguments with no tool name ("json\n{"purpose":"rent","property_type":"Apartment"}"): a search the model meant to run.
+  const bareJson = /(?:```|\bjson\b)?\s*(\{\s*"(purpose|property_type|area_ids|max_price|min_price|budget_max|code)"[\s\S]*?\})/i.exec(text);
+  if (bareJson && !/"(function|name|tool)"\s*:/.test(text)) {
+    try {
+      const j = JSON.parse(bareJson[1]) as Record<string, unknown>;
+      if (typeof j.code === "string" && Object.keys(j).length === 1 && names.includes("property_details"))
+        return { id: `text_${step}`, type: "function", function: { name: "property_details", arguments: JSON.stringify(j) } };
+      if (names.includes("search_properties")) {
+        const args: Record<string, unknown> = {};
+        for (const k of ["purpose", "property_type", "area_ids", "min_price", "max_price", "min_bedrooms", "max_bedrooms", "furnished"]) if (j[k] != null) args[k] = j[k];
+        if (j.budget_max != null && args.max_price == null) args.max_price = j.budget_max;
+        return { id: `text_${step}`, type: "function", function: { name: "search_properties", arguments: JSON.stringify(args) } };
+      }
+    } catch { /* not valid JSON */ }
+  }
   if (!/"(function|name|tool)"\s*:/.test(text)) return null;
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
@@ -1663,6 +1678,12 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // A stray "لا" glued to the first word ("لابالطبع", "لابحث"): a model artefact, not a "no".
   text = text.replace(/^\s*لاب(?![\p{L}])[،,]?\s*/u, "").replace(/(^|\n)\s*لا(ب|بن العم|بي)[،,]\s*/gu, "$1");
   text = text.replace(/^\s*لا(?=بي[،,\s]|(بالطبع|بحث|ابحث|أبحث|سأ|سوف|حسنا|حسنًا|أكيد|اكيد|تمام|نعم|طيب|هلا|عندنا))/, "");
+  // A JSON blob (tool arguments typed as text) never reaches the customer.
+  if (/\{\s*"[a-z_]+"\s*:/i.test(text)) {
+    text = text.replace(/(```\s*)?(\bjson\b\s*)?\{\s*"[a-z_]+"\s*:[\s\S]*?\}(\s*```)?/gi, "").trim();
+    if (text.replace(/[^\p{L}\p{N}]/gu, "").length < 15) text = "";
+    if (!text) text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "");
+  }
   // Model markup that slipped through (tool-call tokens): never sent.
   if (/<｜[^｜]{1,40}｜>|tool▁(sep|calls)/.test(text)) {
     text = text.replace(/[^\n]*<｜[\s\S]*$/, "").trim();

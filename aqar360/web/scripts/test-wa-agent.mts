@@ -670,6 +670,12 @@ try {
   const pool = await customerSays(phone5, `does ${tag}-A1 have a pool?`);
   const poolOut = await agentReply(pool.contactId, pool.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `Yes, the flat ${tag}-A1 has a private pool.` })]) });
   check("invented amenity (pool not in the listing): not claimed, the team is asked", /doesn.t mention a pool/.test(poolOut.text ?? "") && !/has a private pool/.test(poolOut.text ?? ""), JSON.stringify(poolOut));
+  const hin = await customerSays("+96890000093", "क्या आपके पास किराए के लिए फ्लैट है?");
+  made.contacts.push(hin.contactId);
+  const hinOut = await agentReply(hin.contactId, hin.messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ text: 'ज़ार\njson\n{"purpose":"rent","property_type":"Apartment"}' }),
+    () => ({ text: `हाँ, किराए के लिए फ्लैट है: 380 OMR, http://localhost:3000/en/properties/${tag}-A1` })]) });
+  check("tool arguments typed as text: run as a search, never sent as JSON", !/\{"/.test(hinOut.text ?? "") && (hinOut.text ?? "").length > 10, JSON.stringify(hinOut).slice(0, 400));
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });
