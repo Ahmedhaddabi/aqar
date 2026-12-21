@@ -774,6 +774,11 @@ try {
     check("a feature written far down a long listing text is still found", /lift can be added for an adjusted rent/.test(lift2Out.text ?? ""), JSON.stringify(lift2Out.text));
     await db.update(properties).set({ descriptionEn: v1.descriptionEn }).where(eq(properties.id, v1.id));
   }
+  {
+    const ac = await customerSays(phone5, `does ${tag}-A2 have air conditioning and a lift?`);
+    const acOut = await agentReply(ac.contactId, ac.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A2` } }] }), () => ({ text: `Yes, ${tag}-A2 has central air conditioning.` })]) });
+    check("two features asked, one in the listing: that one is answered from it, the other goes to the team", /(The listing says: Lift|says: Lift)/.test(acOut.text ?? "") && /doesn.t mention/.test(acOut.text ?? "") && !/central air/.test(acOut.text ?? ""), JSON.stringify(acOut));
+  }
   check("invented amenity (pool not in the listing): not claimed, the team is asked", /doesn.t mention a pool/.test(poolOut.text ?? "") && !/has a private pool/.test(poolOut.text ?? ""), JSON.stringify(poolOut));
   // A drone shoot: the services form; "confirm it" afterwards never gets a "couldn't save your request" or a fake booking.
   const dr = await customerSays("+96890000131", "ابغى احجز تصوير درون لفيلتي باكر الساعة 10");

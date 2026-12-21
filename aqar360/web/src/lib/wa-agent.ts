@@ -1246,7 +1246,7 @@ const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئي
 const FORMAL_AR = /(يمكنني|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
 const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة|pool/i, /مسبح|حمام سباحة|بركة|pool/i], [/حديق|garden/i, /حديق|garden/i], [/موقف|مواقف|باركنق|parking/i, /موقف|مواقف|parking/i],
   [/تكييف|مكيف|a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
-  [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i],
+  [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/مطبخ|kitchen/i, /مطبخ|kitchen/i], [/بلكون|شرف[ةه]|balcony/i, /بلكون|شرف[ةه]|balcony/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i],
   [/كم عمر|عمر (ال)?(بنا|مبنى|المبنى|بيت|فيلا|فله|عمار|شق)|متى (انبن|بني|تبن)|how old|year built|when was it built|age of the/i, /عمر (ال)?(بنا|مبنى)|سنة البناء|بني عام|بناء جديد|جديد[ةه]? (البناء|بالكامل)|built in|year built|years? old|brand new|newly built|new build/i]];
 /** How a feature asked about is named in a note ("the building's age", not "old"). */
 const featureName = (word: string, lang: string) => /(\bold\b|\bage\b|built|عمر|انبن|بني|تبن)/i.test(word) ? (lang === "ar" ? "عمر المبنى" : "the building's age")
@@ -1280,8 +1280,12 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
     && (!rent || l.purpose.startsWith("rent") || l.alsoForRentOMR) && (!sale || !l.purpose.startsWith("rent")));
   const byArea = list.filter((l) => l.area && asked.includes(l.area.replace(/\s*\(.*\)/, "")));
   if (byArea.length) list = byArea;
+  // A listing code the customer wrote (in this message first) wins over everything else.
+  const codeIn = (t: string) => all.filter((l) => t.toUpperCase().includes(String(l.code).toUpperCase()));
+  const byCode = codeIn(ctx.lastAsk ?? "").length ? codeIn(ctx.lastAsk ?? "") : codeIn(asked);
+  if (byCode.length) list = byCode;
   // The one listing we were just talking about (its code in our last reply), when the area alone doesn't pin it down.
-  if (list.length > 1 && lastSaid) {
+  if (list.length > 1 && lastSaid && !codeIn(ctx.lastAsk ?? "").length) {
     const said = list.filter((l) => lastSaid.includes(String(l.code)));
     if (said.length === 1) list = said;
   }
@@ -1304,8 +1308,19 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
         : `It's the ${what}. ${map ? `Here it is on the map: ${map}` : "The team shares the exact location once a viewing is confirmed."}\n${l.link}\n\nShall I book you a viewing?`;
     }
     // The feature asked about is in the listing's own text (pool → "بركة خاصة"): answer from it.
-    const hit = AMENITY_SYN.find(([ask]) => ask.test(q));
-    const line = hit ? String(l.about ?? "").split(/[•\n.|]/).map((x) => x.trim()).find((x) => hit[1].test(x)) : undefined;
+    const hits = AMENITY_SYN.filter(([ask]) => ask.test(q));
+    const lineOf = (h: [RegExp, RegExp]) => String(l.about ?? "").split(/[•\n.|]/).map((x) => x.trim()).find((x) => h[1].test(x));
+    const missing = hits.filter((h) => !lineOf(h));
+    const line = hits.length ? lineOf(hits.find((h) => lineOf(h)) ?? hits[0]) : undefined;
+    // Some features asked are in the listing and some are not: say what it says, and ask the team about the rest.
+    if (line && missing.length) {
+      await runTool("ask_team", { question: q.slice(0, 1000), property_code: l.code,
+        summary: `سؤال العميل عن ${l.code} (جزء مو موجود في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch(() => null);
+      const found = [...new Set(hits.map(lineOf).filter((x): x is string => !!x))];
+      const names = missing.map(([a]) => featureName(askWord(q, a), ctx.lang)).join(ar ? " و" : " or ");
+      return ar ? `مذكور في إعلان ال${what}: ${found.join("، ")}.\nوما يذكر شي عن ${names}، فسألت الفريق وبرد عليك هني.\n${l.link}`
+        : `The listing for the ${what} says: ${found.join("; ")}.\nIt doesn't mention ${names}, so I've asked the team and will reply here.\n${l.link}`;
+    }
     if (line) {
       const maybe = /(يمكن|ممكن|بالإمكان|مقابل|عند الطلب|غير|بدون|لا يوجد|can be|optional|on request|not|without)/i.test(line);
       return ar ? `${maybe ? "" : "إيه، "}مذكور في إعلان ال${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `${maybe ? "" : "Yes, "}${maybe ? "T" : "t"}he listing for the ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
@@ -2170,8 +2185,12 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       const words = [...new Set(AMENITY_SYN.filter(([a, src]) => a.test(ctx.lastAsk ?? "") && !src.test(amAbout)).map(([a]) => featureName(askWord(ctx.lastAsk ?? "", a), lang)))];
       if (!words.length) words.push(featureName(askWord(ctx.lastAsk ?? "", amenity[0]), lang));
       const named = words.join(lang === "ar" ? " و" : " or ");
-      text = lang === "ar" ? `إعلان ${what} ما يذكر شي عن ${named}، فسألت الفريق وبرد عليك هني أول ما يردون.\n${l.link}`
-        : `The listing for ${what} doesn't mention ${words.length === 1 && !/^the /.test(named) ? `a ${named}` : named}, so I've asked the team and will reply here as soon as they answer.\n${l.link}`;
+      // Features asked in the same message that the listing does mention are answered from its own lines.
+      const said = [...new Set(AMENITY_SYN.filter(([a, src]) => a.test(ctx.lastAsk ?? "") && src.test(amAbout))
+        .map(([, src]) => amAbout.split(/[•\n.|]/).map((x) => x.trim()).find((x) => src.test(x))).filter((x): x is string => !!x))];
+      const has = said.length ? (lang === "ar" ? `مذكور في الإعلان: ${said.join("، ")}.\n` : `The listing says: ${said.join("; ")}.\n`) : "";
+      text = lang === "ar" ? `${has}إعلان ${what} ما يذكر شي عن ${named}، فسألت الفريق وبرد عليك هني أول ما يردون.\n${l.link}`
+        : `${has}The listing for ${what} doesn't mention ${words.length === 1 && !/^the /.test(named) ? `a ${named}` : named}, so I've asked the team and will reply here as soon as they answer.\n${l.link}`;
     }
   }
   // Several features asked at once ("furnished? electricity included?"): each one the listing doesn't mention is not
