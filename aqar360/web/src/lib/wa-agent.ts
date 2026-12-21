@@ -1303,8 +1303,12 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       if (r?.times?.length) {
         (ctx.guard ??= []).push(`viewing asked, calendar checked in code ← ${text.slice(0, 120)}`);
         const list = r.times.slice(0, 4).map((t) => `- ${t.say}`).join("\n");
-        text = lang === "ar" ? `هذي أقرب المواعيد الفاضية لمعاينة ال${what}:\n${list}\n\nأي وقت يناسبك؟ وإذا ولا واحد يناسبك، قول لي الوقت اللي تباه وأرسله للفريق يأكدونه.\n${l?.link ?? ""}`.trim()
-          : `These are the nearest free viewing times for the ${what}:\n${list}\n\nWhich suits you? If none does, tell me your time and I'll send it to the team to confirm.\n${l?.link ?? ""}`.trim();
+        // The listing itself (price + link) first: the customer often asked the price or for photos in the same message.
+        const rentL = l ? l.purpose.startsWith("rent") : true;
+        const head = l ? (lang === "ar" ? `${ctx.photos.length ? "هذي صور " : ""}ال${what} ${rentL ? "للإيجار" : "للبيع"}، ${l.priceOMR} ريال${rentL ? " بالشهر" : ""}${ctx.photos.length ? " 👆" : ""}:\n${l.link}\n\n`
+          : `${ctx.photos.length ? "Those are photos of the " : "The "}${what}, for ${rentL ? "rent" : "sale"} at ${l.priceOMR} OMR${rentL ? " a month" : ""}:\n${l.link}\n\n`) : "";
+        text = lang === "ar" ? `${head}أقرب المواعيد الفاضية للمعاينة:\n${list}\n\nأي وقت يناسبك؟ وإذا ولا واحد يناسبك، قول لي الوقت اللي تباه وأرسله للفريق يأكدونه.${head ? "" : `\n${l?.link ?? ""}`}`.trim()
+          : `${head}The nearest free viewing times:\n${list}\n\nWhich suits you? If none does, tell me your time and I'll send it to the team to confirm.${head ? "" : `\n${l?.link ?? ""}`}`.trim();
       } else {
         const q = await runTool("request_viewing", { code, preferred_time: (ctx.lastAsk ?? "").slice(0, 200) }, ctx).catch(() => null) as { ok?: boolean } | null;
         if (q?.ok) text = lang === "ar" ? `وصل طلب معاينة ال${what} للفريق بالوقت اللي تباه، وبيأكدون لك الموعد هني قريب إن شاء الله.`
