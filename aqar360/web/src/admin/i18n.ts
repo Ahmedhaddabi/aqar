@@ -578,7 +578,7 @@ const en = {
     summary: "{viewing} viewings this week, {online} booked online", unassigned: "Not assigned", online: "booked online",
     kinds: { viewing: "Viewing", follow_up: "Follow-up", job: "Job" } as Record<string, string>,
     subscribeTitle: "Add to my phone calendar", subscribeIntro: "Your viewings, follow-ups and jobs appear in Google Calendar, Apple Calendar or Outlook and update by themselves.",
-    subscribeOpen: "Open in my calendar app", subscribeRenew: "Make a new link",
+    change: "Move or cancel", move: "Move", newTime: "New time", cancelViewing: "Cancel viewing", changeHelp: "The customer is told on WhatsApp.", moved: "Viewing moved", cancelledMsg: "Viewing cancelled", changeFailed: "Could not change the viewing (time in the past, or it was already changed).", notes: { told: "the customer was told on WhatsApp", window: "the customer has not written in 24 hours, so WhatsApp could not tell them: please call them", nophone: "no phone saved for this customer", failed: "the WhatsApp message to the customer failed: please call them" } as Record<string, string>, subscribeOpen: "Open in my calendar app", subscribeRenew: "Make a new link",
     subscribeHelp: "Google Calendar on a computer: Other calendars → + → From URL → paste the link. Keep the link private; a new link stops the old one.",
   },
   integ: {
@@ -1219,7 +1219,7 @@ const ar: typeof en = {
     summary: "{viewing} معاينات هذا الأسبوع، منها {online} محجوزة عبر الإنترنت", unassigned: "غير مُسند", online: "حجز عبر الإنترنت",
     kinds: { viewing: "معاينة", follow_up: "متابعة", job: "عمل" } as Record<string, string>,
     subscribeTitle: "إضافة إلى تقويم هاتفي", subscribeIntro: "تظهر معايناتك ومتابعاتك وأعمالك في تقويم Google أو Apple أو Outlook وتتحدث تلقائيا.",
-    subscribeOpen: "فتح في تطبيق التقويم", subscribeRenew: "إنشاء رابط جديد",
+    change: "نقل أو إلغاء", move: "نقل", newTime: "الموعد الجديد", cancelViewing: "إلغاء المعاينة", changeHelp: "يُبلَّغ العميل عبر واتساب.", moved: "تم نقل المعاينة", cancelledMsg: "تم إلغاء المعاينة", changeFailed: "تعذر تغيير المعاينة (الموعد في الماضي أو تغير مسبقًا).", notes: { told: "تم إبلاغ العميل عبر واتساب", window: "العميل لم يراسلنا خلال 24 ساعة فلا يسمح واتساب بإبلاغه: اتصل به من فضلك", nophone: "لا يوجد رقم محفوظ لهذا العميل", failed: "فشل إرسال رسالة واتساب للعميل: اتصل به من فضلك" } as Record<string, string>, subscribeOpen: "فتح في تطبيق التقويم", subscribeRenew: "إنشاء رابط جديد",
     subscribeHelp: "تقويم Google على الحاسوب: تقاويم أخرى ← + ← من رابط ← الصق الرابط. أبقِ الرابط خاصا؛ الرابط الجديد يوقف القديم.",
   },
   integ: {

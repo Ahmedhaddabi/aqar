@@ -1,5 +1,6 @@
 import { and, asc, eq, gte, inArray, lt, notInArray, or } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 import Link from "next/link";
 
 import { adminDict, adminLang, fill } from "@/admin/i18n";
@@ -11,6 +12,27 @@ import { muscatDay, muscatTime } from "@/lib/viewings";
 
 const DAY = 86_400_000;
 const OFFSET = 4 * 3_600_000;
+
+/** Move or cancel a viewing from the calendar; the customer is told on WhatsApp (same as the admin's WhatsApp control chat). */
+async function changeViewing(form: FormData) {
+  "use server";
+  const user = await requireApp("crm");
+  const id = Number(form.get("id"));
+  if (!Number.isInteger(id) || id <= 0) return;
+  // Agents change only their own viewings; managers and admins any.
+  if (user.role === "agent") {
+    const [a] = await db.select({ userId: activities.userId }).from(activities).where(eq(activities.id, id));
+    if (a?.userId !== user.id) return;
+  }
+  const { runAdminTool } = await import("@/lib/wa-admin");
+  const cancel = form.get("cancel") === "1";
+  const out = await runAdminTool(cancel ? "cancel_viewing" : "move_viewing", { viewing_id: id, new_time: String(form.get("at") ?? "").replace("T", " ") }) as { ok?: boolean; error?: string; customer_note?: string };
+  await audit(cancel ? "viewing_cancelled_calendar" : "viewing_moved_calendar", "activity", id, { ok: !!out.ok, error: out.error ?? null }, user.id);
+  revalidatePath("/admin/calendar");
+  const n = out.customer_note ?? "";
+  const note = n.startsWith("customer told") ? "told" : n.includes("24 hours") ? "window" : n.startsWith("no phone") ? "nophone" : n ? "failed" : "";
+  redirect(`/admin/calendar?week=${String(form.get("week") ?? "")}&changed=${out.ok ? (cancel ? "cancelled" : "moved") : "error"}${note ? `&note=${note}` : ""}`);
+}
 
 async function newCalendarLink() {
   "use server";
@@ -27,7 +49,7 @@ type Item = { id: string; at: Date; kind: "viewing" | "follow_up" | "job"; title
  * The team's week: viewings, follow-ups and scheduled service jobs, Sunday to Saturday in Muscat time. Agents see their
  * own; managers and admins see everyone or pick one person.
  */
-export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ week?: string; agent?: string }> }) {
+export default async function CalendarPage({ searchParams }: { searchParams: Promise<{ week?: string; agent?: string; changed?: string; note?: string }> }) {
   const user = await requireApp("crm");
   const lang = await adminLang(user.language);
   const T = adminDict(lang);
@@ -91,6 +113,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           </form>
         )}
       </div>
+      {q.changed && <p className={q.changed === "error" ? "a-alert" : "a-ok"}>{q.changed === "error" ? t.changeFailed : q.changed === "moved" ? t.moved : t.cancelledMsg}{q.note && t.notes[q.note] ? ` · ${t.notes[q.note]}` : ""}</p>}
       <div className="a-cal">
         {days.map((day) => {
           const list = items.filter((i) => muscatDay(i.at) === day);
@@ -98,13 +121,34 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
             <section key={day} className={`a-cal-day${day === today ? " today" : ""}`} aria-label={label(day)}>
               <h2>{label(day)}</h2>
               {list.length === 0 ? <p className="a-muted">—</p> : list.map((i) => (
-                <Link key={i.id} href={i.href} className={`a-cal-item k-${i.kind}${i.done ? " done" : ""}`}>
+                <div key={i.id} className="a-cal-wrap">
+                <Link href={i.href} className={`a-cal-item k-${i.kind}${i.done ? " done" : ""}`}>
                   <span className="a-cal-time" dir="ltr">{muscatTime(i.at)}</span>
                   <strong dir="auto">{t.kinds[i.kind]} · {i.title}</strong>
                   {i.sub && <span className="a-muted" dir="auto">{i.sub}</span>}
                   <span className="a-muted">{[i.agent ?? t.unassigned, i.online ? `🌐 ${t.online}` : "",
                     i.result === "cancelled" ? T.match.cancelled : i.result ? T.match.results[i.result] ?? i.result : ""].filter(Boolean).join(" · ")}</span>
                 </Link>
+                {i.kind === "viewing" && !i.done && i.at.getTime() > Date.now() && (
+                  <details className="a-cal-edit">
+                    <summary>{t.change}</summary>
+                    <form action={changeViewing} className="a-cal-move">
+                      <input type="hidden" name="id" value={i.id.slice(1)} />
+                      <input type="hidden" name="week" value={iso(sunday)} />
+                      <input type="datetime-local" name="at" required step={900} aria-label={t.newTime}
+                        defaultValue={`${muscatDay(i.at)}T${muscatTime(i.at)}`} />
+                      <button className="a-btn small primary">{t.move}</button>
+                    </form>
+                    <form action={changeViewing}>
+                      <input type="hidden" name="id" value={i.id.slice(1)} />
+                      <input type="hidden" name="week" value={iso(sunday)} />
+                      <input type="hidden" name="cancel" value="1" />
+                      <button className="a-btn small a-error">{t.cancelViewing}</button>
+                    </form>
+                    <small className="a-muted">{t.changeHelp}</small>
+                  </details>
+                )}
+                </div>
               ))}
             </section>
           );
