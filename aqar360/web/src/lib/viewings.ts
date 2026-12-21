@@ -1,7 +1,7 @@
 // Online viewing booking: customers pick a free time for a property we suggested, from their portal. Opening hours come
 // from Admin → Settings; a time is free when neither the agent nor the property has another viewing then. Times are
 // Muscat time (UTC+4, no daylight saving).
-import { and, asc, count, desc, eq, gt, gte, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, inArray, isNotNull, lt, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { activities, areas, matches, OPEN_STATUSES, properties, projects, requests, savedProperties, settings } from "@/db/schema";
@@ -55,7 +55,8 @@ export async function freeSlots(opts: { agentId: number | null; propertyId: numb
   const slotMs = rules.slotMinutes * 60_000;
   const busy = await (opts.exec ?? db).select({ at: activities.dueAt }).from(activities).where(and(eq(activities.type, "viewing"), eq(activities.done, false),
     gte(activities.dueAt, new Date(now.getTime() - slotMs)), lt(activities.dueAt, until),
-    or(eq(activities.propertyId, opts.propertyId), ...(opts.agentId ? [eq(activities.userId, opts.agentId)] : []))));
+    // Only the same property blocks a time: viewings of different properties at the same time are fine (AQAR, 2026-12-21).
+    eq(activities.propertyId, opts.propertyId)));
   const taken = busy.map((b) => b.at!.getTime());
   const out: { day: string; slots: Date[] }[] = [];
   const today = new Date(`${muscatDay(now)}T00:00:00Z`).getTime();
@@ -136,8 +137,6 @@ export async function bookOnline(contactId: number, matchId: number, slotIso: st
   if (Number.isNaN(at.getTime())) return { ok: false, reason: "invalid" };
   const result = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${7_302_000_000 + row.p.id})`);
-    // The same agent can't be in two places: a second lock per agent (always taken after the property's, so no deadlock).
-    if (row.r.assignedTo) await tx.execute(sql`select pg_advisory_xact_lock(${7_303_000_000 + row.r.assignedTo})`);
     const [{ n }] = await tx.select({ n: count() }).from(activities).where(and(eq(activities.contactId, contactId), eq(activities.type, "viewing"),
       eq(activities.done, false), eq(activities.source, "online"), gt(activities.dueAt, new Date())));
     if (n - (replaces ? 1 : 0) >= rules.maxUpcoming) return { ok: false as const, reason: "limit" as const };
@@ -173,7 +172,6 @@ export async function bookForChat(opts: { contactId: number; propertyId: number;
   if (!rules.selfBooking) return { ok: false, reason: "closed" };
   const result = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${7_302_000_000 + opts.propertyId})`);
-    if (opts.agentId) await tx.execute(sql`select pg_advisory_xact_lock(${7_303_000_000 + opts.agentId})`);
     const [{ n }] = await tx.select({ n: count() }).from(activities).where(and(eq(activities.contactId, opts.contactId), eq(activities.type, "viewing"),
       eq(activities.done, false), gt(activities.dueAt, new Date())));
     if (n >= rules.maxUpcoming) return { ok: false as const, reason: "limit" as const };
