@@ -93,7 +93,7 @@ try {
   const base = { public: true, verified: true, status: "available" as const };
   const rows = await db.insert(properties).values([
     { ...base, code: `${tag}-A1`, kind: "Apartment", purpose: "rent", rentPrice: 380, bedrooms: 2, sizeSqm: 120, areaId: khoudh.id, coverImage: "/uploads/a1-cover.jpg", descriptionAr: "شقة قريبة من الجامعة", descriptionEn: "Near the university" },
-    { ...base, code: `${tag}-A2`, kind: "Apartment", purpose: "rent", rentPrice: 450, bedrooms: 3, sizeSqm: 150, areaId: khoudh.id },
+    { ...base, code: `${tag}-A2`, kind: "Apartment", purpose: "rent", rentPrice: 450, bedrooms: 3, sizeSqm: 150, areaId: khoudh.id, descriptionEn: "Shared pool and gym" },
     { ...base, code: `${tag}-A3`, kind: "Apartment", purpose: "rent", rentPrice: 300, bedrooms: 2, sizeSqm: 90, areaId: khoudh.id },
     { ...base, code: `${tag}-V1`, kind: "Villa", purpose: "sale", salePrice: 180000, bedrooms: 5, sizeSqm: 400, areaId: qurum.id },
     { code: `${tag}-H1`, kind: "Apartment", purpose: "rent", rentPrice: 200, bedrooms: 2, areaId: khoudh.id, public: false, verified: true, status: "available" },
@@ -667,6 +667,9 @@ try {
     () => ({ tools: [{ name: "ask_team", input: { question: "مدارس قريبة؟" } }] }),
     () => ({ text: "ما عندي معلومة عن المدارس القريبة الحين.\n\nإذا تبا، أسأل الفريق وأخبرك. قول لي." })]) });
   check("team already asked: no 'shall I ask the team?'", /سألت الفريق/.test(schOut.text ?? "") && !/إذا تبا/.test(schOut.text ?? ""), schOut.text);
+  const pool = await customerSays(phone5, `does ${tag}-A1 have a pool?`);
+  const poolOut = await agentReply(pool.contactId, pool.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `Yes, the flat ${tag}-A1 has a private pool.` })]) });
+  check("invented amenity (pool not in the listing): not claimed, the team is asked", /doesn.t mention a pool/.test(poolOut.text ?? "") && !/has a private pool/.test(poolOut.text ?? ""), JSON.stringify(poolOut));
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });

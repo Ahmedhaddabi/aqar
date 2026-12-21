@@ -1466,11 +1466,11 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     }
   }
   // The team was already asked this turn: never "shall I ask the team?" (the question is on its way).
-  if (text && ctx.used?.includes("ask_team") && /(إذا تبا|اذا تبا|إذا تبي|اذا تبي|تبا أسأل|تبا اسأل|تبي أسأل|ابغى|تبغى أسأل|want me to ask|shall i ask|should i ask|if you like,? i can ask)/i.test(text)
+  if (text && ctx.used?.includes("ask_team") && /(إذا تبا|اذا تبا|إذا تبي|اذا تبي|تبا أسأل|تبا اسأل|تبي أسأل|ابغى|تبغى أسأل|want me to ask|shall i ask|should i ask|if you(\'d| would)? like,? i can (ask|check)|would you like me to do that)/i.test(text)
     && /(الفريق|team)/i.test(text)) {
     const done = lang === "ar" ? "سألت الفريق وبرد عليك هني أول ما يردون." : "I've asked the team and will reply here as soon as they answer.";
     const kept = text.split(/\n/).map((line) => line.split(/(?<=[.!؟?])\s+/)
-      .filter((x) => !(/(الفريق|team)/i.test(x) && /(إذا|اذا|تبا|تبي|تبغى|want|shall|should|if you|قول لي|\?|؟)/i.test(x)) && !/^\s*قول لي[.!]?\s*$/.test(x)).join(" ")).join("\n")
+      .filter((x) => !(/(الفريق|team)/i.test(x) && /(إذا|اذا|تبا|تبي|تبغى|want|shall|should|if you|قول لي|\?|؟)/i.test(x)) && !/^\s*قول لي[.!]?\s*$/.test(x) && !/would you like me to do that/i.test(x)).join(" ")).join("\n")
       .replace(/\n{3,}/g, "\n\n").trim();
     text = kept ? `${kept.split(/\n\s*\n/)[0]}\n\n${done}${kept.includes("\n\n") ? `\n\n${kept.split(/\n\s*\n/).slice(1).join("\n\n")}` : ""}` : done;
   }
@@ -1494,17 +1494,26 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   }
   // "Does it have a pool?" about the listing we just talked about: answer from its own text (pool = بركة), not with photos.
   const amenity = AMENITY_SYN.find(([a]) => a.test(ctx.lastAsk ?? ""));
-  if (v2 && text && !ctx.handedOver && amenity && !ASKS_PHOTOS.test(ctx.lastAsk ?? "") && !amenity[1].test(text.replace(/https?:\S+/g, ""))) {
-    const codesIn = (t: string) => [...new Set([...t.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()))];
-    const asked = codesIn(ctx.lastAsk ?? "");
-    const prev = codesIn(lastOurs);
-    const code = asked.length === 1 ? asked[0] : !asked.length && prev.length === 1 ? prev[0] : undefined;
+  if (v2 && text && !ctx.handedOver && amenity && !ASKS_PHOTOS.test(ctx.lastAsk ?? "")) {
+    const codesIn = (t: string) => catalog.list.filter((x) => t.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code);
+    const asked = codesIn(ctx.lastAsk ?? ""), inText = codesIn(text), prev = codesIn(lastOurs);
+    const code = asked.length === 1 ? asked[0] : !asked.length && inText.length === 1 ? inText[0] : !asked.length && !inText.length && prev.length === 1 ? prev[0] : undefined;
     const l = catalog.list.find((x) => x.code === code);
     const line = l ? String(l.about ?? "").split(/[•\n.|]/).map((x) => x.trim()).find((x) => amenity[1].test(x)) : undefined;
-    if (l && line) {
-      const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`;
+    const bare = text.replace(/https?:\S+/g, "");
+    const what = l ? (lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`) : "";
+    if (l && line && !amenity[1].test(bare)) {
       ctx.photos = [];
       text = lang === "ar" ? `إيه، مذكور في إعلان ${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `Yes, the listing for ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
+    } else if (l && !line && amenity[1].test(bare)
+      && !/(مو مذكور|غير مذكور|ما مذكور|ما فيها|ما فيه|لا يوجد|ما عندي معلومة|not (mentioned|listed|stated|specified)|no (pool|garden|parking|lift|elevator)|doesn'?t (have|mention)|isn'?t (mentioned|listed))/i.test(bare)) {
+      // Said it has a pool (or garden, lift...) though its listing says nothing: that is made up.
+      (ctx.guard ??= []).push(`invented amenity on ${l.code} ← ${text.slice(0, 120)}`);
+      if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
+        summary: `سؤال العميل عن ${l.code} (المعلومة مو موجودة في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch(() => null);
+      const word = (ctx.lastAsk ?? "").match(amenity[0])?.[0] ?? "";
+      text = lang === "ar" ? `إعلان ${what} ما يذكر شي عن ال${word.replace(/^ال/, "")}، فسألت الفريق وبرد عليك هني أول ما يردون.\n${l.link}`
+        : `The listing for ${what} doesn't mention a ${word}, so I've asked the team and will reply here as soon as they answer.\n${l.link}`;
     }
   }
   // Deposit / insurance amount: only if the listing says it; otherwise the team answers (never "one month" from the model).
@@ -1647,7 +1656,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       if (man && /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about))
         notes.push(lang === "ar" ? `${what} للطالبات والموظفات بس، فللأسف ما تناسبك.` : `${what} is for women only, so it won't suit you.`);
     }
-    const fresh = notes.filter((n) => !text.includes(n.slice(0, 20)) && !/ما تناسبك|won't suit|doesn't suit|not suitable|ما يناسبك|ما تصلح/i.test(text));
+    const before = turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join("\n");
+    const fresh = notes.filter((n) => !text.includes(n.slice(0, 20)) && !before.includes(n.slice(0, 20)) && !/ما تناسبك|won't suit|doesn't suit|not suitable|ما يناسبك|ما تصلح/i.test(text));
     if (fresh.length) text = `${[...new Set(fresh)].join("\n")}\n\n${text}`;
   }
   // A stray "لا" glued to the first word ("لابالطبع", "لابحث"): a model artefact, not a "no".
