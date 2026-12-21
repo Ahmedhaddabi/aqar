@@ -715,7 +715,7 @@ export const forWhatsApp = (t: string) => t
   .replace(/^[ \t]*\([^()\n]{3,140}\)[ \t]*$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
 
 /** A reply saying a viewing is booked or confirmed. */
-const CLAIMS_BOOKING = /(تم\s*(حجز|تسجيل|تأكيد)\s*(موعد|المعاينة|الزيارة|زيارة|الحجز)|تم\s*الحجز|حجزت\s*لك|موعدك\s*(مؤكد|محجوز)|\b(is|been|have|has|I've|I have)\s+(now\s+)?(booked|scheduled|confirmed)\b|\bbooked (it|your|a|the|you)\b|booking (is )?confirmed|viewing is (now )?(confirmed|scheduled|set))/i;
+const CLAIMS_BOOKING = /(تم\s*(حجز|تسجيل|تأكيد|تحديد|تثبيت)\s*(موعد|المعاينة|الزيارة|زيارة|الحجز)|تم\s*الحجز|(حجزت|حجزنا|ثبتنا|ثبّتنا|ثبت|أكدنا|اكدنا|سجلنا|سجلت)\s*(لك\s*)?(ال)?(موعد|معاين|زيار|حجز)|حجزت\s*لك|حجزنا\s*لك|حجزتلك|موعدك\s*(مؤكد|محجوز|يوم|الساعة|باكر|بكرة)|الموعد\s*(محجوز|مؤكد|تأكد)|\b(is|been|have|has|I've|I have)\s+(now\s+)?(booked|scheduled|confirmed)\b|\bbooked (it|your|a|the|you)\b|booking (is )?confirmed|viewing is (now )?(confirmed|scheduled|set))/i;
 /** Play-acting a search or a check instead of calling a tool: "(جاري البحث…)", "(searching…)". */
 /** "لحظة، سأتحقق…", "خليني أشوف لك", "let me check": says it is checking, without having checked. */
 const SAYS_CHECKING = /(?<![\p{L}])و?(أتأكد|اتأكد|بتأكد|سأتأكد|أشيك|بشيك|لحظة|جاري|سأتحقق|بتحقق|أتحقق|اتحقق|سأبحث|ببحث|أبحث لك|ابحث لك|خليني أشوف|خلني أشوف|بشوف لك|أشوف لك|بجيب لك|سأجلب|let me (check|look|search|see)|I('ll| will) (check|look|search))/iu;
@@ -1219,6 +1219,19 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" "),
             String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "")).catch(() => "");
           if (text) break;
+        }
+        if (fakeBooking && !fakeSearch) {
+          // Kept claiming a booking it never made: send the team a real viewing request for the listing we were talking
+          // about (they confirm it) and tell the customer exactly that, instead of a fake "booked".
+          const recent = turns.slice(-6).map((x) => String(x.content ?? "")).join(" ");
+          const code = [...recent.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1)
+            ?? catalog.list.find((l) => l.area && recent.includes(String(l.area).replace(/\s*\(.*\)/, "")))?.code;
+          const r = code ? await runTool("request_viewing", { code, preferred_time: lastIn.body.replace(/^🎤\s*/, "").slice(0, 200) }, ctx).catch(() => null) as { ok?: boolean } | null : null;
+          if (r?.ok) {
+            text = lang === "ar" ? "وصل طلب المعاينة للفريق بالوقت اللي اخترته، وبيأكدون لك الموعد هني قريب إن شاء الله."
+              : "Your viewing request for that time has reached the team; they'll confirm it with you here shortly.";
+            break;
+          }
         }
         if (fakeBooking || fakeSearch) { ctx.handedOver ??= "the assistant kept answering without checking our listings or calendar"; text = ""; }
         if (!text && choice?.finish_reason === "content_filter") ctx.handedOver ??= "the assistant could not answer";
