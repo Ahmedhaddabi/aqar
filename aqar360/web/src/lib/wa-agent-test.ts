@@ -116,7 +116,9 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
   const turns: { customer: string; reply: string; tools: string[]; calls: { name: string; input: Record<string, unknown> }[]; status: string; ms: number }[] = [];
   const tool = async (name: string, input: Record<string, unknown>) => ADMIN_READS.has(name)
     ? runAdminTool(name, input, { contactId: c.id })
-    : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: 1 } : {}) };
+    : typeof input.code === "string" && !(await db.select({ id: properties.id }).from(properties).where(sql`upper(${properties.code}) = upper(${input.code})`)).length
+      ? { error: `No listing with code "${input.code}". Find the code with our_listings first.` }
+      : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: 1 } : {}) };
   try {
     for (const text of messages) {
       const t0 = Date.now();

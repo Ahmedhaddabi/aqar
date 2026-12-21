@@ -814,7 +814,9 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   const flat = (t: string) => LATIN(t).replace(/[,٬]/g, "");
   const known = `${flat(src.tools)} ${flat(src.said)}`;
   const num = (v: string) => v.replace(/[,٬]/g, "").replace(/\.0+$/, "");
-  for (const x of text.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial|RO\b)/gi)) if (!known.includes(num(x[1]))) return `price ${x[1]}`;
+  // The customer's own figures (a budget: "150 الف" = 150000) may be repeated back.
+  const theirs = flat(src.customer).replace(/(\d+(?:\.\d+)?)\s*(الف|ألف|آلاف|k\b|thousand)/gi, (_, n) => ` ${Math.round(Number(n) * 1000)} `);
+  for (const x of text.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial|RO\b)/gi)) if (!known.includes(num(x[1])) && !new RegExp(`(^|\\D)${num(x[1]).replace(".", "\\.")}(\\D|$)`).test(theirs)) return `price ${x[1]}`;
   for (const x of text.matchAll(/\b([A-Z]{2,5}-[\w-]+)\b/g)) if (!known.includes(x[1]) && !LATIN(src.customer).toUpperCase().includes(x[1])) return `code ${x[1]}`;
   for (const u of text.match(/https?:\/\/[^\s)>\]]+/g) ?? []) {
     if (!`${LATIN(src.tools)} ${LATIN(src.said)} ${src.rules}`.includes(u.replace(/[.,!?؟،]+$/, "").replace(/&amp;/g, "&"))) return `link ${u}`;
@@ -844,6 +846,8 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   for (const para of text.split(/\n\s*\n/)) {
     if (!/(price|rent|سعر|السعر|الإيجار|الايجار)[^.\n]{0,30}(\bis fixed\b|\bfixed\b|non-negotiable|\bnegotiable\b|\bfinal\b|ثابت|نهائي|قابل للتفاوض|غير قابل)/i.test(para)) continue;
     if (/(السعر ثابت|السعر نهائي|غير قابل للتفاوض|price is fixed|prices are fixed|non-negotiable)/i.test(src.rules)) continue;
+    // Repeating what was already said in this chat (the admin's own rule text, or our earlier line) is not new.
+    if (/(قابل للتفاوض|negotia|ثابت|نهائي|fixed|final)/i.exec(para)?.[0] && new RegExp(/(قابل للتفاوض|negotia|ثابت|نهائي|fixed|final)/i.exec(para)![0], "i").test(src.said)) continue;
     const about = (src.listings ?? []).filter((l) => para.includes(l.code) || [l.area, ...(l.areaNames ?? [])].some((n) => !!n && para.includes(n.replace(/\s*\(.*\)/, ""))));
     if (!about.length || about.some((l) => !POLICY.test(l.about ?? ""))) return "price policy";
   }
@@ -1100,7 +1104,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     let nudged = false;
     let checks = 0;
     let forceTool = false;
-    let dialectAsk = false, langAsk = false, savedAsk = false;
+    let dialectAsk = false, langAsk = false, savedAsk = false, projectAsk = false;
     let photoAsk = false;
     let nearAsk = false;
     for (let step = 0; step < 7; step++) {
@@ -1165,6 +1169,12 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
             .map((line) => SAYS_CHECKING.test(line) ? line.replace(/^\s*[^،,:\n]*?(?<![\p{L}])(لحظة|جاري|let me check|one moment)[^،,:\n]*[،,:]\s*/iu, "") : line)
             .join("\n").replace(/\n{3,}/g, "\n\n").trim();
           if (kept.length > 40 && /\/properties\/|maps\?q=|ر\.ع|ريال|OMR/.test(kept) && text.split(/\n/).length - kept.split(/\n/).length <= 3) text = kept;
+        }
+        // Projects / off-plan: only search_projects knows them; our listings are ready properties, never "projects".
+        if (v2 && !projectAsk && step < 5 && /(مشروع|مشاريع|اوف ?بلان|أوف ?بلان|على الخارطة|قيد الإنشاء|off[- ]?plan|projects?\b|under construction)/i.test(ctx.lastAsk ?? "") && !ctx.used?.includes("search_projects")) {
+          projectAsk = true; forceTool = true;
+          messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) The customer asked about projects or off-plan. Call search_projects now. If it returns none, say we have no projects or off-plan units right now; you may then offer our ready listings, clearly as ready properties, never calling them projects or off-plan." });
+          continue;
         }
         // Says the request is (or will be) registered without save_request: ask once to really call it.
         if (!savedAsk && step < 5 && CLAIMS_SAVED.test(text) && !ctx.used?.includes("save_request")) {

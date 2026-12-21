@@ -8,6 +8,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { db } from "@/db";
 import { settings } from "@/db/schema";
+import { siteUrl } from "@/lib/config";
 import { integrationConfig } from "@/lib/integrations";
 import { catalogFor, madeUpFact } from "@/lib/wa-agent";
 import { LAB_SUITE } from "@/lib/wa-agent-lab-suite";
@@ -19,7 +20,7 @@ async function flags(turns: Awaited<ReturnType<typeof runConversation>>) {
   const out: string[] = [];
   let said = "";
   for (const t of turns) {
-    const f = madeUpFact(t.reply, { tools: cat, said, customer: turns.map((x) => x.customer).join(" "), rules: "https://instagram.com" });
+    const f = madeUpFact(t.reply, { tools: cat, said, customer: turns.map((x) => x.customer).join(" "), rules: `https://instagram.com ${siteUrl}/ar/market-my-property ${siteUrl}/en/market-my-property ${siteUrl}/ar/properties ${siteUrl}/en/properties ${siteUrl}` });
     if (f && !t.tools.length) out.push(`"${t.customer}": unbacked ${f}`);
     if (/\*\*|^#+\s|^---/m.test(t.reply)) out.push(`"${t.customer}": markdown`);
     if (/(يمكنني|هل لديك|هل تفضل|أخبرني|سأعرض|بخصوص)/.test(t.reply)) out.push(`"${t.customer}": formal Arabic`);
@@ -71,7 +72,7 @@ export async function GET(request: NextRequest) {
         }
         const turns = await runConversation(sc.messages, { model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0" });
         const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status })), tools: turns.flatMap((t) => t.tools), calls: [] };
-        const failed = [...(sc.expect?.(run) ?? []), ...(await flags(turns)).filter((f) => !(sc.id === "ft-human" && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
+        const failed = [...(sc.expect?.(run) ?? []), ...(await flags(turns)).filter((f) => !((sc.id === "ft-human" || sc.id === "ft-cancel") && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
         return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status, ...(t.guard?.length ? { stopped: t.guard } : {}) })) };
       } catch (error) { return { id: sc.id, error: (error as Error).message.slice(0, 300) }; }
     }));

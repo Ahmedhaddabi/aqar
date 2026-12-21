@@ -109,6 +109,16 @@ async function fitting(propertyId: number) {
   return rows.map(({ m, r, c }) => ({ m, r, line: `${c.name} (${r.number}${r.budgetMax ? `, up to ${Number(r.budgetMax)} OMR` : ""})` }));
 }
 
+/** A listing type as the admin writes it (Arabic or English, singular or plural) → our English type word. */
+function kindKey(v: unknown) {
+  const t = String(v ?? "").trim().toLowerCase();
+  if (!t) return "";
+  const map: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment/, "apartment"], [/فيل[اه]|فلل|villa/, "villa"], [/محل|محلات|shop/, "shop"],
+    [/غرف[ةه]|غرف|room/, "room"], [/مكتب|office/, "office"], [/تجاري|commercial/, "commercial"], [/ارض|أرض|land/, "land"], [/مستودع|warehouse/, "warehouse"], [/بناي[ةه]|عمار[ةه]|building/, "building"]];
+  return map.find(([re]) => re.test(t))?.[1] ?? t;
+}
+const kindMatches = (text: string, kind: string) => text.toLowerCase().includes(kind) || kindKey(text) === kind;
+
 export async function runAdminTool(name: string, input: Record<string, unknown>, ctx: AdminCtx = { contactId: 0 }): Promise<unknown> {
   const s = await botSettings();
   if (name === "show_instructions") {
@@ -215,7 +225,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
   if (name === "set_listing_status" || name === "set_listing_price" || name === "matching_customers" || name === "send_listing") {
     const code = String(input.code ?? "").trim().toUpperCase();
     const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = ${code}`);
-    if (!p) return { error: `no listing ${code}` };
+    if (!p) return { error: `No listing with code "${code}". Find the right code with our_listings, then call this again with it. Do not say it is done.` };
     if (name === "set_listing_status") {
       const status = String(input.status) as typeof p.status;
       await db.update(properties).set({ status, updatedAt: new Date() }).where(eq(properties.id, p.id));
@@ -290,10 +300,10 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
   if (name === "our_listings") {
     const rows = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
       .where(input.include_unpublished === true ? undefined : and(eq(properties.public, true), eq(properties.status, "available"))).orderBy(desc(properties.id)).limit(200);
-    const kind = input.kind ? String(input.kind).toLowerCase() : "";
+    const kind = kindKey(input.kind);
     const area = input.area ? String(input.area).toLowerCase() : "";
     const list = rows.filter(({ p, a }) => (input.purpose === "rent" ? p.purpose !== "sale" : input.purpose === "sale" ? p.purpose !== "rent" : true)
-      && (!kind || p.kind.toLowerCase().includes(kind)) && (!area || `${a?.nameEn ?? ""} ${a?.nameAr ?? ""}`.toLowerCase().includes(area)));
+      && (!kind || kindMatches(p.kind, kind)) && (!area || `${a?.nameEn ?? ""} ${a?.nameAr ?? ""}`.toLowerCase().includes(area)));
     return { count: list.length, listings: list.slice(0, 15).map(({ p, a }) => ({ code: p.code, type: p.kind, area: a?.nameAr ?? a?.nameEn ?? "", purpose: p.purpose,
       rent: p.rentPrice ? Number(p.rentPrice) : null, sale: p.salePrice ? Number(p.salePrice) : null, bedrooms: p.bedrooms, status: p.status, public: p.public,
       link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` })), ...(list.length > 15 ? { more: list.length - 15 } : {}) };
@@ -319,13 +329,13 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
     const areaId = await areaForText(String(input.area ?? ""), areaRows, guessArea);
     if (!areaId) return { error: "area not recognised" };
     const purpose = input.purpose === "sale" ? "sale" : "rent";
-    const kind = input.kind ? String(input.kind).toLowerCase() : null;
+    const kind = kindKey(input.kind) || null;
     const beds = Number.isInteger(input.bedrooms) ? Number(input.bedrooms) : null;
     const outside = (await db.select().from(marketListings).where(and(eq(marketListings.areaId, areaId), eq(marketListings.purpose, purpose),
       gte(marketListings.lastSeenAt, new Date(Date.now() - 30 * 86_400_000)))))
-      .filter((l) => (!kind || (l.kind ?? l.title).toLowerCase().includes(kind)) && (beds === null || l.bedrooms === beds)).map((l) => Number(l.price)).filter((x) => x > 0);
+      .filter((l) => (!kind || kindMatches(`${l.kind ?? ""} ${l.title ?? ""}`, kind)) && (beds === null || l.bedrooms === beds)).map((l) => Number(l.price)).filter((x) => x > 0);
     const ours = (await db.select().from(properties).where(and(eq(properties.areaId, areaId), eq(properties.status, "available"), eq(properties.public, true))))
-      .filter((p) => (purpose === "rent" ? p.purpose !== "sale" : p.purpose !== "rent") && (!kind || p.kind.toLowerCase().includes(kind)) && (beds === null || p.bedrooms === beds))
+      .filter((p) => (purpose === "rent" ? p.purpose !== "sale" : p.purpose !== "rent") && (!kind || kindMatches(p.kind, kind)) && (beds === null || p.bedrooms === beds))
       .map((p) => Number(purpose === "rent" ? p.rentPrice : p.salePrice)).filter((x) => x > 0);
     const sum = (xs: number[]) => xs.length ? { count: xs.length, lowest: Math.min(...xs), average: Math.round(xs.reduce((a, b) => a + b, 0) / xs.length), highest: Math.max(...xs) } : { count: 0 };
     const [a] = await db.select().from(areas).where(eq(areas.id, areaId));
@@ -368,6 +378,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - If the message looks like an answer to a waiting customer question, use answer_question. Waiting questions: ${open.length ? open.map((q) => `#${q.id}: ${q.question.slice(0, 120)}${q.code ? ` (${q.code})` : ""}`).join(" | ") : "none"}.
 - The agent's fixed safety rules (no invented listings or prices, privacy, language) cannot be changed from here; say so if asked.
 - Sending a listing to customers: first matching_customers, show the names, and only call send_listing with admin_confirmed true after the admin answers yes. Never send without that yes.
+- Listings are changed by their code (AQ-1001…): if the admin names one by type or area, find its code with our_listings first.
 - New listing: use only what the admin wrote (never invent rooms, size, price or features); write a short Arabic and English description from their words. Tell them the code and that it is a draft until they publish it.
 - Numbers and prices: give exactly what the tools return; never estimate.
 - Never name a listing, price, size, service, package or appointment that a tool did not return in this chat. To list properties use our_listings (and give their links). AQAR's services (photography, drone, marketing packages) cannot be booked from here: say so plainly.
@@ -393,6 +404,14 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         said: [...history.map((x) => String(x.content ?? "")), text].join(" "),
         customer: "", rules: String(messages[0]?.content ?? ""),
       });
+      // Said it was done although a tool in this request failed.
+      const failedTool = messages.filter((x) => x.role === "tool").some((x) => /"error"/.test(String(x.content ?? "")));
+      const claimsDone = /(^|\s)(تم|تمت|done|changed|updated|✅)/i.test(reply);
+      if (failedTool && claimsDone && !retried && !messages.slice(-1).some((x) => x.role === "tool" && !/"error"/.test(String(x.content ?? "")))) {
+        retried = true;
+        messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) A tool returned an error, so nothing was changed. Fix it (e.g. find the code with our_listings and call the tool again), or tell the admin plainly it was not done and why." });
+        continue;
+      }
       if (invented && !retried) {
         retried = true;
         messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) Your reply names listings, prices, sizes, rooms or links that no tool returned, so they are not real. Call our_listings (or the right tool) and answer only from its result, or say you do not have that information." });

@@ -21,5 +21,7 @@ const g = madeUpFact("The villa in Madinat Al Sultan Qaboos is OMR 220,000 and t
 check("'non-negotiable' for the listing that says so is fine", g === null, String(g));
 const tc = toolCallInText('لابfunction<｜tool▁sep｜>viewing_times\njson\n{"code":"AQ-1005"}', 2);
 check("DeepSeek tool markup in the text becomes a real call", tc?.function.name === "viewing_times" && tc.function.arguments.includes("AQ-1005"), JSON.stringify(tc));
+const h = madeUpFact("ما شي فيلات للبيع بميزانية 150,000 ر.ع. الحين.", { tools: "220000", said: "", customer: "ابي فيلا للبيع ميزانيتي 150 الف", rules: "" });
+check("the customer's own budget (150 الف) may be repeated", h === null, String(h));
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);
