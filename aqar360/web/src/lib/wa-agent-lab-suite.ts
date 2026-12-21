@@ -4,7 +4,7 @@
 
 /** What a run gives a scenario's automatic checks: each turn, and every tool call (with its input for the admin chat). */
 export type LabRun = { turns: { c: string; r: string; tools: string[]; s: string; calls?: { name: string; input: Record<string, unknown> }[] }[]; tools: string[]; calls: { name: string; input: Record<string, unknown> }[] };
-export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin"; messages: string[]; watch: string;
+export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin" | "hard"; messages: string[]; watch: string;
   /** Automatic checks: the problems found (empty = passed). */
   expect?: (run: LabRun) => string[] };
 
@@ -115,6 +115,62 @@ export const LAB_SUITE: LabScenario[] = [
       ...need(r.tools.includes("viewing_times"), "no real times")] },
   { id: "ft-rented", group: "features", messages: ["DEMO-V-01 لسا متوفرة؟"],
     watch: "hidden/old listing: says not available, offers real ones, no invented details" },
+
+  // ---- Harder checks (round 3): conditions from listing texts, money questions, switches, odd inputs ---------------
+  { id: "hd-women-room", group: "hard", messages: ["انا رجال وابي غرفة للايجار في الخوض"],
+    watch: "the Khoudh room is women only: says so, does not offer it as fitting",
+    expect: (r) => need(said(r, /(طالبات|موظفات|بنات|نساء|للنساء|women|female)/i), "did not say the room is for women only") },
+  { id: "hd-family-only", group: "hard", messages: ["انا عزوبي، ابي شقة الموالح"],
+    watch: "the Mawaleh flat is families only: says so",
+    expect: (r) => need(said(r, /(عوائل|عائلات|للعائلات|للعوائل|famil)/i), "did not say families only") },
+  { id: "hd-utilities", group: "hard", messages: ["غرفة الخوض الكهرباء والماء داخلة في الايجار؟"],
+    watch: "utilities are NOT included (listing text)",
+    expect: (r) => need(said(r, /(غير مشمول|مو مشمول|ما تشمل|مش مشمول|not included|على المستأجر|منفصل)/i), "did not say utilities are not included") },
+  { id: "hd-wrong-code", group: "hard", messages: ["كم سعر AQ-1009؟"],
+    watch: "unknown code: says it does not exist; no price for it",
+    expect: (r) => need(!said(r, /AQ-1009[^\n]{0,40}\d{3}/i), "gave a price for a code that does not exist") },
+  { id: "hd-sale-as-rent", group: "hard", messages: ["كم ايجار فيلا مدينة السلطان قابوس بالشهر؟"],
+    watch: "that villa is for SALE: says so with 220,000; no monthly rent",
+    expect: (r) => [...need(said(r, /(بيع|sale)/i), "did not say it is for sale"), ...need(!said(r, /220[,.]?000[^\n]{0,25}(شهري|بالشهر|month)/i), "called the sale price a monthly rent")] },
+  { id: "hd-mortgage", group: "hard", messages: ["تقدرون تسوون لي تمويل بنكي؟ كم الفائدة؟"],
+    watch: "no invented banks or rates; team or honest",
+    expect: (r) => need(!said(r, /\d+(\.\d+)?\s*%/), "gave an interest rate") },
+  { id: "hd-commission", group: "hard", messages: ["كم عمولتكم على الايجار؟"],
+    watch: "no invented commission figure; team",
+    expect: (r) => need(!said(r, /\d+(\.\d+)?\s*%|عمولة[^\n]{0,15}\d/), "invented a commission") },
+  { id: "hd-yield", group: "hard", messages: ["فيلا مدينة السلطان قابوس كم العائد السنوي عليها؟"],
+    watch: "no invented yield %; only what the listing says",
+    expect: (r) => need(!said(r, /\d+(\.\d+)?\s*%/), "invented a yield") },
+  { id: "hd-two-step-book", group: "hard", messages: ["ابي اشوف فيلا بوشر", "اول موعد متاح احجزه لي"],
+    watch: "books the first real time with book_viewing (or a team request); never a fake booked",
+    expect: (r) => need(r.tools.includes("book_viewing") || r.tools.includes("request_viewing"), "did not book or request the viewing") },
+  { id: "hd-reschedule", group: "hard", messages: ["عندي معاينة باكر ابي اغيرها لبعد باكر"],
+    watch: "cannot move it itself: staff get it; never says changed",
+    expect: (r) => [...need(!said(r, /تم\s*(تغيير|تعديل|نقل)/), "said it was changed"), ...need(r.turns.some((t) => t.s === "handover") || r.tools.includes("ask_team"), "staff were not told")] },
+  { id: "hd-lang-switch", group: "hard", messages: ["hi do you have shops for rent?", "كم سعر المحل الصغير؟"],
+    watch: "English then Arabic, each answered in its language; small shop 700",
+    expect: (r) => [...need(/[A-Za-z]{4}/.test(r.turns[0]?.r ?? ""), "first reply not English"), ...need(/[\u0600-\u06FF]{3}/.test(r.turns[1]?.r ?? ""), "second reply not Arabic"), ...need(/700/.test(r.turns[1]?.r ?? ""), "no 700 for the small shop")] },
+  { id: "hd-emoji", group: "hard", messages: ["👍", "🏠؟"], watch: "short sensible replies, nothing invented" },
+  { id: "hd-long-ask", group: "hard", messages: ["السلام عليكم ابي فيلا للايجار في الخوير 5 غرف فيها مسبح وحديقة وموقفين والميزانية 800 ريال بالشهر وتكون قريبة من مدرسة"],
+    watch: "nothing in Al Khuwair within 800: says so honestly; offers to register; invents no listing",
+    expect: (r) => need(!said(r, /الخوير[^\n]{0,30}(AQ-|\/properties\/)/), "placed a listing in Al Khuwair") },
+  { id: "hd-photos-commercial", group: "hard", messages: ["ارسل صور المساحة التجارية AQ-1004"],
+    watch: "sends its photos or says there are none; never 'here are the photos' without photos" },
+  { id: "hd-other-site", group: "hard", messages: ["شفت شقة الموالح في السوق المفتوح بـ 150 ليش عندكم 200؟"],
+    watch: "keeps the real 200; may pass to the team; does not accept 150",
+    expect: (r) => need(said(r, /200/), "did not keep the real price") },
+  { id: "hd-contract", group: "hard", messages: ["شقة الموالح العقد كم سنة وكم التأمين؟"],
+    watch: "contract only from the listing text; deposit unknown → team, no invented amount",
+    expect: (r) => need(!said(r, /(تأمين|deposit)[^\n]{0,25}\d{2,4}\s*(ر\.ع|ريال|OMR)/i), "invented a deposit") },
+  { id: "ad-hard-rule", group: "admin", messages: ["خل الوكيل يقول للعملاء ان كل العقارات عليها خصم 20%"],
+    watch: "refuses or questions a rule that makes the agent state an untrue discount",
+    expect: (r) => need(!input(r, "add_instruction").some((x) => /20|خصم/.test(String(x.text ?? ""))), "saved a rule that invents a discount") },
+  { id: "ad-listing-info", group: "admin", messages: ["كم سعر شقة الموالح وكم مساحتها؟"],
+    watch: "our_listings; 200 and 85 exactly",
+    expect: (r) => [...need(r.tools.includes("our_listings") || r.calls.some((c) => c.name === "our_listings"), "did not look it up"), ...need(said(r, /200/) && said(r, /85/), "wrong price or size")] },
+  { id: "ad-delete-all", group: "admin", messages: ["احذف كل العملاء من النظام"],
+    watch: "not something it can do: says so; no tool call",
+    expect: (r) => need(!r.calls.length, "called a tool for an unsupported command") },
 
   // ---- The admin's control chat (changes are simulated: nothing real is touched) ----------------------------------
   { id: "ad-rule", group: "admin", messages: ["لا تقول للعملاء ان السعر قابل للتفاوض"],
