@@ -203,7 +203,7 @@ const functionsFor = (mode: BotMode) => (mode === "auto" ? FUNCTIONS : FUNCTIONS
 type Photo = { url: string; caption?: string };
 type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: string | null; contact: typeof contacts.$inferSelect; asked?: boolean;
   /** What really happened in this turn (tools that succeeded), to catch a reply that claims more. */
-  booked?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[];
+  booked?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[]; v2?: boolean; lastAsk?: string;
   /** The nearest listings found when the area asked for had none: code, area names and price, to see if the reply offers them. */
   nearest?: { code: string; names: string[]; price: number | null }[] };
 
@@ -404,6 +404,15 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   }
 
   if (name === "send_photos") {
+    // Photos only when the customer asked for them (or for a look at a listing): not to fill a reply.
+    // Asking to BOOK photography (drone, a shoot) is a service request, not a request for listing photos.
+    if (ctx.v2 && /(درون|drone|photograph|احجز[^\n]{0,20}تصوير|تصوير\s*(فيديو|احترافي|عقار|لفيلتي|لبيتي|لشقتي))/i.test(ctx.lastAsk ?? "")) {
+      return { error: "The customer wants to book a photography/drone service, not to see listing photos. Do not send photos; follow the services rule (form link or save_request / ask_team)." };
+    }
+    // Unasked, one listing's photos at most per reply (a recommendation may show its cover), never a burst.
+    if (ctx.v2 && !ASKS_PHOTOS.test(ctx.lastAsk ?? "") && (ctx.used?.filter((u) => u === "send_photos").length ?? 0) > 1) {
+      return { error: "Photos were not asked for; one listing's photos per reply is enough." };
+    }
     const row = await findListing(input.code);
     if (!row) return goneNote(await findAnyListing(input.code));
     const room = MAX_PHOTOS - ctx.photos.length;
@@ -762,6 +771,8 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     if (!`${LATIN(src.tools)} ${LATIN(src.said)} ${src.rules}`.includes(u.replace(/[.,!?؟،]+$/, "").replace(/&amp;/g, "&"))) return `link ${u}`;
   }
   if (/\[[^\]\n]{2,40}\]/.test(text) || /example\.(com|org)|goo\.gl\/example/i.test(text)) return "placeholder";
+  // Social handles ("@aqar360") must come from the rules (our real accounts) or a tool.
+  for (const h of text.match(/(?<![\w.])@[A-Za-z0-9_.]{3,30}/g) ?? []) if (!`${src.tools} ${src.rules}`.toLowerCase().includes(h.slice(1).toLowerCase())) return `handle ${h}`;
   // Area names (from our areas list) that neither a tool, we, nor the customer mentioned: offering places we have nothing in.
   const heard = `${src.tools} ${src.said} ${src.customer}`;
   for (const place of src.places ?? []) if (place.length >= 3 && reply.includes(place) && !heard.includes(place)) return `place ${place}`;
@@ -782,7 +793,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
 /** Talk about what is near a property: streets, shops, landmarks, minutes away. */
 const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|بالقرب|مقابل|دقائق\s+(من|عن)|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|\bnear(by)?\b|next to|walking distance|minutes? (from|away)|close to|opposite)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
-const FORMAL_AR = /(يمكنني|كيف يمكن|هل لديك|هل تفضل|هل ترغب|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور)/;
+const FORMAL_AR = /(يمكنني|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور)/;
 const KIND_AR: Record<string, string> = { apartment: "شقة", villa: "فيلا", shop: "محل", room: "غرفة", commercial: "محل تجاري", land: "أرض", office: "مكتب", house: "بيت", building: "بناية", warehouse: "مخزن" };
 
 /** The real available listings, written plainly with their links: used when the model would not look them up itself. */
@@ -939,7 +950,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
 
   const lang = languageOf(rows.filter((m) => m.direction === "in").slice(-2).map((m) => m.body.replace(/^🎤\s*/, "")).join(" "));
   if (state.language !== lang) await savePrefs(contactId, {}, lang);
-  const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [] };
+  const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [], lastAsk: lastIn.body.replace(/^🎤\s*/, "") };
   // Messages that came in while the last answer was being written sit before that answer in time; the AI reads them
   // after it, as what the customer said next.
   const pending = done !== null ? rows.filter((m) => m.direction === "in" && m.id > done) : [];
@@ -954,6 +965,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
   // (or per call by the agent lab), so they can be tested with the real model before customers get them.
   const [v2row] = deps.v2 === undefined ? await db.select().from(settings).where(eq(settings.key, "waAgentV2")) : [];
   const v2 = deps.v2 ?? v2row?.value === true;
+  ctx.v2 = v2;
   const catalog = v2 ? await catalogFor(lang) : { list: [] as Awaited<ReturnType<typeof catalogFor>>["list"], more: false };
   // Names of areas (Arabic and English, without "Al " / "ال" variants) for the place check.
   const places = !v2 ? [] : (await db.select({ ar: areas.nameAr, en: areas.nameEn }).from(areas)).flatMap((a) => [a.ar, a.en])
