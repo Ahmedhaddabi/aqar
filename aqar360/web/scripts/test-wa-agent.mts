@@ -378,6 +378,26 @@ try {
   const free = await freeSlots({ agentId: null, propertyId: vprop.id, rules: { ...rules, days: [0, 1, 2, 3, 4, 5, 6], start: 8, end: 18, noticeHours: 0 } });
   const freeThatDay = free.find((d) => d.day === day(2))?.slots.map((x) => x.toISOString().slice(11, 16)) ?? [];
   check("control: closed times cannot be booked, the rest of the day can", !freeThatDay.some((t) => t >= "05:00" && t < "09:00") && freeThatDay.includes("09:00") && freeThatDay.includes("04:00"), freeThatDay.join(","));
+  // Listings from WhatsApp: rented, price, a new draft from photos, numbers and market prices.
+  const { runAdminTool } = await import("@/lib/wa-admin");
+  const actx = { contactId: hi.admin[0].contactId, download: async () => ({ data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), mime: "image/jpeg" }) };
+  const st = await runAdminTool("set_listing_status", { code: `${tag}-A1`, status: "rented" }, actx) as { ok?: boolean; now?: string };
+  check("listing: marked rented from WhatsApp", st.ok === true && (await db.select().from(properties).where(eq(properties.id, vprop.id)))[0].status === "rented");
+  await runAdminTool("set_listing_status", { code: `${tag}-A1`, status: vprop.status }, actx);
+  const wpr = await runAdminTool("set_listing_price", { code: `${tag}-A1`, rent_price: 333 }, actx) as { ok?: boolean };
+  check("listing: price changed", wpr.ok === true && Number((await db.select().from(properties).where(eq(properties.id, vprop.id)))[0].rentPrice) === 333);
+  await db.update(properties).set({ rentPrice: vprop.rentPrice, salePrice: vprop.salePrice }).where(eq(properties.id, vprop.id));
+  const unsent = await runAdminTool("send_listing", { code: `${tag}-A1`, admin_confirmed: false }, actx) as { error?: string };
+  check("send to customers: refused without the admin's yes", !!unsent.error);
+  await waIn(adminNumber, { type: "image", image: { id: `img-${tag}` } });
+  const wdraft = await runAdminTool("create_listing", { kind: "Villa", purpose: "rent", price: 900, area: "Al Mouj", bedrooms: 4, description_ar: "فيلا 4 غرف" }, actx) as { ok?: boolean; code?: string; photos?: number; draft?: boolean };
+  const [dp] = wdraft.code ? await db.select().from(properties).where(eq(properties.code, wdraft.code)) : [];
+  check("new listing from WhatsApp: a draft (not public) with the admin's photo and the area", wdraft.ok === true && !!dp && !dp.public && wdraft.photos === 1 && !!dp.areaId && Number(dp.rentPrice) === 900, JSON.stringify(wdraft));
+  if (dp) { await db.delete(images).where(and(eq(images.ownerType, "property"), eq(images.ownerId, dp.id))); await db.delete(properties).where(eq(properties.id, dp.id)); }
+  const nums = await runAdminTool("numbers", { period: "week" }, actx) as { new_requests?: number };
+  check("numbers: counts come back", typeof nums.new_requests === "number");
+  const mp = await runAdminTool("market_prices", { area: "Qurum", purpose: "rent" }, actx) as { other_sites?: unknown; error?: string };
+  check("market prices: answered for an area", !!mp.other_sites, JSON.stringify(mp));
   await db.delete(activities).where(eq(activities.id, cvisit.id));
   await db.delete(settings).where(inArray(settings.key, ["waBotAdminRules", "waBotInstructions", "waBotAvoid", "viewingBlocks", "waBotEnabled"]));
   if (keep.length) await db.insert(settings).values(keep);

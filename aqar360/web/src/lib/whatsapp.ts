@@ -173,8 +173,11 @@ export async function handleWebhook(payload: { entry?: { changes?: { field?: str
       // From the admin's own number, a file (a project brochure) is kept by its media id so the agent can read it.
       const fromAdmin = !!adminNumber && digits(m.from) === adminNumber;
       const doc = fromAdmin && m.type === "document" && m.document?.id ? m.document : null;
+      // Photos from the admin are kept too: they become a new listing's photos when the admin asks.
+      const photo = fromAdmin && m.type === "image" && m.image?.id ? m.image.id : null;
       const media = voice ? [{ url: `${VOICE_URL}${voice}`, caption: "voice" }]
-        : doc ? [{ url: `${VOICE_URL}${doc.id}`, caption: `document:${(doc.filename ?? "file").slice(0, 120)}|${doc.mime_type ?? ""}` }] : [];
+        : doc ? [{ url: `${VOICE_URL}${doc.id}`, caption: `document:${(doc.filename ?? "file").slice(0, 120)}|${doc.mime_type ?? ""}` }]
+        : photo ? [{ url: `${VOICE_URL}${photo}`, caption: "photo" }] : [];
       const name = v.contacts?.find((c) => c.wa_id === m.from)?.profile?.name;
       let [contact] = await db.select().from(contacts).where(eq(contacts.phone, phone)).limit(1);
       if (!contact) [contact] = await db.insert(contacts).values({ name: name || phone, phone, source: "WhatsApp" }).returning();

@@ -2,16 +2,23 @@
 // assistant changes how the customer agent talks (instructions and the never-say list), moves or cancels viewings, closes
 // times for booking and switches the agent on or off. Only the number saved as the admin's (Admin → WhatsApp → Agent
 // settings) reaches this. The fixed safety rules in code are never changed from here.
-import { and, asc, desc, eq, gte, lt } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, agentQuestions, contacts, properties, requests, settings, waMessages } from "@/db/schema";
+import { activities, agentQuestions, areas, contacts, images, marketListings, matches, OPEN_STATUSES, properties, requests, settings, waMessages } from "@/db/schema";
 
+import { guessArea } from "./agent-web";
 import { audit } from "./auth";
+import { siteUrl } from "./config";
+import { matchSupply } from "./matching";
+import { sendMessage } from "./messages";
+import { areaForText } from "./oman-places";
+import { portalLink } from "./doc-link";
+import { uploadImage } from "./storage";
 import { integrationConfig } from "./integrations";
 import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBlock, viewingRules } from "./viewings";
 import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, openRouterChat, relayAnswer } from "./wa-agent";
-import { recordOut, sendText, windowOpen } from "./whatsapp";
+import { downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
 const OFFSET = 4 * 3_600_000;
 const MAX_RULES = 30;
@@ -50,6 +57,23 @@ const TOOLS: Tool[] = [
   { name: "set_viewing_hours", description: "Normal viewing hours: start and end hour (0-24) and the days (0 Sunday … 6 Saturday). Give only what changes.",
     parameters: obj({ start: { type: "integer" }, end: { type: "integer" }, days: { type: "array", items: { type: "integer" } } }) },
   { name: "set_agent", description: "Switch the customer agent on or off for all chats.", parameters: obj({ on: { type: "boolean" } }, ["on"]) },
+  { name: "set_listing_status", description: "Mark one of our listings (by code, e.g. AQ-1003) available, reserved, rented, sold or hidden. The agent stops offering it at once.",
+    parameters: obj({ code: { type: "string" }, status: { type: "string", enum: ["available", "reserved", "rented", "sold", "hidden"] } }, ["code", "status"]) },
+  { name: "set_listing_price", description: "Change a listing's monthly rent and/or sale price in OMR. Customers whose requests now fit are listed.",
+    parameters: obj({ code: { type: "string" }, rent_price: { type: "number" }, sale_price: { type: "number" } }, ["code"]) },
+  { name: "create_listing", description: "Create a new listing as a DRAFT (not on the website until approved) from what the admin wrote, with the photos they sent in the last hour. Use only facts the admin gave; leave the rest out.",
+    parameters: obj({ kind: { type: "string", description: "Apartment, Villa, Townhouse, Land, Shop, Office, Commercial, Room…" }, purpose: { type: "string", enum: ["rent", "sale"] },
+      price: { type: "number", description: "OMR; monthly for rent" }, area: { type: "string", description: "neighbourhood or wilayat as the admin wrote it" },
+      bedrooms: { type: "integer" }, bathrooms: { type: "integer" }, size_sqm: { type: "number" }, furnished: { type: "string" },
+      description_ar: { type: "string" }, description_en: { type: "string" } }, ["kind", "purpose", "price"]) },
+  { name: "matching_customers", description: "Customers with open requests that fit one of our listings (by code). Use before send_listing.",
+    parameters: obj({ code: { type: "string" } }, ["code"]) },
+  { name: "send_listing", description: "Send a listing to the matching customers listed by matching_customers. ONLY after the admin replied yes to that exact list in this chat.",
+    parameters: obj({ code: { type: "string" }, admin_confirmed: { type: "boolean" } }, ["code", "admin_confirmed"]) },
+  { name: "numbers", description: "Counts for today, this week or this month: new requests (rent / buy), viewings, WhatsApp chats, waiting questions, listings available.",
+    parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
+  { name: "market_prices", description: "Prices in an area from other sites (Market Radar, last 30 days) next to our own listings: count, lowest, average, highest.",
+    parameters: obj({ area: { type: "string" }, purpose: { type: "string", enum: ["rent", "sale"] }, kind: { type: "string" }, bedrooms: { type: "integer" } }, ["area", "purpose"]) },
   { name: "answer_question", description: "Send the admin's answer to a customer's waiting question (ids in the context).",
     parameters: obj({ question_id: { type: "integer" }, answer: { type: "string" } }, ["question_id", "answer"]) },
 ];
@@ -73,7 +97,17 @@ async function tellCustomer(row: NonNullable<Awaited<ReturnType<typeof viewingRo
   return result.ok ? "customer told on WhatsApp" : `could not message the customer (${result.error})`;
 }
 
-export async function runAdminTool(name: string, input: Record<string, unknown>): Promise<unknown> {
+type AdminCtx = { contactId: number; download?: (mediaId: string) => Promise<{ data: Buffer; mime: string } | null> };
+
+/** Open requests that fit a listing (the matcher's suggestions), with the customer, for the admin's yes/no. */
+async function fitting(propertyId: number) {
+  const rows = await db.select({ m: matches, r: requests, c: contacts }).from(matches).innerJoin(requests, eq(matches.requestId, requests.id))
+    .innerJoin(contacts, eq(requests.contactId, contacts.id))
+    .where(and(eq(matches.propertyId, propertyId), inArray(matches.status, ["suggested", "approved"]), inArray(requests.status, [...OPEN_STATUSES])));
+  return rows.map(({ m, r, c }) => ({ m, r, line: `${c.name} (${r.number}${r.budgetMax ? `, up to ${Number(r.budgetMax)} OMR` : ""})` }));
+}
+
+export async function runAdminTool(name: string, input: Record<string, unknown>, ctx: AdminCtx = { contactId: 0 }): Promise<unknown> {
   const s = await botSettings();
   if (name === "show_instructions") {
     return { added_from_whatsapp: lines(s.adminRules).map((l, i) => `${i + 1}. ${l}`), never_say: lines(s.avoid).map((l, i) => `${i + 1}. ${l}`),
@@ -176,6 +210,114 @@ export async function runAdminTool(name: string, input: Record<string, unknown>)
     await audit("wa_admin_agent_switched", "setting", null, { on: input.on === true });
     return { ok: true, on: input.on === true };
   }
+  if (name === "set_listing_status" || name === "set_listing_price" || name === "matching_customers" || name === "send_listing") {
+    const code = String(input.code ?? "").trim().toUpperCase();
+    const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = ${code}`);
+    if (!p) return { error: `no listing ${code}` };
+    if (name === "set_listing_status") {
+      const status = String(input.status) as typeof p.status;
+      await db.update(properties).set({ status, updatedAt: new Date() }).where(eq(properties.id, p.id));
+      await matchSupply({ propertyIds: [p.id] });
+      await audit("wa_admin_listing_status", "property", p.id, { from: p.status, to: status });
+      return { ok: true, code, was: p.status, now: status };
+    }
+    if (name === "set_listing_price") {
+      const num = (v: unknown) => (typeof v === "number" && v > 0 && v < 100_000_000 ? Math.round(v * 1000) / 1000 : undefined);
+      const rentPrice = num(input.rent_price), salePrice = num(input.sale_price);
+      if (!rentPrice && !salePrice) return { error: "give rent_price or sale_price" };
+      await db.update(properties).set({ ...(rentPrice ? { rentPrice } : {}), ...(salePrice ? { salePrice } : {}), updatedAt: new Date() }).where(eq(properties.id, p.id));
+      await matchSupply({ propertyIds: [p.id] });
+      await audit("wa_admin_listing_price", "property", p.id, { rentFrom: p.rentPrice, rentTo: rentPrice ?? null, saleFrom: p.salePrice, saleTo: salePrice ?? null });
+      const fits = await fitting(p.id);
+      return { ok: true, code, rent: rentPrice ?? p.rentPrice, sale: salePrice ?? p.salePrice, customers_now_fitting: fits.length, list: fits.slice(0, 10).map((f) => f.line) };
+    }
+    const fits = await fitting(p.id);
+    if (name === "matching_customers") {
+      return { code, customers: fits.map((f) => f.line), note: fits.length ? "Show this list and ask the admin to reply yes to send." : "nobody waiting fits this listing" };
+    }
+    if (input.admin_confirmed !== true) return { error: "ask the admin to confirm the list first" };
+    if (!(p.public && p.status === "available")) return { error: "the listing is not public and available, so it cannot be sent" };
+    let sent = 0;
+    for (const f of fits) {
+      const now = new Date();
+      await db.update(matches).set({ status: "sent", decidedAt: now, sentAt: now, updatedAt: now }).where(eq(matches.id, f.m.id));
+      await db.insert(activities).values({ requestId: f.r.id, contactId: f.r.contactId, type: "system", body: `match_sent:${f.m.id}` });
+      const r = await sendMessage({ key: `match:${f.m.id}`, template: "match_sent", contactId: f.r.contactId, requestId: f.r.id, purpose: "match_alerts",
+        vars: { number: f.r.number, property: `${p.kind} ${p.code}`, price: f.m.price ? `${f.m.price} OMR` : "", link: `${siteUrl}/ar/properties/${p.code}`, portal: portalLink(f.r.contactId) } })
+        .catch(() => null);
+      if (r) sent++;
+    }
+    await audit("wa_admin_listing_sent", "property", p.id, { customers: fits.length });
+    return { ok: true, code, sent_to: sent, of: fits.length, note: "customers who did not agree to property alerts are skipped by the system" };
+  }
+  if (name === "create_listing") {
+    const kind = String(input.kind ?? "").trim().slice(0, 40);
+    const purpose = input.purpose === "sale" ? "sale" : "rent";
+    const price = typeof input.price === "number" && input.price > 0 && input.price < 100_000_000 ? Math.round(input.price * 1000) / 1000 : null;
+    if (!kind || !price) return { error: "kind and price are needed" };
+    const areaRows = await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr }).from(areas);
+    const areaId = input.area ? await areaForText(String(input.area), areaRows, guessArea) : null;
+    const int = (v: unknown) => (Number.isInteger(v) && Number(v) >= 0 && Number(v) < 100 ? Number(v) : null);
+    const [created] = await db.insert(properties).values({ code: sql`'AQ-' || lpad(nextval('property_code_seq')::text, 5, '0')`, kind, purpose,
+      ...(purpose === "rent" ? { rentPrice: price } : { salePrice: price }), areaId, bedrooms: int(input.bedrooms), bathrooms: int(input.bathrooms),
+      sizeSqm: typeof input.size_sqm === "number" && input.size_sqm > 0 ? input.size_sqm : null, furnished: input.furnished ? String(input.furnished).slice(0, 40) : null,
+      descriptionAr: String(input.description_ar ?? "").slice(0, 4000), descriptionEn: String(input.description_en ?? "").slice(0, 4000),
+      title: `${kind}${input.area ? ` in ${String(input.area).slice(0, 60)}` : ""}`, status: "available", public: false }).returning();
+    // The admin's photos from the last hour that no listing has used yet.
+    const since = new Date(Date.now() - 3_600_000);
+    const recent = await db.select().from(waMessages).where(and(eq(waMessages.contactId, ctx.contactId), eq(waMessages.direction, "in"), gte(waMessages.createdAt, since)))
+      .orderBy(asc(waMessages.id));
+    let photos = 0;
+    let storage = true;
+    for (const m of recent) {
+      const photo = m.media.find((x) => x.caption === "photo");
+      if (!photo || photos >= 12) continue;
+      const file = await (ctx.download ?? downloadMedia)(photo.url.slice(VOICE_URL.length));
+      if (!file) continue;
+      const up = await uploadImage(new File([new Uint8Array(file.data)], "photo", { type: file.mime }), "properties");
+      if (!up.ok) { storage = up.error !== "storage"; if (!storage) break; continue; }
+      await db.insert(images).values({ ownerType: "property", ownerId: created.id, url: up.url, sort: photos });
+      if (!photos) await db.update(properties).set({ coverImage: up.url }).where(eq(properties.id, created.id));
+      photos++;
+      await db.update(waMessages).set({ media: m.media.map((x) => (x === photo ? { ...x, caption: "photo:used" } : x)) }).where(eq(waMessages.id, m.id));
+    }
+    await audit("wa_admin_listing_created", "property", created.id, { photos });
+    return { ok: true, code: created.code, draft: true, photos, area_found: !!areaId, ...(storage ? {} : { photo_note: "photo storage is not set up, so no photos were saved" }),
+      next: `Not on the website yet. Check and publish it here: ${siteUrl}/admin/properties/${created.id}` };
+  }
+  if (name === "numbers") {
+    const days = input.period === "month" ? 30 : input.period === "week" ? 7 : 0;
+    const today = new Date(Date.parse(`${muscatDay(new Date())}T00:00:00Z`) - OFFSET);
+    const from = new Date(today.getTime() - days * 86_400_000);
+    const n = sql<number>`count(*)::int`;
+    const [[reqs], [rentReqs], [viewings], [chats], [waiting], [listings]] = await Promise.all([
+      db.select({ n }).from(requests).where(gte(requests.createdAt, from)),
+      db.select({ n }).from(requests).where(and(gte(requests.createdAt, from), eq(requests.subtype, "Rent"))),
+      db.select({ n }).from(activities).where(and(eq(activities.type, "viewing"), gte(activities.dueAt, from), lt(activities.dueAt, new Date(today.getTime() + 86_400_000)))),
+      db.select({ n: sql<number>`count(distinct ${waMessages.contactId})::int` }).from(waMessages).where(and(eq(waMessages.direction, "in"), gte(waMessages.createdAt, from))),
+      db.select({ n }).from(agentQuestions).where(eq(agentQuestions.status, "open")),
+      db.select({ n }).from(properties).where(and(eq(properties.public, true), eq(properties.status, "available"))),
+    ]);
+    return { period: input.period, since: muscatDay(from), new_requests: reqs.n, rent_requests: rentReqs.n, buy_or_other_requests: reqs.n - rentReqs.n,
+      viewings: viewings.n, whatsapp_customers: chats.n, questions_waiting: waiting.n, listings_available_now: listings.n };
+  }
+  if (name === "market_prices") {
+    const areaRows = await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr }).from(areas);
+    const areaId = await areaForText(String(input.area ?? ""), areaRows, guessArea);
+    if (!areaId) return { error: "area not recognised" };
+    const purpose = input.purpose === "sale" ? "sale" : "rent";
+    const kind = input.kind ? String(input.kind).toLowerCase() : null;
+    const beds = Number.isInteger(input.bedrooms) ? Number(input.bedrooms) : null;
+    const outside = (await db.select().from(marketListings).where(and(eq(marketListings.areaId, areaId), eq(marketListings.purpose, purpose),
+      gte(marketListings.lastSeenAt, new Date(Date.now() - 30 * 86_400_000)))))
+      .filter((l) => (!kind || (l.kind ?? l.title).toLowerCase().includes(kind)) && (beds === null || l.bedrooms === beds)).map((l) => Number(l.price)).filter((x) => x > 0);
+    const ours = (await db.select().from(properties).where(and(eq(properties.areaId, areaId), eq(properties.status, "available"), eq(properties.public, true))))
+      .filter((p) => (purpose === "rent" ? p.purpose !== "sale" : p.purpose !== "rent") && (!kind || p.kind.toLowerCase().includes(kind)) && (beds === null || p.bedrooms === beds))
+      .map((p) => Number(purpose === "rent" ? p.rentPrice : p.salePrice)).filter((x) => x > 0);
+    const sum = (xs: number[]) => xs.length ? { count: xs.length, lowest: Math.min(...xs), average: Math.round(xs.reduce((a, b) => a + b, 0) / xs.length), highest: Math.max(...xs) } : { count: 0 };
+    const [a] = await db.select().from(areas).where(eq(areas.id, areaId));
+    return { area: a?.nameEn, purpose, other_sites: sum(outside), ours: sum(ours), note: "OMR; rent per month. Other sites' ads are not verified." };
+  }
   if (name === "answer_question") {
     const sent = await relayAnswer(Number(input.question_id), String(input.answer ?? ""), null);
     return sent.ok ? { ok: true, sent_to: sent.contact.name, text: sent.text } : { error: String(sent.reason) };
@@ -187,7 +329,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>)
  * One message from the admin, answered by the control assistant. null when no AI is connected (the caller then keeps
  * the old behaviour: the text answers the waiting customer question).
  */
-export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date } = {}) {
+export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"] } = {}) {
   const s = await botSettings();
   const ai = await integrationConfig("openrouter");
   const model = s.model || ai?.model || "";
@@ -203,13 +345,16 @@ export async function adminAssistant(contactId: number, text: string, deps: { ch
   const history: ChatMessage[] = recent.reverse().slice(0, -1).filter((m) => m.body.trim())
     .map((m) => ({ role: m.direction === "in" ? "user" as const : "assistant" as const, content: m.body.slice(0, 1500) }));
   const messages: ChatMessage[] = [{ role: "system", content: `You are AQAR's control assistant on the admin's own WhatsApp. The admin manages the company's customer WhatsApp agent and its viewing calendar through you, in plain words (Arabic or English, voice notes arrive as 🎤 text).
-What you can do, with your tools: add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question.
+What you can do, with your tools: mark listings rented/sold/available, change prices, create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question.
 - Do what the admin asks with the tools, then confirm in one or two short lines what changed (in the admin's language), with line numbers or ids so they can undo it ("remove line 4").
 - "Don't say / don't mention X" → add_instruction kind avoid. "Talk like / always / tell customers" → kind instruction. One rule per line: a clear short sentence keeping the admin's exact meaning and words (quote the word or phrase they named); never add anything they did not say, never merge or rewrite other lines. Then tell the admin the exact line you saved (saved_exactly) and its number.
 - To move or cancel a viewing, find it with list_viewings first unless the id is given; if several match, ask which.
 - Times are Muscat time. Now in Muscat: ${new Date(now.getTime() + OFFSET).toISOString().slice(0, 16).replace("T", " ")} (${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(now.getTime() + OFFSET).getUTCDay()]}). Turn "tomorrow 5pm", "Thursday" etc. into exact times.
 - If the message looks like an answer to a waiting customer question, use answer_question. Waiting questions: ${open.length ? open.map((q) => `#${q.id}: ${q.question.slice(0, 120)}${q.code ? ` (${q.code})` : ""}`).join(" | ") : "none"}.
 - The agent's fixed safety rules (no invented listings or prices, privacy, language) cannot be changed from here; say so if asked.
+- Sending a listing to customers: first matching_customers, show the names, and only call send_listing with admin_confirmed true after the admin answers yes. Never send without that yes.
+- New listing: use only what the admin wrote (never invent rooms, size, price or features); write a short Arabic and English description from their words. Tell them the code and that it is a draft until they publish it.
+- Numbers and prices: give exactly what the tools return; never estimate.
 - If unclear, ask one short question. Plain text, no markdown tables.` }, ...history, { role: "user", content: text }];
   const done: string[] = [];
   for (let step = 0; step < 6; step++) {
@@ -221,7 +366,7 @@ What you can do, with your tools: add or remove small rules for the customer age
     for (const call of calls) {
       let input: Record<string, unknown> = {};
       try { input = JSON.parse(call.function.arguments || "{}"); } catch { /* bad JSON: the tool says what is missing */ }
-      const out = await runAdminTool(call.function.name, input).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
+      const out = await runAdminTool(call.function.name, input, { contactId, download: deps.download }).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
       done.push(call.function.name);
       messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(out).slice(0, 6000) });
     }

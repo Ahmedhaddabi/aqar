@@ -1065,6 +1065,12 @@ export async function adminMessage(contactId: number, messageId: number, replyTo
     return { status: "brochure" as const, reply: await say(await brochureReply(found, saved, name)) };
   }
 
+  // Photos from the admin: kept quietly for a listing; a caption is read as a message.
+  if (m.media.some((x) => x.caption === "photo")) {
+    text = text.replace(/^\[photo\]\s*/, "").trim();
+    if (!text) return { status: "photo" as const };
+  }
+
   // 1 / 2 / 3 after an answer: keep it for this property, for all, or not at all.
   const choice = text.match(/^\s*([123١٢٣])\s*$/)?.[1];
   if (choice && !replyTo) {
