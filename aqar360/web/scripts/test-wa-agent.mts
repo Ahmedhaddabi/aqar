@@ -743,6 +743,24 @@ try {
     check("'book the first one' after real times: booked in code", t1.status === "sent" && /حجزت لك معاينة/.test(t2.text ?? ""), JSON.stringify({ t1: t1.text?.slice(0, 80), t2: t2.text }));
   }
   {
+    // "٣" after a list of real times; the model books the FIRST time and says "registered": the third line is what gets booked.
+    const ph = "+96890000135";
+    const a = await customerSays(ph, `ابا اشوف ${tag}-A3`);
+    made.contacts.push(a.contactId);
+    let real: { time: string; say: string }[] = [];
+    const t1 = await agentReply(a.contactId, a.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A3` } }] }),
+      (req) => { real = (lastToolResults(req)[0]?.times ?? []) as never; return { text: `أقرب المواعيد الفاضية للمعاينة لـ ${tag}-A3:\n${real.slice(0, 3).map((t) => `- ${t.say}`).join("\n")}\n\nأي وقت يناسبك؟` }; }]) });
+    const b = await customerSays(ph, "٣");
+    const t2 = await agentReply(a.contactId, b.messageId, { waitMs: 0, chat: fakeAi([
+      () => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A3`, time: real[0]?.time, customer_agreed: true } }] }),
+      () => ({ text: "تم تسجيل موعد المعاينة، نرجو الاتصال قبل الموعد." })]) });
+    const [vis] = await db.select().from(activities).where(and(eq(activities.contactId, a.contactId), eq(activities.type, "viewing")));
+    check("'٣' picks the third listed time even when the model books the first, and the customer is told it is booked", t1.status === "sent" && real.length >= 3
+      && vis?.dueAt?.toISOString() === new Date(real[2].time).toISOString() && /حجزت لك معاينة/.test(t2.text ?? "") && !/تبا نسجل طلبك/.test(t2.text ?? ""),
+      JSON.stringify({ want: real[2]?.time, got: vis?.dueAt, t2: t2.text }));
+    if (vis) await db.delete(activities).where(eq(activities.id, vis.id));
+  }
+  {
     const fr = await customerSays("+96890000096", `ابا معاينة ${tag}-A3 بس ما يناسبني الا يوم الجمعة الصبح`);
     made.contacts.push(fr.contactId);
     const frOut = await agentReply(fr.contactId, fr.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "أكيد، الشقة حلوة." })]) });

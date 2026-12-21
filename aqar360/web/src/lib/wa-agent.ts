@@ -216,6 +216,8 @@ const functionsFor = (mode: BotMode) => (mode === "auto" ? FUNCTIONS : FUNCTIONS
 type Photo = { url: string; caption?: string };
 type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: string | null; contact: typeof contacts.$inferSelect; asked?: boolean;
   /** What really happened in this turn (tools that succeeded), to catch a reply that claims more. */
+  /** The customer picked a line of our list ("٣", "the first one"): that time is booked in code, not by the model. */
+  pickInCode?: boolean;
   booked?: boolean; saved?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[]; v2?: boolean; lastAsk?: string;
   /** The whole chat so far (both sides), to check a listing was really talked about. */
   convo?: string;
@@ -483,6 +485,11 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       const fmt = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" });
       const times = days.slice(0, 5).flatMap((d) => d.slots.slice(0, 2)).slice(0, 6).map((t) => ({ time: t.toISOString(), say: fmt.format(t) }));
       return times.length ? { code: row.p.code, times } : { code: row.p.code, times: [], note: "No free time soon. Use request_viewing." };
+    }
+    if (ctx.pickInCode) {
+      // Models often book the wrong line ("٣" booked as the first time): the system books the line they picked.
+      ctx.used?.splice(ctx.used.lastIndexOf("book_viewing"), 1);
+      return { ok: false, error: "The customer picked an option from your last list; the system books exactly that one right after your reply. Don't call book_viewing and don't say it is booked or not booked: write nothing about the booking." };
     }
     if (input.customer_agreed !== true) return { ok: false, error: "Ask the customer to confirm the time first." };
     // The time as viewing_times gave it; models often rewrite it (Muscat wall time marked Z, an offset, the spoken form),
@@ -1318,7 +1325,12 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   }
 
   // The last messages that have letters ("٣" or "👍" alone keep the chat's language).
-  const lang = languageOf(rows.filter((m) => m.direction === "in" && /\p{L}/u.test(m.body.replace(/^🎤\s*/, ""))).slice(-2).map((m) => m.body.replace(/^🎤\s*/, "")).join(" ") || " ");
+  // Listing codes ("AQ-1003") and links are Latin in any language: they don't decide the reply language.
+  const langText = (t: string) => t.replace(/^🎤\s*/, "").replace(/https?:\S+/g, " ").replace(/\b[A-Za-z0-9]+-[A-Za-z]*\d+\b/g, " ");
+  // The latest message decides when it has real words; a very short one ("ok", "تمام") leans on the one before.
+  const withWords = rows.filter((m) => m.direction === "in" && /\p{L}/u.test(langText(m.body))).map((m) => langText(m.body));
+  const latest = withWords.at(-1) ?? "";
+  const lang = languageOf((latest.match(/\p{L}/gu) ?? []).length >= 6 ? latest : withWords.slice(-2).join(" ") || " ");
   if (state.language !== lang) await savePrefs(contactId, {}, lang);
   const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [], lastAsk: lastIn.body.replace(/^🎤\s*/, "") };
   // Registers the customer's search from what they wrote (when the model said or was asked to, but never called the tool).
@@ -1379,6 +1391,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
   const [v2row] = deps.v2 === undefined ? await db.select().from(settings).where(eq(settings.key, "waAgentV2")) : [];
   const v2 = deps.v2 ?? v2row?.value === true;
   ctx.v2 = v2;
+  ctx.pickInCode = v2 && !!pickOrd && (pickOrd.idx != null || pickOrd.hour != null);
   const catalog = v2 ? await catalogFor(lang) : { list: [] as Awaited<ReturnType<typeof catalogFor>>["list"], more: false };
   // Names of areas (Arabic and English, without "Al " / "ال" variants) for the place check.
   const placeNames = !v2 ? [] : (await db.select({ ar: areas.nameAr, en: areas.nameEn }).from(areas))
@@ -1494,13 +1507,15 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           continue;
         }
         // Says the request is (or will be) registered without save_request: ask once to really call it.
-        if (!savedAsk && step < 5 && CLAIMS_SAVED.test(text) && !OFFERS_SAVE.test(text) && !ctx.used?.includes("save_request")) {
+        // (A booked viewing — "تم تسجيل موعد المعاينة" — is not a search request.)
+        const aboutViewing = ctx.booked || /(موعد|معاين|viewing|appointment)/i.test(text);
+        if (!savedAsk && step < 5 && !aboutViewing && CLAIMS_SAVED.test(text) && !OFFERS_SAVE.test(text) && !ctx.used?.includes("save_request")) {
           savedAsk = true; forceTool = true;
           (ctx.guard ??= []).push(`saved without save_request ← ${text.slice(0, 120)}`);
           messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) You said the request is registered, but you did not call save_request. If the customer asked to be registered or contacted, call save_request now (purpose, property_type, customer_agreed true, plus areas/budget/bedrooms you know), then reply from its result. If they did not, don't say it is registered: ask if they want it." });
           continue;
         }
-        if (savedAsk && CLAIMS_SAVED.test(text) && !OFFERS_SAVE.test(text) && !ctx.used?.includes("save_request")) {
+        if (savedAsk && !aboutViewing && CLAIMS_SAVED.test(text) && !OFFERS_SAVE.test(text) && !ctx.used?.includes("save_request")) {
           // Still only said it: register it from what the customer wrote, or stop claiming it.
           const said = turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" ");
           const r = REGISTER_ASK.test(said) ? await saveFromChat(said) : null;
@@ -1695,6 +1710,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         text = lang === "ar" ? `هذي المواعيد الفاضية في هاليوم:\n${list}\n\nأي وقت يناسبك؟` : `These are the free times that day:\n${list}\n\nWhich time suits you?`;
       }
       if (code && pick) {
+        ctx.pickInCode = false;
         const b = await runTool("book_viewing", { code, time: pick.time, customer_agreed: true }, ctx).catch(() => null) as { ok?: boolean; see_or_change?: string } | null;
         if (b?.ok) {
           const l = catalog.list.find((x) => x.code === code);
