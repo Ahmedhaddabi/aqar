@@ -169,7 +169,7 @@ try {
   const req2 = requests[requests.length - 1];
   check("English: switched language with the customer", r2.status === "sent" && systemText(req2).includes("Listing links use the English site"));
   check("English: both messages reach the AI as one turn", JSON.stringify(req2.messages).includes("Hi again\\nCan you compare"));
-  check("compare: price per m² and area median", compared.listings?.[0]?.pricePerSqm === 3 && compared.listings?.[0]?.areaMedianPricePerSqm === 3 && compared.lowestPricePerSqm !== undefined,
+  check("compare: price per m² and area median", compared.listings?.[0]?.pricePerSqm === 3.17 && compared.listings?.[0]?.areaMedianPricePerSqm === 3.17 && compared.lowestPricePerSqm !== undefined,
     JSON.stringify(compared));
   check("compare: one text sent", sent.length === before + 1 && sent[sent.length - 1].text?.includes("better value") === true);
 

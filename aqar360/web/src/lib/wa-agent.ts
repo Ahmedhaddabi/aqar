@@ -113,7 +113,7 @@ function summary(p: typeof properties.$inferSelect, a: typeof areas.$inferSelect
   const price = priceOf(p, purpose);
   return { code: p.code, type: p.kind, purpose: purpose === "rent" ? "rent (OMR per month)" : "sale (OMR)", priceOMR: price,
     bedrooms: p.bedrooms, bathrooms: p.bathrooms, sizeSqm: p.sizeSqm, furnished: p.furnished,
-    pricePerSqm: price && p.sizeSqm ? r0(price / p.sizeSqm) : null, area: a ? (lang === "ar" ? a.nameAr : a.nameEn) : null, areaId: p.areaId,
+    pricePerSqm: price && p.sizeSqm ? ppsmRound(price / p.sizeSqm) : null, area: a ? (lang === "ar" ? a.nameAr : a.nameEn) : null, areaId: p.areaId,
     link: link(p.code, lang) };
 }
 
@@ -122,6 +122,9 @@ function summary(p: typeof properties.$inferSelect, a: typeof areas.$inferSelect
  * (DeepSeek on OpenRouter can't be forced to call a tool), so there is nothing to make up; tools still give details.
  * Capped so a big catalogue does not crowd the prompt; past the cap the model must search.
  */
+/** Price per m²: two decimals for rents (3.17 OMR), whole rials for sales. */
+const ppsmRound = (v: number) => v < 100 ? Math.round(v * 100) / 100 : Math.round(v);
+
 export async function catalogFor(lang: "ar" | "en", cap = 30) {
   const rows = await db.select({ p: properties, a: areas, w: wilayats }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
     .leftJoin(wilayats, eq(areas.wilayatId, wilayats.id))
@@ -145,7 +148,7 @@ async function areaMedian(p: typeof properties.$inferSelect, purpose: "buy" | "r
   if (!p.areaId) return null;
   const rows = await db.select().from(properties).where(and(...listed(), forPurpose(purpose), eq(properties.areaId, p.areaId), eq(properties.kind, p.kind)));
   const ppsm = rows.map((r) => (priceOf(r, purpose) && r.sizeSqm ? priceOf(r, purpose)! / r.sizeSqm : null)).filter((v): v is number => v !== null);
-  return ppsm.length >= 2 ? { pricePerSqm: r0(median(ppsm)!), comparables: ppsm.length } : null;
+  return ppsm.length >= 2 ? { pricePerSqm: ppsmRound(median(ppsm)!), comparables: ppsm.length } : null;
 }
 
 // ---- Tools ----------------------------------------------------------------------------------------------------------
@@ -805,6 +808,9 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
       if (!names.some((n) => hasPlace(LATIN(src.customer).toLowerCase(), n.toLowerCase()))) return `nothing-in ${names[0]} (customer asked elsewhere)`;
     }
   }
+  // Price policy ("the price is fixed", "negotiable", "final") is never ours to state unless the rules say it.
+  if (/(price|rent|سعر|السعر|الإيجار|الايجار)[^.\n]{0,30}(\bis fixed\b|\bfixed\b|non-negotiable|\bnegotiable\b|\bfinal\b|ثابت|نهائي|قابل للتفاوض|غير قابل)/i.test(text)
+    && !/(السعر ثابت|السعر نهائي|غير قابل للتفاوض|price is fixed|prices are fixed|non-negotiable)/i.test(src.rules)) return "price policy";
   // Guessing ("probably has a pool", "احتمال كبير فيها مسبح") is not a fact either.
   if (GUESS.test(text)) return "guess";
   if (src.listings?.length) { const mixed = crossCheck(reply, src.listings, src.places ?? []); if (mixed) return mixed; }
