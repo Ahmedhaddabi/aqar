@@ -710,7 +710,7 @@ export const forWhatsApp = (t: string) => t
 const CLAIMS_BOOKING = /(تم\s*(حجز|تسجيل|تأكيد)\s*(موعد|المعاينة|الزيارة|زيارة|الحجز)|تم\s*الحجز|حجزت\s*لك|موعدك\s*(مؤكد|محجوز)|\b(is|been|have|has|I've|I have)\s+(now\s+)?(booked|scheduled|confirmed)\b|\bbooked (it|your|a|the|you)\b|booking (is )?confirmed|viewing is (now )?(confirmed|scheduled|set))/i;
 /** Play-acting a search or a check instead of calling a tool: "(جاري البحث…)", "(searching…)". */
 /** "لحظة، سأتحقق…", "خليني أشوف لك", "let me check": says it is checking, without having checked. */
-const SAYS_CHECKING = /(?<![\p{L}])و?(أتأكد|اتأكد|بتأكد|سأتأكد|أشيك|بشيك|لحظة|جاري|سأتحقق|بتحقق|اتحقق لك|أتحقق لك|سأبحث|ببحث|أبحث لك|ابحث لك|خليني أشوف|خلني أشوف|بشوف لك|أشوف لك|بجيب لك|سأجلب|let me (check|look|search|see)|I('ll| will) (check|look|search))/iu;
+const SAYS_CHECKING = /(?<![\p{L}])و?(أتأكد|اتأكد|بتأكد|سأتأكد|أشيك|بشيك|لحظة|جاري|سأتحقق|بتحقق|أتحقق|اتحقق|سأبحث|ببحث|أبحث لك|ابحث لك|خليني أشوف|خلني أشوف|بشوف لك|أشوف لك|بجيب لك|سأجلب|let me (check|look|search|see)|I('ll| will) (check|look|search))/iu;
 const ACTS_OUT = /(\((جاري|بعد\s|لحظة|تم\s|searching|checking|after|booking|booked|confirmed|one moment)[^)]{0,40}\)|^\s*(one moment|just a moment|لحظة واحدة|لحظة من فضلك)[^\n]{0,20}$)/im;
 /** Talk about a viewing or an appointment. */
 const VIEWING_TALK = /(معاين|زيار|موعد|مواعيد|حجز|viewing|visit|appointment|book|slot)/i;
@@ -879,8 +879,9 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
     const l = list[0];
     const rent = l.purpose.startsWith("rent");
     const kind = ar ? KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type : l.type;
-    const what = ar ? `${kind} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""}${l.wilayat ? `، ${l.wilayat}` : ""}`
-      : `${kind} for ${rent ? "rent" : "sale"}${l.area ? ` in ${l.area}` : ""}${l.wilayat ? `, ${l.wilayat}` : ""}`;
+    const wil = l.wilayat && !String(l.area ?? "").includes(l.wilayat) ? l.wilayat : "";
+    const what = ar ? `${kind} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""}${wil ? `، ${wil}` : ""}`
+      : `${kind} for ${rent ? "rent" : "sale"}${l.area ? ` in ${l.area}` : ""}${wil ? `, ${wil}` : ""}`;
     if (LOCATION_ASK.test(q)) {
       const map = /^https?:/.test(String(l.exactLocation)) ? String(l.exactLocation) : "";
       return ar ? `ال${what} موقعها ${map ? `هني على الخريطة: ${map}` : "بالمنطقة هذي، والموقع بالضبط يرسله لك الفريق لما نأكد موعد المعاينة."}\n${l.link}\n\nتبا أحجز لك معاينة؟`
@@ -889,9 +890,9 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
     if (AMENITY.test(q) || (/[؟?]|\b(does|is there|has it)\b|فيها|فيه\s|في\s+\S+\s*[؟?]/i.test(q) && !NEEDS_DATA.test(q))) {
       await runTool("ask_team", { question: q.slice(0, 1000), property_code: l.code,
         summary: `سؤال العميل عن ${l.code} (المعلومة مو موجودة في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch((e) => console.error("auto ask_team failed:", (e as Error).message));
-      const price = l.priceOMR ? (ar ? `${rent ? "الإيجار" : "السعر"} ${l.priceOMR} ريال${rent ? " بالشهر" : ""}. ` : `It's ${l.priceOMR} OMR${rent ? " a month" : ""}. `) : "";
-      return ar ? `${price}وباقي سؤالك مو مذكور في إعلان ال${what}، سألت فريق عقار وبرد عليك هني أول ما يردون.\n${l.link}`
-        : `${price}The rest isn't in the listing for the ${what}; I've asked the AQAR team and will reply here as soon as they answer.\n${l.link}`;
+      const price = l.priceOMR && /(كم|سعر|السعر|ايجار|إيجار|الإيجار|price|rent|how much|cost)/i.test(q) ? (ar ? `${rent ? "الإيجار" : "السعر"} ${l.priceOMR} ريال${rent ? " بالشهر" : ""}. ` : `It's ${l.priceOMR} OMR${rent ? " a month" : ""}. `) : "";
+      return ar ? `${price}${price ? "وباقي سؤالك" : "هالمعلومة"} مو مذكور${price ? "" : "ة"} في إعلان ال${what}، سألت فريق عقار وبرد عليك هني أول ما يردون.\n${l.link}`
+        : `${price}${price ? "The rest isn't" : "That isn't"} in the listing for the ${what}; I've asked the AQAR team and will reply here as soon as they answer.\n${l.link}`;
     }
   }
   const lines = list.map((l) => {
@@ -1182,6 +1183,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           forceTool = true;
           messages.push({ role: "assistant", content: text }, { role: "user", content: fakeBooking
             ? "(system) Your reply talks about viewing times or says a viewing is booked, but you did not call viewing_times / book_viewing in this turn, so those times or that booking are not real. Call viewing_times now (and book_viewing for the time the customer chose, or request_viewing), then reply again using only the times the tool returned. Never say booked unless book_viewing returned ok."
+            : / (placed in|is not in) /.test(madeUpWhat ?? "") || madeUpWhat?.startsWith("nothing-in") ? "(system) " + madeUpWhat + ": each listing's area is only the one shown for it. Reply again: give each listing with its own area exactly as shown, and do not say any listing is near or next to a place unless a tool gave the distance. If we have nothing where they asked, say that in one line first."
             : madeUpWhat?.startsWith("amenity") ? "(system) Your reply states a feature or what the rent includes (" + madeUpWhat.slice(8) + ") that no tool returned, so it is a guess. Call property_details for that listing; if it does not say, tell the customer it is not in the listing and call ask_team so the team answers."
             : nearMadeUp ? "(system) Your reply describes the surroundings (streets, shops, landmarks, distances), but you have not called property_details, so that is made up. Call property_details for that listing and use only its \"nearby\" and \"location\"; if they are empty, say only the area."
             : "(system) Your reply names listings, prices, links or placeholders that no tool returned (or pretends to search). Links you may give: listing links and map links from tool results, our website and Instagram from your rules; nothing else. Call search_properties / recommend_properties / property_details now and answer only from their results. Never write placeholders like (searching…)." });
