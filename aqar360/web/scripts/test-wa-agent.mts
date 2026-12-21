@@ -323,6 +323,12 @@ try {
   check("photo from a customer: saved with its caption", photoRow.body === "[photo] like this one");
 
   const vctx = { contactId: voiceIn.contactId, lang: "ar" as const, photos: [], handedOver: null, contact: (await db.select().from(contacts).where(eq(contacts.id, voiceIn.contactId)))[0] };
+  for (const ask of ["٣", "كم سعر الشقة؟", "book the first one"]) {
+    const ph = await runTool("send_photos", { code: `${tag}-A1` }, { ...vctx, photos: [], v2: true, lastAsk: ask, used: ["send_photos"] }) as { error?: string };
+    check(`photos not sent when only "${ask}" was asked`, !!ph.error, JSON.stringify(ph).slice(0, 120));
+  }
+  const phOk = await runTool("send_photos", { code: `${tag}-A1` }, { ...vctx, photos: [], v2: true, lastAsk: "ارسل صور الشقة", used: ["send_photos"] }) as { error?: string };
+  check("photos sent when asked for", !phOk.error, JSON.stringify(phOk).slice(0, 120));
   await db.update(properties).set({ status: "rented" }).where(eq(properties.code, `${tag}-A2`));
   const rented = await runTool("property_details", { code: `${tag}-A2` }, vctx) as { status?: string; note?: string };
   check("rented listing: says it is rented, not 'not found'", rented.status === "rented" && !!rented.note?.includes("rented"), JSON.stringify(rented));
@@ -903,6 +909,15 @@ try {
     made.contacts.push(us.contactId);
     const usOut = await agentReply(us.contactId, us.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "ask_team", input: { question: "restaurant?" } }] }), () => ({ text: "Thank you for your patience! I'm checking with the team." })]) });
     check("'can I open a restaurant?': price, link and an honest answer from the listing", /properties\//.test(usOut.text ?? "") && /(listing says|doesn't say)/.test(usOut.text ?? ""), usOut.text);
+    // The listing names restaurants, but the reply says "I'll check with the team" and leaves out the price: rewritten.
+    const [a1r] = await db.select().from(properties).where(eq(properties.code, `${tag}-A1`));
+    await db.update(properties).set({ descriptionEn: "Suitable for: restaurant, cafe, office.", descriptionAr: "مناسب لـ: مطعم، كوفي، مكتب." }).where(eq(properties.id, a1r.id));
+    const us2 = await customerSays("+96890000116", `${tag}-A1 how much? can i open restaurant there?`);
+    made.contacts.push(us2.contactId);
+    const us2Out = await agentReply(us2.contactId, us2.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }),
+      () => ({ text: `I'll check with the AQAR team about opening a restaurant and get back to you here. Link: http://localhost:3000/en/properties/${tag}-A1` })]) });
+    check("restaurant named in the listing: says yes with the price, not 'checking with the team'", /listing says it suits a restaurant/.test(us2Out.text ?? "") && /OMR/.test(us2Out.text ?? "") && !/check with the AQAR team/.test(us2Out.text ?? ""), us2Out.text);
+    await db.update(properties).set({ descriptionEn: a1r.descriptionEn, descriptionAr: a1r.descriptionAr }).where(eq(properties.id, a1r.id));
   }
   {
     const of = await customerSays("+96890000109", `${tag}-A2 الإيجار 450 كثير، اعطيك 400 وتم`);

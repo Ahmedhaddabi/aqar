@@ -442,8 +442,12 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       return { error: "Not sent: the customer wants to BOOK a photography/drone service, not to see listing photos. Reply in the customer's language: say it can't be booked in this chat and give the marketing form link from your rules now (or save_request / ask_team). Do not mention photos or anything 'shared earlier'." };
     }
     // Unasked, one listing's photos at most per reply (a recommendation may show its cover), never a burst.
-    if (ctx.v2 && !ASKS_PHOTOS.test(ctx.lastAsk ?? "") && (ctx.used?.filter((u) => u === "send_photos").length ?? 0) > 1) {
-      return { error: "Photos were not asked for; one listing's photos per reply is enough." };
+    // Unasked: never when the customer only picked a time or line ("٣", "the first one") or asked about price, a booking
+    // or terms; otherwise one listing's photos at most per reply (a recommendation may show its cover), never a burst.
+    const pickOnly = /^\s*([0-9٠-٩]{1,2}|(ال)?(اول|أول|ثاني|ثالث|رابع)[^\n]{0,12}|(the )?(first|second|third|fourth|1st|2nd|3rd)\b[^\n]{0,12})\s*$/i.test(ctx.lastAsk ?? "");
+    const otherAsk = /((?<![\p{L}])كم(?![\p{L}])|سعر|price|how much|موعد|معاين|احجز|book|viewing|عقد|شيك|كاش|contract|cash|cheque)/iu.test(ctx.lastAsk ?? "");
+    if (ctx.v2 && !ASKS_PHOTOS.test(ctx.lastAsk ?? "") && (pickOnly || otherAsk || (ctx.used?.filter((u) => u === "send_photos").length ?? 0) > 1)) {
+      return { error: "Not sent: the customer did not ask for photos. Answer what they asked; offer photos in one short line only if it helps." };
     }
     const row = await findListing(input.code, ctx);
     if (!row) return goneNote(await findAnyListing(input.code));
@@ -2184,7 +2188,13 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     if (!cand.length) cand = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));
     const l = cand.length === 1 ? cand[0] : undefined;
     const yesClaim = /(suitable|good for|you can|يصلح|ينفع|مناسب|تقدر|إيه|ايه|\byes\b)/i;
-    const keep = l && text.includes(String(l.link)) && (useHit[0].test(String(l.about ?? "")) || !yesClaim.test(text.replace(/https?:\S+/g, "")));
+    // Kept only when the reply already says what the listing says (yes when it names that use, no "yes" otherwise, no
+    // "I'll ask the team" when the listing answers it) and gives the price if they asked for it.
+    const body = text.replace(/https?:\S+/g, "");
+    const listed = useHit[0].test(String(l?.about ?? ""));
+    const priceAsk = /(كم|سعر|ايجار|إيجار|how much|price|rent\b)/i.test(ctx.lastAsk ?? "");
+    const keep = l && text.includes(String(l.link)) && (listed ? yesClaim.test(body) && !PROMISES_TEAM.test(body) && !ASKS_TEAM(body) : !yesClaim.test(body))
+      && (!priceAsk || l.priceOMR == null || LATIN(body).replace(/,(?=\d{3})/g, "").includes(String(Number(l.priceOMR))));
     if (l && !keep) {
       const yes = useHit[0].test(String(l.about ?? ""));
       const price = l.priceOMR != null ? (lang === "ar" ? `${Number(l.priceOMR).toLocaleString("en")} ر.ع${/rent/i.test(String(l.purpose ?? "")) ? " بالشهر" : ""}` : `${Number(l.priceOMR).toLocaleString("en")} OMR${/rent/i.test(String(l.purpose ?? "")) ? " per month" : ""}`) : "";
@@ -2205,7 +2215,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const want = m ? (/^\d$/.test(m[1]) ? Number(m[1]) : WORDN[m[1].toLowerCase()]) : undefined;
     const shown = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()) && l.bedrooms != null);
     if (v2 && text && !ctx.handedOver && want && shown.length && shown.every((l) => Number(l.bedrooms) !== want)
-      && !/(ما عندنا|ما في|مو متوفر|we don't have|no .{0,20}bedroom|not .{0,10}available)/i.test(text.slice(0, 160))) {
+      && !/(ما عندنا|ما في|ما شي|ماشي|مافي|لا يوجد|مو متوفر|we don't have|no .{0,20}bedroom|not .{0,10}available)/i.test(text.slice(0, 160))) {
       const has = [...new Set(shown.map((l) => Number(l.bedrooms)))].sort().join(lang === "ar" ? " و" : " and ");
       text = lang === "ar" ? `ما عندنا شي بـ ${want} غرف نوم الحين. أقرب شي عندنا (${has} غرف نوم):\n\n${text}`
         : `We don't have anything with ${want} bedrooms right now. The closest we have (${has} bedrooms):\n\n${text}`;
