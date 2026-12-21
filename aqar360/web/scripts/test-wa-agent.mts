@@ -572,6 +572,24 @@ try {
   const viewingToAdmin = sent.slice(sentBeforeRv).find((x) => x.to === adminNumber.slice(1));
   check("viewing request: the admin gets it on WhatsApp", !!viewingToAdmin?.text?.includes(`${tag}-A1`) && viewingToAdmin.text.includes("📅"), JSON.stringify(viewingToAdmin));
 
+  // ---- Omani chat from 21 Dec: "ويش عندكم" / "الموجود يخوي" / "ايشي" ended in a handover --------------------------------
+  const phone4 = "+96890000088";
+  const o1 = await customerSays(phone4, "الموجود يخوي", "Omani Customer");
+  made.contacts.push(o1.contactId);
+  const beforeO = requests.length;
+  const stall = "لحظة، سأتحقق من العقارات المتاحة لك الآن. هل تفضل عقارًا للإيجار أم للبيع؟";
+  const ro = await agentReply(o1.contactId, o1.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: stall })]) });
+  check("'الموجود يخوي': first step must use a tool", requests[beforeO]?.tool_choice === "required");
+  check("never checks: real listings with links sent instead of a handover", ro.status === "sent" && (ro.text ?? "").includes("/properties/")
+    && (ro.text ?? "").includes(`${tag}-A1`) && !(ro.text ?? "").includes("سأتحقق"), JSON.stringify(ro));
+  check("after a stalled reply the next step is forced to use a tool", requests.slice(beforeO + 1).some((r) => r.tool_choice === "required"));
+  check("not paused after the fallback", !(await botState(o1.contactId)).paused);
+  const o2 = await customerSays(phone4, "علومك؟", "Omani Customer");
+  const ro2 = await agentReply(o2.contactId, o2.messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ text: "الحمدلله بخير! كيف يمكنني مساعدتك اليوم؟ هل لديك استفسار؟" }),
+    () => ({ text: "بخير الحمدلله، شحالك انت؟ ايش تبا اليوم؟" })]) });
+  check("formal Arabic: rewritten once in Omani dialect", ro2.text === "بخير الحمدلله، شحالك انت؟ ايش تبا اليوم؟", JSON.stringify(ro2));
+
   // ---- Many at once: one answer at a time per chat, never two answers to one message ---------------------------------
   const phone3 = "+96890000077";
   const slowAi = (label: string, ms = 300) => fakeAi([async () => { await new Promise((r) => setTimeout(r, ms)); return { text: label }; }]);

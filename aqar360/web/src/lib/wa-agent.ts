@@ -629,7 +629,7 @@ const PROMISES_TEAM = /(check|confirm|ask|verify)[^.\n]{0,30}\b(team|colleagues)
 const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|بأرسل|بطرش|اطرش|أطرش)[^.\n]{0,25}(صور|الصور)|(صور|الصور)[^.\n]{0,20}(👇|تحت)|\b(send|sending|sent)\b[^.\n]{0,25}\b(photos?|pictures?|images?)\b|\b(photos?|pictures?)\b[^.\n]{0,15}(below|👇)/i;
 
 /** A customer message about property, prices, availability or viewings: the agent must check the data before replying. */
-const NEEDS_DATA = /(عقار|شق[ةه]|شقق|فيل[اه]|فلل|بيت|منزل|محل|ارض|أرض|غرف[ةه]|ايجار|إيجار|للإيجار|للايجار|شراء|اشتري|أشتري|سعر|اسعار|أسعار|(^|\s)كم(\s|$)|متوفر|متاح|زيار[ةه]|معاين[ةه]|احجز|أحجز|حجز|موعد|صور|\b(flat|apartment|villa|house|shop|land|room|rent|buy|price|cost|available|viewing|visit|book|photos?)\b|\b[A-Z]{2,5}-\d)/i;
+const NEEDS_DATA = /(عقار|شق[ةه]|شقق|فيل[اه]|فلل|بيت|منزل|محل|ارض|أرض|غرف[ةه]|ايجار|إيجار|للإيجار|للايجار|شراء|اشتري|أشتري|سعر|اسعار|أسعار|(^|\s)كم(\s|$)|متوفر|متاح|موجود|عندكم|عندكو|عندك شي|خيارات|عروض|(وش|ويش|ايش|إيش|شو|اش)\s*(في|فيه|عندكم|عندك|متوفر|الموجود)|زيار[ةه]|معاين[ةه]|احجز|أحجز|حجز|موعد|صور|\b(flat|apartment|villa|house|shop|land|room|rent|buy|price|cost|available|viewing|visit|book|photos?|listings?|properties|options|what do you have)\b|\b[A-Z]{2,5}-\d)/i;
 
 /** A tool call the model wrote as text, e.g. ```json {"function": "search_properties", "parameters": {…}}```. */
 export function toolCallInText(text: string, step: number): ToolCall | null {
@@ -664,6 +664,8 @@ export const forWhatsApp = (t: string) => t
 /** A reply saying a viewing is booked or confirmed. */
 const CLAIMS_BOOKING = /(تم\s*(حجز|تسجيل|تأكيد)\s*(موعد|المعاينة|الزيارة|زيارة|الحجز)|تم\s*الحجز|حجزت\s*لك|موعدك\s*(مؤكد|محجوز)|\b(is|been|have|has|I've|I have)\s+(now\s+)?(booked|scheduled|confirmed)\b|\bbooked (it|your|a|the|you)\b|booking (is )?confirmed|viewing is (now )?(confirmed|scheduled|set))/i;
 /** Play-acting a search or a check instead of calling a tool: "(جاري البحث…)", "(searching…)". */
+/** "لحظة، سأتحقق…", "خليني أشوف لك", "let me check": says it is checking, without having checked. */
+const SAYS_CHECKING = /(سأتحقق|بتحقق|اتحقق لك|أتحقق لك|سأبحث|ببحث|أبحث لك|ابحث لك|خليني أشوف|خلني أشوف|بشوف لك|أشوف لك|بجيب لك|سأجلب|let me (check|look|search|see)|I('ll| will) (check|look|search))/i;
 const ACTS_OUT = /(\((جاري|بعد\s|لحظة|تم\s|searching|checking|after|booking|booked|confirmed|one moment)[^)]{0,40}\)|^\s*(one moment|just a moment|لحظة واحدة|لحظة من فضلك)[^\n]{0,20}$)/im;
 /** Talk about a viewing or an appointment. */
 const VIEWING_TALK = /(معاين|زيار|موعد|مواعيد|حجز|viewing|visit|appointment|book|slot)/i;
@@ -701,6 +703,27 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     if (!new RegExp(`"(sizeSqm|plotSqm|landSqm|builtUpSqm)":${n.replace(".", "\\.")}(\\.0+)?\\b`).test(flat(src.tools)) && !inWords(n)) return `size ${x[1]}`;
   }
   return null;
+}
+
+/** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
+const FORMAL_AR = /(يمكنني|كيف يمكن|هل لديك|هل تفضل|هل ترغب|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور)/;
+const KIND_AR: Record<string, string> = { apartment: "شقة", villa: "فيلا", shop: "محل", room: "غرفة", commercial: "محل تجاري", land: "أرض", office: "مكتب", house: "بيت", building: "بناية", warehouse: "مخزن" };
+
+/** The real available listings, written plainly with their links: used when the model would not look them up itself. */
+async function listingsFallback(ctx: Ctx): Promise<string> {
+  const res = (await runTool("search_properties", { purpose: "any" }, ctx)) as { listings?: ReturnType<typeof summary>[] };
+  const list = (res.listings ?? []).slice(0, 6);
+  if (!list.length) return "";
+  const ar = ctx.lang === "ar";
+  const lines = list.map((l) => {
+    const rent = l.purpose.startsWith("rent");
+    const kind = ar ? KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type : l.type;
+    const price = l.priceOMR ? (ar ? `${l.priceOMR} ريال${rent ? " بالشهر" : ""}` : `${l.priceOMR} OMR${rent ? " a month" : ""}`) : "";
+    const what = ar ? `${kind} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""}` : `${kind} for ${rent ? "rent" : "sale"}${l.area ? ` in ${l.area}` : ""}`;
+    return `- ${[what, price].filter(Boolean).join(ar ? "، " : ", ")}: ${l.link}`;
+  });
+  return ar ? `هذا الموجود عندنا الحين:\n${lines.join("\n")}\n\nتبا تفاصيل أو صور عن أي وحدة؟`
+    : `Here's what we have available now:\n${lines.join("\n")}\n\nWould you like details or photos of any of them?`;
 }
 
 export type AgentResult = { status: "sent" | "draft" | "handover" | "skipped" | "failed"; reason?: string; text?: string; photos?: number; tools?: string[] };
@@ -846,13 +869,17 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
   try {
     let nudged = false;
     let checks = 0;
+    let forceTool = false;
+    let dialectAsk = false;
     let photoAsk = false;
     let nearAsk = false;
     for (let step = 0; step < 7; step++) {
       // Some models (e.g. DeepSeek) answer property questions from imagination: when the customer asks about property,
       // prices, availability or a viewing, the first step must use a tool.
       // Not every provider takes "required": then the same step runs again with "auto" (the checks below still apply).
-      const mustCheck = step === 0 && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""));
+      // ...and after it was caught answering without checking, the next step must call a tool too.
+      const mustCheck = (step === 0 && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || forceTool;
+      forceTool = false;
       const body = (choice: "auto" | "required"): ChatRequest => ({ model, messages, tools: functionsFor(s.mode), tool_choice: choice, max_tokens: 1500, temperature: 0.4, provider: { require_parameters: true } });
       const res = mustCheck ? await ask(body("required")).catch((error) => { console.error("tool_choice required refused:", (error as Error).message); return ask(body("auto")); })
         : await ask(body("auto"));
@@ -882,6 +909,12 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
           messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) The search returned nearestElsewhere: real listings nearest to the area they asked for. Your reply does not offer them. Reply again: say in one line there is nothing in that area right now, then offer those listings (type, area, rough distance, price) and ask if they want details or photos. Do not name areas we have no listings in." });
           continue;
         }
+        // Formal/MSA phrasing instead of Omani dialect: ask once to say the same thing the Omani way (no new facts).
+        if (lang === "ar" && !dialectAsk && step < 5 && FORMAL_AR.test(text)) {
+          dialectAsk = true;
+          messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) Rewrite that reply in natural Omani dialect (Muscat), like a friendly Omani agent texting: e.g. هلا والله، شحالك، ايش تبا، عندنا، تبا تشوف، زين، الحين. No formal Arabic (يمكنني، هل لديك، هل تفضل، أخبرني، سأعرض، بخصوص). Keep exactly the same facts and links; add nothing new." });
+          continue;
+        }
         // Claimed a booking, or acted out a search, without using the tools: ask again (twice at most), then a person takes over.
         const fakeBooking = (CLAIMS_BOOKING.test(text) && !ctx.booked)
           || (NAMES_TIMES.test(text) && VIEWING_TALK.test(text) && !ctx.used?.includes("viewing_times") && !ctx.booked);
@@ -893,13 +926,19 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
           customer: turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" "),
           rules: String(messages[0]?.content ?? ""),
         });
-        const fakeSearch = madeUp || (!ctx.looked && (ACTS_OUT.test(text) || /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text)));
+        const fakeSearch = madeUp || (!ctx.looked && (ACTS_OUT.test(text) || SAYS_CHECKING.test(text) || /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text)));
         if ((fakeBooking || fakeSearch) && checks < 2 && step < 5) {
           checks++;
+          forceTool = true;
           messages.push({ role: "assistant", content: text }, { role: "user", content: fakeBooking
             ? "(system) Your reply talks about viewing times or says a viewing is booked, but you did not call viewing_times / book_viewing in this turn, so those times or that booking are not real. Call viewing_times now (and book_viewing for the time the customer chose, or request_viewing), then reply again using only the times the tool returned. Never say booked unless book_viewing returned ok."
             : "(system) Your reply names listings, prices, links or placeholders that no tool returned (or pretends to search). Links you may give: listing links and map links from tool results, our website and Instagram from your rules; nothing else. Call search_properties / recommend_properties / property_details now and answer only from their results. Never write placeholders like (searching…)." });
           continue;
+        }
+        if (fakeSearch && !fakeBooking) {
+          // It never looked our listings up: send the real ones from the database (with links) rather than giving up.
+          text = await listingsFallback(ctx).catch(() => "");
+          if (text) break;
         }
         if (fakeBooking || fakeSearch) { ctx.handedOver ??= "the assistant kept answering without checking our listings or calendar"; text = ""; }
         if (!text && choice?.finish_reason === "content_filter") ctx.handedOver ??= "the assistant could not answer";
