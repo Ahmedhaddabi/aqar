@@ -523,7 +523,7 @@ try {
   check("promised to check with the team without asking: the question is sent to the team anyway; stage note removed",
     (await db.select().from(agentQuestions)).length === petBefore + 1 && petQs.some((q) => q.question.includes("pets")) && rpq2.status === "sent"
     && !rpq2.text?.includes("pending"), JSON.stringify(rpq2));
-  check("WhatsApp formatting: markdown links and bold converted", forWhatsApp("**Villa** [View Details](https://x.com/p/1)\n## Hi") === "*Villa* View Details: https://x.com/p/1\nHi");
+  check("WhatsApp formatting: plain text (no stars, headings or rules), markdown links written out", forWhatsApp("**Villa** [View Details](https://x.com/p/1)\n## Hi\n---\n* *Rent*: 400") === "Villa View Details: https://x.com/p/1\nHi\n\n- Rent: 400", JSON.stringify(forWhatsApp("**Villa** [View Details](https://x.com/p/1)\n## Hi\n---\n* *Rent*: 400")));
   const ph = await waIn(phone2, { type: "text", text: { body: "Zayn, arsil li sura" } });
   const rph = await agentReply(voiceIn.contactId, ph.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
     () => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }),

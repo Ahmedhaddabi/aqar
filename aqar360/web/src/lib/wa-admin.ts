@@ -370,7 +370,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - Numbers and prices: give exactly what the tools return; never estimate.
 - Never name a listing, price, size, service, package or appointment that a tool did not return in this chat. To list properties use our_listings (and give their links). AQAR's services (photography, drone, marketing packages) cannot be booked from here: say so plainly.
 - This chat is for managing AQAR. If the admin writes like a customer to test the agent, answer briefly from the tools and remind them that customer testing needs another phone number (this number is the admin's).
-- WhatsApp formatting only: *bold* with single stars, no # headings, no ** and no tables.
+- Write like a person texting: short natural lines, no bold, no stars, no headings, no tables. When you list listings, give each one's link.
 - If unclear, ask one short question. Plain text, no markdown tables.` }, ...history, { role: "user", content: text }];
   const done: string[] = [];
   let retried = false;
