@@ -1892,7 +1892,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   }
   // "ويش عندكم؟" with no filter and a small catalogue: every listing is shown; add any the reply left out.
   if (v2 && text && !ctx.handedOver && catalog.list.length <= 8 && !catalog.more
-    && /(ويش عندكم|وش عندكم|ايش عندكم|إيش عندكم|شو عندكم|شنو عندكم|الموجود|المتوفر|(اي|أي) شي موجود|اللي موجود|كل اللي عندكم|what do you have|what'?s available|what is available|anything you have)/i.test(ctx.lastAsk ?? "")
+    && /(ويش عندكم|وش عندكم|ايش عندكم|إيش عندكم|شو عندكم|شنو عندكم|الموجود|المتوفر|(اي|أي) شي موجود|اللي موجود|كل اللي عندكم|(كل|جميع) (العقارات|الإعلانات|الاعلانات)|all (your |the )?(properties|listings)|everything you have|what do you have|what'?s available|what is available|anything you have)/i.test(ctx.lastAsk ?? "")
     && !/(شق[ةه]|شقق|فيل[اه]|فلل|محل|غرف|ارض|أرض|مكتب|ايجار|إيجار|بيع|شراء|flat|apartment|villa|shop|room|land|office|rent|buy|sale|في\s+\S{3,})/i.test(ctx.lastAsk ?? "")) {
     const shown = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code)));
     const missing = catalog.list.filter((l) => !shown.includes(l));

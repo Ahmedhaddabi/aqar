@@ -609,6 +609,18 @@ try {
   const viewingToAdmin = sent.slice(sentBeforeRv).find((x) => x.to === adminNumber.slice(1));
   check("viewing request: the admin gets it on WhatsApp", !!viewingToAdmin?.text?.includes(`${tag}-A1`) && viewingToAdmin.text.includes("📅"), JSON.stringify(viewingToAdmin));
 
+  {
+    // "Give me all your listings" and the reply leaves some out: the rest are added (when the catalogue is small).
+    const { catalogFor } = await import("@/lib/wa-agent");
+    const cat = await catalogFor("ar");
+    if (cat.list.length <= 8 && !cat.more && cat.list.length >= 3) {
+      const al = await customerSays("+96890000137", "اعطني كل العقارات عندكم بالتفصيل مع الاسعار");
+      made.contacts.push(al.contactId);
+      const two = cat.list.slice(0, 2);
+      const alOut = await agentReply(al.contactId, al.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `هذي العقارات:\n1. ${two[0].code} ${two[0].link}\n2. ${two[1].code} ${two[1].link}\nتبا شي ثاني؟` })]) });
+      check("'all your listings': every listing is in the reply", cat.list.every((l) => (alOut.text ?? "").toUpperCase().includes(String(l.code).toUpperCase())), alOut.text);
+    } else console.log(`  (skipped 'all listings' check: catalogue has ${cat.list.length})`);
+  }
   // ---- Omani chat from 21 Dec: "ويش عندكم" / "الموجود يخوي" / "ايشي" ended in a handover --------------------------------
   const phone4 = "+96890000088";
   const o1 = await customerSays(phone4, "الموجود يخوي", "Omani Customer");
