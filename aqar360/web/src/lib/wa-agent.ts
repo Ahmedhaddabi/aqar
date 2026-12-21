@@ -117,6 +117,26 @@ function summary(p: typeof properties.$inferSelect, a: typeof areas.$inferSelect
     link: link(p.code, lang) };
 }
 
+/**
+ * Every listing we can offer right now, given to the model with each answer. The model sees the real facts up front
+ * (DeepSeek on OpenRouter can't be forced to call a tool), so there is nothing to make up; tools still give details.
+ * Capped so a big catalogue does not crowd the prompt; past the cap the model must search.
+ */
+export async function catalogFor(lang: "ar" | "en", cap = 30) {
+  const rows = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
+    .where(and(...listed())).orderBy(desc(properties.createdAt)).limit(cap + 1);
+  const counts = rows.length ? await db.select({ id: images.ownerId, n: sql<number>`count(*)::int` }).from(images)
+    .where(and(eq(images.ownerType, "property"), inArray(images.ownerId, rows.map((r) => r.p.id)))).groupBy(images.ownerId) : [];
+  const list = rows.slice(0, cap).map(({ p, a }) => {
+    const both = p.purpose === "sale_or_rent";
+    const purpose = purposeOf(p);
+    return { ...summary(p, a, lang, purpose), ...(both ? { alsoForRentOMR: p.rentPrice, forSaleAndRent: true } : {}),
+      photos: (counts.find((c) => c.id === p.id)?.n ?? 0) + (p.coverImage ? 1 : 0) > 0 ? "yes (send_photos)" : "none",
+      exactLocation: p.lat != null && p.lng != null && p.showExactLocation ? `https://www.google.com/maps?q=${p.lat},${p.lng}` : "not shared (area only)" };
+  });
+  return { list, more: rows.length > cap };
+}
+
 /** Median price per m² of comparable listings (same area, type and purpose). */
 async function areaMedian(p: typeof properties.$inferSelect, purpose: "buy" | "rent") {
   if (!p.areaId) return null;
@@ -620,6 +640,8 @@ export type AgentDeps = {
   transcribe?: (mediaId: string) => Promise<string | null>;
   /** Test run with the real AI: answers as in auto mode but sends nothing on WhatsApp and tells no admin. */
   dryRun?: boolean;
+  /** Another model for this answer only (the agent lab compares models). */
+  model?: string;
   /** How long to wait for another answer to the same chat to finish (tests make it short). */
   lockWaitMs?: number;
 };
@@ -681,7 +703,7 @@ const SIZE = /(\d[\d,٬.]*)\s*(?:م²|م2|متر\s*مربع|مترمربع|m²|m
  * this turn, that we did not already tell the customer, and (for rooms and sizes) that the customer did not say;
  * or a "[placeholder]". Returns what was made up, or null.
  */
-export function madeUpFact(reply: string, src: { tools: string; said: string; customer: string; rules: string }): string | null {
+export function madeUpFact(reply: string, src: { tools: string; said: string; customer: string; rules: string; places?: string[] }): string | null {
   const text = LATIN(reply);
   const flat = (t: string) => LATIN(t).replace(/[,٬]/g, "");
   const known = `${flat(src.tools)} ${flat(src.said)}`;
@@ -692,6 +714,9 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     if (!`${LATIN(src.tools)} ${LATIN(src.said)} ${src.rules}`.includes(u.replace(/[.,!?؟،]+$/, "").replace(/&amp;/g, "&"))) return `link ${u}`;
   }
   if (/\[[^\]\n]{2,40}\]/.test(text) || /example\.(com|org)|goo\.gl\/example/i.test(text)) return "placeholder";
+  // Area names (from our areas list) that neither a tool, we, nor the customer mentioned: offering places we have nothing in.
+  const heard = `${src.tools} ${src.said} ${src.customer}`;
+  for (const place of src.places ?? []) if (place.length >= 3 && reply.includes(place) && !heard.includes(place)) return `place ${place}`;
   // Rooms and sizes: the tool gives "bedrooms":3 / "bathrooms":2 / "sizeSqm":120; we or the customer may have said the number.
   const said = ` ${LATIN(src.said)} ${LATIN(src.customer)} `;
   const inWords = (n: string) => new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}([^\\d]|$)`).test(said);
@@ -705,6 +730,8 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   return null;
 }
 
+/** Talk about what is near a property: streets, shops, landmarks, minutes away. */
+const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|بالقرب|مقابل|دقائق\s+(من|عن)|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|\bnear(by)?\b|next to|walking distance|minutes? (from|away)|close to|opposite)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
 const FORMAL_AR = /(يمكنني|كيف يمكن|هل لديك|هل تفضل|هل ترغب|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور)/;
 const KIND_AR: Record<string, string> = { apartment: "شقة", villa: "فيلا", shop: "محل", room: "غرفة", commercial: "محل تجاري", land: "أرض", office: "مكتب", house: "بيت", building: "بناية", warehouse: "مخزن" };
@@ -796,7 +823,7 @@ export async function agentReply(contactId: number, triggerId: number | null, de
   if (!s.enabled) return skip("off");
   const ai = await integrationConfig("openrouter");
   if (!ai && !deps.chat) return skip("no_ai");
-  const model = s.model || ai?.model || "";
+  const model = deps.model || s.model || ai?.model || "";
   if (!model) return skip("no_model");
   if (s.mode === "auto" && !deps.dryRun && !(await waReady())) return skip("no_whatsapp");
   const [contact] = await db.select().from(contacts).where(eq(contacts.id, contactId));
@@ -863,7 +890,14 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const context = `This chat: customer "${contact.name}". Reply in the language of their latest message (Arabic, English or any other language they use). Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
 Saved preferences: ${JSON.stringify(state.preferences)}.
 Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}.`;
-  const messages: ChatMessage[] = [{ role: "system", content: `${await systemPrompt(s)}\n\n${context}` }, ...turns];
+  const catalog = await catalogFor(lang);
+  // Names of areas (Arabic and English, without "Al " / "ال" variants) for the place check.
+  const places = (await db.select({ ar: areas.nameAr, en: areas.nameEn }).from(areas)).flatMap((a) => [a.ar, a.en])
+    .filter((x): x is string => !!x).map((x) => x.replace(/\s*\(.*\)\s*/g, "").trim()).filter((x) => x.length >= 3);
+  const catalogText = `OUR LISTINGS RIGHT NOW (the only properties that exist; use only these facts, word for word${catalog.more ? "; there are more: use search_properties to find others" : ""}):
+${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available right now)"}
+Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby". Give a map link only where exactLocation is a link.`;
+  const messages: ChatMessage[] = [{ role: "system", content: `${await systemPrompt(s)}\n\n${context}\n\n${catalogText}` }, ...turns];
   const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
   let text = "";
   try {
@@ -921,20 +955,32 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
         // Every price and listing code in the reply must come from a tool result (this turn) or from what we already told
         // the customer earlier: anything else was made up.
         const madeUp = !!madeUpFact(text, {
-          tools: messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")).join(" "),
+          tools: [catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join(" "),
           said: turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join(" "),
           customer: turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" "),
-          rules: String(messages[0]?.content ?? ""),
+          rules: String(messages[0]?.content ?? ""), places,
         });
         // A property question ("ويش عندكم", "شوفلي بوشر") answered without looking anything up counts too.
-        const fakeSearch = madeUp || (!ctx.looked && (NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, "")) || ACTS_OUT.test(text) || SAYS_CHECKING.test(text) || /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text)));
+        const nearMadeUp = NEAR_TALK.test(text) && !ctx.used?.includes("property_details");
+        // With the listings already in front of it, a property answer without a tool call is fine as long as every fact
+        // checks out; only play-acting a search still counts.
+        const fakeSearch = madeUp || (!ctx.looked && ((!catalog.list.length && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || ACTS_OUT.test(text) || SAYS_CHECKING.test(text) || (!catalog.list.length && /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text))))
+          // Surroundings ("near the main road and a hypermarket") are only known from property_details' "nearby".
+          || nearMadeUp;
         if ((fakeBooking || fakeSearch) && checks < 2 && step < 5) {
           checks++;
           forceTool = true;
           messages.push({ role: "assistant", content: text }, { role: "user", content: fakeBooking
             ? "(system) Your reply talks about viewing times or says a viewing is booked, but you did not call viewing_times / book_viewing in this turn, so those times or that booking are not real. Call viewing_times now (and book_viewing for the time the customer chose, or request_viewing), then reply again using only the times the tool returned. Never say booked unless book_viewing returned ok."
+            : nearMadeUp ? "(system) Your reply describes the surroundings (streets, shops, landmarks, distances), but you have not called property_details, so that is made up. Call property_details for that listing and use only its \"nearby\" and \"location\"; if they are empty, say only the area."
             : "(system) Your reply names listings, prices, links or placeholders that no tool returned (or pretends to search). Links you may give: listing links and map links from tool results, our website and Instagram from your rules; nothing else. Call search_properties / recommend_properties / property_details now and answer only from their results. Never write placeholders like (searching…)." });
           continue;
+        }
+        if (nearMadeUp && !madeUp && !fakeBooking) {
+          // Kept describing surroundings it was never given: say what we can honestly say about the location instead.
+          text = lang === "ar" ? "الموقع بالضبط يرسله لك الفريق لما نأكد موعد المعاينة، وهني أقدر أعطيك المنطقة بس. تبا أحجز لك معاينة؟"
+            : "The team shares the exact location once a viewing is confirmed; here I can only give the area. Shall I book you a viewing?";
+          break;
         }
         if (fakeSearch && !fakeBooking) {
           // It never looked our listings up: send the real ones from the database (with links) rather than giving up.
