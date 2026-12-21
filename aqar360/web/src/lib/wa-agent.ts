@@ -578,7 +578,7 @@ Fixed rules (always apply, whatever else is written below):
 - Facts: you know nothing about AQAR's listings, prices, projects, services or calendar except what your tools return in this chat. Never guess, estimate, predict or fill gaps from general knowledge; if a tool did not give it, say you will check (ask_team) or that it is not available. Only state listings, prices, projects and places returned by your tools, with the figures exactly as given ("OMR", Arabic ر.ع.; rent is per month). Never invent a listing, price, discount, availability, financing or legal promise. Never share owners' details or internal notes.
 - Use search_properties or recommend_properties before naming any listing (at most 5 at a time); save_preferences as soon as you learn what they want; send_photos when they want photos: the photos arrive right after your text, so introduce them naturally the way a person would ("هذه صور الشقة 👇" / "Here are some photos 👇"), never "sending the photos now" or similar, and never mention photos unless you called send_photos; for a viewing, if you have viewing_times, offer two or three free times and book_viewing the one the customer picks; otherwise (or if none suits) request_viewing. Never invent or promise a time yourself; save_request only after they agree to be contacted.
 - A question you cannot answer from your tools, these rules or the approved answers: call ask_team (never guess), tell the customer you are checking with the team, and keep helping.
-- Services (photography, drone, marketing or content packages, valuation): you cannot book them or give times. Take the details and save_request (after they agree to be contacted) or ask_team, and say the team will contact them. Never say a request is saved or that you will notify them unless save_request returned ok. Never promise to come back with a list or links later: call the tool now.
+- Services (photography, drone, marketing or content packages, valuation): AQAR does offer them (never say we don't), but you cannot book them or give times here. Take the details and save_request (after they agree to be contacted) or ask_team, and say the team will contact them. Never say a request is saved or that you will notify them unless save_request returned ok. Never promise to come back with a list or links later: call the tool now.
 - Call handover when the customer asks for a person, has a complaint, a contract, legal or payment dispute, or you cannot help at all; then tell them a colleague will reply soon.
 - Write like a real person texting on WhatsApp: short natural lines, no bold, no stars, no headings, no tables, few emojis. Write links out in full; no markdown links.
 - Whenever you name one of our listings, put its website link (from the tool result) right under it, every time.
@@ -781,7 +781,7 @@ function crossCheck(reply: string, listings: ListingFacts[], places: string[]): 
   return null;
 }
 
-export function madeUpFact(reply: string, src: { tools: string; said: string; customer: string; rules: string; places?: string[]; listings?: ListingFacts[] }): string | null {
+export function madeUpFact(reply: string, src: { tools: string; said: string; customer: string; rules: string; places?: string[]; listings?: ListingFacts[]; placeNames?: string[][] }): string | null {
   const text = LATIN(reply);
   const flat = (t: string) => LATIN(t).replace(/[,٬]/g, "");
   const known = `${flat(src.tools)} ${flat(src.said)}`;
@@ -797,6 +797,14 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   // Area names (from our areas list) that neither a tool, we, nor the customer mentioned: offering places we have nothing in.
   const heard = `${src.tools} ${src.said} ${src.customer}`;
   for (const place of src.places ?? []) if (place.length >= 3 && hasPlace(reply, place) && !heard.includes(place)) return `place ${place}`;
+  // "Nothing in P right now": P must be a place the customer asked about (by any of its names), not a look-alike
+  // (الموالح for Al Mouj).
+  for (const m of text.matchAll(/(ما عندنا|ما في|ما شي|ما فيه|ما متوفر|لا يوجد|لا توجد|ليس لدينا|\bno\b|don't have|do not have|nothing|not have any)[^.\n،,!؟?]{0,40}/gi)) {
+    for (const names of src.placeNames ?? []) {
+      if (!names.some((n) => hasPlace(m[0].toLowerCase(), n.toLowerCase()))) continue;
+      if (!names.some((n) => hasPlace(LATIN(src.customer).toLowerCase(), n.toLowerCase()))) return `nothing-in ${names[0]} (customer asked elsewhere)`;
+    }
+  }
   // Guessing ("probably has a pool", "احتمال كبير فيها مسبح") is not a fact either.
   if (GUESS.test(text)) return "guess";
   if (src.listings?.length) { const mixed = crossCheck(reply, src.listings, src.places ?? []); if (mixed) return mixed; }
@@ -1021,8 +1029,10 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
   ctx.v2 = v2;
   const catalog = v2 ? await catalogFor(lang) : { list: [] as Awaited<ReturnType<typeof catalogFor>>["list"], more: false };
   // Names of areas (Arabic and English, without "Al " / "ال" variants) for the place check.
-  const places = !v2 ? [] : (await db.select({ ar: areas.nameAr, en: areas.nameEn }).from(areas)).flatMap((a) => [a.ar, a.en])
-    .filter((x): x is string => !!x).map((x) => x.replace(/\s*\(.*\)\s*/g, "").trim()).filter((x) => x.length >= 3);
+  const placeNames = !v2 ? [] : (await db.select({ ar: areas.nameAr, en: areas.nameEn }).from(areas))
+    .map((a) => [a.ar, a.en].filter((x): x is string => !!x).map((x) => x.replace(/\s*\(.*\)\s*/g, "").trim()).filter((x) => x.length >= 3))
+    .filter((n) => n.length && !n.some((x) => COMMON_WORD_PLACES.has(x)));
+  const places = placeNames.flat();
   const catalogText = !v2 ? "" : `OUR LISTINGS RIGHT NOW (the only properties that exist; use only these facts, word for word${catalog.more ? "; there are more: use search_properties to find others" : ""}):
 ${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available right now)"}
 When the customer asks what we have ("ويش عندكم", "الموجود", "what do you have"), list the matching listings with their links straight away; ask about budget or area only after. When they ask about one listing, answer about that one only; do not repeat the whole list. Each listing's type, area, price, rooms and size belong to that listing only: never move a fact from one listing to another.
@@ -1034,7 +1044,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     let nudged = false;
     let checks = 0;
     let forceTool = false;
-    let dialectAsk = false;
+    let dialectAsk = false, langAsk = false;
     let photoAsk = false;
     let nearAsk = false;
     for (let step = 0; step < 7; step++) {
@@ -1073,6 +1083,16 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) The search returned nearestElsewhere: real listings nearest to the area they asked for. Your reply does not offer them. Reply again: say in one line there is nothing in that area right now, then offer those listings (type, area, rough distance, price) and ask if they want details or photos. Do not name areas we have no listings in." });
           continue;
         }
+        // Answered in the other language (English question, Arabic reply or the reverse): ask once to reply in theirs.
+        const ask = lastIn.body.replace(/^🎤\s*/, "");
+        const arIn = (ask.match(/[\u0600-\u06FF]/g) ?? []).length, enIn = (ask.match(/[A-Za-z]/g) ?? []).length;
+        const arOut = (text.match(/[\u0600-\u06FF]/g) ?? []).length, enOut = (text.replace(/https?:\S+/g, "").match(/[A-Za-z]/g) ?? []).length;
+        const wantEn = enIn >= 8 && arIn === 0, wantAr = arIn >= 4 && enIn < arIn / 3;
+        if (v2 && !langAsk && step < 5 && ((wantEn && arOut > enOut) || (wantAr && enOut > arOut * 2))) {
+          langAsk = true;
+          messages.push({ role: "assistant", content: text }, { role: "user", content: `(system) The customer wrote in ${wantEn ? "English" : "Arabic"}; reply again in ${wantEn ? "English" : "Omani Arabic"} with exactly the same facts and links.` });
+          continue;
+        }
         // Formal/MSA phrasing instead of Omani dialect: ask once to say the same thing the Omani way (no new facts).
         if (lang === "ar" && !dialectAsk && step < 5 && FORMAL_AR.test(text)) {
           dialectAsk = true;
@@ -1095,12 +1115,13 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           tools: [catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join(" "),
           said: turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join(" "),
           customer: turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" "),
-          rules: String(messages[0]?.content ?? ""), places, listings: catalog.list,
+          rules: String(messages[0]?.content ?? ""), places, placeNames, listings: catalog.list,
         });
         const madeUp = !!madeUpWhat;
         // A property question ("ويش عندكم", "شوفلي بوشر") answered without looking anything up counts too.
         // "Nearest to the area you asked for" from the search's nearestElsewhere is real; landmarks still are not.
-        const nearMadeUp = v2 && !ctx.used?.includes("property_details") && (ctx.nearest?.length ? LANDMARK_TALK : NEAR_TALK).test(text);
+        const nearMadeUp = v2 && !ctx.used?.includes("property_details") && (ctx.nearest?.length ? LANDMARK_TALK : NEAR_TALK)
+          .test(text.replace(/(nearby|close|near)\s+(areas?|options?|listings?|places)|(other\s+)?areas?\s+(nearby|close by)|(مناطق|خيارات|عقارات)\s+(ثانية\s+)?قريب\S*/gi, ""));
         // With the listings already in front of it, a property answer without a tool call is fine as long as every fact
         // checks out; only play-acting a search still counts.
         const fakeSearch = madeUp || (!ctx.looked && ((!catalog.list.length && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || ACTS_OUT.test(text) || (SAYS_CHECKING.test(text) && !ASKS_TEAM(text)) || (!catalog.list.length && /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text))))
