@@ -594,6 +594,21 @@ try {
   const ro5 = await agentReply(o5.contactId, o5.messageId, { waitMs: 0, chat: fakeAi([
     () => ({ text: "الشقة قريبة من الطريق الرئيسي وهايبر ماركت." })]) });
   check("made-up surroundings: never sent; honest location reply", ro5.status === "sent" && !(ro5.text ?? "").includes("هايبر") && (ro5.text ?? "").includes("المنطقة"), JSON.stringify(ro5));
+  // Facts swapped between listings: a shop in Khoudh offered as "in Qurum"; a listing given another one's price.
+  const o6 = await customerSays(phone4, "شوفلي القرم", "Omani Customer");
+  const ro6 = await agentReply(o6.contactId, o6.messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ text: `عندنا هذي الخيارات في القرم تجربة:\n\n1. شقة للإيجار، ${tag}-A1\n\n2. شقة ثانية، ${tag}-A2` })]) });
+  check("listings placed in an area they are not in: never sent", !(ro6.text ?? "").includes("في القرم تجربة:") && (ro6.guard ?? []).some((g) => g.includes("not in")), JSON.stringify(ro6));
+  const o7 = await customerSays(phone4, "كم سعر الشقق؟", "Omani Customer");
+  const ro7 = await agentReply(o7.contactId, o7.messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ text: `1. ${tag}-A1: 450 ريال\n2. ${tag}-A2: 380 ريال` })]) });
+  check("prices swapped between listings: never sent", !(ro7.text ?? "").includes("A1: 450") && (ro7.guard ?? []).some((g) => g.includes("price")), JSON.stringify(ro7));
+  const ro8 = await agentReply(o7.contactId, null, { waitMs: 0, chat: fakeAi([() => ({ text: "x" })]) });
+  check("(nothing new to answer)", ro8.status === "skipped");
+  const o9 = await customerSays(phone4, "ما عندكم في القرم؟", "Omani Customer");
+  const ro9 = await agentReply(o9.contactId, o9.messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ text: `ما عندنا شي في السيب تجربة الحين، بس عندنا هذي:\n\n1. شقة في الخوض تجربة، ${tag}-A1` })]) });
+  check("'nothing in X, but we have…' is not a wrong-area claim", ro9.text?.includes(`${tag}-A1`) === true, JSON.stringify(ro9));
   const o2 = await customerSays(phone4, "علومك؟", "Omani Customer");
   const ro2 = await agentReply(o2.contactId, o2.messageId, { waitMs: 0, chat: fakeAi([
     () => ({ text: "الحمدلله بخير! كيف يمكنني مساعدتك اليوم؟ هل لديك استفسار؟" }),

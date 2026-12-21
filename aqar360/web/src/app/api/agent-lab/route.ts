@@ -64,7 +64,7 @@ export async function GET(request: NextRequest) {
     const results = await Promise.all(list.map(async (sc) => {
       try {
         const turns = await runConversation(sc.messages, { model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0" });
-        return { id: sc.id, watch: sc.watch, flags: await flags(turns), turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status })) };
+        return { id: sc.id, watch: sc.watch, flags: await flags(turns), turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status, ...(t.guard?.length ? { stopped: t.guard } : {}) })) };
       } catch (error) { return { id: sc.id, error: (error as Error).message.slice(0, 300) }; }
     }));
     return NextResponse.json({ model: q.get("model") || "(agent setting)", results });

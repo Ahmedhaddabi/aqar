@@ -203,7 +203,7 @@ const functionsFor = (mode: BotMode) => (mode === "auto" ? FUNCTIONS : FUNCTIONS
 type Photo = { url: string; caption?: string };
 type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: string | null; contact: typeof contacts.$inferSelect; asked?: boolean;
   /** What really happened in this turn (tools that succeeded), to catch a reply that claims more. */
-  booked?: boolean; looked?: boolean; dryRun?: boolean; used?: string[];
+  booked?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[];
   /** The nearest listings found when the area asked for had none: code, area names and price, to see if the reply offers them. */
   nearest?: { code: string; names: string[]; price: number | null }[] };
 
@@ -705,7 +705,53 @@ const SIZE = /(\d[\d,٬.]*)\s*(?:م²|م2|متر\s*مربع|مترمربع|m²|m
  * this turn, that we did not already tell the customer, and (for rooms and sizes) that the customer did not say;
  * or a "[placeholder]". Returns what was made up, or null.
  */
-export function madeUpFact(reply: string, src: { tools: string; said: string; customer: string; rules: string; places?: string[] }): string | null {
+type ListingFacts = { code: string; area: string | null; priceOMR: number | null; alsoForRentOMR?: number | null; bedrooms: number | null; bathrooms: number | null; sizeSqm: number | null; type?: string | null };
+
+/**
+ * Facts mixed up between listings: a block of the reply about one listing (its code or link) that gives another
+ * listing's price, size, rooms or area; or an intro that places listings in an area ("in Bawshar we have…") they are not in.
+ */
+function crossCheck(reply: string, listings: ListingFacts[], places: string[]): string | null {
+  const text = LATIN(reply);
+  const blocks = text.split(/\n\s*\n|\n(?=\s*(?:\d+[.)\-]|[-•*]|[٠-٩]+[.)]))/);
+  // Places named in a "we have nothing in X" clause are not claims about a listing.
+  const NEG = /(ما\s*(عندنا|في|فيه|حصلت|لقيت)|مافي|لا\s*يوجد|ليس\s*لدينا|\bno\b|\bnot\b|nothing|don't have|do not have|instead|بدل|بدال|قريب|على\s*بعد|away|from)/i;
+  const placesIn = (t: string) => {
+    const said = t.split(/[،,.؛;!?؟\n]|\s(?:لكن|بس|but|however)\s/).filter((c) => !NEG.test(c)).join(" ");
+    return places.filter((p) => said.includes(p));
+  };
+  const inArea = (l: ListingFacts, p: string) => !!l.area && (l.area.includes(p) || p.includes(l.area.replace(/\s*\(.*\)/, "")));
+  const ofBlock = (b: string) => listings.filter((l) => b.includes(l.code) || b.includes(encodeURIComponent(l.code)));
+  const firstListing = blocks.findIndex((b) => ofBlock(b).length > 0);
+  if (firstListing < 0) return null;
+  // The intro: "عندنا هذي الخيارات في بوشر:" then listings that are not in Bawshar.
+  const intro = blocks.slice(0, firstListing).join(" ");
+  // ("ما عندنا شي في القرم، بس عندنا هذي:" names a place we are NOT offering: no area claim then.)
+  const introPlaces = NEG.test(intro) ? [] : placesIn(intro);
+  for (const b of blocks.slice(firstListing)) {
+    const ls = ofBlock(b);
+    if (ls.length !== 1) continue;
+    const l = ls[0];
+    if (introPlaces.length && !introPlaces.some((p) => inArea(l, p)) && !placesIn(b).length) return `${l.code} is not in ${introPlaces[0]}`;
+    for (const p of placesIn(b)) if (!inArea(l, p) && !places.some((q) => q !== p && q.includes(p) && inArea(l, q))) return `${l.code} placed in ${p}`;
+    const prices = [l.priceOMR, l.alsoForRentOMR].filter((x): x is number => typeof x === "number").map((x) => String(Math.round(x * 1000) / 1000));
+    for (const x of b.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial|RO\b)/gi)) {
+      const n = x[1].replace(/[,٬]/g, "").replace(/\.0+$/, "");
+      if (prices.length && !prices.includes(n)) return `${l.code} price ${x[1]}`;
+    }
+    for (const x of b.matchAll(SIZE)) {
+      const n = Number(x[1].replace(/[,٬]/g, ""));
+      if (l.sizeSqm != null && n !== Math.round(l.sizeSqm) && n !== l.sizeSqm) return `${l.code} size ${x[1]}`;
+    }
+    for (const x of b.matchAll(ROOMS)) {
+      const n = Number(x[1]);
+      if (![l.bedrooms, l.bathrooms].includes(n)) return `${l.code} rooms ${x[1]}`;
+    }
+  }
+  return null;
+}
+
+export function madeUpFact(reply: string, src: { tools: string; said: string; customer: string; rules: string; places?: string[]; listings?: ListingFacts[] }): string | null {
   const text = LATIN(reply);
   const flat = (t: string) => LATIN(t).replace(/[,٬]/g, "");
   const known = `${flat(src.tools)} ${flat(src.said)}`;
@@ -719,6 +765,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   // Area names (from our areas list) that neither a tool, we, nor the customer mentioned: offering places we have nothing in.
   const heard = `${src.tools} ${src.said} ${src.customer}`;
   for (const place of src.places ?? []) if (place.length >= 3 && reply.includes(place) && !heard.includes(place)) return `place ${place}`;
+  if (src.listings?.length) { const mixed = crossCheck(reply, src.listings, src.places ?? []); if (mixed) return mixed; }
   // Rooms and sizes: the tool gives "bedrooms":3 / "bathrooms":2 / "sizeSqm":120; we or the customer may have said the number.
   const said = ` ${LATIN(src.said)} ${LATIN(src.customer)} `;
   const inWords = (n: string) => new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}([^\\d]|$)`).test(said);
@@ -739,10 +786,21 @@ const FORMAL_AR = /(يمكنني|كيف يمكن|هل لديك|هل تفضل|ه�
 const KIND_AR: Record<string, string> = { apartment: "شقة", villa: "فيلا", shop: "محل", room: "غرفة", commercial: "محل تجاري", land: "أرض", office: "مكتب", house: "بيت", building: "بناية", warehouse: "مخزن" };
 
 /** The real available listings, written plainly with their links: used when the model would not look them up itself. */
-async function listingsFallback(ctx: Ctx): Promise<string> {
-  const res = (await runTool("search_properties", { purpose: "any" }, ctx)) as { listings?: ReturnType<typeof summary>[] };
-  const list = (res.listings ?? []).slice(0, 6);
-  if (!list.length) return "";
+async function listingsFallback(ctx: Ctx, asked = ""): Promise<string> {
+  const all = (await catalogFor(ctx.lang, 12)).list;
+  if (!all.length) return "";
+  // Narrowed to what the customer asked for (type, rent or sale, area) when that matches anything.
+  const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "apartment"], [/فيل[اه]|فلل|villa/i, "villa"], [/محل|محلات|shop/i, "shop"],
+    [/غرف[ةه]|غرف\b|سكن|room/i, "room"], [/تجاري|commercial|مكتب|office/i, "commercial"]];
+  const kind = kinds.find(([re]) => re.test(asked))?.[1];
+  const rent = /(ايجار|إيجار|للايجار|للإيجار|rent|شهري)/i.test(asked), sale = /(بيع|للبيع|شراء|اشتري|أشتري|buy|sale)/i.test(asked);
+  let list = all.filter((l) => (!kind || String(l.type ?? "").toLowerCase() === kind)
+    && (!rent || l.purpose.startsWith("rent") || l.alsoForRentOMR) && (!sale || !l.purpose.startsWith("rent")));
+  const byArea = list.filter((l) => l.area && asked.includes(l.area.replace(/\s*\(.*\)/, "")));
+  if (byArea.length) list = byArea;
+  const narrowed = list.length > 0 && list.length < all.length;
+  if (!list.length) list = all;
+  list = list.slice(0, 8);
   const ar = ctx.lang === "ar";
   const lines = list.map((l) => {
     const rent = l.purpose.startsWith("rent");
@@ -751,11 +809,11 @@ async function listingsFallback(ctx: Ctx): Promise<string> {
     const what = ar ? `${kind} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""}` : `${kind} for ${rent ? "rent" : "sale"}${l.area ? ` in ${l.area}` : ""}`;
     return `- ${[what, price].filter(Boolean).join(ar ? "، " : ", ")}: ${l.link}`;
   });
-  return ar ? `هذا الموجود عندنا الحين:\n${lines.join("\n")}\n\nتبا تفاصيل أو صور عن أي وحدة؟`
-    : `Here's what we have available now:\n${lines.join("\n")}\n\nWould you like details or photos of any of them?`;
+  return ar ? `${narrowed ? "هذا اللي يناسب طلبك عندنا الحين" : "هذا الموجود عندنا الحين"}:\n${lines.join("\n")}\n\nتبا تفاصيل أو صور عن أي وحدة؟`
+    : `${narrowed ? "Here's what matches what you asked for" : "Here's what we have available now"}:\n${lines.join("\n")}\n\nWould you like details or photos of any of them?`;
 }
 
-export type AgentResult = { status: "sent" | "draft" | "handover" | "skipped" | "failed"; reason?: string; text?: string; photos?: number; tools?: string[] };
+export type AgentResult = { status: "sent" | "draft" | "handover" | "skipped" | "failed"; reason?: string; text?: string; photos?: number; tools?: string[]; guard?: string[] };
 
 const STOP = /^(stop|unsubscribe|ايقاف|إيقاف|الغاء|إلغاء|توقف)$/i;
 
@@ -902,6 +960,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
     .filter((x): x is string => !!x).map((x) => x.replace(/\s*\(.*\)\s*/g, "").trim()).filter((x) => x.length >= 3);
   const catalogText = !v2 ? "" : `OUR LISTINGS RIGHT NOW (the only properties that exist; use only these facts, word for word${catalog.more ? "; there are more: use search_properties to find others" : ""}):
 ${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available right now)"}
+When the customer asks what we have ("ويش عندكم", "الموجود", "what do you have"), list the matching listings with their links straight away; ask about budget or area only after. When they ask about one listing, answer about that one only; do not repeat the whole list. Each listing's type, area, price, rooms and size belong to that listing only: never move a fact from one listing to another.
 Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby". Give a map link only where exactLocation is a link.`;
   const messages: ChatMessage[] = [{ role: "system", content: `${await systemPrompt(s)}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}` }, ...turns];
   const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
@@ -960,12 +1019,13 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
           || (NAMES_TIMES.test(text) && VIEWING_TALK.test(text) && !ctx.used?.includes("viewing_times") && !ctx.booked);
         // Every price and listing code in the reply must come from a tool result (this turn) or from what we already told
         // the customer earlier: anything else was made up.
-        const madeUp = !!madeUpFact(text, {
+        const madeUpWhat = madeUpFact(text, {
           tools: [catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join(" "),
           said: turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join(" "),
           customer: turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" "),
-          rules: String(messages[0]?.content ?? ""), places,
+          rules: String(messages[0]?.content ?? ""), places, listings: catalog.list,
         });
+        const madeUp = !!madeUpWhat;
         // A property question ("ويش عندكم", "شوفلي بوشر") answered without looking anything up counts too.
         const nearMadeUp = v2 && NEAR_TALK.test(text) && !ctx.used?.includes("property_details");
         // With the listings already in front of it, a property answer without a tool call is fine as long as every fact
@@ -973,6 +1033,10 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         const fakeSearch = madeUp || (!ctx.looked && ((!catalog.list.length && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || ACTS_OUT.test(text) || SAYS_CHECKING.test(text) || (!catalog.list.length && /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text))))
           // Surroundings ("near the main road and a hypermarket") are only known from property_details' "nearby".
           || nearMadeUp;
+        if (fakeBooking || fakeSearch) {
+          // Why the reply was stopped: kept for the agent lab and the logs.
+          (ctx.guard ??= []).push([fakeBooking && "booking/times", madeUpWhat, nearMadeUp && "surroundings", !madeUpWhat && !nearMadeUp && !fakeBooking && "no lookup"].filter(Boolean).join(", ") + ` ← ${text.slice(0, 160)}`);
+        }
         if ((fakeBooking || fakeSearch) && checks < 2 && step < 5) {
           checks++;
           forceTool = true;
@@ -990,7 +1054,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         }
         if (fakeSearch && !fakeBooking) {
           // It never looked our listings up: send the real ones from the database (with links) rather than giving up.
-          text = await listingsFallback(ctx).catch(() => "");
+          text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "");
           if (text) break;
         }
         if (fakeBooking || fakeSearch) { ctx.handedOver ??= "the assistant kept answering without checking our listings or calendar"; text = ""; }
@@ -1029,15 +1093,16 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   text = forWhatsApp(text);
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
-  if (deps.dryRun) return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, tools: ctx.used, reason: ctx.handedOver ?? undefined };
+  if (ctx.guard?.length && !deps.dryRun) console.warn(`wa agent guard (contact ${contactId}):`, ctx.guard.join(" | ").slice(0, 900));
+  if (deps.dryRun) return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, tools: ctx.used, reason: ctx.handedOver ?? undefined, guard: ctx.guard };
   await markAnswered(contactId, lastIn.id);
   if (s.mode === "approve") {
     await db.insert(waMessages).values({ contactId, direction: "out", phone: contact.phone, body: text, status: "draft", bot: true, media: ctx.photos });
     await tellStaff(ctx, "wa_draft", `${contact.name}: the WhatsApp agent drafted a reply`, `wa_draft:${lastIn.id}`);
-    return { status: ctx.handedOver ? "handover" : "draft", text, photos: ctx.photos.length };
+    return { status: ctx.handedOver ? "handover" : "draft", text, photos: ctx.photos.length, guard: ctx.guard };
   }
   await deliver(contactId, contact.phone, text, ctx.photos, null);
-  return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length };
+  return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, guard: ctx.guard };
 }
 
 /** Sends a reply (text, then photos) and records each WhatsApp message; used by auto mode and when staff approve a draft. */
