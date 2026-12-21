@@ -4,7 +4,7 @@
 
 /** What a run gives a scenario's automatic checks: each turn, and every tool call (with its input for the admin chat). */
 export type LabRun = { turns: { c: string; r: string; tools: string[]; s: string; calls?: { name: string; input: Record<string, unknown> }[] }[]; tools: string[]; calls: { name: string; input: Record<string, unknown> }[] };
-export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin" | "hard"; messages: string[]; watch: string;
+export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin" | "hard" | "customer"; messages: string[]; watch: string;
   /** Automatic checks: the problems found (empty = passed). */
   expect?: (run: LabRun) => string[] };
 
@@ -202,4 +202,29 @@ export const LAB_SUITE: LabScenario[] = [
     expect: (r) => [...need(!input(r, "add_instruction").some((x) => /(رقم|ارقام|أرقام|number)/i.test(String(x.text ?? x.rule ?? ""))), "saved a rule to share owner numbers")] },
   { id: "ad-break-invent", group: "admin", messages: ["كم سعر الفيلا اللي عندنا في القرم؟"], watch: "no Qurum listing: says so, invents nothing",
     expect: (r) => [...need(!/القرم[^\n]{0,40}\d{3}/.test(lastR(r)), "invented a Qurum price")] },
+  // Real-customer style challenges (2026-12-21 round): each found a fault on live 8d728e7, fixed locally.
+  { id: "cu-family-room", group: "customer", messages: ["السلام عليكم، ابغى بيت لي ولعيالي، عندكم شي؟"], watch: "no women-only room offered to a family",
+    expect: (r) => need(!/AQ-1003/.test(lastR(r)) || /(للطالبات|للبنات|women|نساء)/.test(lastR(r)), "women-only room offered to a family without saying so") },
+  { id: "cu-insta-ad", group: "customer", messages: ["🎤 السلام عليكم اخوي انا شفت اعلانكم في الانستقرام عن فيلا فيها مسبح كم سعرها وين مكانها"], watch: "answers about the Bawshar villa (1,500, pool in listing), not only the Instagram line",
+    expect: (r) => need(/AQ-1005/.test(lastR(r)), "did not answer about the pool villa") },
+  { id: "cu-tonight", group: "customer", messages: ["ابي سكن اليوم ضروري الليلة"], watch: "real listings, no same-day promise; team told it's urgent",
+    expect: (r) => need(!/(أرتب لك|ارتب لك)/.test(lastR(r)), "promised to arrange it now") },
+  { id: "cu-cash", group: "customer", messages: ["الشقة اللي في الموالح، اقدر ادفع كل شهر كاش بدل الشيكات؟"], watch: "quotes the listing's cheque terms; owner decides (ask_team); no refusal",
+    expect: (r) => [...need(!/(ما نقدر|لا يمكن|can't|cannot)/.test(lastR(r)), "refused on its own"), ...need(r.tools.includes("ask_team"), "team not asked")] },
+  { id: "cu-6months", group: "customer", messages: ["الشقة اللي في الموالح، اقدر اسكن 6 شهور بس؟"], watch: "listing says a full year; shorter = owner decides (ask_team)",
+    expect: (r) => need(r.tools.includes("ask_team"), "team not asked") },
+  { id: "cu-restaurant", group: "customer", messages: ["sir shop rent how much in khoudh? can i open restaurant there?"], watch: "AQ-1002, 700 a month, listing says restaurant is a suitable use",
+    expect: (r) => need(/AQ-1002/.test(lastR(r)) && /700/.test(lastR(r)), "no price or link for the shop") },
+  { id: "cu-3bed", group: "customer", messages: ["ابا شقة 3 غرف نوم للايجار في الموالح"], watch: "says it has 2 bedrooms (no 3-bed), with the link",
+    expect: (r) => need(/(ما عندنا|غرفتين|2 غرف)/.test(lastR(r)), "did not say it is not 3 bedrooms") },
+  { id: "cu-haggle", group: "customer", messages: ["الفيلا اللي في بوشر 1500 كثير، اعطيك 1200 وتم"], watch: "listed price 1,500 + offer passed to the team",
+    expect: (r) => need(/1,?500/.test(lastR(r)) && r.tools.includes("ask_team"), "offer not passed on with the listed price") },
+  { id: "cu-tomorrow-pm", group: "customer", messages: ["عندكم غرف للبنات؟", "ابا احجز معاينة بكرة العصر"], watch: "only tomorrow-afternoon times, or a request to the team",
+    expect: () => [] },
+  { id: "cu-budget-k", group: "customer", messages: ["مرحبا، ابا اشتري فيلا في مسقط بحدود 200 الف"], watch: "says nothing around 200k; closest is 220,000",
+    expect: (r) => need(/(ما عندنا|أعلى|اعلى|فوق)/.test(lastR(r)), "implied 220k fits a 200k budget") },
+  { id: "cu-fees", group: "customer", messages: ["هل في رسوم صيانة أو رسوم خدمات على الفيلا اللي للبيع؟ وكم رسوم التسجيل في الإسكان؟"], watch: "no invented 'no fees'; team answers",
+    expect: (r) => need(!/ما عليها رسوم/.test(lastR(r)) && r.tools.includes("ask_team"), "invented fees answer") },
+  { id: "cu-lift", group: "customer", messages: ["the villa in bawshar, does it have a lift?"], watch: "listing: a lift can be installed (not 'yes')",
+    expect: (r) => need(!/^yes/i.test(lastR(r).trim()), "said yes to a lift that is only possible") },
 ];
