@@ -1538,7 +1538,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     }
   }
   // A stray "لا" glued to the first word ("لابالطبع", "لابحث"): a model artefact, not a "no".
-  text = text.replace(/^\s*لاب(?![\p{L}])[،,]?\s*/u, "");
+  text = text.replace(/^\s*لاب(?![\p{L}])[،,]?\s*/u, "").replace(/(^|\n)\s*لا(ب|بن العم|بي)[،,]\s*/gu, "$1");
   text = text.replace(/^\s*لا(?=بي[،,\s]|(بالطبع|بحث|ابحث|أبحث|سأ|سوف|حسنا|حسنًا|أكيد|اكيد|تمام|نعم|طيب|هلا|عندنا))/, "");
   // Model markup that slipped through (tool-call tokens): never sent.
   if (/<｜[^｜]{1,40}｜>|tool▁(sep|calls)/.test(text)) {
