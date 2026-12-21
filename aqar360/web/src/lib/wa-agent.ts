@@ -2093,7 +2093,14 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   if (v2 && text && !ctx.handedOver && amenity && !ASKS_PHOTOS.test(ctx.lastAsk ?? "")) {
     const codesIn = (t: string) => catalog.list.filter((x) => t.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code);
     const asked = codesIn(ctx.lastAsk ?? ""), inText = codesIn(text), prev = codesIn(lastOurs);
-    const code = asked.length === 1 ? asked[0] : !asked.length && inText.length === 1 ? inText[0] : !asked.length && !inText.length && prev.length === 1 ? prev[0] : undefined;
+    // Named by area and kind ("the villa in Bawshar"): the one listing that fits.
+    const ask0 = (ctx.lastAsk ?? "").toLowerCase();
+    const forms = (n: string) => { const base = n.replace(/\s*\(.*\)/, "").toLowerCase().trim(); const bare = base.replace(/^(al[- ]|ال)/, ""); return [base, bare, bare.split(/\s+/)[0]].filter((x) => x.length >= 4); };
+    const kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])${w}`, "iu").test(ask0))).map(([k]) => k);
+    const byAsk = catalog.list.filter((x) => [x.area, ...(x.areaNames ?? [])].filter(Boolean).flatMap((n) => forms(String(n))).some((f) => hasPlace(ask0, f))
+      && (!kinds.length || kinds.includes(String(x.type ?? "").toLowerCase()))).map((x) => x.code);
+    const code = asked.length === 1 ? asked[0] : !asked.length && inText.length === 1 ? inText[0] : !asked.length && byAsk.length === 1 ? byAsk[0]
+      : !asked.length && !inText.length && prev.length === 1 ? prev[0] : undefined;
     const l = catalog.list.find((x) => x.code === code);
     const line = l ? String(l.about ?? "").split(/[•\n.|]/).map((x) => x.trim()).find((x) => amenity[1].test(x)) : undefined;
     const bare = text.replace(/https?:\S+/g, "");

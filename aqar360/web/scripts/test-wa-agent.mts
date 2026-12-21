@@ -761,6 +761,14 @@ try {
   check("team already asked: no 'shall I ask the team?'", /سألت الفريق/.test(schOut.text ?? "") && !/إذا تبا/.test(schOut.text ?? ""), schOut.text);
   const pool = await customerSays(phone5, `does ${tag}-A1 have a pool?`);
   const poolOut = await agentReply(pool.contactId, pool.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `Yes, the flat ${tag}-A1 has a private pool.` })]) });
+  {
+    const [v1] = await db.select().from(properties).where(eq(properties.code, `${tag}-V1`));
+    await db.update(properties).set({ descriptionEn: "Modern villa. A lift can be installed on request." }).where(eq(properties.id, v1.id));
+    const lift = await customerSays(phone5, "the villa in Qurum Test, does it have a lift?");
+    const liftOut = await agentReply(lift.contactId, lift.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "ask_team", input: { question: "lift?" } }] }), () => ({ text: "I'll check with the AQAR team and get back to you here." })]) });
+    check("feature asked about a listing named by area and kind: answered from its own text", /says: A lift can be installed/.test(liftOut.text ?? "") && liftOut.text!.includes(`${tag}-V1`), JSON.stringify(liftOut.text));
+    await db.update(properties).set({ descriptionEn: v1.descriptionEn }).where(eq(properties.id, v1.id));
+  }
   check("invented amenity (pool not in the listing): not claimed, the team is asked", /doesn.t mention a pool/.test(poolOut.text ?? "") && !/has a private pool/.test(poolOut.text ?? ""), JSON.stringify(poolOut));
   // A drone shoot: the services form; "confirm it" afterwards never gets a "couldn't save your request" or a fake booking.
   const dr = await customerSays("+96890000131", "ابغى احجز تصوير درون لفيلتي باكر الساعة 10");
