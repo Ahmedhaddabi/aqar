@@ -987,6 +987,16 @@ function hasPlace(text: string, place: string) {
  * villa): when the reply has two or more listing links and one listing's code and area are named nowhere else in the
  * reply while another linked listing's are, that stray link (and its bare label line) goes.
  */
+/** A greeting ("هلا والله، حيّاك.") left in the middle after a note was put above it moves back to the top. */
+export function greetingFirst(text: string): string {
+  const GREET = /(^|\n\n)((?:هلا(?: والله)?|أهلا(?: وسهلا)?|اهلا(?: وسهلا)?|مرحبا|حيّاك(?: الله)?|حياك(?: الله)?|hi|hello|welcome)(?![\p{L}])(?:[،,!.]?\s*(?:حيّاك|حياك|يا هلا|بك|there)(?: الله)?(?![\p{L}]))?[،,!.]?)[ \t]*/iu;
+  const m = text.match(GREET);
+  if (!m || m.index === undefined || m.index === 0) return text;
+  const greet = m[2].replace(/[،,]$/, ".").replace(/([^.!])$/, "$1.");
+  const rest = (text.slice(0, m.index) + m[1] + text.slice(m.index + m[0].length)).trim();
+  return `${greet} ${rest}`.replace(/\n{3,}/g, "\n\n");
+}
+
 export function dropStrayLinks(text: string, listings: ListingFacts[]): string {
   const lines = text.split("\n");
   const linkOf = (line: string) => listings.filter((l) => new RegExp(`/properties/${l.code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(line));
@@ -2504,7 +2514,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     (ctx.guard ??= []).push(`fragment reply ← ${text}`);
     text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "") || text;
   }
-  text = forWhatsApp(text);
+  text = greetingFirst(forWhatsApp(text));
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
   if (ctx.guard?.length && !deps.dryRun) console.warn(`wa agent guard (contact ${contactId}):`, ctx.guard.join(" | ").slice(0, 900));

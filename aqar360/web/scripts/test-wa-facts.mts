@@ -1,5 +1,5 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
-import { madeUpFact, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks } from "../src/lib/wa-agent";
+import { madeUpFact, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -157,6 +157,14 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   check("'we have two villas:' over a list of exactly two stays", !!fc7 && fc7.removed.length === 0, JSON.stringify(fc7));
   const fc8 = await factCheck("عندنا ثلاث فلل:\n1. فيلا AQ-1006\n2. فيلا AQ-1005", { data: "", rules: "", chat: "", listings: lst }, async () => ({ choices: [{ message: { content: '{"unsupported":[{"n":1,"topic":"ثلاث فلل"}]}' } }] }), "m");
   check("'we have three villas:' over two goes", !!fc8 && fc8.removed.length === 1, JSON.stringify(fc8));
+}
+{
+  const g1 = greetingFirst("ما عندنا شي بحدود 200 ألف ريال الحين، وأقرب شي لميزانيتك:\n\nهلا والله، حيّاك. عندنا فيلا للبيع في مدينة السلطان قابوس.");
+  check("a greeting under a note moves to the top", g1.startsWith("هلا والله، حيّاك.") && /ما عندنا شي بحدود 200/.test(g1) && !/\n\nهلا/.test(g1), g1);
+  const g2 = "هلا والله، عندنا فيلا.\n\nرابطها: x";
+  check("a greeting already first is left alone", greetingFirst(g2) === g2);
+  const g3 = "عندنا شقة في الموالح.\n\nهلال: x";
+  check("a word that only starts like a greeting is left alone", greetingFirst(g3) === g3, greetingFirst(g3));
 }
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);
