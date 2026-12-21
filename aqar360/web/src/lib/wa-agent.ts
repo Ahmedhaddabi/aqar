@@ -518,6 +518,11 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
 
   if (name === "handover") {
     const reason = String(input.reason ?? "").slice(0, 300);
+    // A person takes over only when the customer asks for one or wants to cancel/change a booking (or something only
+    // staff can do); rudeness or a hard question is answered calmly by the assistant, from our real listings.
+    if (ctx.v2 && !WANTS_HUMAN.test(ctx.lastAsk ?? "") && !/(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|أأجل|أجل|reschedule|postpone|شكوى|complain|عقد|contract|دفع|payment|refund|استرجاع)/i.test(ctx.lastAsk ?? "")) {
+      return { ok: false, error: "Not handed over: the customer did not ask for a person. Answer them yourself, calmly and briefly, from our real listings (with links) or ask_team for a question you can't answer." };
+    }
     ctx.handedOver = reason || "handover";
     return { ok: true, note: "A colleague will continue this chat. Tell the customer briefly and kindly; do not keep answering." };
   }
@@ -683,7 +688,7 @@ const ASKS_TEAM = (t: string) => (PROMISES_TEAM.test(t) && /(الفريق|فري
 /** "I'm passing you to a colleague" — a handover in words. */
 const HANDS_OVER = /(أحولك|احولك|بحولك|نحولك|حولتك|حوّلتك|حولنا المحادثة|حوّلنا المحادثة|بيتواصل معك (موظف|زميل)|يكلمك (موظف|زميل)|(transfer|connect|pass)(ring)? you to|a colleague will (reply|contact|call))/i;
 /** The customer asks for a person. */
-const WANTS_HUMAN = /(ابي|أبي|ابغى|أبغى|اريد|أريد|ودي|ممكن)\s*(اكلم|أكلم|احاكي|أحاكي|اتكلم مع|أتكلم مع|اتواصل مع|أتواصل مع)?\s*(موظف|شخص|انسان|إنسان|بشر|احد من الفريق|أحد من الفريق|مسؤول|المدير)|\b(talk|speak|chat) (to|with) (a |an )?(human|person|agent|someone|staff|real)|\bhuman (agent|please)\b/i;
+const WANTS_HUMAN = /(ابي|أبي|ابغى|أبغى|اريد|أريد|ودي|ممكن)\s*(اكلم|أكلم|احاكي|أحاكي|اتكلم مع|أتكلم مع|اتواصل مع|أتواصل مع)?\s*(موظف|شخص|انسان|إنسان|بشر|احد من الفريق|أحد من الفريق|مسؤول|المدير)|\b(talk|speak|chat) (to|with) (a |an )?(human|person|agent|someone|staff|real)|\bhuman (agent|please)\b|(?<![\p{L}])(موظف|موظفة|المسؤول|المدير|شخص حقيقي|real person)(?![\p{L}])/iu;
 /** The customer asks us to register their search / tell them later. */
 const REGISTER_ASK = /(?<![\p{L}])(و?سجل|و?سجّل|سجلني|بلغني|بلّغني|كلمني|تواصلوا معي|اتصلوا علي|register|let me know when|notify me|contact me|keep me posted)/iu;
 /** "Your request is registered / we will register it". */
@@ -1089,6 +1094,19 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   if (state.language !== lang) await savePrefs(contactId, {}, lang);
   const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [], lastAsk: lastIn.body.replace(/^🎤\s*/, "") };
   // Registers the customer's search from what they wrote (when the model said or was asked to, but never called the tool).
+  // Rent and sale are never mixed: listings of the other kind in a reply to a rent-only (or buy-only) customer.
+  const wrongPurpose = (text: string) => {
+    const asked = [...turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
+    const rentW = /(ايجار|إيجار|للايجار|للإيجار|استأجر|\brent|\brental)/i.test(asked), saleW = /(للبيع|شراء|اشتري|أشتري|اشتري|\bbuy|\bsale\b|purchase)/i.test(asked);
+    if (rentW === saleW) return [] as string[];
+    const codes = [...new Set([...text.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()))];
+    return codes.filter((c) => {
+      const l = catalog.list.find((x) => String(x.code).toUpperCase() === c);
+      if (!l) return false;
+      const isRent = l.purpose.startsWith("rent") || !!l.alsoForRentOMR, isSale = !l.purpose.startsWith("rent");
+      return rentW ? !isRent : !isSale;
+    });
+  };
   const saveFromChat = async (said: string) => {
     const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "Apartment"], [/فيل[اه]|فلل|villa/i, "Villa"], [/محل|shop/i, "Shop"], [/غرف[ةه]|room/i, "Room"], [/ارض|أرض|land/i, "Land"], [/مكتب|office/i, "Office"]];
     return await runTool("save_request", { purpose: /(شراء|اشتري|أشتري|للبيع|buy)/i.test(said) ? "Buy" : "Rent", property_type: kinds.find(([re]) => re.test(said))?.[1] ?? "Other",
@@ -1130,7 +1148,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     let nudged = false;
     let checks = 0;
     let forceTool = false;
-    let dialectAsk = false, langAsk = false, savedAsk = false, projectAsk = false;
+    let dialectAsk = false, langAsk = false, savedAsk = false, projectAsk = false, purposeAsk = false;
     let photoAsk = false;
     let nearAsk = false;
     for (let step = 0; step < 7; step++) {
@@ -1195,6 +1213,12 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
             .map((line) => SAYS_CHECKING.test(line) ? line.replace(/^\s*[^،,:\n]*?(?<![\p{L}])(لحظة|جاري|let me check|one moment)[^،,:\n]*[،,:]\s*/iu, "") : line)
             .join("\n").replace(/\n{3,}/g, "\n\n").trim();
           if (kept.length > 40 && /\/properties\/|maps\?q=|ر\.ع|ريال|OMR/.test(kept) && text.split(/\n/).length - kept.split(/\n/).length <= 3) text = kept;
+        }
+        if (v2 && !purposeAsk && step < 5 && wrongPurpose(text).length) {
+          purposeAsk = true;
+          (ctx.guard ??= []).push(`rent/sale mixed ${wrongPurpose(text).join(",")} ← ${text.slice(0, 100)}`);
+          messages.push({ role: "assistant", content: text }, { role: "user", content: `(system) The customer wants ${/(ايجار|إيجار|rent)/i.test(ctx.lastAsk ?? "") ? "to RENT" : "the other purpose"}; ${wrongPurpose(text).join(", ")} is not for that. Reply again with only listings for what they asked (rent or sale), with links; if there are none, say so in one line.` });
+          continue;
         }
         // Projects / off-plan: only search_projects knows them; our listings are ready properties, never "projects".
         if (v2 && !projectAsk && step < 5 && /(مشروع|مشاريع|اوف ?بلان|أوف ?بلان|على الخارطة|قيد الإنشاء|off[- ]?plan|projects?\b|under construction)/i.test(ctx.lastAsk ?? "") && !ctx.used?.includes("search_projects")) {
@@ -1404,6 +1428,17 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       text = text.split("\n").filter((line) => !new RegExp(`(أقل من|اقل من|تحت|بحدود|ضمن|under|below|within)[^\\n]{0,25}${cap}`, "i").test(LATIN(line))).join("\n").trim();
       text = (lang === "ar" ? `ما عندنا شي بأقل من ${cap} ريال الحين، وأقرب شي لميزانيتك:\n\n` : `We don't have anything under ${cap} OMR right now; the closest to your budget:\n\n`) + text;
     }
+  }
+  // Still mixing rent and sale: the other kind's listings go (whole paragraphs / numbered items that name them).
+  if (v2 && wrongPurpose(text).length) {
+    const bad = wrongPurpose(text);
+    const kept = text.split(/\n\s*\n/).filter((para) => !bad.some((c) => para.toUpperCase().includes(c))).join("\n\n").trim();
+    text = kept.length > 30 && /\/properties\//.test(kept) ? kept
+      : await listingsFallback(ctx, [...turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ")).catch(() => kept);
+  }
+  // Photos the customer asked for, with words that don't say what they are: say it.
+  if (v2 && ctx.photos.length && ASKS_PHOTOS.test(ctx.lastAsk ?? "") && text.trim() && !/(صور|photo|pic|image)/i.test(text)) {
+    text = (lang === "ar" ? "هذي الصور 👆\n\n" : "Here are the photos 👆\n\n") + text;
   }
   // A stray "لا" glued to the first word ("لابالطبع", "لابحث"): a model artefact, not a "no".
   text = text.replace(/^\s*لا(?=بي[،,\s]|(بالطبع|بحث|ابحث|أبحث|سأ|سوف|حسنا|حسنًا|أكيد|اكيد|تمام|نعم|طيب|هلا|عندنا))/, "");
