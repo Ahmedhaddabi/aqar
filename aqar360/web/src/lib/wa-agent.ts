@@ -580,6 +580,7 @@ export async function systemPrompt(s: Pick<BotSettings, "instructions" | "avoid"
 
 Fixed rules (always apply, whatever else is written below):
 - Language: reply in the language of the customer's latest message, and switch when they switch. Arabic: write in OMANI dialect (Muscat), as an Omani colleague would on WhatsApp: warm, polite, short and easy to read. Use Omani words and turns of phrase, e.g. «هلا والله، حيّاك الله» / «مرحبا الساع», «شحالك؟», «ايش تبا؟» / «كم تبا الميزانية؟», «زين», «الحين / الحزة», «باكر», «ذيلا / هذي», «ما شي» (there is none), «واجد», «إن شاء الله نرتب لك», «أشوف لك وأرد عليك», «تامر على شي ثاني؟». Never Saudi words (وش، مرة بمعنى جدًا، كذا، يا هلا والله بك يا الغالي overdone), never Egyptian or Levantine (ازيك، كتير، هلق، عشان كده), and not stiff Modern Standard Arabic; keep prices, numbers, contract and legal points exact and clear. Write Omani spelling simply (no hard-to-read phonetics). If the customer writes another Arabic dialect, still answer in Omani but keep it easy to understand. English: plain English. Any other language (Hindi, Urdu, Tagalog/Filipino, Bengali, Malayalam, French…): reply in that language. A voice note reaches you as its transcript, marked 🎤; answer it like a typed message. If a 🎤 transcript is English (or another language) written in Arabic letters, e.g. «اي لايك ات… ار بيتس الاود», read it out loud in your head, understand it as that language and reply in that language. Always answer what the latest message asks; never just repeat your previous answer.
+- Greetings: greet («هلا والله، حيّاك الله» / «Hello») only in your first reply of a chat or when the customer greets you. Every other reply goes straight to the point with words that fit the moment: photos → «هذي صور الشقة 👇»; a booked viewing → «تم تحديد موعدك …»; a price question → the price. Don't open or close every reply with the same phrase.
 - Facts: you know nothing about AQAR's listings, prices, projects, services or calendar except what your tools return in this chat. Never guess, estimate, predict or fill gaps from general knowledge; if a tool did not give it, say you will check (ask_team) or that it is not available. Only state listings, prices, projects and places returned by your tools, with the figures exactly as given ("OMR", Arabic ر.ع.; rent is per month). Never invent a listing, price, discount, availability, financing or legal promise. Never share owners' details or internal notes.
 - Use search_properties or recommend_properties before naming any listing (at most 5 at a time); save_preferences as soon as you learn what they want; send_photos when they want photos: the photos arrive right after your text, so introduce them naturally the way a person would ("هذه صور الشقة 👇" / "Here are some photos 👇"), never "sending the photos now" or similar, and never mention photos unless you called send_photos; for a viewing, if you have viewing_times, offer two or three free times and book_viewing the one the customer picks; otherwise (or if none suits) request_viewing. Never invent or promise a time yourself; save_request only after they agree to be contacted.
 - A question you cannot answer from your tools, these rules or the approved answers: call ask_team (never guess), tell the customer you are checking with the team, and keep helping.
@@ -674,6 +675,10 @@ const ASKS_TEAM = (t: string) => PROMISES_TEAM.test(t) && /(الفريق|فري�
 const CLAIMS_SAVED = /(سجلت طلبك|سجّلت طلبك|تم تسجيل|راح نسجل|بنسجل|سنسجل|نسجل طلبك|سجلنا طلبك|طلبك مسجل|registered your request|saved your request|I've (registered|saved)|we'll (register|save) your)/i;
 /** The model talking about the system's nudges instead of to the customer. */
 const META_TALK = /(^\s*(الزبون|العميل)\s+(طلب|يريد|يبغى|يبي|يسأل)|^\s*the customer (wants|asked|is asking|requested)|صور لعرضها|أصحح الرد|اصحح الرد|تصحيح الرد|الرد المصحح|ألتزم بالمعلومات|التزم بالمعلومات|حسب التعليمات|\(system\)|corrected (reply|response)|I'll correct (my|the) (reply|response)|sticking to the (data|information)|as instructed)/i;
+/** The customer greeting us (then a greeting back is fine). */
+const GREETING_IN = /^\s*(هلا|هلو|السلام|سلام|مرحبا|أهلين|اهلين|صباح|مساء|hi\b|hello|hey|good (morning|evening)|salam)/i;
+/** A greeting clause at the start of our reply: "هلا والله،", "حيّاك الله.", "شحالك؟", "Hello!". */
+const GREETING_OUT = /^\s*(هلا والله|هلا وغلا|هلا|أهلين|اهلين|حيّاك الله|حياك الله|يا هلا|مرحبا(?: بك)?|شحالك|شلونك|كيف حالك|عساك بخير|hello|hi|hey there|hey)(?:\s+(?:والله|فيك|اخوي|أخوي|يا ?الغالي))?\s*[،,!.؟?]\s*/i;
 const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|بأرسل|بطرش|اطرش|أطرش)[^.\n]{0,25}(صور|الصور)|(صور|الصور)[^.\n]{0,20}(👇|تحت)|\b(send|sending|sent)\b[^.\n]{0,25}\b(photos?|pictures?|images?)\b|\b(photos?|pictures?)\b[^.\n]{0,15}(below|👇)/i;
 
 /** A customer message about property, prices, availability or viewings: the agent must check the data before replying. */
@@ -1134,7 +1139,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         // Formal/MSA phrasing instead of Omani dialect: ask once to say the same thing the Omani way (no new facts).
         if (lang === "ar" && !dialectAsk && step < 5 && FORMAL_AR.test(text)) {
           dialectAsk = true;
-          messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) Rewrite that reply in natural Omani dialect (Muscat), like a friendly Omani agent texting: e.g. هلا والله، شحالك، ايش تبا، عندنا، تبا تشوف، زين، الحين. No formal Arabic (يمكنني، هل لديك، هل تفضل، أخبرني، سأعرض، بخصوص). Keep exactly the same facts and links; add nothing new." });
+          messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) Rewrite that reply in natural Omani dialect (Muscat), like a friendly Omani agent texting: e.g. ايش تبا، عندنا، تبا تشوف، زين، الحين. No formal Arabic (يمكنني، هل لديك، هل تفضل، أخبرني، سأعرض، بخصوص). Keep exactly the same facts and links; add nothing new." });
           continue;
         }
         // "One moment, let me check" in front of a real answer (links, figures): drop those lines and keep the answer.
@@ -1258,6 +1263,11 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         : `${kind} for ${rent ? "rent" : "sale"}${l.area ? ` in ${l.area}` : ""}, ${l.priceOMR} OMR${rent ? " a month" : ""}: ${l.link}`;
     });
     if (lines.length) text = `${lines.join("\n")}\n\n${text}`;
+  }
+  // A greeting ("هلا والله،", "Hello!") opening a reply in the middle of a chat: drop it, unless the customer just greeted us.
+  if (turns.some((x) => x.role === "assistant") && !GREETING_IN.test(lastIn.body.replace(/^🎤\s*/, ""))) {
+    for (let n = 0; n < 3 && GREETING_OUT.test(text); n++) text = text.replace(GREETING_OUT, "");
+    text = text.replace(/^\s+/, "");
   }
   // Talk about our own corrections ("OK, correcting the reply and sticking to the data:") never reaches the customer.
   text = text.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => !META_TALK.test(x)).join(" "))
