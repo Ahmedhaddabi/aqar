@@ -1762,6 +1762,28 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       }
     }
   }
+  // The model listed viewing times itself, but the customer asked for a day / part of day none of them is on
+  // ("tomorrow afternoon"): say so plainly first, and offer to send that time to the team.
+  if (v2 && text && !ctx.handedOver && !ctx.booked && ctx.used?.includes("viewing_times") && !ctx.used?.includes("request_viewing") && !ctx.used?.includes("book_viewing")) {
+    const ask = ctx.lastAsk ?? "";
+    const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ask) ? 1 : /(اليوم|today)/i.test(ask) ? 0 : -1;
+    const pm = /(العصر|عصر|المغرب|المسا|مساء|بالليل|بعد الظهر|afternoon|evening|\bpm\b)/i.test(ask);
+    const am = !pm && /(الصبح|الصباح|صباح|morning|\bam\b)/i.test(ask);
+    const codes = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()) || ask.toUpperCase().includes(String(l.code).toUpperCase())).map((l) => l.code);
+    if ((rel >= 0 || pm || am) && codes.length === 1 && !/(ما (عندنا|عندي|في|فيه) (مواعيد|موعد|وقت)|مو متاح|غير متاح|مافي وقت|not available|no (free )?(slots?|times?)|isn'?t free|fully booked)/i.test(text)) {
+      const r = await runTool("viewing_times", { code: codes[0] }, ctx).catch(() => null) as { times?: { say: string; time?: string }[] } | null;
+      const muscat = (t: { time?: string }) => t.time ? new Date(new Date(t.time).getTime() + 4 * 3_600_000) : null;
+      const day0 = new Date(Date.now() + 4 * 3_600_000 + Math.max(rel, 0) * 86_400_000).toISOString().slice(0, 10);
+      const fits = (t: { time?: string }) => { const d = muscat(t); if (!d) return false; const h = d.getUTCHours();
+        return (rel < 0 || d.toISOString().slice(0, 10) === day0) && (!pm || h >= 12) && (!am || h < 12); };
+      if (r?.times?.length && !r.times.some(fits)) {
+        const when = lang === "ar" ? `${rel === 1 ? "باكر" : rel === 0 ? "اليوم" : ""}${pm ? " العصر" : am ? " الصبح" : ""}`.trim() : `${rel === 1 ? "tomorrow" : rel === 0 ? "today" : ""}${pm ? " afternoon" : am ? " morning" : ""}`.trim();
+        text = lang === "ar" ? `${when} ما عندي وقت فاضي للمعاينة. هذي أقرب المواعيد، وإذا تبا ${when} بالذات قول لي الساعة وأرسلها للفريق يأكدونها.\n\n${text}`
+          : `There's no free viewing time ${when}. These are the nearest ones; if you want ${when} specifically, tell me the hour and I'll send it to the team to confirm.\n\n${text}`;
+        (ctx.guard ??= []).push(`asked ${when}, listed times don't fit`);
+      }
+    }
+  }
   // Asked for our Instagram/social account when none is set: say so honestly with the website, and ask the team.
   // "I saw your Instagram ad for the villa, how much?" is a listing question, not a request for our account.
   // ("موقع" / "where" alone is not: "عندكم انستقرام او موقع؟" asks for the website.)

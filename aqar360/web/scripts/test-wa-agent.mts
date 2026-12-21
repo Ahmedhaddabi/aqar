@@ -570,6 +570,17 @@ try {
     () => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A1` } }] }),
     () => ({ text: "Free times: Sunday 15:00 or Monday 09:00. Which suits you?" })]) });
   check("invented viewing times: made to read the real calendar first", rit.status === "sent" && rit.text?.startsWith("Free times") === true, JSON.stringify(rit));
+  {
+    // "Tomorrow afternoon" asked, and the model lists other days' times: said plainly first, with the offer to ask the team.
+    const tmr = new Date(Date.now() + 4 * 3_600_000 + 86_400_000).toISOString().slice(0, 10);
+    await setBot({ viewingBlocks: [{ from: `${tmr}T00:00:00+04:00`, to: `${tmr}T23:59:00+04:00`, note: "test" }] });
+    const ta = await customerSays("+96890000134", `ابي اشوف ${tag}-A1 باكر العصر`);
+    made.contacts.push(ta.contactId);
+    const taOut = await agentReply(ta.contactId, ta.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A1` } }] }),
+      (req) => ({ text: `المواعيد المتاحة:\n1. ${String(lastToolResults(req)[0]?.times?.[0]?.say ?? "")}\nأي وقت يناسبك؟ ${tag}-A1` })]) });
+    check("asked 'tomorrow afternoon', none free then: said plainly before the other times", /^باكر العصر ما عندي وقت فاضي/.test(taOut.text ?? ""), taOut.text);
+    await db.delete(settings).where(eq(settings.key, "viewingBlocks"));
+  }
   const bc = await waIn(phone2, { type: "text", text: { body: "Sunday 15:00 please" } });
   const rbc = await agentReply(voiceIn.contactId, bc.inbound[0].messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "Got it! One moment, please...\n(Booking confirmed!)\nYour viewing is now scheduled!" })]) });
   check("'(Booking confirmed!)' without booking: never sent; a team request or a person instead", (rbc.status === "handover" || /viewing request/.test(rbc.text ?? "")) && !rbc.text?.includes("confirmed"), JSON.stringify(rbc));
