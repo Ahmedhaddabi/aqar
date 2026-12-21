@@ -692,6 +692,12 @@ try {
     const t2 = await agentReply(a.contactId, b.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "تم حجز موعد المعاينة! رابط: [رابط]" })]) });
     check("'book the first one' after real times: booked in code", t1.status === "sent" && /حجزت لك معاينة/.test(t2.text ?? ""), JSON.stringify({ t1: t1.text?.slice(0, 80), t2: t2.text }));
   }
+  {
+    const fr = await customerSays("+96890000096", `ابا معاينة ${tag}-A3 بس ما يناسبني الا يوم الجمعة الصبح`);
+    made.contacts.push(fr.contactId);
+    const frOut = await agentReply(fr.contactId, fr.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "أكيد، الشقة حلوة." })]) });
+    check("only Friday suits and no Friday time is free: the team gets a viewing request", /وصل طلب معاينة/.test(frOut.text ?? ""), frOut.text);
+  }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });

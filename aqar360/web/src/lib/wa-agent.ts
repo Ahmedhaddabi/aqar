@@ -1438,14 +1438,20 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const recent = [...turns.slice(-4).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
     const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "apartment"], [/فيل[اه]|فلل|villa/i, "villa"], [/محل|shop/i, "shop"], [/غرف[ةه]|room/i, "room"]];
     const kind = kinds.find(([re]) => re.test(ctx.lastAsk ?? ""))?.[1];
-    const byCode = [...recent.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1);
+    const byCode = [...recent.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1)
+      ?? catalog.list.find((l) => (ctx.lastAsk ?? "").toUpperCase().includes(String(l.code).toUpperCase()))?.code;
     const byArea = catalog.list.filter((l) => l.area && (ctx.lastAsk ?? "").includes(String(l.area).replace(/\s*\(.*\)/, ""))
       && (!kind || String(l.type ?? "").toLowerCase() === kind));
     const code = byCode ?? (byArea.length === 1 ? byArea[0].code : undefined);
     if (code) {
       const l = catalog.list.find((x) => x.code === code);
       const what = l ? (lang === "ar" ? `${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `${l.type}${l.area ? ` in ${l.area}` : ""}`) : code;
-      const r = picksTime ? null : await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { say: string }[] } | null;
+      let r = picksTime ? null : await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { say: string }[] } | null;
+      // The customer named the only day that suits them and none of our free times is on it: the team gets a request.
+      const DAYS: [RegExp, string, string][] = [[/(الجمع[ةه]|friday)/i, "الجمعة", "Friday"], [/(السبت|saturday)/i, "السبت", "Saturday"], [/(الأحد|الاحد|sunday)/i, "الأحد", "Sunday"],
+        [/(الإثنين|الاثنين|monday)/i, "الاثنين", "Monday"], [/(الثلاثاء|tuesday)/i, "الثلاثاء", "Tuesday"], [/(الأربعاء|الاربعاء|wednesday)/i, "الأربعاء", "Wednesday"], [/(الخميس|thursday)/i, "الخميس", "Thursday"]];
+      const day = DAYS.find(([re]) => re.test(ctx.lastAsk ?? ""));
+      if (day && r?.times?.length && !r.times.some((t) => t.say.includes(day[1]) || t.say.includes(day[2]) || (day[1] === "الاثنين" && t.say.includes("الإثنين")))) r = null;
       if (r?.times?.length) {
         (ctx.guard ??= []).push(`viewing asked, calendar checked in code ← ${text.slice(0, 120)}`);
         const list = r.times.slice(0, 4).map((t) => `- ${t.say}`).join("\n");
@@ -1745,7 +1751,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   }
   // Masculine/neutral address unless the customer said she is a woman.
   if (lang === "ar" && !/(انا بنت|أنا بنت|انا امرأة|أنا امرأة|انا طالبة|أنا طالبة|انا موظفة|أنا موظفة|اختك|أختك)/.test(ctx.convo ?? "")) {
-    text = text.replace(/قوليلي|قولي لي/g, "قول لي").replace(/(?<![\p{L}])تبين(?![\p{L}])/gu, "تبا");
+    text = text.replace(/قوليلي|قولي لي/g, "قول لي").replace(/(?<![\p{L}])قولي(?![\p{L}])/gu, "قول لي").replace(/(?<![\p{L}])تبين(?![\p{L}])/gu, "تبا");
   }
   // A JSON blob (tool arguments typed as text) never reaches the customer.
   if (/\{\s*"[a-z_]+"\s*:/i.test(text)) {
