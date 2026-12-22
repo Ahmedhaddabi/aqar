@@ -961,6 +961,16 @@ try {
     check("'هلا والله، ايش تبا؟' in front of the answer: the bare 'what do you want?' goes", !/ايش تبا/.test(flOut.text ?? "") && /380/.test(flOut.text ?? ""), flOut.text);
   }
   {
+    const ph = "+96890000180";
+    const d1 = await customerSays(ph, `كم ايجار ${tag}-A1؟`);
+    made.contacts.push(d1.contactId);
+    await agentReply(d1.contactId, d1.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `الإيجار 380 ريال بالشهر. http://localhost:3000/ar/properties/${tag}-A1` })]) });
+    const d2 = await customerSays(ph, "كم التأمين؟");
+    const dOut = await agentReply(d1.contactId, d2.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "الشقة موقعها هنا: https://www.google.com/maps?q=23.5,58.4\n\nإذا تبا معاينة قول لي." })]) });
+    check("'how much is the deposit?' (not in the listing): only the honest line and the listing link, nothing unrelated",
+      /^مبلغ التأمين مو مذكور/.test(dOut.text ?? "") && new RegExp(`properties/${tag}-A1`).test(dOut.text ?? "") && !/google/.test(dOut.text ?? ""), dOut.text);
+  }
+  {
     const cd = await customerSays("+96890000175", "تقبلون دفع بالبطاقة؟");
     made.contacts.push(cd.contactId);
     const cdOut = await agentReply(cd.contactId, cd.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "نعتذر منك، هذي سياسة الإيجار المعتمدة عندنا." })]) });

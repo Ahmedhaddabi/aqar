@@ -2463,7 +2463,10 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         summary: "العميل يسأل عن مبلغ التأمين، وهو مو مذكور في الإعلان (أُرسل تلقائيًا)." }, ctx).catch(() => null);
       const kept = text.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => !DEPOSIT.test(x)).join(" ")).join("\n").trim();
       const line = lang === "ar" ? "مبلغ التأمين مو مذكور في الإعلان، سألت الفريق وبيردون عليك هني إن شاء الله." : "The deposit isn't stated in the listing; I've asked the team and they'll reply here.";
-      text = kept ? `${kept.replace(/\n{3,}/g, "\n\n")}\n\n${line}` : line;
+      // Asked only about the deposit ("كم التأمين؟"): the answer is that line (and the listing's link), not whatever else the model wrote.
+      const onlyDeposit = (ctx.lastAsk ?? "").replace(DEPOSIT, "").replace(/(كم|قديش|شكثر|how much|what'?s|is|the|ال)/gi, "").replace(/[^\p{L}]/gu, "").length < 6;
+      const ref = shown[0] ?? catalog.list.find((l) => lastOurs.toUpperCase().includes(String(l.code).toUpperCase()));
+      text = onlyDeposit ? `${line}${ref ? `\n${ref.link}` : ""}` : kept ? `${kept.replace(/\n{3,}/g, "\n\n")}\n\n${line}` : line;
     }
   }
   // Commission, fees, bank finance, interest: nothing in our data; the team answers. Never a figure from the model.
