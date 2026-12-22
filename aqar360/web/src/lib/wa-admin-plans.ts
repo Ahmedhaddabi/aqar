@@ -13,7 +13,7 @@ const plan = { type: "string", enum: [...PLAN_KEYS], description: "basic = ال�
 const mode = { type: "string", enum: ["paid", "listing", "organic", "none"], description: "paid ads, listing, free (organic) post, or not included" };
 export const PLAN_TOOLS = [
   { name: "show_plans", description: "The marketing packages property owners buy: what customers see now (names, contents, platforms, published prices) and, separately, what is internal (costs, calculated prices, hidden items). The only source for anything about packages.",
-    parameters: obj({ detail: { type: "string", enum: ["customer_view", "prices", "costs"], description: "customer_view = contents and platforms; prices = all 18 prices; costs = production, platform fees, percentages" } }) },
+    parameters: obj({ detail: { type: "string", enum: ["customer_view", "prices", "costs"], description: "customer_view = contents and platforms; prices = all 18 prices; costs = what each package costs us in full, and the parts (shoot, platform fees, percentages)" } }) },
   { name: "set_plan_price", description: "Change, publish or hide the final price of a package. Give the new total in OMR, or change_pct (e.g. 10 or -5), or use_calculated. publish true = customers see it, false = hide it; leave publish out unless the admin said it.",
     parameters: obj({ plan: { type: "string", enum: [...PLAN_KEYS, "all"] }, purpose: { type: "string", enum: ["sale", "rent", "both"] }, days: { type: "string", enum: ["30", "60", "90", "all"] },
       total: { type: "number" }, change_pct: { type: "number" }, use_calculated: { type: "boolean" }, publish: { type: "boolean" } }, ["plan", "purpose", "days"]) },
@@ -37,6 +37,14 @@ export const PLAN_WRITES = ["set_plan_price", "edit_plan", "edit_plan_feature", 
 export const PLAN_READS = ["show_plans", "plan_orders"];
 export const isPlanTool = (name: string) => PLAN_WRITES.includes(name) || PLAN_READS.includes(name);
 
+/** "Basic, sale, 30 days, 345": one package, sale or rent, the period and a number are all there, so nothing is left to ask. */
+export function fullPriceOrder(text: string) {
+  const t = latin(text);
+  const plans = [/(أساسي|اساسي|بيسك|\bbasic\b)/i, /(متقدم|[اأ]دفانس|\badvanced\b)/i, /(احترافي|بريميوم|\bpremium\b)/i].filter((re) => re.test(t)).length;
+  const purpose = /(للبيع|البيع|\bsale\b|يجار|تأجير|\brent(al)?\b)/i.test(t), days = /\b(30|60|90)\s*(يوم|days?)/i.test(t);
+  return plans === 1 && purpose && days && /\d/.test(t.replace(/\b(30|60|90)\s*(يوم|days?)/gi, ""));
+}
+
 /** The admin is talking about the packages (not about a listing). */
 export const PLAN_TALK = /(باق[ةه]|الباقات|باقات|(ال)?(أساسي|اساسي)[ةه]|(ال)?متقدم[ةه]|(ال)?احترافي[ةه]|بريميوم|بيسك|ادفانس|أدفانس|\b(plans?|packages?|basic|advanced|premium)\b|AQ-O-?\d)/i;
 const PLAN_AREA = new RegExp(`${PLAN_TALK.source}|(منص[ةه]|منصات|سناب|يوتيوب|جوجل|قوقل|السوق المفتوح|عمان ريل|تيك توك|دوبيزل|لينكد|انستا|إنستا|فيسبوك|تكلف|تكاليف|رسوم|دولار|نسبة الإدارة|نسبة الادارة|سعر الإنتاج|سعر الانتاج|طلب)|\\b(platforms?|snap(chat)?|youtube|google|opensooq|oman ?real|tiktok|dubizzle|linkedin|instagram|facebook|costs?|fees?|usd|dollar|management|production|orders?)\\b`, "i");
@@ -52,6 +60,8 @@ export function planWriteAsked(name: string, text: string, lastBot: string) {
   const about = PLAN_AREA.test(text) || PLAN_AREA.test(lastBot);
   return about && (PLAN_VERB.test(text) || YES.test(text) || (STATES.test(text) && !QUESTION.test(text)) || (/^\s*[\d٠-٩.,٬]+\s*(ريال|omr|%|٪)?\s*$/i.test(text) && /[؟?]/.test(lastBot)));
 }
+/** A clear order about the packages ("add…", "remove…", "hide…"), not a question: it must end in a change, a question back, or a plain "not done". */
+export const planChangeAsked = (text: string) => PLAN_TALK.test(text) && !/AQ-\d/i.test(text) && PLAN_VERB.test(text) && !QUESTION.test(text);
 const latin = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/٫/g, ".").replace(/(\d)[,٬](?=\d{3})/g, "$1");
 const SPOKEN = [/(واحد|غرفة نوم|\bone\b)/i, /(غرفتين|حمامين|اثنين|ثنتين|\btwo\b)/i, /(ثلاث|\bthree\b)/i, /([أا]ربع|\bfour\b)/i, /(خمس|\bfive\b)/i, /((?<![\p{L}])ست(?!ود|ي)|\bsix\b)/iu, /(سبع|\bseven\b)/i, /(ثمان|\beight\b)/i];
 /** Money and percentages must be the admin's own numbers, never the model's: returns the ones they did not write. */
@@ -85,7 +95,9 @@ export async function runPlanTool(name: string, input: Record<string, unknown>, 
     }
     if (detail === "costs") {
       const missing = [...new Set(plans.flatMap((p) => PLAN_PURPOSES.flatMap((x) => { const c = calcPrice(p, channels, money, x, 30); return [...c.missing, ...c.notIncluded.map((n) => `${n} fee (not in the calculated price)`)]; })))];
-      return { internal_never_shown_to_customers: true, production_once_omr: Object.fromEntries(plans.map((p) => [p.key, p.productionPrice])), usd_rate: money.usdRate, usd_markup_pct: money.usdMarkupPct, management_pct: money.managementPct,
+      return { internal_never_shown_to_customers: true,
+        full_cost_to_us_omr: (await priceTable()).map((r) => `${r.plan} ${r.purpose} ${r.days} days: ${r.calculated ?? "not possible yet"}`), full_cost_note: "This is what a package costs us (shoot + platforms + management). It is the answer to 'what does it cost us'; the shoot alone is only one part.",
+        shoot_only_once_omr: Object.fromEntries(plans.map((p) => [p.key, p.productionPrice])), usd_rate: money.usdRate, usd_markup_pct: money.usdMarkupPct, management_pct: money.managementPct,
         card_payment_fee: money.payPct == null && money.payFixed == null ? "not entered" : `${money.payPct ?? 0}% + ${money.payFixed ?? 0} OMR, VAT on the fee ${money.payVatPct ?? 0}%`,
         platforms_per_30_days: channels.filter((c) => c.active).map((c) => `${c.nameEn}: ${[c.listingFee != null && `listing ${c.listingFee}`, c.saleFee != null && `sale ${c.saleFee}`, c.rentFee != null && `rent ${c.rentFee}`].filter(Boolean).join(", ") || "no fee entered"} ${c.currency}${c.vatRate ? `, VAT ${c.vatRate}% ${c.vatIncluded ? "included" : "added"}` : ""}`), missing };
     }

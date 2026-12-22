@@ -417,7 +417,7 @@ const en = {
     rights: "All rights reserved.", priceNote: "Prices are indicative and confirmed in your quotation.",
   },
   legalNames: {
-    terms: "Website terms", privacy: "Privacy policy", "marketing-consent": "Marketing consent",
+    terms: "Terms and conditions", privacy: "Privacy policy", "marketing-consent": "Marketing consent",
     "service-terms": "Service terms", "paid-media-terms": "Paid media terms", "payment-refunds": "Payments and refunds",
     "content-terms": "Content and rights", "supplier-terms": "Supplier terms", "careers-privacy": "Careers privacy notice",
     "consulting-terms": "Consulting terms",
@@ -846,7 +846,7 @@ const ar: Dictionary = {
     rights: "جميع الحقوق محفوظة.", priceNote: "الأسعار تقديرية وتُؤكد في عرض السعر.",
   },
   legalNames: {
-    terms: "شروط استخدام الموقع", privacy: "سياسة الخصوصية", "marketing-consent": "الموافقة التسويقية",
+    terms: "الشروط والأحكام", privacy: "سياسة الخصوصية", "marketing-consent": "الموافقة التسويقية",
     "service-terms": "شروط الخدمة", "paid-media-terms": "شروط الإعلانات المدفوعة", "payment-refunds": "الدفع والاسترداد",
     "content-terms": "المحتوى والحقوق", "supplier-terms": "شروط الموردين", "careers-privacy": "إشعار خصوصية الوظائف",
     "consulting-terms": "شروط الاستشارات",

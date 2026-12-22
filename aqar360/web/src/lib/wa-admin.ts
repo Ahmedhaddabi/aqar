@@ -20,7 +20,7 @@ import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBl
 import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, madeUpFact, openRouterChat, relayAnswer, toolCallInText } from "./wa-agent";
 import { refreshSite } from "./plans";
 import { textToHtml } from "./text";
-import { isPlanTool, numbersNotSaid, PLAN_TALK, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool } from "./wa-admin-plans";
+import { fullPriceOrder, isPlanTool, numbersNotSaid, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool } from "./wa-admin-plans";
 import { downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
 const OFFSET = 4 * 3_600_000;
@@ -456,9 +456,10 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
   const batch = `wa${Date.now()}`;
   const lastBotText = String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
-  let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false;
+  let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false;
   for (let step = 0; step < 6; step++) {
-    const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
+    const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: mustUse ? "required" : "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
+    mustUse = false;
     const msg = res.choices?.[0]?.message;
     // The model sometimes writes its tool call as text (DeepSeek markup or JSON): run it as a real call.
     const textCall = msg?.tool_calls?.length ? null : toolCallInText(msg?.content ?? "", step, FUNCTIONS.map((f) => f.function.name));
@@ -466,6 +467,22 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
     const calls = textCall ? [textCall] : msg?.tool_calls ?? [];
     if (!calls.length) {
       let reply = (msg?.content ?? "").trim();
+      // Anything about the packages is read from the system first: an answer or a question back ("you have two prices, which
+      // one?") written without looking is the model's own idea of what exists.
+      if (PLAN_TALK.test(text) && !/AQ-\d/i.test(text) && !lookup && !done.some(isPlanTool)) {
+        lookup = mustUse = true;
+        messages.push({ role: "assistant", content: reply }, { role: "user", content: `(system) You answered about the marketing packages without looking at them, so that reply was not sent. ${fullPriceOrder(text) ? "The admin's message has the package, sale or rent, the days and the number: call set_plan_price now." : "Make the change with the right package tool, or read show_plans (or plan_orders) first, then answer only from it."}` });
+        continue;
+      }
+      // An order about the packages ("add a line", "remove Snapchat") answered with a promise ("it will be removed") is not done.
+      if (planChangeAsked(text) && !done.some((n) => PLAN_WRITES.includes(n)) && (fullPriceOrder(text) || !/[؟?]/.test(reply))) {
+        if (!ordered) {
+          ordered = mustUse = true;
+          messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) Nothing has been changed yet and that reply was not sent. Make the change the admin asked for now, with the package tool that fits (price, name, a line of what it includes, a platform, costs, an order), using only the admin's own words and numbers." });
+          continue;
+        }
+        return { reply: /[\u0600-\u06FF]/.test(text) ? "ما تم التغيير، ما قدرت أنفذه. اكتب لي الباقة والتغيير بوضوح، مثلًا: «شيل سناب شات من الباقة المتقدمة»." : "Nothing was changed: I couldn't do it. Tell me the package and the change, e.g. \"remove Snapchat from the Advanced package\".", done, calls: calls_made };
+      }
       // A price or listing in the reply that no tool returned is invented: ask once more, then refuse to send it.
       // (The admin's own words count as a source here: "set AQ-1001 to 400" may be repeated back.)
       const invented = !!madeUpFact(reply, {
@@ -512,7 +529,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       const has = (...n: string[]) => calls_made.some((c) => n.includes(c.name));
       // "Change the Basic package price" is about the packages; a question back (which period?) is a fine answer there.
       const planPrice = PLAN_TALK.test(text) && !/AQ-\d/i.test(text);
-      const need = wantsPrice && planPrice ? (has(...PLAN_WRITES) || /[؟?]/.test(reply) ? null : "plan") : wantsPrice && !has("set_listing_price") ? "price" : wantsSend && !has("matching_customers", "send_listing") ? "send" : null;
+      const need = wantsPrice && planPrice ? (has(...PLAN_WRITES) || (/[؟?]/.test(reply) && !fullPriceOrder(text)) ? null : "plan") : wantsPrice && !has("set_listing_price") ? "price" : wantsSend && !has("matching_customers", "send_listing") ? "send" : null;
       if (need && !pushed && !failedTool && !fakeFixed && !dealRefused) {
         pushed = true;
         messages.push({ role: "assistant", content: reply }, { role: "user", content: need === "plan"

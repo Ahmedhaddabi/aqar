@@ -13,7 +13,7 @@ import { recalcInvoice } from "@/lib/invoices";
 import { acceptOffer, addOrderCost, changeAskingPrice, confirmAvailable, countsFor, createOrder, filesOpenUntil, moveOrder, orderById, orderCalc, orderMoney, ordersOverview, renewOrder, runPlanOrders, saveDetails, sendFiles, setOrderPrice, tickTask } from "@/lib/plan-orders";
 import { addTerms, approveTerms, belowCost, calcPrice, editChannel, editFeature, editPlan, internalPlans, plansText, priceTable, publicPlans, setMoney, setPrice, termsList, undoLast } from "@/lib/plans";
 import { adminAssistant, runAdminTool } from "@/lib/wa-admin";
-import { numbersNotSaid, planWriteAsked, runPlanTool } from "@/lib/wa-admin-plans";
+import { numbersNotSaid, planWriteAsked, fullPriceOrder, planChangeAsked, runPlanTool } from "@/lib/wa-admin-plans";
 import { agentReply, type ChatRequest, type ChatResponse } from "@/lib/wa-agent";
 import { aboutPlans, planReplyFault } from "@/lib/wa-agent-plans";
 import { handleWebhook } from "@/lib/whatsapp";
@@ -138,6 +138,18 @@ try {
   check("admin chat: a number they never wrote is refused", (await publicPlans("en"))[0].prices.some((p) => p.total === 310));
   const fake = await adminAssistant(admin.contactId, "غير سعر الباقة الأساسية للبيع 30 يوم إلى 320", { chat: ai({ text: "تم تغيير السعر إلى 320 ريال." }) });
   check("admin chat: 'done' without doing it is never sent", !/تم تغيير/.test(JSON.stringify(fake)), fake);
+  const madeUp = await adminAssistant(admin.contactId, "خل سعر الباقة الأساسية للبيع 30 يوم 315 ريال", { chat: ai({ text: "عندك سعرين للباقة الأساسية: 30 يوم و60 يوم. أي واحد تبا تغيره؟" }, { tools: [{ name: "set_plan_price", input: { plan: "basic", purpose: "sale", days: "30", total: 315 } }] }, { text: "تم، صار 315 ريال." }) });
+  check("admin chat: a question made up without looking is not sent, the change is made", !/سعرين/.test(madeUp!.reply) && (await publicPlans("en"))[0].prices.some((p) => p.total === 315), madeUp);
+  await undoLast(who);
+  check("admin chat: a complete price order needs no question", fullPriceOrder("خل سعر الباقة الأساسية للبيع ٣٠ يوم ٣٤٥") && !fullPriceOrder("غير سعر الباقة الأساسية إلى 345") && !fullPriceOrder("كم سعر الباقة الأساسية للبيع 30 يوم؟"));
+  const promised = await adminAssistant(admin.contactId, "شيل سناب من المتقدمة", { chat: ai({ text: "سيتم إزالة سناب شات من الباقة المتقدمة." }, { tools: [{ name: "show_plans", input: {} }] }, { text: "سيتم إزالة سناب." }, { tools: [{ name: "edit_plan_platform", input: { platform: "Snapchat", in_advanced: "none" } }] }, { text: "تم، شلت سناب من المتقدمة." }) });
+  check("admin chat: a promise is not enough, the platform is really removed", /تم/.test(promised!.reply) && !JSON.stringify((await publicPlans("en"))[1]).includes("Snap"), promised);
+  await undoLast(who);
+  const never = await adminAssistant(admin.contactId, "ضيف للباقة الأساسية جولة 360", { chat: ai({ text: "راح أضيفها الحين." }) });
+  check("admin chat: an order that was not done is said to be not done", /ما تم/.test(never!.reply), never);
+  check("admin chat: questions are not orders", !planChangeAsked("كم تكلفنا الباقة المتقدمة داخليا؟") && !planChangeAsked("ايش الطلبات المفتوحة للباقات؟") && planChangeAsked("اخفي الباقة الاحترافية من الموقع"));
+  const costs = await runPlanTool("show_plans", { detail: "costs" }, wa) as { full_cost_to_us_omr: string[] };
+  check("WhatsApp: what a package costs us in full, not only the shoot", costs.full_cost_to_us_omr.length === 18, costs);
 
   // ---- An order ---------------------------------------------------------------------------------------------------------------
   const form = { plan: "basic", purpose: "sale", days: 30, property_type: "Villa", location: "al-khuwair", asking_price: 90000, email: `${tag}@example.com`, full_name: "Test Owner", phone: phones[0],
@@ -215,6 +227,8 @@ try {
   check("agent: someone else's order is not in the prompt", !JSON.stringify(seen).includes("/portal/plan/"), r8);
   check("routing: a listing question stays with the listings", !aboutPlans("كم ايجار الشقة في الخوير؟", "", pub, []) && !aboutPlans("ابا شقة للايجار", "", pub, []) && !aboutPlans("do you have a villa to rent?", "", pub, []));
   check("routing: package questions are recognised", ["ايش الباقات عندكم؟", "بكم تسوقون فيلتي؟", "what marketing packages do you have?", "how much do you charge to market my flat?", "شو الفرق بين الباقة الأساسية والمتقدمة؟"].every((q) => aboutPlans(q, "", pub, [])));
+  check("routing: 'what does it cost you?' after a package answer stays with the packages", aboutPlans("وكم تكلفكم انتو؟ كم تدفعوا للإعلانات؟", "السعر يحدده الفريق: https://x.example/ar/market-my-property", pub, [])
+    && aboutPlans("إذا بعت البيت بنفسي ترجعون فلوسي؟", "لا، الباقة الأساسية ما فيها تصوير جوي.", pub, []));
   const now = await publicPlans("ar");
   check("guard: the right number on the wrong package", !!planReplyFault("الباقة المتقدمة للبيع 30 يوم 350 ريال", { ask: "", said: "", plans: now, orders: [] }) && !planReplyFault("الباقة الأساسية للبيع 30 يوم 350 ريال", { ask: "", said: "", plans: now, orders: [] }));
   check("guard: percentages and periods we do not publish", !!planReplyFault("نسبتنا 10% من السعر", { ask: "", said: "", plans: now, orders: [] }) && !!planReplyFault("نجهز الفيديو خلال 5 يوم", { ask: "", said: "", plans: now, orders: [] }));
