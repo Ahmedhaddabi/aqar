@@ -1704,8 +1704,12 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         const madeUp = !!madeUpWhat;
         // A property question ("ويش عندكم", "شوفلي بوشر") answered without looking anything up counts too.
         // "Nearest to the area you asked for" from the search's nearestElsewhere is real; landmarks still are not.
+        // A line copied from a listing's own text ("جميع الخدمات قريبة من الشقة") is the listing speaking, not a made-up surrounding.
+        const squash = (x: string) => x.replace(/[\s\p{P}\u064B-\u0652]/gu, "");
+        const abouts = catalog.list.map((l) => squash(String(l.about ?? "")));
+        const ownLines = text.split("\n").filter((ln) => { const q = squash(ln.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, "")); return !(q.length >= 8 && abouts.some((a) => a.includes(q))); }).join("\n");
         const nearMadeUp = v2 && !SELLER.test(ctx.lastAsk ?? "") && !ctx.used?.includes("property_details") && (ctx.nearest?.length ? LANDMARK_TALK : NEAR_TALK)
-          .test(text.replace(/(nearby|close|near)\s+(areas?|options?|listings?|places)|(other\s+)?areas?\s+(nearby|close by)|(مناطق|خيارات|عقارات)\s+(ثانية\s+)?قريب\S*/gi, ""));
+          .test(ownLines.replace(/(nearby|close|near)\s+(areas?|options?|listings?|places)|(other\s+)?areas?\s+(nearby|close by)|(مناطق|خيارات|عقارات)\s+(ثانية\s+)?قريب\S*/gi, ""));
         // With the listings already in front of it, a property answer without a tool call is fine as long as every fact
         // checks out; only play-acting a search still counts.
         const fakeSearch = madeUp || (!ctx.looked && ((!catalog.list.length && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || ACTS_OUT.test(text) || (SAYS_CHECKING.test(text) && !ASKS_TEAM(text) && !/[؟?]/.test(text)) || (!catalog.list.length && /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text))))

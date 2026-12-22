@@ -980,6 +980,14 @@ try {
     check("3 rooms said one message earlier, a 2-bedroom shown after the budget: the difference is said", /بـ 3 غرف نوم/.test(rOut.text ?? ""), rOut.text);
   }
   {
+    const nr = await customerSays("+96890000182", `ابي تفاصيل ${tag}-A1`);
+    made.contacts.push(nr.contactId);
+    let calls = 0;
+    const nrOut = await agentReply(nr.contactId, nr.messageId, { waitMs: 0, chat: fakeAi([() => { calls++; return { text: `الشقة للإيجار بـ 380 ريال بالشهر:\n- شقة قريبة من الجامعة\nhttp://localhost:3000/ar/properties/${tag}-A1` }; },
+      () => { calls++; return { text: "retry" }; }, () => { calls++; return { text: "retry" }; }]) });
+    check("a 'near' line copied from the listing's own text is not treated as made-up surroundings (no retry)", calls === 1 && /قريبة من الجامعة/.test(nrOut.text ?? ""), `${calls} ${nrOut.text}`);
+  }
+  {
     const cd = await customerSays("+96890000175", "تقبلون دفع بالبطاقة؟");
     made.contacts.push(cd.contactId);
     const cdOut = await agentReply(cd.contactId, cd.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "نعتذر منك، هذي سياسة الإيجار المعتمدة عندنا." })]) });
