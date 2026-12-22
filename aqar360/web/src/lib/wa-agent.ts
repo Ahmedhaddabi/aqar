@@ -233,6 +233,10 @@ type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: 
   booked?: boolean; saved?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[]; v2?: boolean; lastAsk?: string;
   /** The whole chat so far (both sides), to check a listing was really talked about. */
   convo?: string;
+  /** The customer's last messages (newest first) and our last one, to see which viewing time they really chose. */
+  theySaid?: string[]; weSaid?: string; bookingInCode?: boolean;
+  /** The one listing the chat is about now: the last one we opened or named alone. */
+  focus?: string;
   /** The nearest listings found when the area asked for had none: code, area names and price, to see if the reply offers them. */
   nearest?: { code: string; names: string[]; price: number | null }[];
   /** Listings that exclude this customer by who they said they are (women-only room for a man…): code → reason. */
@@ -303,9 +307,32 @@ function offersNearest(text: string, nearest: NonNullable<Ctx["nearest"]>) {
     || (n.price != null && n.names.some((w) => t.includes(w.toLowerCase())) && t.includes(String(Math.round(n.price)))));
 }
 
+/** The day, part of day or hour the customer asked to see a place ("السبت الساعة 4", "tomorrow afternoon"), and whether a free time fits it. */
+export function viewingWish(ask: string) {
+  const night = /(الليل[ةه]|هالليل[ةه]|tonight)/i.test(ask);
+  const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ask) ? 1 : night || /(اليوم|today)/i.test(ask) ? 0 : -1;
+  const WD: [RegExp, number, string, string][] = [[/(الأحد|الاحد|sunday)/i, 0, "الأحد", "Sunday"], [/(الإثنين|الاثنين|monday)/i, 1, "الاثنين", "Monday"], [/(الثلاثاء|tuesday)/i, 2, "الثلاثاء", "Tuesday"],
+    [/(الأربعاء|الاربعاء|wednesday)/i, 3, "الأربعاء", "Wednesday"], [/(الخميس|thursday)/i, 4, "الخميس", "Thursday"], [/(الجمع[ةه]|friday)/i, 5, "الجمعة", "Friday"], [/(السبت|saturday)/i, 6, "السبت", "Saturday"]];
+  const wd = rel < 0 ? WD.find(([re]) => re.test(ask)) : undefined;
+  const pm = night || /(العصر|عصر|المغرب|المسا|مساء|بالليل|بعد الظهر|afternoon|evening|(?<![a-z])pm\b)/i.test(ask);
+  const am = !pm && /(الصبح|الصباح|صباح|morning|\d\s*am\b)/i.test(ask);
+  // "الساعه ٣ مناسب" / "at 3": an hour with no day. 1–7 means the afternoon (viewings run in the day).
+  const L = LATIN(ask);
+  const hm = L.match(/(?:الساع[ةه]|\bat)\s*(\d{1,2})(?![\d.])/i) ?? L.match(/(?<![\d:.])(\d{1,2})(?::\d{2})?\s*(?:العصر|المغرب|الظهر|الصبح|صباح|مساء|بالليل|pm\b|am\b)/i);
+  const hr = hm ? ((Number(hm[1]) <= 7 || pm) && !am && Number(hm[1]) < 12 ? Number(hm[1]) + 12 : Number(hm[1])) : -1;
+  const day0 = new Date(Date.now() + 4 * 3_600_000 + Math.max(rel, 0) * 86_400_000).toISOString().slice(0, 10);
+  const fits = (t: { time?: string }) => {
+    if (!t.time) return false;
+    const d = new Date(new Date(t.time).getTime() + 4 * 3_600_000), h = d.getUTCHours();
+    return (rel < 0 || d.toISOString().slice(0, 10) === day0) && (!wd || d.getUTCDay() === wd[1]) && (!pm || h >= 12) && (!am || h < 12) && (hr < 0 || h === hr);
+  };
+  return { night, rel, wd, pm, am, hr, fits, any: rel >= 0 || !!wd || pm || am || hr >= 0 };
+}
+
 export async function runTool(name: string, input: Record<string, unknown>, ctx: Ctx): Promise<unknown> {
   ctx.used?.push(name);
   if (["search_properties", "recommend_properties", "property_details", "compare_properties", "search_projects", "viewing_times", "send_photos", "request_viewing", "book_viewing"].includes(name)) ctx.looked = true;
+  if (["property_details", "send_photos", "viewing_times", "request_viewing", "book_viewing"].includes(name) && /^\S+-\S*\d$/.test(String(input.code ?? "").trim())) ctx.focus = String(input.code).trim().toUpperCase();
   const ids = (v: unknown) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger).slice(0, 20) : []);
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
@@ -503,8 +530,21 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     if (name === "viewing_times") {
       const fmt = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" });
       // (all: every free slot in the calendar window, for checks in code; the model gets the nearest few.)
-      const times = (input.all === true ? days.flatMap((d) => d.slots) : days.slice(0, 5).flatMap((d) => d.slots.slice(0, 2)).slice(0, 6)).map((t) => ({ time: t.toISOString(), say: fmt.format(t) }));
-      return times.length ? { code: row.p.code, times } : { code: row.p.code, times: [], note: "No free time soon. Use request_viewing." };
+      const say = (t: Date) => ({ time: t.toISOString(), say: fmt.format(t) });
+      if (input.all === true) return { code: row.p.code, times: days.flatMap((d) => d.slots).map(say) };
+      // What the customer asked for comes first ("Saturday at 4"); the rest is a sample, and each day's real opening is given
+      // with it, so "only 9 and 10 are free" is never said when the afternoon is free too.
+      const wish = viewingWish(ctx.lastAsk ?? "");
+      const near = days.slice(0, 5).flatMap((d) => d.slots.slice(0, 2)).slice(0, 6);
+      const fit = wish.any ? days.flatMap((d) => d.slots).filter((t) => wish.fits({ time: t.toISOString() })) : [];
+      const times = (fit.length ? fit.slice(0, 6) : near).map(say);
+      const hour = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" });
+      const dayName = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Muscat" });
+      const free_by_day = days.filter((d) => d.slots.length).slice(0, 7).map((d) => `${dayName.format(d.slots[0])}: ${d.slots.map((t) => hour.format(t)).join("، ")}`);
+      return times.length ? { code: row.p.code, times, free_by_day,
+        note: fit.length ? "These are free and are what the customer asked for: offer exactly these. If they named one exact day and hour, that is their choice: book it."
+          : wish.any ? "Nothing is free for the day or hour the customer asked for: say that first, then offer these nearest times."
+          : "A few of the free times. Every free time is in free_by_day; never say these are the only ones." } : { code: row.p.code, times: [], note: "No free time soon. Use request_viewing." };
     }
     if (ctx.pickInCode) {
       // Models often book the wrong line ("٣" booked as the first time): the system books the line they picked.
@@ -519,17 +559,30 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const direct = new Date(raw);
     const wall = /^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})/.exec(raw);
     const asMuscat = wall ? new Date(`${wall[1]}T${wall[2].padStart(2, "0")}:${wall[3]}:00+04:00`) : null;
-    const at = slots.find((t) => t.getTime() === direct.getTime()) ?? (asMuscat ? slots.find((t) => t.getTime() === asMuscat.getTime()) : undefined)
+    let at = slots.find((t) => t.getTime() === direct.getTime()) ?? (asMuscat ? slots.find((t) => t.getTime() === asMuscat.getTime()) : undefined)
       ?? (Number.isNaN(direct.getTime()) ? undefined : direct);
     if (!at) return { ok: false, error: "Use a time exactly as viewing_times returned it." };
+    // "Ok, book it" after they asked for Sunday at 5 and we listed other times is no choice of one of ours: the time booked
+    // must be the one they named, or the only one we offered.
+    if (ctx.v2 && ctx.theySaid && !ctx.bookingInCode) {
+      const wish = ctx.theySaid.map(viewingWish).find((w) => w.any);
+      // They named an exact day and hour and it is free: that is what "ok, book it" means.
+      const exact = wish && wish.hr >= 0 && (wish.wd || wish.rel >= 0) ? slots.find((t) => wish.fits({ time: t.toISOString() })) : undefined;
+      if (exact) at = exact;
+      const offered = new Set(LATIN(ctx.weSaid ?? "").match(/\d{1,2}[:٫]\d{2}/g) ?? []).size;
+      if (wish ? !wish.fits({ time: at.toISOString() }) : offered !== 1) return { ok: false, error: wish
+        ? "Not booked: this is not the time the customer asked for, and they have not chosen it. Say plainly whether the time they asked for is free (call viewing_times), and ask which time they want. Never say it is booked."
+        : "Not booked: the customer has not chosen one of the times yet. Ask which one they want. Never say it is booked." };
+    }
     const booked = await bookForChat({ contactId: ctx.contactId, propertyId: row.p.id, requestId: open?.id ?? null, agentId: open?.assignedTo ?? null, at,
       note: `Booked on WhatsApp by the agent for ${ctx.contact.name}` });
     if (!booked.ok) return { ok: false, error: booked.reason === "taken" ? "That time was just taken; offer other times from viewing_times."
       : booked.reason === "limit" ? "The customer already has the most upcoming viewings allowed; use request_viewing." : "Online booking is switched off." };
     ctx.booked = true;
-    const when = new Intl.DateTimeFormat("ar-OM", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(at);
+    const spoken = (l: string) => new Intl.DateTimeFormat(l, { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(at);
+    const when = spoken("ar-OM");
     await tellAdmin(ctx.dryRun, `📅 حجز معاينة جديد\n${ctx.contact.name} (${ctx.contact.phone})\nالعقار: ${row.p.code}\nالموعد: ${when}`);
-    return { ok: true, note: "Booked. Our team was told.", see_or_change: portalLink(ctx.contactId) };
+    return { ok: true, booked_time: spoken(ctx.lang === "ar" ? "ar-OM" : "en-GB"), note: "Booked for exactly booked_time: tell the customer that day and hour. Our team was told.", see_or_change: portalLink(ctx.contactId) };
   }
 
   if (name === "request_viewing") {
@@ -1009,7 +1062,9 @@ const COMMON_WORD_PLACES = new Set(["صور", "غلا", "روي", "Sur", "Ruwi"]
 function hasPlace(text: string, place: string) {
   if (COMMON_WORD_PLACES.has(place)) return false;
   const esc = place.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`(^|[^\\p{L}])[وبلف]?${esc}($|[^\\p{L}])`, "u").test(text);
+  // "للخوض" is ل + الخوض: the alef is dropped.
+  const lil = esc.startsWith("ال") ? `|[وف]?لل${esc.slice(2)}` : "";
+  return new RegExp(`(^|[^\\p{L}])([وبلف]?${esc}${lil})($|[^\\p{L}])`, "u").test(text);
 }
 
 /**
@@ -1202,6 +1257,16 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     const n = m[1].replace(",", ".");
     if (!new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}(?![\\d])`).test(LATIN(`${src.tools} ${src.said} ${src.customer}`))) return `distance ${m[0]}`;
   }
+  // "Bawshar is generally close to the airport": near something only when a tool or the listing's own text says so.
+  const NEARBY: [RegExp, RegExp][] = [[/مطار|airport/i, /مطار|airport/i], [/بحر|شاط[ئي]|كورنيش|\bsea\b|beach|corniche/i, /بحر|شاط[ئي]|كورنيش|\bsea\b|beach|corniche/i], [/مول|\bmalls?\b/i, /مول|\bmall/i], [/مدرس|مدارس|schools?/i, /مدرس|مدارس|school/i],
+    [/مستشف|hospital/i, /مستشف|hospital/i], [/جامع[ةه]|universit/i, /جامع[ةه]|universit/i], [/الشارع العام|الخط السريع|highway/i, /الشارع العام|الخط السريع|highway/i]];
+  const backed = `${src.tools} ${src.said} ${(src.listings ?? []).map((l) => l.about ?? "").join(" ")}`;
+  for (const part of text.split(/\n|(?<=[.!؟?])\s+/)) {
+    if (/[؟?]\s*$/.test(part.trim())) continue;
+    const m = part.match(/(?:قريب[ةه]?\s*(?:من|ل)|بالقرب من|جنب|near(?: to)?\b|close to|next to|minutes from)\s*([^.،,\n]{3,30})/i);
+    const mark = m && NEARBY.find(([re]) => re.test(m[1]));
+    if (mark && !mark[1].test(backed) && !/(ما يذكر|مو مذكور|غير مذكور|not (mentioned|say|listed))[^.،,]{0,12}$/i.test(part.slice(0, m!.index))) return `near ${m![1].trim()}`;
+  }
   // "We have no flats for rent" while the catalogue has one: a false "nothing".
   if (src.listings?.length) {
     const TYPES: [RegExp, string][] = [[/شق[ةه]|شقق|flats?|apartments?/i, "apartment"], [/فيل[اه]|فلل|villas?/i, "villa"], [/محل|محلات|shops?/i, "shop"], [/غرف[ةه]?|rooms?/i, "room"]];
@@ -1209,7 +1274,12 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
       const t = TYPES.find(([re]) => re.test(m[2]));
       if (!t || /(في|بـ?\s*\d|in\s|under|below|بأقل|اقل|أقل|ميزاني|budget|حدود)/i.test(m[2])) continue;
       const rentW = /(إيجار|ايجار|rent)/i.test(m[2]), saleW = /(بيع|sale|buy)/i.test(m[2]);
-      const has = (src.listings as { type?: string | null; purpose?: string }[]).some((l) => String(l.type ?? "").toLowerCase() === t[1]
+      // "No furnished 2-bedroom flats": true or false for exactly what it says. A condition we can't check is left to the fact check.
+      const what = LATIN(m[2]), beds = Number(what.match(/(\d+)[- ]?(bed|bd|غرف)/i)?.[1] ?? (/(غرفتين|two[- ]bed)/i.test(what) ? 2 : /(three[- ]bed|ثلاث غرف)/i.test(what) ? 3 : NaN));
+      const furn = /(un|غير )\s*(furnished|مؤثث)/i.test(what) ? false : /(furnished|مؤثث|مفروش)/i.test(what) ? true : null;
+      if (/(عوائل|عائل|famil|عزاب|bachelor|pool|بركة|مسبح|cheap|أرخص|ارخص|sea|بحر|أكبر|اكبر|bigger|other|another|ثاني|غيرها|تناسب|مناسب|match|suit)/i.test(what)) continue;
+      const has = (src.listings as { type?: string | null; purpose?: string; bedrooms?: number | null; furnished?: string | null }[]).some((l) => String(l.type ?? "").toLowerCase() === t[1]
+        && (Number.isNaN(beds) || l.bedrooms === beds) && (furn == null || /^(furnished|مؤثث)/i.test(String(l.furnished ?? "")) === furn)
         && (!rentW || String(l.purpose ?? "").startsWith("rent")) && (!saleW || !String(l.purpose ?? "").startsWith("rent")));
       if (has) return `nothing-type ${t[1]}`;
     }
@@ -1249,6 +1319,8 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   const said = ` ${LATIN(src.said)} ${LATIN(src.customer)} `;
   const inWords = (n: string) => new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}([^\\d]|$)`).test(said);
   for (const x of text.matchAll(ROOMS)) {
+    // "No 3-bedroom flats": not a claim about a listing's rooms (whether it is true is checked above).
+    if (/((?<![\p{L}])(ما عندنا|ما شي|ما في|مافي|لا يوجد|لا توجد|ليس لدينا)|\bno|don't have( any)?|do not have( any)?)[^.\n،,\d]{0,15}$/iu.test(text.slice(0, x.index))) continue;
     if (!new RegExp(`"(bedrooms|bathrooms)":${x[1]}\\b`).test(src.tools) && !inWords(x[1])) return `rooms ${x[1]}`;
   }
   for (const x of text.matchAll(SIZE)) {
@@ -1296,13 +1368,22 @@ const KIND_AR: Record<string, string> = { apartment: "شقة", villa: "فيلا"
 
 /** The real available listings, written plainly with their links: used when the model would not look them up itself. */
 /** Why a listing excludes this customer, from what they said about themselves and the listing's own text; else null. */
-export function excludes(who: string, about: string): string | null {
+/** Who a listing's own text limits it to ("للطالبات والموظفات فقط"), never a mention ("8 bathrooms for women"). */
+export function audienceOf(about: string, type?: string | null): "women" | "families" | null {
+  if (/(shop|commercial|office|land|warehouse|building)/i.test(String(type ?? ""))) return null;
+  const ONLY = "(فقط|بس|حصر[اً]*|only|exclusively)";
+  const has = (words: string) => new RegExp(`(${words})[^.\\n•|\\d]{0,40}${ONLY}|${ONLY}[^.\\n•|\\d]{0,20}(${words})`, "i").test(about);
+  if (has("طالبات|موظفات|للبنات|للنساء|female|women|ladies|girls") || /(women|ladies|girls)[- ]only/i.test(about)) return "women";
+  if (has("عوائل|عائلات|للعائلات|للعوائل|famil(y|ies)")) return "families";
+  return null;
+}
+export function excludes(who: string, about: string, type?: string | null): string | null {
   const single = /(عزوبي|عزاب|عزابي|اعزب|أعزب|عازب|bachelor|single (man|guy))/i.test(who);
   const man = single || /(انا رجال|أنا رجال|انا رجل|أنا رجل|(انا|أنا) (طالب|موظف|عامل|شاب)(?![ةاه\p{L}])|i'?m a (man|guy|male student)|i am a (man|guy)|\bmale\b)/iu.test(who);
   const family = /(عايل[ةه]|عائل[ةه]|عيلت|عائلتي|عايلتي|\bfamily\b|زوجتي|عيالي|my wife|kids)/i.test(who);
-  const womenOnly = /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about);
-  if ((man || family) && womenOnly) return "women only";
-  if (single && /(عوائل|عائلات|للعائلات|للعوائل|families only|family only)/i.test(about)) return "families only";
+  const only = audienceOf(about, type);
+  if ((man || family) && only === "women") return "women only";
+  if (single && only === "families") return "families only";
   return null;
 }
 
@@ -1327,6 +1408,11 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
     const said = list.filter((l) => lastSaid.includes(String(l.code)));
     if (said.length === 1) list = said;
   }
+  // "ما يصير 170؟", "is it far?": nothing named, so it is about the listing we were talking about, never the whole list.
+  if (!byCode.length && !byArea.length && !kind && ctx.focus && all.some((l) => String(l.code).toUpperCase() === ctx.focus)) list = all.filter((l) => String(l.code).toUpperCase() === ctx.focus);
+  // Someone looking for a home is not shown shops.
+  const home = /(bed ?rooms?|\bbeds?\b|غرفتين|غرف نوم|عايل|عائل|عيال|أسكن|اسكن|سكن|my wife|family|to live|moving to)/i.test(asked) && kind !== "shop" && kind !== "commercial";
+  if (home && list.length > 1) { const homes = list.filter((l) => !/(shop|commercial|office|land|warehouse|building)/i.test(String(l.type ?? "")) && (sale || l.purpose.startsWith("rent"))); if (homes.length) list = homes; }
   const narrowed = list.length > 0 && list.length < all.length;
   if (!list.length) list = all;
   list = list.slice(0, 8);
@@ -1386,8 +1472,8 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
       : (ar ? "\n  الموقع: المنطقة بس، والموقع بالضبط مع الفريق عند المعاينة" : "\n  Map: area only; the team shares the exact spot for a viewing")) : "";
     return `- ${[what, price].filter(Boolean).join(ar ? "، " : ", ")}: ${l.link}${map}`;
   });
-  return ar ? `${narrowed ? "هذا اللي يناسب طلبك عندنا الحين" : "هذا الموجود عندنا الحين"}:\n${lines.join("\n")}\n\nتبا تفاصيل أو صور عن أي وحدة؟`
-    : `${narrowed ? "Here's what matches what you asked for" : "Here's what we have available now"}:\n${lines.join("\n")}\n\nWould you like details or photos of any of them?`;
+  return ar ? `${narrowed ? "هذا الأقرب لطلبك من الموجود عندنا الحين" : "هذا الموجود عندنا الحين"}:\n${lines.join("\n")}\n\nتبا تفاصيل أو صور عن أي وحدة؟`
+    : `${narrowed ? "This is the closest we have to what you asked for" : "Here's what we have available now"}:\n${lines.join("\n")}\n\nWould you like details or photos of any of them?`;
 }
 
 export type AgentResult = { status: "sent" | "draft" | "handover" | "skipped" | "failed"; reason?: string; text?: string; photos?: number; tools?: string[]; guard?: string[] };
@@ -1561,6 +1647,12 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const pending = done !== null ? rows.filter((m) => m.direction === "in" && m.id > done) : [];
   const turns = toTurns(pending.length ? [...rows.filter((m) => !pending.includes(m)), ...pending] : rows);
   ctx.convo = turns.map((x) => String(x.content ?? "")).join("\n");
+  ctx.theySaid = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).slice(-4).reverse();
+  ctx.weSaid = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
+  for (const x of [...turns].reverse()) {
+    const codes = [...new Set([...String(x.content ?? "").matchAll(/\b[A-Z][A-Z0-9]*-[A-Z]?\d+\b/gi)].map((m) => m[0].toUpperCase()))];
+    if (codes.length) { ctx.focus = codes.length === 1 ? codes[0] : undefined; break; }
+  }
   // The customer picks one of the times we just listed ("اول موعد احجزه", "book the second one"): [regex, index] or null.
   const pickOrd = (() => {
     const ask = LATIN(lastIn.body);
@@ -1633,7 +1725,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
   // Who the customer said they are (a man, a single man, a family): listings that exclude them are known up front.
   {
     const who = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" ");
-    for (const l of catalog.list) { const why = excludes(who, String(l.about ?? "")); if (why) (ctx.notFor ??= {})[String(l.code)] = why; }
+    for (const l of catalog.list) { const why = excludes(who, String(l.about ?? ""), l.type); if (why) (ctx.notFor ??= {})[String(l.code)] = why; }
   }
   const catalogText = !v2 ? "" : `OUR LISTINGS RIGHT NOW (the only properties that exist; use only these facts, word for word${catalog.more ? "; there are more: use search_properties to find others" : ""}):
 ${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available right now)"}
@@ -1884,8 +1976,10 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       // A topic is named only when its words come from the reply or the question ("misunderstanding: not in our listing" helps nobody).
       const talk = `${text} ${ctx.lastAsk ?? ""}`.toLowerCase();
       const aboutIt = (t: string) => t.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => w.length >= 3 && talk.includes(w.replace(/^ال/, "").slice(0, 5)));
+      // A time or "I'll pass your offer on" is not something a listing would mention.
+      const notAFact = /(موعد|مواعيد|الساع[ةه]|عرض|\boffer\b|viewing|appointment|\btime\b|forward|pass (it|this|on))/i;
       // Topics in the reply's language only (the checker sometimes names them in English for an Arabic reply).
-      const topics = [...new Set(fc.removed.map((r) => r.topic).filter((t) => !!t && (!ar || /[\u0600-\u06FF]/.test(t)) && aboutIt(t)))].slice(0, 3).join(ar ? " و" : ", ");
+      const topics = [...new Set(fc.removed.map((r) => r.topic).filter((t) => !!t && !notAFact.test(t) && (!ar || /[\u0600-\u06FF]/.test(t)) && aboutIt(t)))].slice(0, 3).join(ar ? " و" : ", ");
       if (!ctx.used?.includes("ask_team")) {
         const code = [...text.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1);
         await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: code,
@@ -1897,7 +1991,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       // An offer to ask ("If you'd like, I can ask the team") is not the answer: the team was asked, so the note says what.
       const OFFER_ASK = /(if you(\'d| would)? like,? i can (ask|check)|want me to ask|shall i ask|should i ask|i can ask the team|إذا تبا|اذا تبا|إذا تبي|اذا تبي|تبا أسأل|تبا اسأل|تبي أسأل|أقدر أسأل|اقدر اسأل)/i;
       const kept2 = kept.split("\n").map((ln) => ln.split(/(?<=[.!؟?])\s+/).filter((x) => !(OFFER_ASK.test(x) && /(team|الفريق|اسأل|أسأل|ask)/i.test(x))).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
-      if (kept2 && ASKS_TEAM(kept2) && !OFFER_ASK.test(kept2)) text = kept2;
+      if (kept2 && ((ASKS_TEAM(kept2) && !OFFER_ASK.test(kept2)) || fc.removed.every((r) => notAFact.test(r.topic)))) text = kept2;
       else if (!kept2) text = line;
       else {
         // The note goes before a closing question ("Want photos?"), and leads when only links and labels are left.
@@ -1968,6 +2062,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       }
       if (code && pick) {
         ctx.pickInCode = false;
+        ctx.bookingInCode = true;
         const b = await runTool("book_viewing", { code, time: pick.time, customer_agreed: true }, ctx).catch(() => null) as { ok?: boolean; see_or_change?: string } | null;
         if (b?.ok) {
           const l = catalog.list.find((x) => x.code === code);
@@ -2039,26 +2134,14 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   // ("tomorrow afternoon", "only Friday morning"): say so plainly first; when only that day suits, the team gets a request.
   if (v2 && text && !ctx.handedOver && !ctx.booked && ctx.used?.includes("viewing_times") && !ctx.used?.includes("request_viewing") && !ctx.used?.includes("book_viewing")) {
     const ask = ctx.lastAsk ?? "";
-    const night = /(الليل[ةه]|هالليل[ةه]|tonight)/i.test(ask);
-    const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ask) ? 1 : night || /(اليوم|today)/i.test(ask) ? 0 : -1;
-    const WD: [RegExp, number, string, string][] = [[/(الأحد|الاحد|sunday)/i, 0, "الأحد", "Sunday"], [/(الإثنين|الاثنين|monday)/i, 1, "الاثنين", "Monday"], [/(الثلاثاء|tuesday)/i, 2, "الثلاثاء", "Tuesday"],
-      [/(الأربعاء|الاربعاء|wednesday)/i, 3, "الأربعاء", "Wednesday"], [/(الخميس|thursday)/i, 4, "الخميس", "Thursday"], [/(الجمع[ةه]|friday)/i, 5, "الجمعة", "Friday"], [/(السبت|saturday)/i, 6, "السبت", "Saturday"]];
-    const wd = rel < 0 ? WD.find(([re]) => re.test(ask)) : undefined;
-    const pm = night || /(العصر|عصر|المغرب|المسا|مساء|بالليل|بعد الظهر|afternoon|evening|\bpm\b)/i.test(ask);
-    const am = !pm && /(الصبح|الصباح|صباح|morning|\bam\b)/i.test(ask);
-    // "الساعه ٣ مناسب" / "at 3": an hour with no day. 1–7 means the afternoon (viewings run in the day).
-    const hm = LATIN(ask).match(/(?:الساع[ةه]|\bat)\s*(\d{1,2})(?![\d:.])/i);
-    const hr = hm ? ((Number(hm[1]) <= 7 || pm) && !am && Number(hm[1]) < 12 ? Number(hm[1]) + 12 : Number(hm[1])) : -1;
+    const { night, rel, wd, pm, am, hr, fits } = viewingWish(ask);
     const codes = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()) || ask.toUpperCase().includes(String(l.code).toUpperCase())).map((l) => l.code);
     const fromWords = codes.length ? undefined : (await findListing(ask, ctx).catch(() => null))?.p.code;
-    const code = codes.length === 1 ? codes[0] : fromWords;
+    const code = codes.length === 1 ? codes[0] : fromWords ?? ctx.focus;
     if ((rel >= 0 || wd || pm || am || hr >= 0) && code) {
       // Every free slot, not only the nearest few: "nothing on Monday" must mean Monday is really full.
       const r = await runTool("viewing_times", { code, all: true }, ctx).catch(() => null) as { times?: { say: string; time?: string }[] } | null;
       const muscat = (t: { time?: string }) => t.time ? new Date(new Date(t.time).getTime() + 4 * 3_600_000) : null;
-      const day0 = new Date(Date.now() + 4 * 3_600_000 + Math.max(rel, 0) * 86_400_000).toISOString().slice(0, 10);
-      const fits = (t: { time?: string }) => { const d = muscat(t); if (!d) return false; const h = d.getUTCHours();
-        return (rel < 0 || d.toISOString().slice(0, 10) === day0) && (!wd || d.getUTCDay() === wd[1]) && (!pm || h >= 12) && (!am || h < 12) && (hr < 0 || h === hr); };
       if (r?.times?.length && !r.times.some(fits)) {
         const when = lang === "ar" ? `${night ? "الليلة" : rel === 1 ? "باكر" : rel === 0 ? "اليوم" : wd ? `يوم ${wd[2]}` : ""}${night ? "" : pm ? " العصر" : am ? " الصبح" : ""}${hr >= 0 ? ` الساعة ${hr > 12 ? hr - 12 : hr}` : ""}`.trim()
           : `${night ? "tonight" : rel === 1 ? "tomorrow" : rel === 0 ? "today" : wd ? `on ${wd[3]}` : ""}${night ? "" : pm ? " afternoon" : am ? " morning" : ""}${hr >= 0 ? ` at ${hr > 12 ? hr - 12 : hr}${hr >= 12 ? "pm" : "am"}` : ""}`.trim();
@@ -2084,7 +2167,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   // "I saw your Instagram ad for the villa, how much?" is a listing question, not a request for our account.
   // ("موقع" / "where" alone is not: "عندكم انستقرام او موقع؟" asks for the website.)
   const socialAsk = ctx.lastAsk ?? "";
-  const aboutListing = /(فيلا|فلة|شق[ةه]|غرف[ةه]|محل|ارض|أرض|بيت|سعر|(?<![\p{L}])ب?كم(?![\p{L}])|villa|flat|apartment|room|shop|price|how much)/iu.test(socialAsk)
+  const sawAd = /((شفت|شفنا|جاي[ةه]?|وصلني|لقيت|طلع لي)[^\n]{0,20}(إعلان|اعلان|منشور|فيديو|ريل)|(saw|found|seen|came (across|from))[^\n]{0,25}(ad|ads|post|video|reel|advert))/i.test(socialAsk)
+    && !/(حساب|رابط|لينك|يوزر|account|link|handle|username|follow)/i.test(socialAsk);
+  const aboutListing = sawAd || /(فيلا|فلة|شق[ةه]|غرف[ةه]|محل|ارض|أرض|بيت|سعر|(?<![\p{L}])ب?كم(?![\p{L}])|villa|flat|apartment|room|shop|price|how much)/iu.test(socialAsk)
     && !/(حساب|رابط|لينك|يوزر|اسم الحساب|account|link|handle|username|follow)/i.test(socialAsk);
   if (v2 && !ctx.handedOver && !aboutListing && /(انستقرام|إنستقرام|انستغرام|إنستغرام|انستا|instagram|insta\b|تيك ?توك|tiktok|سناب|snapchat|فيس ?بوك|فيسبوك|facebook|\bfb\b|تويتر|twitter|(?<![\p{L}])اكس(?![\p{L}])|يوتيوب|youtube|لينكد|linkedin)/iu.test(socialAsk)
     && !/instagram\.com|tiktok\.com|snapchat\.com/i.test(text)) {
@@ -2141,7 +2226,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     text = lang === "ar" ? "حاضر، وصلت طلبك للفريق وبيتواصلون معك هني بخصوص الموعد قريب إن شاء الله." : "Sure, I've passed this to the team; they'll contact you here about the viewing shortly.";
   }
   // A price offer ("can I get it for 1000?", "تنزل لي؟"): give the listed price, pass the offer to the team; nothing else.
-  const offerAt = Number(LATIN(ctx.lastAsk ?? "").match(/(?:\bfor|\bat|(?:^|\s)بـ?|بس|يقبل|تقبلون|يرضى|يوافق على|يوافق|accept|اعطيك|أعطيك|اعطيكم|أعطيكم|بعطيك|ادفع|أدفع|بدفع|ندفع|i'?ll pay|i can pay|i will pay|i offer|my offer is|give you)\s*(\d{2,7})/i)?.[1]);
+  const offerAt = Number(LATIN(ctx.lastAsk ?? "").match(/(?:\bfor|\bat|(?:^|\s)بـ?|بس|يصير|يمشي|تمشي|take|do|يقبل|تقبلون|يرضى|يوافق على|يوافق|accept|اعطيك|أعطيك|اعطيكم|أعطيكم|بعطيك|ادفع|أدفع|بدفع|ندفع|i'?ll pay|i can pay|i will pay|i offer|my offer is|give you)\s*(\d{2,7})/i)?.[1]);
   // "تنزلونها لـ 150؟": a number after لـ/إلى is an offer only next to a "lower it" word.
   const offerTo = Number(LATIN(ctx.lastAsk ?? "").match(/(?:^|\s)(?:لـ?|الى|إلى|to)\s*(\d{2,7})/i)?.[1]);
   const offerNum = offerAt || (/(تنزل|ينزل|نزّل|نزل|تخلي|تخليه|تخليها|خصم|discount|lower|reduce|drop)/i.test(ctx.lastAsk ?? "") ? offerTo : 0);
@@ -2155,7 +2240,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     // Named by kind alone ("the room") when we have just one of that kind.
     const kindsO = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => (ctx.lastAsk ?? "").toLowerCase().includes(w))).map(([k]) => k);
     const byKind = kindsO.length === 1 ? catalog.list.filter((x) => typeIs(x.type, kindsO[0])) : [];
-    const l = catalog.list.find((x) => x.code === byCode) ?? (byArea.length === 1 ? byArea[0] : byKind.length === 1 ? byKind[0] : undefined);
+    const l = catalog.list.find((x) => x.code === (byCode ?? (byArea.length || byKind.length ? undefined : ctx.focus))) ?? (byArea.length === 1 ? byArea[0] : byKind.length === 1 ? byKind[0] : undefined);
     if (l && (!offerNum || !l.priceOMR || offerNum < Number(l.priceOMR))) {
       const rentL = l.purpose.startsWith("rent");
       const compare = !!offerNum && /(ليش|ليه|why|cheaper|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|شفت|saw|وسيط|مكتب ثاني|نفس السعر|broker|another agent|same price)/i.test(ctx.lastAsk ?? "");
@@ -2758,8 +2843,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     // the condition goes with it, so nobody is sent a home they can't rent.
     for (const l of catalog.list.filter((x) => text.toUpperCase().includes(String(x.code).toUpperCase()))) {
       const about = String(l.about ?? "");
-      const forWomen = /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about);
-      const forFamilies = !forWomen && /(عوائل|عائلات|للعائلات|للعوائل|families only|family only)/i.test(about);
+      const only = audienceOf(about, l.type), forWomen = only === "women", forFamilies = only === "families";
       if (!forWomen && !forFamilies) continue;
       const lines = text.split("\n");
       const at = lines.findIndex((ln) => ln.toUpperCase().includes(String(l.code).toUpperCase()));

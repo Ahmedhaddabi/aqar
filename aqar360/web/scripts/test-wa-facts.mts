@@ -1,5 +1,5 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
-import { openRouterChat, typeIs, madeUpFact, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
+import { audienceOf, excludes, viewingWish, openRouterChat, typeIs, madeUpFact, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -19,6 +19,27 @@ const f = madeUpFact("The villa in Bawshar (Al Bayda) is OMR 1,500 per month, an
 check("one listing's 'non-negotiable' moved to another is caught", f === "price policy", String(f));
 const g = madeUpFact("The villa in Madinat Al Sultan Qaboos is OMR 220,000 and the price is non-negotiable.", { tools: "1500 220000", said: "", customer: "MSQ villa cheaper?", rules: "", listings: L });
 check("'non-negotiable' for the listing that says so is fine", g === null, String(g));
+// 2026-12-22: chats as a real customer and admin.
+const PN = [["الخوض", "Al Khoudh"], ["الموالح", "Al Mawaleh"]];
+const k1 = madeUpFact("ما عندنا شقق في الخوض الحين، والأقرب شقة في الموالح.", { ...src, tools: "الموالح", customer: "وش أقرب شي للخوض؟", placeNames: PN });
+check("'للخوض' counts as asking about الخوض", k1 === null, String(k1));
+const FL = [{ code: "AQ-1001", type: "Apartment", purpose: "rent (OMR per month)", area: "الموالح", priceOMR: 200, bedrooms: 2, furnished: "Unfurnished" }, { code: "AQ-1003", type: "Room", purpose: "rent", area: "الخوض", priceOMR: 175, furnished: "Furnished" }];
+const none = (t: string) => madeUpFact(t, { tools: "200 175", said: "", customer: "furnished 2 bed flat?", rules: "", listings: FL as never });
+check("a true 'no furnished 2-bedroom apartments' is fine", none("Currently, there are no furnished 2-bedroom apartments available for rent.") === null, String(none("Currently, there are no furnished 2-bedroom apartments available for rent.")));
+check("a false 'no unfurnished apartments' is caught", none("We have no unfurnished apartments right now.") === "nothing-type apartment", String(none("We have no unfurnished apartments right now.")));
+check("a true 'no 3-bedroom apartments' is fine", none("We have no 3-bedroom apartments right now.") === null);
+check("a false 'no 2-bedroom apartments' is caught", none("We have no 2-bedroom apartments right now.") === "nothing-type apartment");
+const OFFICE = "مساحة تجارية للإيجار. • 16 دورة مياه (8 للرجال و8 للنساء) • مواقف", ROOM = "غرف للإيجار (للطالبات والموظفات فقط). غرفة مؤثثة", FLAT = "شقة للإيجار في الموالح (للعوائل فقط). غير مؤثثة.";
+check("'8 bathrooms for women' does not make a shop women-only", audienceOf(OFFICE, "Commercial") === null && audienceOf(OFFICE) === null && excludes("أنا رجل وعندي عائلة", OFFICE) === null);
+check("the women-only room and the families-only flat are still known", audienceOf(ROOM, "Room") === "women" && audienceOf("rooms for rent (female students and working women only).", "Room") === "women" && audienceOf(FLAT, "Apartment") === "families" && excludes("انا عزابي", FLAT) === "families only");
+const at = (d: string) => ({ time: `${d}:00+04:00` });
+const sat = viewingWish("سجل لي موعد السبت الساعة 4"), eve = viewingWish("أقدر أجي أشوفه الأحد 5 المغرب؟"), am = viewingWish("ok can someone show me on Sunday morning");
+check("'Saturday at 4' is 16:00 on a Saturday", sat.any && sat.fits(at("2026-12-26T16:00")) && !sat.fits(at("2026-12-26T09:00")) && !sat.fits(at("2026-12-27T16:00")));
+check("'Sunday 5 المغرب' is 17:00", eve.fits(at("2026-12-27T17:00")) && !eve.fits(at("2026-12-27T10:00")));
+check("'Sunday morning' and '5pm'", am.fits(at("2026-12-27T09:00")) && !am.fits(at("2026-12-27T14:00")) && viewingWish("at 5pm").hr === 17 && !viewingWish("ابا أشوفها").any);
+const nr = (t: string, tools = "") => madeUpFact(t, { tools, said: "", customer: "فيلا قريبة من المطار", rules: "" });
+check("'Bawshar is close to the airport' from nowhere is caught", !!nr("الإعلان ما يذكر المسافة، لكن بوشر بشكل عام قريبة من المطار.")?.startsWith("near"), String(nr("بوشر بشكل عام قريبة من المطار.")));
+check("near something the tools gave is fine", nr("الفيلا قريبة من المطار.", '{"nearby":"Muscat International Airport 9 km"}') === null && nr("تبا فيلا قريبة من المطار؟") === null);
 const tc = toolCallInText('لابfunction<｜tool▁sep｜>viewing_times\njson\n{"code":"AQ-1005"}', 2);
 check("DeepSeek tool markup in the text becomes a real call", tc?.function.name === "viewing_times" && tc.function.arguments.includes("AQ-1005"), JSON.stringify(tc));
 const h = madeUpFact("ما شي فيلات للبيع بميزانية 150,000 ر.ع. الحين.", { tools: "220000", said: "", customer: "ابي فيلا للبيع ميزانيتي 150 الف", rules: "" });

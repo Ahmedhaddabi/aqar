@@ -29,6 +29,7 @@
     "db:seed-guide": "tsx --env-file=.env.local scripts/seed-guide.mts",
     "db:test:setup": "tsx --env-file=.env.test.local scripts/migrate.mts && tsx --env-file=.env.test.local scripts/seed.mts --demo && tsx --env-file=.env.test.local scripts/seed-kb.mts",
     "test:log": "tsx --env-file=.env.test.local scripts/test-log.mts",
+    "test:admin-effects": "tsx --env-file=.env.test.local scripts/test-admin-effects.mts",
     "test:log-whatsapp": "tsx --env-file=.env.test.local scripts/test-log-whatsapp.mts",
     "test:plans": "tsx --env-file=.env.test.local scripts/test-plans.mts",
     "test:wa-facts": "tsx scripts/test-wa-facts.mts"

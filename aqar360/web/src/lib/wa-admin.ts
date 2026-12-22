@@ -21,7 +21,7 @@ import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBl
 import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, madeUpFact, openRouterChat, relayAnswer, toolCallInText } from "./wa-agent";
 import { refreshSite } from "./plans";
 import { textToHtml } from "./text";
-import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, numbersNotSaid, orderGiven, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool, undoAsked } from "./wa-admin-plans";
+import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, numbersNotSaid, orderGiven, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool, undoAsked, saidNumbers } from "./wa-admin-plans";
 import { downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
 const OFFSET = 4 * 3_600_000;
@@ -48,8 +48,8 @@ const TOOLS: Tool[] = [
     parameters: obj({ kind: { type: "string", enum: ["instruction", "avoid"] }, text: { type: "string" } }, ["kind", "text"]) },
   { name: "remove_instruction", description: "Remove one numbered line (from show_instructions).",
     parameters: obj({ kind: { type: "string", enum: ["instruction", "avoid"] }, line: { type: "integer" } }, ["kind", "line"]) },
-  { name: "list_viewings", description: "Upcoming viewings (id, time in Muscat, customer, property). Optional day YYYY-MM-DD for one day only.",
-    parameters: obj({ day: { type: "string" } }) },
+  { name: "list_viewings", description: "Upcoming viewings (id, time in Muscat, customer, property). Everything in the next 30 days with no input. For one day give day; for a period ('this week' = today until Friday, 'next week') give from and to. One call, YYYY-MM-DD.",
+    parameters: obj({ day: { type: "string" }, from: { type: "string" }, to: { type: "string" } }) },
   { name: "move_viewing", description: "Move a viewing to a new time (Muscat, 'YYYY-MM-DD HH:MM'). The customer is told on WhatsApp unless tell_customer is false.",
     parameters: obj({ viewing_id: { type: "integer" }, new_time: { type: "string" }, tell_customer: { type: "boolean" } }, ["viewing_id", "new_time"]) },
   { name: "cancel_viewing", description: "Cancel a viewing. The customer is told on WhatsApp unless tell_customer is false.",
@@ -63,8 +63,8 @@ const TOOLS: Tool[] = [
   { name: "set_agent", description: "Switch the customer agent on or off for all chats.", parameters: obj({ on: { type: "boolean" } }, ["on"]) },
   { name: "set_listing_status", description: "Mark one of our listings (by code, e.g. AQ-1003) available, reserved, rented, sold or hidden. The agent stops offering it at once.",
     parameters: obj({ code: { type: "string" }, status: { type: "string", enum: ["available", "reserved", "rented", "sold", "hidden"] } }, ["code", "status"]) },
-  { name: "set_listing_price", description: "Change a listing's monthly rent and/or sale price in OMR. Customers whose requests now fit are listed.",
-    parameters: obj({ code: { type: "string" }, rent_price: { type: "number" }, sale_price: { type: "number" } }, ["code"]) },
+  { name: "set_listing_price", description: "Change a listing's monthly rent and/or sale price in OMR. rent_price / sale_price are the NEW full price ('make it 220'). To raise or lower it by an amount or percent ('lower it by 10', 'نزل السعر عشرة ريال', 'زيد 5%') give change_by or change_pct instead (negative to lower) and the system works out the new price. Customers whose requests now fit are listed.",
+    parameters: obj({ code: { type: "string" }, rent_price: { type: "number" }, sale_price: { type: "number" }, change_by: { type: "number" }, change_pct: { type: "number" }, admin_confirmed: { type: "boolean", description: "true only after the admin confirmed an unusually big change" } }, ["code"]) },
   { name: "edit_listing", description: "Change what the website shows about one of our listings: put a draft on the website or take it off (publish), its description, bedrooms, bathrooms, size, floor or furnishing. Give only what the admin asked to change, with their own words and numbers. Not for price or sold/rented.",
     parameters: obj({ code: { type: "string" }, publish: { type: "boolean" }, bedrooms: { type: "integer" }, bathrooms: { type: "integer" }, floor: { type: "integer" }, size_sqm: { type: "number" }, furnished: { type: "string" },
       description_ar: { type: "string", description: "the whole new description" }, description_en: { type: "string" } }, ["code"]) },
@@ -130,6 +130,26 @@ const kindMatches = (text: string, kind: string) => text.toLowerCase().includes(
 /** Tools that only read. Every other tool is a change and always ends in the change log. */
 export const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices"]);
 
+/** The new price of a listing from the admin's order: a full price, or raised/lowered by an amount or percent. A price far from the old one is asked about first. */
+export function listingPrice(p: { rentPrice: number | null; salePrice: number | null; purpose: string }, input: Record<string, unknown>): { rentPrice?: number; salePrice?: number } | { error: string } {
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.round(v * 1000) / 1000 : undefined);
+  const by = num(input.change_by), pct = num(input.change_pct);
+  let rentPrice = num(input.rent_price), salePrice = num(input.sale_price);
+  if ((rentPrice != null && rentPrice <= 0) || (salePrice != null && salePrice <= 0)) return { error: "A price can't be zero or negative. To lower it by an amount use change_by (e.g. change_by -10), not rent_price. Nothing was changed: call this again correctly." };
+  if (by || pct) {
+    const sale = p.salePrice != null && (p.purpose === "sale" || p.rentPrice == null), old = sale ? p.salePrice : p.rentPrice;
+    if (old == null) return { error: "it has no price yet: ask the admin for the full price" };
+    const now = Math.round((pct ? old * (1 + pct / 100) : old + by!) * 1000) / 1000;
+    if (now <= 0) return { error: `that would make the price ${now}: ask the admin what the new price should be` };
+    rentPrice = sale ? undefined : now; salePrice = sale ? now : undefined;
+  }
+  if (!rentPrice && !salePrice) return { error: "give rent_price or sale_price (the new full price), or change_by / change_pct" };
+  if ((rentPrice ?? salePrice)! >= 100_000_000) return { error: "that price is too high to be real: ask the admin" };
+  for (const [old, now] of [[p.rentPrice, rentPrice], [p.salePrice, salePrice]]) if (old && now && (now < old * 0.4 || now > old * 2.5) && input.admin_confirmed !== true)
+    return { error: `Not changed: the price now is ${old} and ${now} is very different, so it may be a mistake. If the admin meant raise or lower BY that amount, call again with change_by. Otherwise ask the admin to confirm "${old} → ${now}?" and only after their yes call again with admin_confirmed true.` };
+  return { rentPrice, salePrice };
+}
+
 export async function runAdminTool(name: string, input: Record<string, unknown>, ctx: AdminCtx = { contactId: 0 }): Promise<unknown> {
   const who = actor();
   if (!who) return asActor({ via: "whatsapp", name: "Admin", said: "" }, () => runAdminTool(name, input, ctx));
@@ -179,8 +199,9 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
   }
   if (name === "list_viewings") {
     const day = typeof input.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.day) ? input.day : null;
-    const from = day ? new Date(Date.parse(`${day}T00:00:00Z`) - OFFSET) : new Date();
-    const to = day ? new Date(from.getTime() + 86_400_000) : new Date(Date.now() + 30 * 86_400_000);
+    const date = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(Date.parse(`${v}T00:00:00Z`) - OFFSET) : null);
+    const from = date(day) ?? date(input.from) ?? new Date();
+    const to = day ? new Date(from.getTime() + 86_400_000) : date(input.to) ? new Date(date(input.to)!.getTime() + 86_400_000) : new Date(Math.max(Date.now(), from.getTime()) + 30 * 86_400_000);
     const rows = await db.select({ a: activities, c: contacts, p: properties }).from(activities)
       .leftJoin(contacts, eq(activities.contactId, contacts.id)).leftJoin(properties, eq(activities.propertyId, properties.id))
       .where(and(eq(activities.type, "viewing"), eq(activities.done, false), gte(activities.dueAt, from), lt(activities.dueAt, to)))
@@ -264,9 +285,9 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       return { ok: true, code, was: p.status, now: status };
     }
     if (name === "set_listing_price") {
-      const num = (v: unknown) => (typeof v === "number" && v > 0 && v < 100_000_000 ? Math.round(v * 1000) / 1000 : undefined);
-      const rentPrice = num(input.rent_price), salePrice = num(input.sale_price);
-      if (!rentPrice && !salePrice) return { error: "give rent_price or sale_price" };
+      const next = listingPrice(p, input);
+      if ("error" in next) return next;
+      const { rentPrice, salePrice } = next;
       await db.update(properties).set({ ...(rentPrice ? { rentPrice } : {}), ...(salePrice ? { salePrice } : {}), updatedAt: new Date() }).where(eq(properties.id, p.id));
       await matchSupply({ propertyIds: [p.id] });
       await refreshSite();
@@ -462,6 +483,9 @@ export function adminLang(text: string, history: { role: string; content?: unkno
   }
   return /[A-Za-z]{2}/.test(text.replace(/\bAQ-[\w-]+/gi, "")) && !/[\u0600-\u06FF]/.test(text) && !history.some((x) => /[\u0600-\u06FF]/.test(String(x.content ?? ""))) ? "en" : "ar";
 }
+/** Needs no lookup: a greeting on its own, thanks, a yes or no. */
+const SMALL_TALK = /^[\s\p{P}\p{Emoji}]*((السلام عليكم|سلام|وعليكم السلام|هلا( والله)?|مرحبا|اهلا|أهلا|صباح (الخير|النور)|مساء (الخير|النور)|كيف (الحال|حالك)|شكرا|شكرًا|مشكور|تسلم|يعطيك العافية|الله يعافيك|اوكي|أوكي|تمام|زين|ممتاز|نعم|ايه|إيه|اي|لا|لأ|خلاص|hi|hello|hey|good (morning|evening|afternoon)|thanks?( you)?|ok(ay)?|great|perfect|yes|no|nope)[\s\p{P}\p{Emoji}]*)+$/iu;
+const latinDigits = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 const YES = /^(\s*)(اي|إي|ايه|إيه|ايوه|أيوه|نعم|اوكي|أوكي|تمام|يلا|اوك|ok|okay|yes|yep|sure|go ahead)\b/i;
 
 export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"];
@@ -507,7 +531,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
   const batch = `wa${Date.now()}`;
   const lastBotText = String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
-  let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false, told = false, emptied = false, undoPushed = false;
+  let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false, told = false, emptied = false, undoPushed = false, looked = false, counted = false;
   for (let step = 0; step < 8; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: mustUse ? "required" : "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
     mustUse = false;
@@ -518,6 +542,15 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
     const calls = textCall ? [textCall] : msg?.tool_calls ?? [];
     if (!calls.length) {
       let reply = (msg?.content ?? "").trim();
+      // Nothing about the business is answered from the model's head: "how is today?" answered with made-up figures, or
+      // "let me look for it" with no look. Only a greeting, thanks or a yes/no may be answered without a tool.
+      if (!done.length && !looked && !SMALL_TALK.test(text)) {
+        looked = mustUse = true;
+        messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: `(system) That reply was not sent: you used no tool, so nothing in it is from the system and nothing was done. ${orderGiven(request)
+          ? `The admin gave an order: "${request}". Do it now with the right tool. If they named a listing by its type or area ("the shop", "شقة الموالح"), find it with our_listings first and then make the change; never ask for its code when only one fits.`
+          : "Read the answer with the right tool now (numbers for counts and how business is going, our_listings for listings, list_viewings for viewings, show_instructions for the rules, show_plans for packages), then answer from its result only."}` });
+        continue;
+      }
       // "Undo the last change" is a tool, never a conversation.
       if (undoAsked(text) && !done.includes("undo_plan_change") && !undoPushed) {
         undoPushed = mustUse = true;
@@ -544,7 +577,9 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         return { reply: lang === "ar" ? "ما تم التغيير، ما قدرت أنفذه. اكتب لي الباقة والتغيير بوضوح، مثلًا: «شيل سناب شات من الباقة المتقدمة»." : "Nothing was changed: I couldn't do it. Tell me the package and the change, e.g. \"remove Snapchat from the Advanced package\".", done, calls: calls_made };
       }
       // Any other order ("غير وصف AQ-1001…", "غير نسبة الإدارة…") that ended without its tool, a question back or a refusal.
-      if (orderGiven(request) && !done.some((n) => WRITES.includes(n)) && !told && !/[؟?]/.test(reply)) {
+      // ("Give me the listing's code" is no fair question: the system can find it.)
+      const asksCode = /(كود|رمز|\bcode\b)/i.test(reply) && !/AQ-\d/i.test(reply);
+      if (orderGiven(request) && !done.some((n) => WRITES.includes(n)) && !told && (asksCode || !/[؟?]/.test(reply))) {
         told = mustUse = true;
         messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: `(system) That reply was not sent: the admin gave an order and nothing has been changed yet. The order: "${request}". Call the tool that does it now (find a listing's code with our_listings first if needed), using only the admin's words and numbers. If it cannot be done from this chat, say so plainly in one line.` });
         continue;
@@ -570,6 +605,17 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) A tool returned an error, so nothing was changed. Fix it (e.g. find the code with our_listings and call the tool again), or tell the admin plainly it was not done and why." });
         continue;
       }
+      // "5 new requests, 12 viewings": every count must be a number a tool returned (or the admin wrote).
+      const seen = latinDigits([...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")), text, lastBotText].join(" "));
+      const listed = messages.filter((x) => x.role === "tool").map((x) => (String(x.content ?? "").match(/"(id|code|time)":/g) ?? []).length);
+      const badCount = [...latinDigits(reply).matchAll(/(?<![\d:.\-#])(\d{1,6})\s*(طلب|محادث|موعد|مواعيد|معاين|زيار|سؤال|[أا]سئل|عقار|إعلان|اعلان|عميل|عملاء|زبون|زباين|زبائن|شخص|new |requests?|chats?|viewings?|listings?|customers?|clients?|questions?|properties)/giu)]
+        .find((m) => !new RegExp(`(^|\\D)${m[1]}(\\D|$)`).test(seen) && !listed.some((n) => n >= Number(m[1])));
+      if (badCount && !counted) {
+        counted = mustUse = true;
+        messages.push({ role: "assistant", content: reply }, { role: "user", content: `(system) That reply was not sent: "${badCount[0].trim()}" is not a figure any tool returned. Call numbers (or the right tool) and give only the figures it returns.` });
+        continue;
+      }
+      if (badCount) reply = say("ما عندي هالرقم مؤكد من النظام. اسألني عن الطلبات أو المعاينات أو العقارات المتاحة اليوم أو هالأسبوع أو هالشهر.", "I don't have that figure confirmed from the system. Ask me about requests, viewings or available listings today, this week or this month.");
       // Same language as the admin, both ways.
       const arOut = (reply.replace(/https?:\S+/g, "").match(/[\u0600-\u06FF]/g) ?? []).length, enOut = (reply.replace(/https?:\S+|AQ-\d+/g, "").match(/[A-Za-z]/g) ?? []).length;
       if (!langFixed && (lang === "ar" ? enOut > arOut * 2 : arOut > enOut)) {
@@ -578,7 +624,9 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         continue;
       }
       // Said it changed something although no write tool went through: ask once to really do it, then say it wasn't done.
-      const claimsChange = /(تم إبلاغ|تم ابلاغ|بلغت|أبلغت|ابلغت|غيرت|غيّرت|تم تغيير|تم تعديل|عدلت|عدّلت|حدثت|حدّثت|تم تحديث|نقلت|تم نقل|ألغيت|الغيت|تم إلغاء|تم الغاء|سكرت|قفلت|أغلقت|اغلقت|تم إغلاق|تم اغلاق|فتحت|أوقفت|اوقفت|تم إيقاف|شغلت|شغّلت|تم تشغيل|أضفت|اضفت|تمت إضافة|تمت اضافة|حذفت|تم حذف|أرسلت|ارسلت|تم إرسال|تم ارسال|صار السعر|السعر الحين|نشرت|تم نشر|أخفيت|اخفيت|تم إخفاء|تم اخفاء|رجعت|رجّعت|تراجعت|تم التراجع|\b(published|unpublished|hidden now|undone|renamed|changed|updated|moved|cancelled|canceled|closed|reopened|added|removed|deleted|sent|set to|turned (on|off))\b)/i.test(reply);
+      const claimsChange = /(تم إبلاغ|تم ابلاغ|بلغت|أبلغت|ابلغت|غيرت|غيّرت|تم تغيير|تم تعديل|عدلت|عدّلت|حدثت|حدّثت|تم تحديث|نقلت|تم نقل|ألغيت|الغيت|تم إلغاء|تم الغاء|سكرت|قفلت|أغلقت|اغلقت|تم إغلاق|تم اغلاق|فتحت|أوقفت|اوقفت|تم إيقاف|شغلت|شغّلت|تم تشغيل|أضفت|اضفت|تمت إضافة|تمت اضافة|حذفت|تم حذف|أرسلت|ارسلت|تم إرسال|تم ارسال|صار السعر|السعر الحين|نشرت|تم نشر|أخفيت|اخفيت|تم إخفاء|تم اخفاء|رجعت|رجّعت|تراجعت|تم التراجع|\b(published|unpublished|hidden now|undone|renamed|changed|updated|moved|cancelled|canceled|closed|reopened|added|removed|deleted|sent|set to|turned (on|off))\b)/i.test(reply)
+        // After an order, any "done": "شيلت القاعدة", "تم", "خليته".
+        || (orderGiven(request) && /(^|[\s،.])(تم|تمت|شلت|شيلت|مسحت|خليت|وقفت|ضفت|حطيت|كتبت|سويت|سجلت|حفظت|نزلت|رفعت|done)(ه|ها|هم|ت)?(?![\p{L}])/iu.test(reply));
       const wrote = calls_made.some((c) => WRITES.includes(c.name));
       if (claimsChange && !wrote && !dealRefused && !failedTool && !/(مشكلة|خطأ|ما تم|لم يتم|ما قدرت|لم أستطع|not done|couldn'?t|could not|\?|؟)/i.test(reply)) {
         if (!fakeFixed) {
@@ -653,10 +701,20 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // "Change the Basic package price": never a listing's price; and package numbers are the admin's own, never worked out by the model.
       const wrongKind = call.function.name === "set_listing_price" && PLAN_TALK.test(request) && !/AQ-\d/i.test(request);
       const notSaid = planWrite || call.function.name === "edit_listing" ? numbersNotSaid(input, [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? ""))].join(" ")) : [];
+      // A listing's new price is the admin's own number (or worked out by the system from it), never the model's.
+      const mine = saidNumbers([text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).slice(-3)].join(" "));
+      const priceNotSaid = call.function.name === "set_listing_price" ? ["rent_price", "sale_price", "change_by", "change_pct"].map((k) => input[k]).filter((v): v is number => typeof v === "number" && v !== 0
+        && !mine.some((n) => [n, n * 1000].some((x) => Math.abs(x - Math.abs(v)) < 0.0005))) : [];
+      // A rule is kept in the admin's own words, so they recognise it in the list.
+      const ruleTranslated = call.function.name === "add_instruction" && /[\u0600-\u06FF]{3}/.test(text) && !/[\u0600-\u06FF]/.test(String(input.text ?? ""));
       const out = unasked || tooMany
         ? { error: "Not done: the admin did not ask for this change in this message. Do only what the admin asked; never change rules, listings, viewings or the agent on your own." }
         : wrongKind
         ? { error: "Not done: the admin is talking about a marketing package, not a listing. Use set_plan_price." }
+        : priceNotSaid.length
+        ? { error: `Not done: the admin did not write ${priceNotSaid.join(", ")}. Use only the admin's own number: rent_price / sale_price if it is the new full price, change_by or change_pct if they said raise/lower by it (the system works out the new price). If no number was given, ask for it.` }
+        : ruleTranslated
+        ? { error: "Not saved: write the rule in Arabic, in the admin's own words, and call this again." }
         : notSaid.length
         ? { error: `Not done: the admin did not write this number (${notSaid.join(", ")}). Use only the numbers in the admin's message, change_pct for a percentage, or use_calculated; or ask.` }
         : langRule

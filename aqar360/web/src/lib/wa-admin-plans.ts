@@ -68,18 +68,40 @@ export function planWriteAsked(name: string, text: string, lastBot: string) {
 export const planChangeAsked = (text: string) => PLAN_TALK.test(text) && !/AQ-\d/i.test(text) && PLAN_VERB.test(text) && !QUESTION.test(text);
 const latin = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/٫/g, ".").replace(/(\d)[,٬](?=\d{3})/g, "$1");
 const SPOKEN = [/(واحد|غرفة نوم|\bone\b)/i, /(غرفتين|حمامين|اثنين|ثنتين|\btwo\b)/i, /(ثلاث|\bthree\b)/i, /([أا]ربع|\bfour\b)/i, /(خمس|\bfive\b)/i, /((?<![\p{L}])ست(?!ود|ي)|\bsix\b)/iu, /(سبع|\bseven\b)/i, /(ثمان|\beight\b)/i];
+const WORDS: [RegExp, number][] = [[/^عشرين$|^twenty$/i, 20], [/^ثلاثين$|^thirty$/i, 30], [/^[أا]ربعين$|^forty$/i, 40], [/^خمسين$|^fifty$/i, 50], [/^ستين$|^sixty$/i, 60], [/^سبعين$|^seventy$/i, 70], [/^ثمانين$|^eighty$/i, 80], [/^تسعين$|^ninety$/i, 90],
+  [/^عشر[ةه]?$|^ten$/i, 10], [/^(مي[ةه]|مئ[ةه]|مائ[ةه]|hundred)$/i, 100], [/^(ميتين|مئتين|مائتين)$/i, 200], [/^ثلاثمي[ةه]$/i, 300], [/^[أا]ربعمي[ةه]$/i, 400], [/^خمسمي[ةه]$/i, 500], [/^ستمي[ةه]$/i, 600], [/^سبعمي[ةه]$/i, 700], [/^ثمانمي[ةه]$/i, 800], [/^تسعمي[ةه]$/i, 900],
+  [/^([أا]لف|thousand)$/i, 1000], [/^[أا]لفين$/i, 2000], [/^خمس[ةه]?$|^five$/i, 5]];
+/** Numbers written as words ("عشرين بالمية", "مية وخمسين", "fifty"). "بالمية" is the percent sign, not a hundred. */
+export function wordNumbers(text: string) {
+  const out: number[] = [];
+  let run = 0;
+  for (const raw of text.split(/[\s،,.؟?!]+/)) {
+    const joined = /^و/.test(raw) && run > 0, w = raw.replace(/^(و|ب|ل)(?=.{3,})/, "");
+    const n = /^بالم/.test(raw) ? undefined : (WORDS.find(([re]) => re.test(raw)) ?? WORDS.find(([re]) => re.test(w)))?.[1];
+    if (n == null) { run = 0; continue; }
+    out.push(n);
+    run = joined && n < run ? run + n : n;
+    if (run !== n) out.push(run);
+  }
+  return out;
+}
+/** Every number in the admin's own words, in digits or spelled out. */
+export const saidNumbers = (text: string) => [...(latin(text).match(/\d+(?:\.\d+)?/g) ?? []).map(Number), ...wordNumbers(text)];
 /** Money and percentages must be the admin's own numbers, never the model's: returns the ones they did not write. */
 export function numbersNotSaid(input: Record<string, unknown>, said: string) {
   const mine = (latin(said).match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+  mine.push(...wordNumbers(said));
   // Small numbers are often written as words: "غرفتين", "three bedrooms".
   SPOKEN.forEach((w, n) => { if (w.test(said)) mine.push(n + 1); });
-  return ["total", "change_pct", "production_price", "listing_fee", "sale_fee", "rent_fee", "vat_rate", "usd_rate", "usd_markup_pct", "management_pct", "card_fee_pct", "card_fee_fixed", "card_fee_vat_pct", "price", "bedrooms", "bathrooms", "floor", "size_sqm"]
+  return ["total", "change_pct", "production_price", "listing_fee", "sale_fee", "rent_fee", "vat_rate", "usd_rate", "usd_markup_pct", "management_pct", "card_fee_pct", "card_fee_fixed", "card_fee_vat_pct", "price", "change_by", "bedrooms", "bathrooms", "floor", "size_sqm"]
     .filter((k) => typeof input[k] === "number" && !mine.some((n) => Math.abs(n - Math.abs(input[k] as number)) < 0.0005));
 }
 
 /** An order to change something, whatever it is about: the message starts with the verb ("غير…", "شيل…", "change…"), and is no question. */
-const ORDER = /^\s*((لو سمحت|من فضلك|ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|بس|و|please|can you|i want( you)? to)\s+)*(غي[ّ]?ر|تغي[ّ]?ر|عد[ّ]?ل|تعد[ّ]?ل|حط|شيل|احذف|امسح|ضيف|أضف|اضف|بد[ّ]?ل|ارفع|نز[ّ]?ل|زيد|نق[ّ]?ص|سكر|اقفل|افتح|انقل|الغ|ألغ|وق[ّ]?ف|أوقف|اوقف|شغ[ّ]?ل|اخف|أخف|انشر|سم[ّ]?[يه]?(?![\p{L}])|change|set|make|update|add|remove|delete|rename|raise|lower|move|cancel|close|hide|publish|turn|stop)(?<![A-Za-z](?=[A-Za-z]))/iu;
-export const orderGiven = (text: string) => ORDER.test(text) && !QUESTION.test(text);
+const ORDER = /^\s*((لو سمحت|من فضلك|ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|بس|و|please|can you|i want( you)? to)\s+)*(غي[ّ]?ر|تغي[ّ]?ر|عد[ّ]?ل|تعد[ّ]?ل|خل[ّ]?ي?(?![\p{L}])|خل[ّ]?(ها|ه)(?![\p{L}])|اكتب|حط|شيل|احذف|امسح|ضيف|أضف|اضف|بد[ّ]?ل|ارفع|نز[ّ]?ل|زيد|نق[ّ]?ص|سكر|اقفل|افتح|انقل|الغ|ألغ|وق[ّ]?ف|أوقف|اوقف|شغ[ّ]?ل|اخف|أخف|انشر|سم[ّ]?[يه]?(?![\p{L}])|change|set|make|update|add|remove|delete|rename|raise|lower|move|cancel|close|hide|publish|turn|stop)(?<![A-Za-z](?=[A-Za-z]))/iu;
+/** "شقة الموالح تأجرت", "the shop is rented": news about a listing is an order to mark it. */
+const NOW_GONE = /(?<![\p{L}])(تأجر|تاجر|انأجر|انباع|تباع)(ت|وا)?(?![\p{L}])|\b(is|was|got|has been|been) (now )?(rented|sold)\b/iu;
+export const orderGiven = (text: string) => (ORDER.test(text) || NOW_GONE.test(text)) && !QUESTION.test(text);
 /** "Undo the last change" with nothing else named. */
 export const undoAsked = (text: string) => UNDO.test(text) && /(آخر|اخر|الأخير|الاخير|\blast\b|\bthat\b|\bit\b|^\s*(تراجع|undo|revert)\s*[.!]?\s*$)/iu.test(text) && /(تراجع|رج[ّ]?ع|undo|revert)/i.test(text) && !/AQ-\d/i.test(text);
 /** The admin asks what customers see: answered with the very text of the public view. */

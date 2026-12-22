@@ -1,0 +1,78 @@
+// What the admin changes by WhatsApp must be what customers get at once: the agent's listings, viewing times, rules and
+// packages (the website reads the same data). TEST database only; everything is put back. npm run test:admin-effects
+import "./test-guard.mts";
+
+import { eq, inArray } from "drizzle-orm";
+
+import { db } from "@/db";
+import { marketingPlans, planChanges, planPrices, properties, settings } from "@/db/schema";
+import { publicPlans } from "@/lib/plans";
+import { freeSlots, viewingRules } from "@/lib/viewings";
+import { runAdminTool } from "@/lib/wa-admin";
+import { botSettings, catalogFor, runTool, systemPrompt } from "@/lib/wa-agent";
+
+let failures = 0;
+const check = (name: string, ok: boolean, detail: unknown = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${!ok && detail ? ` — ${JSON.stringify(detail).slice(0, 700)}` : ""}`); if (!ok) failures++; };
+const code = `AE${Date.now().toString(36).toUpperCase()}-1`;
+const [p] = await db.insert(properties).values({ code, kind: "Apartment", purpose: "rent", title: "Effects flat", status: "available", public: true, verified: true, rentPrice: 300, bedrooms: 2, descriptionAr: "<p>شقة للاختبار</p>" }).returning();
+const had = await db.select().from(settings), pricesHad = await db.select().from(planPrices), plansHad = await db.select().from(marketingPlans);
+const firstChange = (await db.select({ id: planChanges.id }).from(planChanges)).map((x) => x.id);
+const admin = async (name: string, input: Record<string, unknown>) => { const r = await runAdminTool(name, input) as Record<string, unknown>; if (r.error) check(`${name} runs`, false, r); return r; };
+const customer = async () => (await catalogFor("ar", 500)).list.find((l) => l.code === code);
+const ctx = { contactId: 0, lang: "ar", photos: [], handedOver: null, contact: {}, v2: false } as unknown as Parameters<typeof runTool>[2];
+try {
+  check("before: the customer sees 300", customer !== undefined && (await customer())?.priceOMR === 300, await customer());
+  await admin("set_listing_price", { code, change_by: -10 });
+  check("'lower it by 10' → the customer is told 290", (await customer())?.priceOMR === 290, await customer());
+  await admin("set_listing_price", { code, change_pct: 10 });
+  check("'raise it 10%' → 319", (await customer())?.priceOMR === 319, await customer());
+  await admin("edit_listing", { code, description_ar: "شقة للاختبار فيها مكيفات جديدة", bedrooms: 3 });
+  const e = await customer();
+  check("new description and rooms reach the customer", /مكيفات جديدة/.test(String(e?.about)) && e?.bedrooms === 3, e);
+  await admin("set_listing_status", { code, status: "rented" });
+  check("rented → no longer offered", (await customer()) === undefined);
+  const d = await runTool("property_details", { code }, ctx);
+  check("asked about it by code → said to be rented, not offered", /rented|مؤجر|تأجر|no longer|unavailable/i.test(JSON.stringify(d)), d);
+  await admin("set_listing_status", { code, status: "available" });
+  await admin("edit_listing", { code, publish: false });
+  check("hidden from the website → not offered", (await customer()) === undefined);
+  await admin("edit_listing", { code, publish: true });
+  check("published again → offered again", (await customer())?.code === code);
+
+  await admin("set_viewing_hours", { start: 10, end: 20 });
+  const hours = async () => (await freeSlots({ agentId: null, propertyId: p.id, rules: await viewingRules() })).flatMap((x) => x.slots).map((t) => new Date(t.getTime() + 4 * 3_600_000));
+  const h = await hours();
+  check("viewing hours 10 to 8 → customers get 10:00 to 19:00", Math.min(...h.map((x) => x.getUTCHours())) === 10 && Math.max(...h.map((x) => x.getUTCHours())) === 19);
+  const day = h[Math.floor(h.length / 2)].toISOString().slice(0, 10);
+  await admin("close_times", { from: `${day} 00:00`, to: `${day} 23:59`, note: "اختبار" });
+  check("a closed day has no free time", !(await hours()).some((x) => x.toISOString().slice(0, 10) === day), day);
+
+  await admin("add_instruction", { kind: "avoid", text: "لا تقول للزباين حبيبي" });
+  check("a rule is in what the agent reads before every reply", (await systemPrompt(await botSettings())).includes("لا تقول للزباين حبيبي"));
+  const n = String((await botSettings()).avoid).split("\n").filter(Boolean).findIndex((x) => x.includes("حبيبي")) + 1;
+  await admin("remove_instruction", { kind: "avoid", line: n });
+  check("a removed rule is gone", !(await systemPrompt(await botSettings())).includes("لا تقول للزباين حبيبي"));
+  await admin("set_agent", { on: false });
+  check("agent off", (await botSettings()).enabled === false);
+  await admin("set_agent", { on: true });
+  check("agent on again", (await botSettings()).enabled === true);
+
+  await admin("set_plan_price", { plan: "basic", purpose: "rent", days: "30", total: 291, publish: true });
+  const seen = async () => JSON.stringify((await publicPlans("ar")).find((x) => x.key === "basic"));
+  check("a published package price is what customers see", (await seen()).includes("291"), await seen());
+  await admin("set_plan_price", { plan: "basic", purpose: "rent", days: "30", publish: false });
+  check("a hidden package price is not shown", !(await seen()).includes("291"), await seen());
+  check("internal costs are never in the public view", !/internal|production|management|supplier/i.test(await seen()), await seen());
+} finally {
+  await db.delete(properties).where(eq(properties.id, p.id));
+  const now = await db.select().from(settings);
+  const extra = now.filter((x) => !had.some((y) => y.key === x.key)).map((x) => x.key);
+  if (extra.length) await db.delete(settings).where(inArray(settings.key, extra));
+  for (const x of had) await db.update(settings).set({ value: x.value }).where(eq(settings.key, x.key));
+  await db.delete(planPrices); if (pricesHad.length) await db.insert(planPrices).values(pricesHad);
+  for (const x of plansHad) await db.update(marketingPlans).set(x).where(eq(marketingPlans.key, x.key));
+  const mine = (await db.select({ id: planChanges.id }).from(planChanges)).map((x) => x.id).filter((id) => !firstChange.includes(id));
+  if (mine.length) await db.delete(planChanges).where(inArray(planChanges.id, mine));
+}
+console.log(failures ? `\n${failures} check(s) failed` : "\nAdmin changes reach the customer");
+process.exit(failures ? 1 : 0);

@@ -10,7 +10,7 @@ import { siteUrl } from "./config";
 import { siteContact } from "./public-data";
 import { type AgentDeps, agentReply, botSettings } from "./wa-agent";
 import { priceMistake } from "./wa-admin-plans";
-import { ADMIN_READS, adminAssistant, runAdminTool } from "./wa-admin";
+import { ADMIN_READS, adminAssistant, listingPrice, runAdminTool } from "./wa-admin";
 
 type Check = { name: string; ok: boolean };
 export type ScenarioResult = { id: string; title: string; turns: { customer: string; reply: string; tools: string[]; photos: number; status: string }[];
@@ -112,11 +112,17 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
   const phone = `+96800${String(Date.now()).slice(-5)}${Math.floor(Math.random() * 90 + 10)}`;
   const [c] = await db.insert(contacts).values({ name: opts.name ?? "Admin lab", phone, source: "Agent test" }).returning();
   const turns: { customer: string; reply: string; tools: string[]; calls: { name: string; input: Record<string, unknown> }[]; status: string; ms: number }[] = [];
+  const tryPrice = async (input: Record<string, unknown>) => {
+    const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = upper(${String(input.code)})`);
+    const next = listingPrice(p, input);
+    return "error" in next ? next : { ok: true, simulated: true, code: p.code, was: p.rentPrice ?? p.salePrice, rent: next.rentPrice ?? p.rentPrice, sale: next.salePrice ?? p.salePrice, customers_now_fitting: 0, list: [] };
+  };
   const tool = async (name: string, input: Record<string, unknown>) => ADMIN_READS.has(name)
     ? runAdminTool(name, input, { contactId: c.id })
     : name === "send_listing" && input.admin_confirmed !== true ? { error: "ask the admin to confirm the list first" }
     : typeof input.code === "string" && !(await db.select({ id: properties.id }).from(properties).where(sql`upper(${properties.code}) = upper(${input.code})`)).length
       ? { error: `No listing with code "${input.code}". Find the code with our_listings first.` }
+      : name === "set_listing_price" ? await tryPrice(input)
       : name === "set_plan_price" && priceMistake(input) ? { error: priceMistake(input) }
       : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: 1 } : {}), ...(name === "create_listing" ? { code: "AQ-90001", public: false, photos_attached: 0 } : {}) };
   try {
