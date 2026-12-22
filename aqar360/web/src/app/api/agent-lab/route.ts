@@ -82,6 +82,11 @@ export async function GET(request: NextRequest) {
   }
   const messages = q.getAll("m").map((x) => x.slice(0, 500)).slice(0, 8);
   if (!messages.length) return NextResponse.json({ error: "pass one or more ?m=" }, { status: 400 });
+  // ?as=admin: the same messages from the admin's number (write tools simulated, as in the admin suite).
+  if (q.get("as") === "admin") {
+    const turns = await runAdminConversation(messages, { name: "Lab admin" });
+    return NextResponse.json({ as: "admin", turns: turns.map((t) => ({ admin: t.customer, reply: t.reply, tools: t.tools, calls: t.calls, status: t.status })) });
+  }
   const turns = await runConversation(messages, { model: q.get("model") || undefined, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
   return NextResponse.json({ model: q.get("model") || "(agent setting)", turns });
 }
