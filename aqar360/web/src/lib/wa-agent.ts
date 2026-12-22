@@ -27,6 +27,7 @@ import { notify } from "./notify";
 import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
 import { aboutPlans, availabilityReply, declinesMarketing, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
+import { repeatsReply } from "./wa-agent-repeat";
 import { plansText, publicPlans } from "./plans";
 import { fixWeekdays, htmlToText, omaniWords } from "./text";
 import { bookForChat, freeSlots, muscatDay, viewingRules } from "./viewings";
@@ -1789,7 +1790,10 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
 MARKETING PACKAGES for owners who want AQAR to market their property (mention only if they ask; use only this; never discuss our costs or how a price is made up):
 ${plansText(plans, lang, siteUrl)}` : ""}`;
   const notForText = ctx.notFor && Object.keys(ctx.notFor).length ? `NOT FOR THIS CUSTOMER (from what they said about themselves): ${Object.entries(ctx.notFor).map(([c, w]) => `${c} (${w})`).join(", ")}. Never offer these as fitting or send their photos; if you name one, say plainly it doesn't suit them and why.` : "";
-  const messages: ChatMessage[] = [{ role: "system", content: `${await systemPrompt(s)}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}${notForText ? `\n\n${notForText}` : ""}` }, ...turns];
+  // Named again on its own: in a long chat some models answer the message before. (Their words, never a source of facts.)
+  const theirLatest = JSON.stringify((pending.length ? pending : since.length ? since : [lastIn]).map((m) => m.body).join("\n").slice(-600));
+  const latestText = `\n\nANSWER THIS NOW (what the customer wrote since your last reply; everything before it is already answered, use it only as background): ${theirLatest}`;
+  const messages: ChatMessage[] = [{ role: "system", content: `${await systemPrompt(s)}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}${notForText ? `\n\n${notForText}` : ""}${latestText}` }, ...turns];
   const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
   let text = "";
   // Text written here in code from the database (not by the model): the fact check leaves it alone.
@@ -1799,7 +1803,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     let checks = 0;
     let forceTool = false;
     let dialectAsk = false, langAsk = false, savedAsk = false, projectAsk = false, purposeAsk = false;
-    let photoAsk = false;
+    let photoAsk = false, repeatAsk = false;
     let nearAsk = false;
     let aside = ""; // listings written next to a tool call ("here is a flat…" + save_preferences): part of the answer
     for (let step = 0; step < 7; step++) {
@@ -1821,6 +1825,13 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         text = (choice?.message?.content ?? "").trim();
         if (aside && text && !/\/properties\//.test(text)) text = `${aside}\n\n${text}`;
         aside = "";
+        // The same answer as before to a new question ("what are the rental terms?" → the villa list again): once more, on the question.
+        if (!repeatAsk && step < 5 && repeatsReply(text, turns)) {
+          repeatAsk = true;
+          (ctx.guard ??= []).push(`earlier reply again ← ${text.slice(0, 120)}`);
+          messages.push({ role: "assistant", content: text }, { role: "user", content: `(system) That repeats a reply they already have. Answer only what they wrote last: ${theirLatest}\nIf the honest answer is that there is nothing else, say that in one line instead of listing the same again.` });
+          continue;
+        }
         // Said it would send photos but did not call the tool: one more turn to actually send them (or not mention them).
         if (!ctx.photos.length && PROMISES_PHOTOS.test(text) && !nudged && step < 5) {
           nudged = true;
@@ -1909,7 +1920,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
           tools: [catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join(" "),
           said: turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join(" "),
           customer: turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" "),
-          rules: String(messages[0]?.content ?? "").replace(catalogText, ""), places, placeNames,
+          rules: String(messages[0]?.content ?? "").replace(catalogText, "").replace(latestText, ""), places, placeNames,
           listings: catalog.list.map((l) => ({ ...l, about: `${l.about ?? ""}\n${catalog.texts[String(l.code)] ?? ""}` })),
         }) ?? (v2 ? shopForHome(text, turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")), catalog.list) : null);
         const madeUp = !!madeUpWhat;
@@ -2023,7 +2034,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       listings: listingsText,
       data: [catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")),
         ...full.map((f) => `FULL LISTING TEXT ${f.code} (sizeSqm ${f.size ?? "?"} is the built-up/listed size, not the land): ${[f.en, f.ar].filter(Boolean).join(" | ")}`)].join("\n"),
-      rules: String(messages[0]?.content ?? "").replace(catalogText, ""),
+      rules: String(messages[0]?.content ?? "").replace(catalogText, "").replace(latestText, ""),
       chat: turns.map((x) => `${x.role === "user" ? "Customer" : "AQAR"}: ${String(x.content ?? "")}`).join("\n"),
     }, ask, verifyModel || model).catch(() => null);
     if (fc?.removed.length) {
@@ -3099,14 +3110,14 @@ export function transliterated(lang: string, text: string) {
   return lang !== "?" && !ARABIC_SCRIPT_LANGS.includes(lang) && letters.length > 0 && arabic / letters.length > 0.5;
 }
 
-async function listen(mediaId: string, model: string): Promise<{ text: string } | { error: string }> {
+export async function listen(mediaId: string, model: string, only = false): Promise<{ text: string } | { error: string }> {
   const ai = await integrationConfig("openrouter");
   if (!ai?.apiKey) return { error: "no OpenRouter key" };
   const file = await downloadMedia(mediaId);
   if (!file) return { error: "could not download the voice note from WhatsApp" };
   const format = AUDIO_FORMATS[file.mime.split(";")[0].trim()] ?? "ogg";
   const errors: string[] = [];
-  const candidates = [...new Set([model, ...(await openRouterAudioModels()).slice(0, 3)].filter(Boolean))];
+  const candidates = only ? [model] : [...new Set([model, ...(await openRouterAudioModels()).slice(0, 3)].filter(Boolean))];
   if (!candidates.length) return { error: "no OpenRouter model that takes audio was found" };
   const ask = async (m: string, prompt: string) => {
     const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(45_000),

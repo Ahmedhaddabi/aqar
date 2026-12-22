@@ -3,15 +3,15 @@
 // Open on preview deployments only, which Vercel Authentication already guards (only the team can open them);
 // on production it stays closed unless the setting "agentLabKey" holds a long secret, passed as ?key=.
 import { timingSafeEqual } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { db } from "@/db";
-import { settings } from "@/db/schema";
+import { settings, waMessages } from "@/db/schema";
 import { siteUrl } from "@/lib/config";
 import { integrationConfig } from "@/lib/integrations";
-import { catalogFor, madeUpFact } from "@/lib/wa-agent";
-import { LAB_SUITE } from "@/lib/wa-agent-lab-suite";
+import { catalogFor, listen, madeUpFact } from "@/lib/wa-agent";
+import { everyChat, LAB_SUITE } from "@/lib/wa-agent-lab-suite";
 import { runAdminConversation, runConversation } from "@/lib/wa-agent-test";
 
 /** Red flags a script can spot; a person still reads every reply. */
@@ -60,21 +60,34 @@ export async function GET(request: NextRequest) {
     return NextResponse.json((data.data ?? []).filter((m) => m.id.includes(filter)).map((m) => ({ id: m.id,
       inPerM: Number(m.pricing?.prompt ?? 0) * 1e6, outPerM: Number(m.pricing?.completion ?? 0) * 1e6 })));
   }
+  // ?voices=1&model=: the voice notes customers already sent, heard again by one model, next to what was written before.
+  // WhatsApp keeps a recording about 30 days; nothing saved is changed.
+  if (q.get("voices")) {
+    const model = q.get("model") || "google/gemini-2.5-flash-lite";
+    const rows = await db.select({ id: waMessages.id, body: waMessages.body, media: waMessages.media }).from(waMessages)
+      .where(and(eq(waMessages.direction, "in"), sql`${waMessages.media}->0->>'caption' = 'voice'`)).orderBy(desc(waMessages.id))
+      .limit(Math.min(12, Number(q.get("limit")) || 8)).offset(Number(q.get("offset")) || 0);
+    const results = await Promise.all(rows.map(async (m) => {
+      const t0 = Date.now(), heard = await listen(String(m.media[0].url).replace(/^wa-media:/, ""), model, true).catch((e) => ({ error: (e as Error).message }));
+      return { id: m.id, before: m.body, ...("text" in heard ? { now: heard.text } : { error: heard.error }), ms: Date.now() - t0 };
+    }));
+    return NextResponse.json({ model, results });
+  }
   // ?suite=omani|arabic|english|other|break|all or ?ids=a,b: the built-in conversations, side by side.
   const group = q.get("suite"), ids = (q.get("ids") ?? "").split(",").filter(Boolean);
   if (group || ids.length) {
     const list = LAB_SUITE.filter((x) => (ids.length ? ids.includes(x.id) : group === "all" || x.group === group));
     const results = await Promise.all(list.map(async (sc) => {
       try {
-        if (sc.group === "admin") {
+        if (sc.group === "admin" || sc.group === "admin2") {
           const turns = await runAdminConversation(sc.messages, { name: `Lab ${sc.id}`, model: q.get("model") || undefined });
           const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status, calls: t.calls })), tools: turns.flatMap((t) => t.tools), calls: turns.flatMap((t) => t.calls) };
           const failed = sc.expect?.(run) ?? [];
           return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, calls: t.calls })) };
         }
         const turns = await runConversation(sc.messages, { model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
-        const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status })), tools: turns.flatMap((t) => t.tools), calls: [] };
-        const failed = [...(sc.expect?.(run) ?? []), ...(await flags(turns)).filter((f) => !((sc.id === "ft-human" || sc.id === "ft-cancel" || sc.id === "hd-reschedule") && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
+        const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status, photos: t.photos })), tools: turns.flatMap((t) => t.tools), calls: [] };
+        const failed = [...(sc.expect?.(run) ?? []), ...everyChat(run), ...(await flags(turns)).filter((f) => !((sc.id === "ft-human" || sc.id === "ft-cancel" || sc.id === "hd-reschedule" || sc.id === "re-change-mind" || sc.id === "re-foreigner") && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
         return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status, ...(t.guard?.length ? { stopped: t.guard } : {}) })) };
       } catch (error) { return { id: sc.id, error: (error as Error).message.slice(0, 300) }; }
     }));
@@ -88,5 +101,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ as: "admin", turns: turns.map((t) => ({ admin: t.customer, reply: t.reply, tools: t.tools, calls: t.calls, status: t.status })) });
   }
   const turns = await runConversation(messages, { model: q.get("model") || undefined, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
-  return NextResponse.json({ model: q.get("model") || "(agent setting)", turns });
+  const failed = everyChat({ turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status, photos: t.photos })), tools: [], calls: [] });
+  return NextResponse.json({ model: q.get("model") || "(agent setting)", failed, turns });
 }

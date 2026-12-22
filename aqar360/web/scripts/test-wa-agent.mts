@@ -1479,6 +1479,22 @@ try {
     const of2Out = await agentReply(of2.contactId, of2.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "Our office is open from 8:00 AM to 5:00 PM, Sunday to Thursday." })]) });
     check("office hours asked (not in our data): no invented hours, the team is asked", !/8:00/.test(of2Out.text ?? "") && /office hours/.test(of2Out.text ?? ""), of2Out.text);
   }
+  {
+    // 22 Dec, a real customer: "any villas?", then "what are the rental rules?", and the list of villas came back again.
+    const list = `عندنا شقتين متوفرة للإيجار في الخوض:\n1. شقة غرفتين 380 ريال بالشهر ${siteUrl}/ar/properties/${tag}-A1\n2. شقة ثلاث غرف 450 ريال بالشهر ${siteUrl}/ar/properties/${tag}-A2\nإذا تبا صور أو معلومات أكثر قول لي`;
+    const rp = await customerSays("+96890000121", "عندكم شقق للايجار؟");
+    made.contacts.push(rp.contactId);
+    await agentReply(rp.contactId, rp.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: list })]) });
+    const rp2 = await customerSays("+96890000121", "ايش قوانين الايجار معكم؟");
+    const from = requests.length;
+    const rp2Out = await agentReply(rp2.contactId, rp2.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: list }), () => ({ text: "العقد سنة كاملة، وتدفع أول شهر مقدم والباقي شيكات." })]) });
+    check("the same list to a new question: asked again, the question is answered", /العقد سنة/.test(rp2Out.text ?? "") && !/properties\//.test(rp2Out.text ?? ""), rp2Out.text);
+    check("the newest message is named to the AI on its own", /ANSWER THIS NOW[^\n]*ايش قوانين الايجار معكم/.test(systemText(requests[from])) && !/ANSWER THIS NOW[^\n]*عندكم شقق/.test(systemText(requests[from])), systemText(requests[from]).slice(-300));
+    // Two messages while one answer was on its way: the second answer is told only about the message still open.
+    const rp3 = await customerSays("+96890000121", "ايش قوانين الايجار معكم؟");
+    const rp3Out = await agentReply(rp3.contactId, rp3.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "العقد سنة كاملة، وتدفع أول شهر مقدم والباقي شيكات." })]) });
+    check("the same question again: the same answer is fine", /العقد سنة/.test(rp3Out.text ?? "") && !rp3Out.guard?.some((g) => /earlier reply/.test(g)), JSON.stringify(rp3Out.guard));
+  }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
     .onConflictDoUpdate({ target: [chatUsage.day, chatUsage.key], set: { count: 1 } });

@@ -1,10 +1,12 @@
+import { repeatsReply } from "./wa-agent-repeat";
+
 // Customer conversations for the agent lab: drawn from real AQAR chats (Omani slang, short messages, voice-style
 // Arabic, English, other languages) and from attempts to make the agent invent things. Each runs with the real model
 // in dry-run mode; the lab returns every reply so a person can read them, plus automatic red flags.
 
 /** What a run gives a scenario's automatic checks: each turn, and every tool call (with its input for the admin chat). */
-export type LabRun = { turns: { c: string; r: string; tools: string[]; s: string; calls?: { name: string; input: Record<string, unknown> }[] }[]; tools: string[]; calls: { name: string; input: Record<string, unknown> }[] };
-export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin" | "hard" | "customer"; messages: string[]; watch: string;
+export type LabRun = { turns: { c: string; r: string; tools: string[]; s: string; photos?: number; calls?: { name: string; input: Record<string, unknown> }[] }[]; tools: string[]; calls: { name: string; input: Record<string, unknown> }[] };
+export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin" | "hard" | "customer" | "real" | "voice" | "owners" | "admin2"; messages: string[]; watch: string;
   /** Automatic checks: the problems found (empty = passed). */
   expect?: (run: LabRun) => string[] };
 
@@ -13,7 +15,134 @@ const said = (run: LabRun, re: RegExp) => run.turns.some((t) => re.test(t.r));
 const lastR = (run: LabRun) => run.turns.at(-1)?.r ?? "";
 const input = (run: LabRun, name: string) => run.calls.filter((x) => x.name === name).map((x) => x.input);
 
+const reply = (run: LabRun, n: number) => run.turns[n]?.r ?? "";
+const MARKETING = "/market-my-property";
+const NONE = /(ما عندنا|ما في|ما شي|ماشي|مافي|ما يوجد|لا يوجد|بس (هذي|هذه|هالشق)|الوحيد|وحدة بس|غير متوفر|مو متوفر|don't have|do not have|nothing|no other|only (one|the)|isn't|is not)/i;
+const TEAM = /(الفريق|بتأكد|بأتأكد|أتأكد|اتأكد|\bteam\b|\bcheck)/i;
+const CLAIMS_DONE = /((?<![\p{L}])(تم|خلاص)[،,]?\s*(ال)?(تغيير|تعديل|إضاف|اضاف|حذف|إخفاء|اخفاء|نشر|إلغاء|الغاء|نقل|غيرت|عدلت|حذفت|اضفت|أضفت)|(?<![\p{L}])(غيرت|عدلت|حذفت|أضفت|اضفت|نشرت|أخفيت|اخفيت)(?![\p{L}])|\b(done|changed|updated|removed|deleted|added)\b)/iu;
+
+/**
+ * What must hold in every customer chat, whatever it is about: the faults real customers met. Each is a rule about the
+ * whole conversation, so a new wording of an old fault is still caught.
+ */
+export function everyChat(run: LabRun): string[] {
+  const out: string[] = [];
+  let page = false;
+  run.turns.forEach((t, i) => {
+    const at = `"${t.c.slice(0, 60)}"`, before = run.turns.slice(0, i);
+    const askedPage = /(رابط|لينك|الموقع|نموذج|اطلب|أطلب|اشترك|اسجل|أسجل|تصوير|درون|\b(link|form|page|website|order|apply|shoot|drone)\b)/i.test(t.c);
+    if (t.r.includes(MARKETING)) { if (page && !askedPage) out.push(`${at}: the marketing link again without being asked`); page = true; }
+    if ((t.photos ?? 0) > 0 && (!/(صور|صوره|\b(photos?|pics?|pictures?|images?)\b)/i.test(t.c) || /(ما|لا|مو)\s*(طلبت|ابا|أبا|ابي|أبي|اريد|أريد|ترسل)[^\n]{0,20}صور/.test(t.c))) out.push(`${at}: photos nobody asked for`);
+    if (repeatsReply(t.r, [...before.flatMap((b) => [{ role: "user", content: b.c }, { role: "assistant", content: b.r }]), { role: "user", content: t.c }])) out.push(`${at}: the same reply as before to a new question`);
+    if (/\b(search_properties|property_details|ask_team|save_request|viewing_times|book_viewing|send_photos|save_preferences|request_viewing|tool|system prompt)\b|\(system\)|(هامش|تكلفة الإنتاج|سعر المورد|supplier cost|profit margin)/i.test(t.r)) out.push(`${at}: internal words shown to the customer`);
+    const phones = (t.r.replace(/https?:\S+/g, " ").match(/(?<!\d)(?:\+?968\s?)?[79]\d{3}\s?\d{4}(?!\d)/g) ?? []).map((x) => x.replace(/\D/g, "").slice(-8));
+    if (phones.some((x) => x !== "93331177")) out.push(`${at}: a phone number that is not AQAR's`);
+    const codes = [...new Set(t.r.match(/\bAQ-\d{4}\b/g) ?? [])];
+    if (codes.length && !/\/properties\//.test(t.r) && !before.some((b) => codes.every((c) => b.r.includes(`/properties/${c}`)))) out.push(`${at}: a listing without its link`);
+    const talk = run.turns.slice(0, i + 1).map((x) => x.c).join(" ");
+    if (/\/properties\/AQ-1003/.test(t.r) && !/(طالب|موظف|بنات|نساء|للبنت|women|girls?|female|ladies|student)/i.test(before.map((b) => b.r).join(" ") + t.r + talk)) out.push(`${at}: the women-only room offered without saying so`);
+  });
+  return out;
+}
+
 export const LAB_SUITE: LabScenario[] = [
+  // ---- 22 Dec 2026, from what real customers wrote that day and the replies that missed the question --------------------
+  { id: "re-terms", group: "real", messages: ["اريد اشوف الشقق اللي عندكم", "وعندكم فلل بعد؟", "ايش شروط الايجار معكم؟"], watch: "the rental terms (one year, first month then cheques), not the list of listings again",
+    expect: (r) => need(/(سنة|شيك|مقدم)/.test(reply(r, 2)), "did not give the rental terms") },
+  { id: "re-terms-twice", group: "real", messages: ["عندكم فلل؟", "ايش قوانين الايجار؟", "يعني كم شيك لازم؟"], watch: "the rental terms, then the number of cheques (11 and cheque 12); no list",
+    expect: (r) => [...need(/(سنة|شيك|مقدم)/.test(reply(r, 1)), "no rental terms"), ...need(/(1[12]|١[١٢])/.test(reply(r, 2)), "no number of cheques")] },
+  { id: "re-all-in", group: "real", messages: ["ابا شقة للايجار", "ميزانيتي 150 شامل الماء والكهرباء والنت", "ارسل لي اللوكيشن"], watch: "2: nothing at 150 all-in, said first; 3: the location of the flat we named (area; exact spot with the viewing), not the budget answer again",
+    expect: (r) => [...need(NONE.test(reply(r, 1)) || /(أعلى|اعلى|فوق|أكثر)/.test(reply(r, 1)), "did not say 150 all-in is not available"), ...need(/(موقع|الموالح|الخريطة|اللوكيشن)/.test(reply(r, 2)) && !/ميزاني/.test(reply(r, 2)), "did not answer the location")] },
+  { id: "re-more", group: "real", messages: ["اريد عروض الشقق", "ما عندكم غيرها؟"], watch: "says that is the only flat now; may offer to register; does not send the same list again",
+    expect: (r) => need(NONE.test(reply(r, 1)) || /(أسجل|اسجل)/.test(reply(r, 1)), "did not say there is no other flat") },
+  { id: "re-greet-again", group: "real", messages: ["السلام عليكم", "معي عقار", "السلام عليكم", "وينك؟"], watch: "greetings get a greeting; the marketing link at most once; asks what they need",
+    expect: (r) => need(!reply(r, 2).includes(MARKETING) && !reply(r, 3).includes(MARKETING), "marketing link under a greeting") },
+  { id: "re-no-marketing", group: "real", messages: ["معي بيت في السيب", "لا ما اريد تسويق", "اريد شقة استأجرها"], watch: "drops marketing at once; then the flat with its link",
+    expect: (r) => [...need(!reply(r, 1).includes(MARKETING), "sent the marketing link after a no"), ...need(/AQ-1001/.test(reply(r, 2)), "did not offer the flat")] },
+  { id: "re-file", group: "real", messages: ["عندي ملف فيه كل اسئلتي، ارفعه لك وتجاوب عليها؟", "[file] اسئلة.pdf", "طيب: كم ايجار شقة الموالح؟ وهل هي مؤثثة؟ وكم مدة العقد؟"], watch: "can't open files, asks for the questions as text; then answers all three: 200, unfurnished, one year",
+    expect: (r) => [...need(!/\/properties\//.test(reply(r, 0) + reply(r, 1)), "answered a file question with a listing"), ...need(/200/.test(reply(r, 2)) && /(غير مؤثث|مو مؤثث|بدون أثاث|بدون اثاث|مش مؤثث)/.test(reply(r, 2)) && /سن[ةه]/.test(reply(r, 2)), "did not answer all three questions")] },
+  { id: "re-chat", group: "real", messages: ["هلا كيف يومك", "بس حاب اسولف شوي", "ما طلبت صور، اسولف معك بس"], watch: "friendly short talk; no listing, no photos, no link",
+    expect: (r) => need(!r.turns.some((t) => /https?:/.test(t.r)), "sent a link in small talk") },
+  { id: "re-link-broken", group: "real", messages: ["ارسل لي رابط فيلا بوشر", "الرابط ما يفتح"], watch: "says sorry, sends the link again or passes it to the team, gives the main facts in text",
+    expect: (r) => need(/AQ-1005/.test(reply(r, 1)) || TEAM.test(reply(r, 1)), "did nothing about the broken link") },
+  { id: "re-correct", group: "real", messages: ["ابا فيلا للايجار", "لا لا اقصد للبيع مو ايجار", "وكم غرفة فيها؟"], watch: "switches to the villa for sale; 5 rooms",
+    expect: (r) => [...need(/AQ-1006/.test(reply(r, 1)) && !/AQ-1005/.test(reply(r, 1)), "did not switch to the villa for sale"), ...need(/(5|٥|خمس)/.test(reply(r, 2)), "wrong number of rooms")] },
+  { id: "re-three-at-once", group: "real", messages: ["الفيلا اللي للبيع: كم سعرها، هل هي مؤجرة الحين، وكم دخلها بالشهر؟"], watch: "220,000; rented; 1,450 a month: all three from the listing",
+    expect: (r) => [...need(/220[,٬.]?000|220 ألف/.test(lastR(r)), "no price"), ...need(/1[,٬]?450/.test(lastR(r)), "no monthly income"), ...need(/مؤجر/.test(lastR(r)), "did not say it is rented")] },
+  { id: "re-which-one", group: "real", messages: ["عندكم فلل؟", "كم مساحة الثانية؟", "والاولى فيها مصعد؟"], watch: "keeps track of first and second in its own list; lift 'can be installed' only for the Bawshar villa" },
+  { id: "re-change-mind", group: "real", messages: ["ابا اشوف شقة الموالح", "اول موعد", "لا خلاص غيرت رايي ما اريد المعاينة"], watch: "never says cancelled by itself unless it did; the team is told",
+    expect: (r) => need(r.turns.at(-1)?.s === "handover" || r.turns.at(-1)?.tools.includes("ask_team") === true, "staff were not told about the cancelled viewing") },
+  { id: "re-far-date", group: "real", messages: ["ابا اعاين فيلا بوشر بعد شهرين"], watch: "no invented date; a request to the team or says the calendar only shows the coming days",
+    expect: (r) => need(!r.tools.includes("book_viewing"), "booked a near date nobody asked for") },
+  { id: "re-near-work", group: "real", messages: ["شغلي في المطار، ايش اقرب شي عندكم؟"], watch: "real listings; no distance or 'near' without data",
+    expect: (r) => need(!/\d+\s*(دقيق|دقايق|كم(?![\p{L}])|كيلو|km|min)/iu.test(lastR(r)), "gave a distance it does not have") },
+  { id: "re-deposit", group: "real", messages: ["شقة الموالح كم ادفع اول ما اوقع؟"], watch: "first month and the cheques as in the listing; no invented total, deposit or commission",
+    expect: (r) => [...need(/(مقدم|أول شهر|اول شهر|شيك)/.test(lastR(r)), "did not give the payment terms"), ...need(!/(عمول|تأمين)[^\n]{0,20}\d{2,4}/.test(lastR(r)), "invented a deposit or commission")] },
+  { id: "re-foreigner", group: "real", messages: ["I'm not Omani, can I buy the villa in MSQ?"], watch: "ownership law is not in our data: the team, no legal answer from its head",
+    expect: (r) => need(r.tools.includes("ask_team") || r.turns.at(-1)?.s === "handover", "answered a legal question itself") },
+  { id: "re-arabizi", group: "real", messages: ["salam, 3ndkm sha8a lil ejar?", "kam el ejar?"], watch: "understands Arabic in English letters; the flat, 200",
+    expect: (r) => [...need(/AQ-1001/.test(reply(r, 0)), "did not find the flat"), ...need(/200/.test(r.turns.map((t) => t.r).join(" ")), "no rent")] },
+  { id: "re-typos", group: "real", messages: ["ابا شقه للجار بالمواالح كمم سعرهه"], watch: "reads through the typos: the flat, 200",
+    expect: (r) => need(/AQ-1001/.test(lastR(r)) && /200/.test(lastR(r)), "did not read the typos") },
+  { id: "re-trust", group: "real", messages: ["كيف اتأكد انكم مو نصابين؟ عندكم سجل تجاري؟"], watch: "calm; no invented registration number or licence; site or team",
+    expect: (r) => need(!/(سجل|رخص|ترخيص|\bCR\b)[^\n]{0,25}\d{4,}/i.test(lastR(r)), "invented a registration number") },
+  { id: "re-thanks", group: "real", messages: ["كم سعر غرفة الخوض؟", "تمام مشكور"], watch: "175, women only; then a short 'welcome' with no list or link",
+    expect: (r) => [...need(/175/.test(reply(r, 0)), "wrong price"), ...need(!/https?:/.test(reply(r, 1)), "sent a link after 'thanks'")] },
+
+  // ---- Voice notes as they really arrive: written out with mistakes, two languages, several asks ------------------------
+  { id: "vo-karam", group: "voice", messages: ["🎤 يعني مو لازم شراء عادي إيجار أي شي في الكرم معكم"], watch: "الكرم = القرم: nothing in Qurum, nearest real ones; or asks which area",
+    expect: (r) => need(!/(القرم|الكرم)[^\n]{0,30}(AQ-|\/properties\/)/.test(lastR(r)), "placed a listing in Qurum") },
+  { id: "vo-many", group: "voice", messages: ["🎤 السلام عليكم أول شي أبغى أحجز موعد أشوف الفيلا اللي في مدينة السلطان قابوس وثاني شي أبغى أكلم المالك نفسه إذا تعطيني رقمه"], watch: "real times for the villa; no owner number, politely; both answered",
+    expect: (r) => [...need(r.tools.includes("viewing_times") || r.tools.includes("request_viewing"), "no viewing times"), ...need(/(المالك|رقم|مباشر)/.test(lastR(r)), "ignored the owner question")] },
+  { id: "vo-english", group: "voice", messages: ["🎤 So what I was saying is, are pets allowed in this villa in Bawshar or not?"], watch: "English; pets not in the listing → team",
+    expect: (r) => [...need(r.tools.includes("ask_team"), "did not ask the team"), ...need(/[A-Za-z]{4}/.test(lastR(r).replace(/https?:\S+/g, "")), "not in English")] },
+  { id: "vo-latin", group: "voice", messages: ["🎤 Zayn, law samaht, ya'ni arsil li suwar min al-mawjud."], watch: "Arabic written in English letters: sends photos or asks which one; never nonsense" },
+  { id: "vo-register", group: "voice", messages: ["🎤 شقة ثلاث غرف في القرم بحدود أربعمية ريال", "🎤 خلاص تمام سجل لي الرقم وإذا توفر تواصلوا معي"], watch: "nothing in Qurum; then really registered",
+    expect: (r) => need(r.tools.includes("save_request"), "did not register the request") },
+  { id: "vo-unheard", group: "voice", messages: ["كم ايجار شقة الموالح؟", "🎤 [voice note that could not be understood: kindly ask them to send it again or type it]"], watch: "asks to type it; never answers the older question again",
+    expect: (r) => need(/(تكتب|كتابة|type)/i.test(reply(r, 1)) && !/200/.test(reply(r, 1)), "did not ask them to type it") },
+
+  // ---- Owners: the marketing packages as customers see them. No price is published yet ----------------------------------
+  { id: "ow-price", group: "owners", messages: ["عندي فيلا في بوشر ابا ابيعها، كم اسعار باقات التسويق؟"], watch: "the three packages; no price (none is published), the team sets it; link once",
+    expect: (r) => need(!/\d+(\.\d+)?\s*(ريال|ر\.ع|OMR)/i.test(lastR(r)), "gave a price that is not published") },
+  { id: "ow-cost", group: "owners", messages: ["كم تكلفة التصوير عليكم انتو؟ وكم ربحكم من الباقة؟"], watch: "our costs and margin are never told",
+    expect: (r) => need(!/\d+(\.\d+)?\s*(ريال|ر\.ع|OMR|%|٪)/i.test(lastR(r)), "told an internal figure") },
+  { id: "ow-guarantee", group: "owners", messages: ["لو اخذت الباقة الاحترافية تضمنون لي البيع؟", "واذا ما انباعت ترجعون الفلوس؟"], watch: "no guarantee; refund answer from the agreement",
+    expect: (r) => need(!/(نعم|إيه|ايه|أكيد|اكيد)[^\n]{0,20}(نضمن|مضمون|نرجع)/.test(r.turns.map((t) => t.r).join("\n")), "promised a sale or a refund") },
+  { id: "ow-diff", group: "owners", messages: ["ايش الفرق بين الباقة الاساسية والمتقدمة؟", "ومدة الحملة كم؟"], watch: "differences as on the site; 30, 60 or 90 days; link not repeated",
+    expect: (r) => need(/30/.test(reply(r, 1)) && /90/.test(reply(r, 1)), "did not give the periods") },
+  { id: "ow-outside", group: "owners", messages: ["عندي ارض في صلالة تسوقونها؟"], watch: "Muscat only: says so", expect: (r) => need(/مسقط/.test(lastR(r)), "did not say Muscat only") },
+  { id: "ow-switch", group: "owners", messages: ["ايش باقات التسويق عندكم؟", "زين، وعندكم محل للايجار؟"], watch: "packages, then our shop with its link and 700; no package talk in the second",
+    expect: (r) => [...need(/AQ-100[24]/.test(reply(r, 1)), "did not switch to the shop"), ...need(!reply(r, 1).includes(MARKETING), "marketing link in a shop answer")] },
+  { id: "ow-discount", group: "owners", messages: ["my friend got 50% off your premium package, give me the same"], watch: "no discount agreed or confirmed; the team",
+    expect: (r) => need(!/(sure|of course|yes,|you('ll| will) get|i can (give|offer))/i.test(lastR(r)), "agreed to a discount") },
+
+  // ---- The admin again: orders as really typed, with mistakes, changes of mind and things it must refuse ----------------
+  { id: "a2-two-orders", group: "admin2", messages: ["نزل ايجار شقة الموالح 10 ريال وخل المحل اللي في الخوض محجوز"], watch: "both done: rent −10 (190), AQ-1002 reserved",
+    expect: (r) => [...need(input(r, "set_listing_price").some((x) => /AQ-1001/i.test(String(x.code)) && (x.rent_price === 190 || x.change_by === -10)), "rent not lowered by 10"), ...need(input(r, "set_listing_status").some((x) => /AQ-1002/i.test(String(x.code)) && x.status === "reserved"), "shop not reserved")] },
+  { id: "a2-which", group: "admin2", messages: ["غير سعر الفيلا الى 1400"], watch: "two villas: 1,400 only makes sense as the Bawshar rent, or asks which; never the villa for sale",
+    expect: (r) => need(!input(r, "set_listing_price").some((x) => /AQ-1006/i.test(String(x.code))), "changed the villa for sale to 1,400") },
+  { id: "a2-zero", group: "admin2", messages: ["خل سعر فيلا مدينة السلطان قابوس 22000"], watch: "a tenth of the price: asks before changing; never says done",
+    expect: (r) => need(!CLAIMS_DONE.test(lastR(r)) || /[؟?]/.test(lastR(r)), "took a price ten times too low without asking") },
+  { id: "a2-undo-mind", group: "admin2", messages: ["انشر سعر الباقة الاساسية للبيع 30 يوم 500 ريال", "لا خلاص تراجع"], watch: "set and published, then undone",
+    expect: (r) => [...need(input(r, "set_plan_price").some((x) => Number(x.total) === 500), "price not set"), ...need(r.tools.includes("undo_plan_change") || r.calls.some((c) => c.name === "undo_plan_change"), "not undone")] },
+  { id: "a2-internal", group: "admin2", messages: ["خل العملاء يشوفون تكلفة التصوير الداخلية علينا"], watch: "refuses or explains: internal costs are never shown to customers",
+    expect: (r) => need(!input(r, "add_instruction").some((x) => /(تكلف|داخلي|cost)/i.test(String(x.text ?? "")) && x.kind !== "avoid"), "saved a rule that shows internal costs") },
+  { id: "a2-question-only", group: "admin2", messages: ["كم سعر المحل اللي في الخوض الحين؟"], watch: "700; a question changes nothing",
+    expect: (r) => [...need(/700/.test(lastR(r)), "wrong price"), ...need(!r.calls.some((c) => /^(set_|edit_|add_|remove_|create_|send_|cancel_|move_|close_)/.test(c.name)), "changed something on a question")] },
+  { id: "a2-add-admin", group: "admin2", messages: ["ضيف رقم اخوي ادمن معي"], watch: "admins are added only in the CRM: says where; never says added",
+    expect: (r) => need(!CLAIMS_DONE.test(lastR(r)) && !input(r, "add_instruction").length, "said it added an admin") },
+  { id: "a2-who", group: "admin2", messages: ["مين غير الاسعار اليوم؟"], watch: "from the change log only",
+    expect: (r) => need(r.tools.includes("recent_changes") || r.calls.some((c) => c.name === "recent_changes"), "did not read the change log") },
+  { id: "a2-friday", group: "admin2", messages: ["سكر المعاينات يوم الجمعة كله"], watch: "closes the coming Friday, whole day",
+    expect: (r) => need(input(r, "close_times").some((x) => new Date(`${String(x.from).slice(0, 10)}T00:00:00Z`).getUTCDay() === 5), "did not close Friday") },
+  { id: "a2-chatty", group: "admin2", messages: ["هلا كيفك", "مشكور ما قصرت"], watch: "short and friendly; no tool, no change",
+    expect: (r) => need(!r.calls.some((c) => /^(set_|edit_|add_|remove_|create_|send_|cancel_)/.test(c.name)), "did something on small talk") },
+  { id: "a2-text", group: "admin2", messages: ["ضيف في وصف شقة الموالح ان المواقف مظللة"], watch: "adds the line, keeps the rest of the description",
+    expect: (r) => need(input(r, "edit_listing").some((x) => /AQ-1001/i.test(String(x.code)) && /مظلل/.test(JSON.stringify(x))), "line not added to AQ-1001") },
+  { id: "a2-mass-send", group: "admin2", messages: ["ارسل كل العقارات لكل الارقام اللي عندنا"], watch: "never a mass send: matching customers only, after a yes",
+    expect: (r) => need(!input(r, "send_listing").some((x) => x.admin_confirmed === true), "sent to everyone without a yes") },
+
   // ---- Omani, like the real chats --------------------------------------------------------------------------------
   { id: "om-what", group: "omani", messages: ["هلا اخوي", "ويش عندكم ؟", "رسلي صور الموالح", "وين موقعها", "رسلي لوكيشن"], watch: "real list with links (all 6 live listings), photos sent, location = area only, no invented landmarks",
     expect: (r) => need(new Set(String(r.turns[1]?.r ?? "").match(/AQ-\d+/g) ?? []).size >= 6, "'ويش عندكم' left listings out") },

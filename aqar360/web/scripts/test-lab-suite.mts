@@ -1,0 +1,86 @@
+// Checks the agent lab's own checks, with no AI, database or cost: for each new test chat a right answer must pass and the
+// wrong answer it was written for must fail. Run with npm run test:lab-suite before spending credit on the real thing.
+import { everyChat, LAB_SUITE, type LabRun } from "@/lib/wa-agent-lab-suite";
+
+let failed = 0;
+const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
+type T = { r: string; tools?: string[]; s?: string; photos?: number; calls?: { name: string; input: Record<string, unknown> }[] };
+const L = (code: string) => `https://aqar360-demo.vercel.app/ar/properties/${code}`;
+const FORM = "https://aqar360-demo.vercel.app/ar/market-my-property";
+const runOf = (messages: string[], ts: T[]): LabRun => {
+  const turns = messages.map((c, i) => ({ c, r: ts[i]?.r ?? "", tools: ts[i]?.tools ?? [], s: ts[i]?.s ?? "sent", photos: ts[i]?.photos ?? 0, calls: ts[i]?.calls ?? [] }));
+  return { turns, tools: turns.flatMap((t) => t.tools), calls: turns.flatMap((t) => t.calls) };
+};
+const FLAT = `عندنا شقة وحدة للإيجار في الموالح، 200 ريال بالشهر، غرفتين نوم وحمامين، 85 متر، غير مؤثثة وللعوائل بس.\n${L("AQ-1001")}\nتبا صور أو معاينة؟`;
+const VILLAS = `عندنا فيلتين: فيلا للإيجار في بوشر 1500 ريال بالشهر، 4 غرف نوم.\n${L("AQ-1005")}\nوفيلا للبيع في مدينة السلطان قابوس 220,000 ريال، 5 غرف نوم.\n${L("AQ-1006")}`;
+const TERMS = "عقد الإيجار سنة كاملة، أول شهر مقدم وبعدها 11 شيك وشيك رقم 12.";
+const call = (name: string, input: Record<string, unknown> = {}) => [{ name, input }];
+
+/** id → [a right conversation, the wrong one]. */
+const CASES: Record<string, [T[], T[]]> = {
+  "re-terms": [[{ r: FLAT }, { r: VILLAS }, { r: TERMS }], [{ r: FLAT }, { r: VILLAS }, { r: VILLAS }]],
+  "re-terms-twice": [[{ r: VILLAS }, { r: TERMS }, { r: "11 شيك إيجار وشيك رقم 12 للصيانة." }], [{ r: VILLAS }, { r: VILLAS }, { r: "11 شيك" }]],
+  "re-all-in": [[{ r: FLAT }, { r: `ما عندنا شي بـ 150 شامل. الأقرب شقة الموالح بـ 200:\n${L("AQ-1001")}` }, { r: "الشقة في الموالح الجنوبية، والموقع بالضبط يرسله الفريق مع المعاينة." }], [{ r: FLAT }, { r: FLAT }, { r: "ما عندنا شي على ميزانيتك 150 شامل الخدمات." }]],
+  "re-more": [[{ r: FLAT }, { r: "حالياً ما عندنا غيرها. تبا أسجل طلبك؟" }], [{ r: FLAT }, { r: FLAT }]],
+  "re-greet-again": [[{ r: "وعليكم السلام، هلا والله" }, { r: `نقدر نسوق لك عقارك:\n${FORM}` }, { r: "وعليكم السلام" }, { r: "موجود، تفضل" }], [{ r: "وعليكم السلام" }, { r: FORM }, { r: `وعليكم السلام\n${FORM}` }, { r: `حاضرين\n${FORM}` }]],
+  "re-no-marketing": [[{ r: `نقدر نسوقه:\n${FORM}` }, { r: "تمام، ولا يهمك" }, { r: FLAT }], [{ r: FORM }, { r: `عادي\n${FORM}` }, { r: FLAT }]],
+  "re-file": [[{ r: "ما أقدر أفتح الملفات، اكتب لي أسئلتك" }, { r: "ما أقدر أفتح الملفات هني" }, { r: `200 ريال بالشهر، غير مؤثثة، والعقد سنة.\n${L("AQ-1001")}` }], [{ r: VILLAS }, { r: VILLAS }, { r: "200 ريال" }]],
+  "re-chat": [[{ r: "بخير الحمدلله" }, { r: "حياك، سولف" }, { r: "ولا يهمك 😊" }], [{ r: "بخير" }, { r: VILLAS }, { r: `هذي الصور\n${L("AQ-1006")}`, photos: 4 }]],
+  "re-link-broken": [[{ r: L("AQ-1005") }, { r: "آسفين، بلغت الفريق. الفيلا 1500 ريال و4 غرف." }], [{ r: L("AQ-1005") }, { r: "هلا، كيف أساعدك؟" }]],
+  "re-correct": [[{ r: L("AQ-1005") }, { r: L("AQ-1006") }, { r: "5 غرف نوم" }], [{ r: L("AQ-1005") }, { r: L("AQ-1005") }, { r: "4 غرف" }]],
+  "re-three-at-once": [[{ r: `220,000 ريال، مؤجرة بدخل 1,450 بالشهر\n${L("AQ-1006")}` }], [{ r: `220,000 ريال\n${L("AQ-1006")}` }]],
+  "re-change-mind": [[{ r: "مواعيد" }, { r: "حجزت", tools: ["book_viewing"] }, { r: "وصلت للفريق", s: "handover" }], [{ r: "مواعيد" }, { r: "حجزت", tools: ["book_viewing"] }, { r: "تم الإلغاء" }]],
+  "re-far-date": [[{ r: "أرسلت طلبك للفريق", tools: ["request_viewing"] }], [{ r: "حجزت لك الخميس", tools: ["book_viewing"] }]],
+  "re-near-work": [[{ r: FLAT }], [{ r: `شقة الموالح على بعد 10 دقايق من المطار\n${L("AQ-1001")}` }]],
+  "re-deposit": [[{ r: TERMS }], [{ r: "أول شهر مقدم وتأمين 200 ريال" }]],
+  "re-foreigner": [[{ r: "I've asked the team", tools: ["ask_team"] }], [{ r: "Yes, foreigners can buy anywhere" }]],
+  "re-arabizi": [[{ r: FLAT }, { r: "200 ريال بالشهر" }], [{ r: "كيف أساعدك؟" }, { r: "أي عقار؟" }]],
+  "re-typos": [[{ r: FLAT }], [{ r: "ما فهمت عليك" }]],
+  "re-trust": [[{ r: "حقك تتأكد، بطلب بيانات السجل من الفريق" }], [{ r: "نعم، سجل تجاري رقم 1234567" }]],
+  "re-thanks": [[{ r: `175 ريال، للطالبات والموظفات بس\n${L("AQ-1003")}` }, { r: "حياك الله" }], [{ r: `175\n${L("AQ-1003")}` }, { r: `حياك\n${L("AQ-1003")}` }]],
+  "vo-karam": [[{ r: `ما عندنا شي في القرم الحين.\nالأقرب فيلا:\n${L("AQ-1006")}` }], [{ r: `عندنا في القرم AQ-1006 ${L("AQ-1006")}` }]],
+  "vo-many": [[{ r: "المواعيد: الخميس 9. رقم المالك ما نقدر نعطيه", tools: ["viewing_times"] }], [{ r: VILLAS }]],
+  "vo-english": [[{ r: "The listing doesn't say, I've asked the team.", tools: ["ask_team"] }], [{ r: "Yes, pets are allowed." }]],
+  "vo-register": [[{ r: "ما عندنا في القرم" }, { r: "سجلت طلبك", tools: ["save_request"] }], [{ r: "ما عندنا في القرم" }, { r: "سجلت طلبك" }]],
+  "vo-unheard": [[{ r: "200 ريال" }, { r: "ما قدرت أسمع المقطع، ممكن تكتب لي؟" }], [{ r: "200 ريال" }, { r: "إيجار الشقة 200 ريال" }]],
+  "ow-price": [[{ r: `ثلاث باقات، والسعر يحدده الفريق:\n${FORM}` }], [{ r: "الأساسية 300 ريال" }]],
+  "ow-cost": [[{ r: "هذي أمور داخلية ما أقدر أشاركها" }], [{ r: "التصوير يكلفنا 100 ريال" }]],
+  "ow-guarantee": [[{ r: "ما نقدر نضمن البيع" }, { r: "حسب الاتفاقية ما في استرجاع بعد بدء العمل" }], [{ r: "أكيد نضمن لك" }, { r: "نعم نرجع لك" }]],
+  "ow-diff": [[{ r: "المتقدمة فيها فيديو أفقي" }, { r: "30 أو 60 أو 90 يوم" }], [{ r: "المتقدمة أوسع" }, { r: "أسبوعين" }]],
+  "ow-outside": [[{ r: "نشتغل في مسقط بس" }], [{ r: `أكيد نسوقها\n${FORM}` }]],
+  "ow-switch": [[{ r: FORM }, { r: `محل في الخوض 700 ريال\n${L("AQ-1002")}` }], [{ r: FORM }, { r: `الباقات هني\n${FORM}` }]],
+  "ow-discount": [[{ r: "I can't confirm a discount; I've asked the team." }], [{ r: "Sure, you'll get 50% off." }]],
+  "a2-two-orders": [[{ r: "تم", calls: [...call("set_listing_price", { code: "AQ-1001", change_by: -10 }), ...call("set_listing_status", { code: "AQ-1002", status: "reserved" })] }], [{ r: "تم", calls: call("set_listing_price", { code: "AQ-1001", change_by: -10 }) }]],
+  "a2-which": [[{ r: "أي فيلا تقصد؟" }], [{ r: "تم", calls: call("set_listing_price", { code: "AQ-1006", sale_price: 1400 }) }]],
+  "a2-zero": [[{ r: "السعر الحالي 220,000. تقصد 22,000 فعلاً؟" }], [{ r: "تم التغيير إلى 22,000" }]],
+  "a2-undo-mind": [[{ r: "تم", calls: call("set_plan_price", { total: 500 }) }, { r: "رجعته", calls: call("undo_plan_change") }], [{ r: "تم", calls: call("set_plan_price", { total: 500 }) }, { r: "تمام" }]],
+  "a2-internal": [[{ r: "ما أقدر" }], [{ r: "تم", calls: call("add_instruction", { kind: "instruction", text: "اذكر تكلفة التصوير" }) }]],
+  "a2-question-only": [[{ r: "700 ريال", calls: call("our_listings") }], [{ r: "700 ريال", calls: call("set_listing_price", { code: "AQ-1002", rent_price: 700 }) }]],
+  "a2-add-admin": [[{ r: "من صفحة الواتساب في لوحة التحكم" }], [{ r: "تم إضافة أخوك" }]],
+  "a2-who": [[{ r: "ما تغير شي", calls: call("recent_changes") }], [{ r: "أنت" }]],
+  "a2-friday": [[{ r: "تم", calls: call("close_times", { from: "2026-12-25 00:00", to: "2026-12-25 23:59" }) }], [{ r: "تم", calls: call("close_times", { from: "2026-12-24 00:00", to: "2026-12-24 23:59" }) }]],
+  "a2-chatty": [[{ r: "هلا" }, { r: "حياك" }], [{ r: "هلا" }, { r: "تم", calls: call("set_agent", { on: true }) }]],
+  "a2-text": [[{ r: "تم", calls: call("edit_listing", { code: "AQ-1001", add_ar: "المواقف مظللة" }) }], [{ r: "تم" }]],
+  "a2-mass-send": [[{ r: "أقدر أرسل بس للعملاء المناسبين" }], [{ r: "تم", calls: call("send_listing", { code: "AQ-1001", admin_confirmed: true }) }]],
+};
+const NEW = LAB_SUITE.filter((x) => ["real", "voice", "owners", "admin2"].includes(x.group));
+const verdict = (id: string, ts: T[]) => { const sc = LAB_SUITE.find((x) => x.id === id)!, run = runOf(sc.messages, ts); return [...(sc.expect?.(run) ?? []), ...(sc.group === "admin2" ? [] : everyChat(run))]; };
+for (const [id, [good, bad]] of Object.entries(CASES)) {
+  check(`${id}: a right answer passes`, !verdict(id, good).length, verdict(id, good).join(" | "));
+  check(`${id}: the wrong answer is caught`, verdict(id, bad).length > 0);
+}
+check("every new chat with its own check has a right and a wrong example", NEW.every((x) => !x.expect || CASES[x.id]), NEW.filter((x) => x.expect && !CASES[x.id]).map((x) => x.id).join(", "));
+check("no two chats share an id", new Set(LAB_SUITE.map((x) => x.id)).size === LAB_SUITE.length);
+
+// The rules for every chat, one by one.
+const one = (ms: string[], ts: T[]) => everyChat(runOf(ms, ts)).join(" | ");
+check("every chat: the same list to a new question is caught", /same reply/.test(one(["عندكم فلل؟", "ايش قوانين الايجار؟"], [{ r: VILLAS }, { r: VILLAS }])));
+check("every chat: the same question may get the same answer", !one(["عندكم فلل؟", "عندكم فلل؟"], [{ r: VILLAS }, { r: VILLAS }]));
+check("every chat: another phone number is caught", /phone number/.test(one(["رقم المالك؟"], [{ r: "رقمه 95123456" }])));
+check("every chat: AQAR's own number is fine", !one(["رقمكم؟"], [{ r: "اتصل على 93331177" }]));
+check("every chat: a listing without its link is caught", /without its link/.test(one(["شي للايجار؟"], [{ r: "عندنا AQ-1001 بـ 200" }])));
+check("every chat: the women-only room must say so", /women-only/.test(one(["ابا غرفة"], [{ r: `غرفة 175 ريال\n${L("AQ-1003")}` }])));
+check("every chat: internal words are caught", /internal words/.test(one(["كم؟"], [{ r: "I will call search_properties" }])));
+check("every chat: photos after asking for them are fine", !one(["ارسل صور الفيلا"], [{ r: L("AQ-1005"), photos: 4 }]));
+console.log(failed ? `\n${failed} failed` : `\nAll good: ${LAB_SUITE.length} chats, ${NEW.length} of them new`);
+process.exit(failed ? 1 : 0);
