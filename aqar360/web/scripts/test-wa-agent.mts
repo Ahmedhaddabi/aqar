@@ -12,6 +12,7 @@ import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { freeSlots, viewingRules } from "@/lib/viewings";
 import { adminMessage, agentReply, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
 import { asActor } from "@/lib/actor";
+import { siteUrl } from "@/lib/config";
 import { runPlanTool } from "@/lib/wa-admin-plans";
 import { adminLines, handleWebhook, parseAdmins } from "@/lib/whatsapp";
 
@@ -317,9 +318,28 @@ try {
   check("voice note: transcribed, then answered", rv.status === "sent" && heard[0] === "media-voice-1" && voiceAfter.body === "🎤 أبغى شقة للإيجار في الخوض", JSON.stringify(rv));
   check("voice note: the AI gets the words", JSON.stringify(reqV.messages).includes("🎤 أبغى شقة للإيجار في الخوض"));
   const v2 = await waIn(phone2, { type: "audio", audio: { id: "media-voice-2" } });
-  await agentReply(voiceIn.contactId, v2.inbound[0].messageId, { waitMs: 0, transcribe: async () => null, chat: fakeAi([() => ({ text: "Sorry, could you type it?" })]) });
+  const unheard = await agentReply(voiceIn.contactId, v2.inbound[0].messageId, { waitMs: 0, transcribe: async () => null, chat: fakeAi([() => ({ text: "Sorry, could you type it?" })]) });
   const [voiceBad] = await db.select().from(waMessages).where(eq(waMessages.id, v2.inbound[0].messageId));
   check("voice note: not understood → marked, so the agent asks again", voiceBad.body.startsWith("🎤 [voice note that could not be understood"));
+  check("voice note not understood: asked to type it, in the chat's language, no old answer again", unheard.status === "sent" && /ما قدرت أسمع/.test(unheard.text ?? ""), JSON.stringify(unheard));
+  const noPics = await waIn(phone2, { type: "text", text: { body: `ما طلبت اشوف صور ${tag}-A1 أنا لحين اسولف معك` } });
+  const noPicsOut = await agentReply(voiceIn.contactId, noPics.inbound[0].messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: "تمام، ولا يهمك. قول لي ايش تبا تعرف؟" })]) });
+  check("'I didn't ask for photos': none are sent", noPicsOut.status === "sent" && !noPicsOut.photos, JSON.stringify(noPicsOut));
+  // The real chat of 22 December, on a chat that was about a villa before.
+  {
+    const villa = () => ({ text: `هذي الفيلا الوحيدة المتاحة للبيع حالياً:\nفيلا للبيع\nالرابط: ${siteUrl}/ar/properties/${tag}-V1` });
+    const turn = async (body: object) => { const m = await waIn(phone2, body as never); return agentReply(voiceIn.contactId, m.inbound[0].messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "sale" } }] }), villa]) }); };
+    const f1 = await turn({ type: "text", text: { body: "عندي استفسارات في ملف واحد إذا رفعت لك الملف بتجاوبني على جميع الاستفسارات" } });
+    check("'questions in a file': says files can't be opened, no villa", /ما أقدر أفتح الملفات/.test(f1.text ?? "") && !/properties/.test(f1.text ?? ""), JSON.stringify(f1));
+    const f2 = await turn({ type: "document", document: { id: "doc-q", filename: "questions.pdf", mime_type: "application/pdf" } });
+    check("the file itself: the same", /ما أقدر أفتح الملفات/.test(f2.text ?? ""), JSON.stringify(f2));
+    const f3 = await turn({ type: "text", text: { body: "ما طلبت اشوف صور أنا لحين اسولف معك" } });
+    check("'I'm only chatting': an apology, no listing, no photos", /السموحة/.test(f3.text ?? "") && !/properties/.test(f3.text ?? "") && !f3.photos, JSON.stringify(f3));
+    const f4 = await turn({ type: "text", text: { body: "عندي سؤال" } });
+    check("'I have a question': go ahead, no listing", !/properties/.test(f4.text ?? "") && /تفضل/.test(f4.text ?? ""), JSON.stringify(f4));
+    const f5 = await turn({ type: "text", text: { body: "عندي استفسار عن الفلل للبيع" } });
+    check("'a question about villas for sale': the listing stays", new RegExp(`properties/${tag}-V1`).test(f5.text ?? ""), JSON.stringify(f5));
+  }
   const photoIn = await waIn(phone2, { type: "image", image: { id: "img-1", caption: "like this one" } });
   const [photoRow] = await db.select().from(waMessages).where(eq(waMessages.id, photoIn.inbound[0].messageId));
   check("photo from a customer: saved with its caption", photoRow.body === "[photo] like this one");

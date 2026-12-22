@@ -225,7 +225,7 @@ export function audioModels(json: unknown): string[] {
   const price = (m: RawModel) => Number(m.pricing?.prompt ?? 1) || 0;
   const rank = (m: RawModel) => (/gemini/i.test(m.id) && /flash/i.test(m.id) ? 0 : /gemini/i.test(m.id) ? 1 : 2);
   return ((json as { data?: RawModel[] }).data ?? [])
-    .filter((m) => m.architecture?.input_modalities?.includes("audio") && m.architecture.output_modalities?.includes("text") && !/:free$/.test(m.id))
+    .filter((m) => m.architecture?.input_modalities?.includes("audio") && m.architecture.output_modalities?.includes("text") && !/:(free|batch)$/.test(m.id))
     .sort((a, b) => rank(a) - rank(b) || price(a) - price(b)).map((m) => m.id);
 }
 export async function openRouterAudioModels() {

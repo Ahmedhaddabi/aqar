@@ -1,6 +1,7 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
 import { fixWeekdays, omaniWords } from "@/lib/text";
 import { listingDescription } from "@/lib/wa-admin";
+import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { audienceOf, excludes, viewingWish, openRouterChat, typeIs, madeUpFact, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
@@ -281,6 +282,21 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   const bad2 = madeUpFact(`الإيجار 1,500 ر.ع، والسعر غير قابل للتفاوض.\n${L}AQ-1005`, { ...src("كم السعر"), rules: L });
   check("'non-negotiable' on a listing that doesn't say so is still caught", bad2 === "price policy", String(bad2));
   check("times are found however written", timesIn("أوقات فاضية، مثل الخميس ٢٤ ديسمبر ٩:٠٠ ص، أو السبت ٢٦ ديسمبر ١٠:٠٠ ص").length === 2 && timesIn("Thursday, 24 December at 9:00 am\nSaturday 26 December, 10:00 am").length === 2, JSON.stringify(timesIn("أوقات فاضية، مثل الخميس ٢٤ ديسمبر ٩:٠٠ ص، أو السبت ٢٦ ديسمبر ١٠:٠٠ ص")));
+}
+{
+  // The marketing link once, not under every reply (a real chat of 22 December: it came after "سلام عليكم", "وينك" and "ما اريد اسوق").
+  const P = "https://aqar360-demo.vercel.app/ar/market-my-property", sent = [`عبّي النموذج هنا:\n${P}`];
+  const cut = (reply: string, ask: string, before = sent) => linkOnce(reply, ask, before);
+  for (const g of ["سلام عليكم", "السلام عليكم ورحمة الله وبركاته", "وينك", "كيف الحال", "هلا الزميل", "صباح الخير", "Hello!", "hi, how are you", "سلام عليكم كيف حالك"])
+    check(`greeting '${g}': no link, sent before or not`, cut(`وعليكم السلام، كيف نقدر نساعدك؟ 😊\n${P}`, g) === "وعليكم السلام، كيف نقدر نساعدك؟ 😊" && !cut(`وعليكم السلام، كيف نقدر نساعدك؟\n${P}`, g, []).includes("http"));
+  check("'ما اريد اسوق': no link", !cut(`عادي تماماً، أنا حاضر.\n${P}`, "ما اريد اسوق").includes("http"));
+  check("link with its label goes, the answer stays", cut(`عندنا 3 باقات.\n\nللمزيد أو للتسجيل:\n${P}`, "كم صورة تاخذون؟") === "عندنا 3 باقات.");
+  check("first time: the link is sent", cut(`عندنا 3 باقات.\n${P}`, "ايش الباقات؟", []).includes(P));
+  for (const w of ["ارسل الرابط", "كيف اطلب؟", "ابا اطلب الباقة الأساسية", "how do I order?", "send me the link"]) check(`'${w}': the link is sent again`, cut(`من هني:\n${P}`, w).includes(P));
+  check("long ago in the chat: sent again", cut(`عندنا 3 باقات.\n${P}`, "ايش الباقات؟", [...sent, "a", "b", "c", "d"]).includes(P));
+  check("a listing's link is never touched", cut("الشقة بـ 200 ريال:\nhttps://x.example/ar/properties/AQ-1001", "سلام عليكم").includes("AQ-1001"));
+  for (const n of ["ما اريد اسوق", "ما ابا باقات", "I don't want to sell", "not interested in marketing", "ما ابا أبيع"]) check(`declines: '${n}'`, declinesMarketing(n));
+  for (const y of ["ابا اسوق شقتي", "ما هي باقات التسويق؟", "don't you market villas?", "كم تكلفة التسويق؟", "ليش ما تسوقون في صحار؟"]) check(`does not decline: '${y}'`, !declinesMarketing(y));
 }
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

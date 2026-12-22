@@ -16,6 +16,7 @@ import { adminAssistant, runAdminTool } from "@/lib/wa-admin";
 import { numbersNotSaid, planWriteAsked, fullPriceOrder, planChangeAsked, runPlanTool } from "@/lib/wa-admin-plans";
 import { agentReply, type ChatRequest, type ChatResponse } from "@/lib/wa-agent";
 import { aboutPlans, planReplyFault } from "@/lib/wa-agent-plans";
+import { siteUrl } from "@/lib/config";
 import { handleWebhook } from "@/lib/whatsapp";
 
 let failures = 0;
@@ -53,7 +54,7 @@ const before = { plans: await db.select().from(marketingPlans), channels: await 
 const wipe = async () => {
   await db.delete(planChanges); await db.delete(planReports); await db.delete(planOrderTasks); await db.delete(planOrderEvents); await db.delete(planOrders); await db.delete(planPrices); await db.delete(planTerms); await db.delete(planChannels); await db.delete(marketingPlans);
 };
-const phones = ["+96890000301", "+96890000302", "+96890000303"];
+const phones = ["+96890000301", "+96890000302", "+96890000303", "+96890000304"];
 try {
   await wipe();
   await db.insert(marketingPlans).values(before.plans); await db.insert(planChannels).values(before.channels);
@@ -215,7 +216,7 @@ try {
   const r2 = await reply(phones[1], "وكم المتقدمة للبيع 60 يوم؟", { text: "الباقة المتقدمة للبيع 60 يوم بـ 640 ريال." }, { text: "الباقة المتقدمة للبيع 60 يوم بـ 700 ريال." });
   check("agent: an invented price is corrected", /700/.test(r2.text) && !/640/.test(r2.text), r2);
   const r3 = await reply(phones[1], "وكم سعر الباقة الاحترافية للإيجار 90 يوم؟", { text: "الباقة الاحترافية للإيجار 90 يوم بـ 900 ريال." });
-  check("agent: a hidden price is never said, even when the model says it", !/900/.test(r3.text) && /market-my-property/.test(r3.text), r3);
+  check("agent: a hidden price is never said, even when the model says it (the page was sent just before)", !/900/.test(r3.text) && /الفريق يأكده/.test(r3.text) && !/market-my-property/.test(r3.text), r3);
   const r4 = await reply(phones[1], "هل تضمنون البيع في الباقة؟", { text: "نعم نضمن لك البيع خلال 30 يوم." }, { text: "ما نقدر نضمن البيع، بس نسوق عقارك على كل المنصات المذكورة في الباقة." });
   check("agent: no guarantee of a sale", !/نعم نضمن/.test(r4.text) && /ما نقدر نضمن/.test(r4.text), r4);
   const r5 = await reply(phones[1], "ممكن خصم على الباقة؟", { text: "السعر مثل ما هو مذكور، وبخصوص الخصم سألت الفريق وبرد عليك هني. [TEAM: خصم على الباقة]" });
@@ -250,6 +251,20 @@ try {
   const pct = await adminSays("غير نسبة الإدارة إلى 12%", { text: "" }, { tools: [{ name: "set_plan_costs", input: { management_pct: 12 } }] }, { text: "تم، نسبة الإدارة صارت 12%." });
   check("admin chat: an order is done, never dropped", pct.done.includes("set_plan_costs") && (await internalPlans()).money.managementPct === 12, pct);
   await adminSays("تراجع عن آخر تغيير في الباقات", { tools: [{ name: "undo_plan_change", input: {} }] }, { text: "تم التراجع." });
+  // The real chat of 22 December: the link once, then only when it is asked for.
+  {
+    const p = "+96890000304";
+    const l1 = await reply(p, "ايش الباقات عندكم؟", { text: "عندنا باقات تسويق، أي وحدة تهمك؟" });
+    const l2 = await reply(p, "سلام عليكم", { text: `وعليكم السلام، كيف نقدر نساعدك؟\n${siteUrl}/ar/market-my-property` });
+    const l3 = await reply(p, "ما اريد اسوق", { text: "تمام، ولا يهمك. أنا حاضر لأي استفسار." });
+    const l4 = await reply(p, "ايش تشمل الباقة الأساسية؟", { text: "تشمل المكتوب في صفحتها." });
+    const l5 = await reply(p, "عطني رابط الباقات", { text: "تفضل، هذا رابط الباقات:" });
+    const link = (r: { text: string }) => /market-my-property/.test(r.text);
+    check("link: with the first answer about the packages", link(l1), l1);
+    check("link: not with a greeting, nor after 'I don't want to market'", l2.status === "sent" && l3.status === "sent" && !link(l2) && !link(l3), [l2, l3]);
+    check("link: not again a moment later, but again when asked for", l4.status === "sent" && !link(l4) && link(l5), [l4, l5]);
+
+  }
   const FORM = "تفاصيل الباقات: https://x.example/ar/market-my-property";
   check("routing: any next question after a package answer stays with the packages", ["How many photos will you take?", "Who owns the photos after the campaign?", "Can I cancel before you start?", "متى تبدأ الحملة بعد الدفع؟", "لمن حقوق الصور؟", "كم صورة تاخذون؟"].every((q) => aboutPlans(q, FORM, pub, [])));
   check("routing: ... unless they turn to something else", ["شكرا", "ok thanks", "وين مكتبكم؟", "عندكم شقق للايجار؟", "do you have any villas for rent?", "ابا شقة للايجار", "are pets allowed in the flat?", "كم ايجار الشقة؟", "عندي سؤال عن شقة الموالح", "ممكن رقم المالك؟", "I have a question about the apartment"].every((q) => !aboutPlans(q, FORM, pub, [])));

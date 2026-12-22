@@ -26,7 +26,7 @@ import { nearbyPlaces } from "./nearby";
 import { notify } from "./notify";
 import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
-import { aboutPlans, availabilityReply, ownOrders, planAnswer } from "./wa-agent-plans";
+import { aboutPlans, availabilityReply, declinesMarketing, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
 import { plansText, publicPlans } from "./plans";
 import { fixWeekdays, htmlToText, omaniWords } from "./text";
 import { bookForChat, freeSlots, muscatDay, viewingRules } from "./viewings";
@@ -493,6 +493,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     if (why) return { error: `Not sent: this listing is for ${why} and the customer told you who they are, so it does not suit them. Tell them that plainly; offer only listings that suit them, or to register their request.` };
     // Photos only when the customer asked for them (or for a look at a listing): not to fill a reply.
     // Asking to BOOK photography (drone, a shoot) is a service request, not a request for listing photos.
+    if (NO_PHOTOS.test(ctx.lastAsk ?? "")) return { error: "Not sent: the customer said they do not want photos. Do not send or offer any; answer what they said." };
     if (ctx.v2 && SHOOT.test(ctx.lastAsk ?? "")) {
       return { error: "Not sent: the customer wants to BOOK a photography/drone service, not to see listing photos. Reply in the customer's language: say it can't be booked in this chat and give the marketing form link from your rules now (or save_request / ask_team). Do not mention photos or anything 'shared earlier'." };
     }
@@ -738,6 +739,7 @@ Fixed rules (always apply, whatever else is written below):
 - Facts: you know nothing about AQAR's listings, prices, projects, services or calendar except what your tools return in this chat. Never guess, estimate, predict or fill gaps from general knowledge; if a tool did not give it, say you will check (ask_team) or that it is not available. Only state listings, prices, projects and places returned by your tools, with the figures exactly as given ("OMR", Arabic ر.ع.; rent is per month). Never invent a listing, price, discount, availability, financing or legal promise. Never share owners' details or internal notes.
 - Use search_properties or recommend_properties before naming any listing (at most 5 at a time); save_preferences as soon as you learn what they want; send_photos when they want photos: the photos arrive right after your text, so introduce them naturally the way a person would ("هذه صور الشقة 👇" / "Here are some photos 👇"), never "sending the photos now" or similar, and never mention photos unless you called send_photos; for a viewing, if you have viewing_times, offer two or three free times and book_viewing the one the customer picks; otherwise (or if none suits) request_viewing. Never invent or promise a time yourself; save_request only after they agree to be contacted.
 - A question you cannot answer from your tools, these rules or the approved answers: call ask_team (never guess), tell the customer you are checking with the team, and keep helping.
+- You cannot open files a customer sends (they arrive as "[file] name"). If they send one or say they will, tell them so and ask them to type the questions here.
 - Social accounts (Instagram etc.): give only the ones in these rules; if none is given here, say you'll send it and call ask_team. Never say AQAR has no account.
 - Services (photography, drone, marketing or content packages, valuation): AQAR does offer them (never say we don't), but you cannot book them or give times here. Take the details and save_request (after they agree to be contacted) or ask_team, and say the team will contact them. Never say a request is saved or that you will notify them unless save_request returned ok. Never promise to come back with a list or links later: call the tool now.
 - Call handover when the customer asks for a person, has a complaint, a contract, legal or payment dispute, or you cannot help at all; then tell them a colleague will reply soon.
@@ -1037,7 +1039,18 @@ export function toolCallInText(text: string, step: number, names: string[] = TOO
 /** A customer asking for photos (Arabic, English, or Arabic written in Latin letters). */
 /** A photography / drone SERVICE (marketing an owner's property), not a request to see listing photos. */
 const SHOOT = /((?<![\p{L}])(بال|ب|ال)?درون|\bdrone|\bphotograph(er|y)|\bphoto ?shoot|احجز[^\n]{0,20}تصوير|تصوير\s*(فيديو|احترافي|عقار|لعقار|لفيلتي|لبيتي|لشقتي|لمحلي)|خدم[ةه]\s*(ال)?تصوير|خدمات\s*(ال)?تصوير|(ال)?تسويق\s*و\s*(ال)?تصوير|(?<![\p{L}])(تصورون|يصورون|تصورلي|تصور لي|تصوروا|تصورو)(?![\p{L}]))/iu;
-const ASKS_PHOTOS = /(صور|صوره|صورة|تصوير|\b(photos?|pictures?|pics?|images?|sura|sowar|suwar)\b)/i;
+const PHOTO_WORD = /(صور|صوره|صورة|تصوير|\b(photos?|pictures?|pics?|images?|sura|sowar|suwar)\b)/i;
+/** "ما طلبت اشوف صور", "don't send photos": they say no. ("ما عندكم صور؟", "I didn't get the photos" still ask for them.) */
+const NO_PHOTOS = /((?<![\p{L}])(ما|مو|لا|مش|مب)\s*(طلبت|ا?أ?بي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|احتاج|أحتاج|محتاج|ودي)(?![\p{L}])[^\n؟?]{0,20}صور|(?<![\p{L}])(لا|بدون ما) (ترسل|تطرش|ترسلي|ترسلوا|تطرشوا)[^\n؟?]{0,12}صور|(?<![\p{L}])(بدون|من غير|بلا) صور|\b(didn'?t|did not) (ask|want|request)\b[^\n?]{0,25}\b(photos?|pictures?|pics?|images?)|\b(don'?t|do not) (want|need|send)\b[^\n?]{0,20}\b(photos?|pictures?|pics?|images?)|\bno (more )?(photos|pictures|pics|images)\b(?!\s*[?؟])|\bstop sending\b[^\n?]{0,20}\b(photos?|pictures?|pics?|images?))/iu;
+const ASKS_PHOTOS = { test: (t: string) => PHOTO_WORD.test(t) && !NO_PHOTOS.test(t) };
+/** "عندي استفسارات في ملف، تجاوبني؟": a file with questions, or the file itself ("[file] name"). Nobody can open it in this chat. */
+const FILE_TALK = /(?=[^]*((?<![\p{L}])(ال|ب|بال|لل)?(ملف|ملفات|مستند|بي دي اف)(ي|ك|ه)?(?![\p{L}])|\b(file|document|pdf|attachment)\b))(?=[^]*(استفسار|سؤال|أسئل|اسئل|تجاوب|تجيب|ترد|تقر[أا]|تفتح|ارفع|أرفع|رفعت|[أا]رسل|\b(question|answer|read|open|upload|send)))/iu;
+/** Talk about the chat itself, not about any property: "عندي استفسار", "أنا أسولف معك", "ما طلبت…", "can I ask you something?". */
+const CHAT_TALK = /(استفسار|عندي (سؤال|أسئل|اسئل)|(ممكن|اقدر|أقدر|ابا|أبا|ابي|أبي) (ا|أ)س[أا]ل|(ا|أ|ن)سولف|دردش|ما طلبت|ما قلت|\b(i have (a |some |a few )?questions?|can i ask|just (chatting|talking|asking)|i didn'?t (ask|say|request)|not what i asked)\b)/iu;
+/** A property, or anything one asks about it: then a listing belongs in the reply. */
+const PROPERTY_TALK = /(شق[ةه]|شقق|فيل[اه]|فل[ةه]|فلل|غرف|محل|ارض|أرض|بيت|مكتب|عقار|عمار|سعر|اسعار|أسعار|ايجار|إيجار|للبيع|شراء|موعد|معاين|موقع|منطق|مساح|متوفر|موجود|عروض|\bAQ-\d|\b(flat|apartment|villa|room|shop|land|house|home|office|propert|listing|price|rent|sale|buy|viewing|area|location|available)\w*)/iu;
+/** What a voice note becomes when nobody could make out its words. */
+const UNHEARD = "🎤 [voice note that could not be understood: kindly ask them to send it again or type it]";
 
 /** WhatsApp formatting: markdown links become "text: link", **bold** becomes *bold*, headings lose their #. */
 export const forWhatsApp = (t: string) => t
@@ -1625,10 +1638,10 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   }
 
   // The last messages that have letters ("٣" or "👍" alone keep the chat's language).
-  // Listing codes ("AQ-1003") and links are Latin in any language: they don't decide the reply language.
-  const langText = (t: string) => t.replace(/^🎤\s*/, "").replace(/https?:\S+/g, " ").replace(/\b[A-Za-z0-9]+-[A-Za-z]*\d+\b/g, " ");
+  // Listing codes ("AQ-1003"), links, file names and our own tags ("[photo]") are Latin in any language: they don't decide the reply language.
+  const langText = (t: string) => t.replace(/^🎤\s*/, "").replace(/^\[file\].*$|^\[(photo|video|\w+)\]/, " ").replace(/https?:\S+/g, " ").replace(/\b[A-Za-z0-9]+-[A-Za-z]*\d+\b/g, " ");
   // The latest message decides when it has real words; a very short one ("ok", "تمام") leans on the one before.
-  const withWords = rows.filter((m) => m.direction === "in" && /\p{L}/u.test(langText(m.body))).map((m) => langText(m.body));
+  const withWords = rows.filter((m) => m.direction === "in" && m.body !== UNHEARD && /\p{L}/u.test(langText(m.body))).map((m) => langText(m.body));
   const latest = withWords.at(-1) ?? "";
   const lang = languageOf((latest.match(/\p{L}/gu) ?? []).length >= 6 ? latest : withWords.slice(-2).join(" ") || " ");
   if (state.language !== lang) await savePrefs(contactId, {}, lang);
@@ -1647,6 +1660,15 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     await deliver(contactId, phone, text, ctx.photos, null);
     return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, guard: ctx.guard };
   };
+  // Nothing but voice notes we could not make out since our last reply: say so and ask, never answer an older question again.
+  const since = rows.slice(rows.findLastIndex((m) => m.direction === "out" && m.status !== "draft" && m.status !== "discarded") + 1).filter((m) => m.direction === "in");
+  if (since.length && since.every((m) => m.body === UNHEARD)) {
+    return finish(lang === "ar" ? "ما قدرت أسمع المقطع الصوتي، ممكن تكتب لي سؤالك هني؟ 🙏" : "I couldn't make out your voice note. Could you type your question here, please? 🙏");
+  }
+  // A file, or "can you answer a file of questions?": said plainly, whatever the chat was about before.
+  if (since.length && (since.every((m) => /^\[file\]/.test(m.body)) || (FILE_TALK.test(lastIn.body) && !PROPERTY_TALK.test(lastIn.body)))) {
+    return finish(lang === "ar" ? "ما أقدر أفتح الملفات هني 🙏 بس اكتب لي استفساراتك، ولو كلها في رسالة وحدة، وبجاوبك عليها." : "I can't open files here 🙏 But type your questions, even all in one message, and I'll answer them.");
+  }
   // Registers the customer's search from what they wrote (when the model said or was asked to, but never called the tool).
   // Rent and sale are never mixed: listings of the other kind in a reply to a rent-only (or buy-only) customer.
   const wrongPurpose = (text: string) => {
@@ -2227,7 +2249,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     }
   }
   // An owner wanting us to rent out / sell their property: the marketing form (and the team), never listing talk.
-  if (v2 && text && !ctx.handedOver && SELLER.test(ctx.lastAsk ?? "") && !/market-my-property/.test(text)) {
+  if (v2 && text && !ctx.handedOver && SELLER.test(ctx.lastAsk ?? "") && !declinesMarketing(ctx.lastAsk ?? "") && !/market-my-property/.test(text)) {
     const form = `${siteUrl}/${lang}/market-my-property`;
     const names = plans.map((p) => p.name).join(lang === "ar" ? "، " : ", ");
     text = lang === "ar" ? `هلا والله 👍 نقدر نسوق لك عقارك.${names ? ` عندنا باقات تسويق: ${names}، لمدة 30 أو 60 أو 90 يوم.` : ""} ${names ? "شوف التفاصيل واطلب اللي تناسبك" : "عبّي بياناته (المنطقة، النوع، السعر اللي تباه والصور)"} من هالرابط والفريق يتواصل معك:\n${form}`
@@ -3001,6 +3023,14 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   // "We have two options:" over one listing: the count goes (the other was left out above, or never there).
   const linked = new Set(text.match(/\/properties\/[\w-]+/g) ?? []).size;
   if (v2 && linked === 1) text = text.replace(/(عندنا[^\n:]{0,40}?)\s+(?:خيارين|(?:[2-9٢-٩]|ثلاث[ةه]?|أربع[ةه]?) خيارات)(?=[^\n]{0,30}:)/, "$1").replace(/\b(?:two|three|four|[2-9]) options\b/i, "one option").replace(/(^|\n)\s*[1١][.)]\s+(?![\s\S]*\n\s*[2٢][.)])/, "$1");
+  // They talk about the chat ("I have some questions", "I didn't ask for that"), and the reply pushes a listing: left out.
+  if (v2 && !ctx.handedOver && CHAT_TALK.test(ctx.lastAsk ?? "") && !PROPERTY_TALK.test(ctx.lastAsk ?? "") && (ctx.photos.length || /\/properties\//.test(text))) {
+    (ctx.guard ??= []).push(`listing nobody asked for ← ${text.slice(0, 120)}`);
+    ctx.photos = [];
+    text = /(ما طلبت|ما قلت|didn'?t|not what)/i.test(ctx.lastAsk ?? "") ? (lang === "ar" ? "السموحة منك 🙏 خذ راحتك، اسألني عن اللي تباه وأنا معك." : "Sorry about that 🙏 Take your time, and ask me anything you like.")
+      : lang === "ar" ? "أكيد، تفضل اسأل، أنا معك 😊" : "Of course, go ahead and ask 😊";
+  }
+  text = linkOnce(text, ctx.lastAsk ?? "", turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")));
   text = fixWeekdays(greetingFirst(omaniWords(forWhatsApp(text))));
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
@@ -3115,7 +3145,9 @@ export async function transcribeVoices(contactId: number, s: Pick<BotSettings, "
     const heard = deps.transcribe ? { text: (await deps.transcribe(id).catch(() => null)) ?? "", error: "not understood" } : await listen(id, s.voiceModel);
     const words = "text" in heard && heard.text ? heard.text : null;
     if (!words) console.error("voice note not transcribed:", "error" in heard ? heard.error : "");
-    const body = words ? `🎤 ${words}` : "🎤 [voice note that could not be understood: kindly ask them to send it again or type it]";
+    // Voice needs a minimum credit of its own, so it stops before the written replies do.
+    if (!words && "error" in heard && /: 402\b/.test(heard.error)) await creditAlert("ai_402 voice").catch(() => null);
+    const body = words ? `🎤 ${words}` : UNHEARD;
     await db.update(waMessages).set({ body, error: words ? null : ("error" in heard ? heard.error : "not understood").slice(0, 600) }).where(eq(waMessages.id, m.id));
     await db.update(activities).set({ body: `⬅ ${body}` }).where(and(eq(activities.contactId, contactId), eq(activities.body, `⬅ ${VOICE_BODY}`)));
   }
