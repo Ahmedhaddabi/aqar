@@ -27,3 +27,52 @@ export function coordsFromLink(url: string): [number, number] | null {
   }
   return null;
 }
+
+const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
+const DAYS_AR = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+const DAYS_EN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
+const MONTHS_EN = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+/** A weekday written next to a date always matches that date ("الجمعة ٢٤ ديسمبر" → "الخميس ٢٤ ديسمبر"): models often pair them wrongly. */
+export function fixWeekdays(text: string, now = new Date()) {
+  const plain = (s: string) => s.replace(/[أإآ]/g, "ا").replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d)));
+  const weekday = (day: number, month: number, year?: number) => {
+    let at = Date.UTC(year ?? now.getUTCFullYear(), month, day);
+    // No year written: the nearest one to today (in December, "3 January" is next year's).
+    if (year == null) { if (at < now.getTime() - 183 * 86_400_000) at = Date.UTC(now.getUTCFullYear() + 1, month, day); else if (at > now.getTime() + 183 * 86_400_000) at = Date.UTC(now.getUTCFullYear() - 1, month, day); }
+    const d = new Date(at);
+    return day >= 1 && d.getUTCDate() === day && d.getUTCMonth() === month ? d.getUTCDay() : -1;
+  };
+  const arMonths = MONTHS_AR.map(plain), any = "[أإآا]";
+  const arDay = "(ال(?:[أا]حد|[إا]ثنين|ثلاثاء|[أا]ربعاء|خميس|جمع[ةه]|سبت))";
+  const enDay = "(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)";
+  const months = MONTHS_AR.map((m) => m.replace(/[أإآا]/g, any)).join("|");
+  return text
+    .replace(new RegExp(`${arDay}([،,]?\\s*\\(?(?:يوم\\s+)?)([\\d٠-٩]{1,2})(\\s+)(${months})`, "g"), (all, _d, gap, n, sp, m) => {
+      const w = weekday(Number(plain(n)), arMonths.indexOf(plain(m)));
+      return w < 0 ? all : `${DAYS_AR[w]}${gap}${n}${sp}${m}`;
+    })
+    .replace(new RegExp(`${enDay}(,?\\s+(?:the\\s+)?)(\\d{1,2})((?:st|nd|rd|th)?\\s+(?:of\\s+)?)(${MONTHS_EN.join("|")})\\b`, "gi"), (all, _d, gap, n, sp, m) => {
+      const w = weekday(Number(n), MONTHS_EN.indexOf(m.toLowerCase()));
+      return w < 0 ? all : `${DAYS_EN[w]}${gap}${n}${sp}${m}`;
+    })
+    .replace(new RegExp(`${enDay}(,?\\s+)(${MONTHS_EN.join("|")})(\\s+)(\\d{1,2})(?!\\d)`, "gi"), (all, _d, gap, m, sp, n) => {
+      const w = weekday(Number(n), MONTHS_EN.indexOf(m.toLowerCase()));
+      return w < 0 ? all : `${DAYS_EN[w]}${gap}${m}${sp}${n}`;
+    })
+    .replace(new RegExp(`(?:${arDay}|${enDay})([،,]?\\s*\\(?)(\\d{4})-(\\d{2})-(\\d{2})`, "gi"), (all, ar, _en, gap, y, m, d) => {
+      const w = weekday(Number(d), Number(m) - 1, Number(y));
+      return w < 0 ? all : `${(ar ? DAYS_AR : DAYS_EN)[w]}${gap}${y}-${m}-${d}`;
+    });
+}
+
+/** Egyptian forms a model slips into, said the Omani way ("ما نضمنش" → "ما نضمن", "ما فيش" → "ما في"). */
+export function omaniWords(text: string) {
+  const end = "(?=[\\s،,.؟?!:؛)]|$)", start = "(?<=^|[\\s(،])";
+  const swap: [string, string][] = [["(?:ما ?فيش|مفيش)", "ما في"], ["دلوقتي", "الحين"], ["علشان", "عشان"], ["(?:إزاي|ازاي)", "كيف"], ["(?:عايز|عاوز|تبغي|تبغى|تبي)", "تبا"], ["(?:يبغي|يبغى|يبي)", "يبا"], ["(?:كده|كدا)", "كذا"], ["بتعتمد", "تعتمد"], ["بيعتمد", "يعتمد"]];
+  let t = text;
+  for (const [from, to] of swap) t = t.replace(new RegExp(`${start}(و?)${from}${end}`, "gm"), `$1${to}`);
+  // (Real verbs that end in ش stay: يعيش، يناقش، يفتش…)
+  return t.replace(new RegExp(`${start}(و?ما )([بنيتأ]\\S{2,7})ش${end}`, "gm"), (all, ma, v) => (/(عي|ناق|فت|هم|غ|نق|رش|دش|كم|طن)$/.test(v) ? all : `${ma}${v}`));
+}

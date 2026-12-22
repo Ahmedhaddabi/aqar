@@ -20,7 +20,8 @@ import { integrationConfig } from "./integrations";
 import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBlock, viewingRules } from "./viewings";
 import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, madeUpFact, openRouterChat, relayAnswer, toolCallInText } from "./wa-agent";
 import { refreshSite } from "./plans";
-import { textToHtml } from "./text";
+import { changeLog } from "./change-log";
+import { fixWeekdays, htmlToText, omaniWords, textToHtml } from "./text";
 import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, numbersNotSaid, orderGiven, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool, undoAsked, saidNumbers } from "./wa-admin-plans";
 import { downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
@@ -39,6 +40,8 @@ export function muscatMoment(text: string): Date | null {
   return Number.isNaN(at) ? null : new Date(at);
 }
 const show = (at: Date) => `${muscatDay(at)} ${muscatTime(at)}`;
+/** For the assistant: the weekday is given, so it never works one out itself. */
+const showDay = (at: Date) => `${new Intl.DateTimeFormat("en-GB", { weekday: "long", timeZone: "Asia/Muscat" }).format(at)} ${show(at)}`;
 
 type Tool = { name: string; description: string; parameters: Record<string, unknown> };
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required });
@@ -67,7 +70,9 @@ const TOOLS: Tool[] = [
     parameters: obj({ code: { type: "string" }, rent_price: { type: "number" }, sale_price: { type: "number" }, change_by: { type: "number" }, change_pct: { type: "number" }, admin_confirmed: { type: "boolean", description: "true only after the admin confirmed an unusually big change" } }, ["code"]) },
   { name: "edit_listing", description: "Change what the website shows about one of our listings: put a draft on the website or take it off (publish), its description, bedrooms, bathrooms, size, floor or furnishing. Give only what the admin asked to change, with their own words and numbers. Not for price or sold/rented.",
     parameters: obj({ code: { type: "string" }, publish: { type: "boolean" }, bedrooms: { type: "integer" }, bathrooms: { type: "integer" }, floor: { type: "integer" }, size_sqm: { type: "number" }, furnished: { type: "string" },
-      description_ar: { type: "string", description: "the whole new description" }, description_en: { type: "string" } }, ["code"]) },
+      add_ar: { type: "string", description: "a line to ADD to the Arabic description, the rest stays ('write in the description that…', 'اكتب في الوصف إن…', 'ضيف')" }, add_en: { type: "string", description: "the same added line in English" },
+      remove_line: { type: "string", description: "words of the line to take out of the description" },
+      description_ar: { type: "string", description: "ONLY when the admin wrote a whole new description: it replaces everything there now" }, description_en: { type: "string" } }, ["code"]) },
   { name: "create_listing", description: "Create a new listing as a DRAFT (not on the website until approved) from what the admin wrote, with the photos they sent in the last hour. Use only facts the admin gave; leave the rest out.",
     parameters: obj({ kind: { type: "string", description: "Apartment, Villa, Townhouse, Land, Shop, Office, Commercial, Room…" }, purpose: { type: "string", enum: ["rent", "sale"] },
       price: { type: "number", description: "OMR; monthly for rent" }, area: { type: "string", description: "neighbourhood or wilayat as the admin wrote it" },
@@ -80,6 +85,10 @@ const TOOLS: Tool[] = [
   { name: "our_listings", description: "AQAR's own listings with code, type, area, rent/sale price, status and link. Filters optional. The ONLY source for naming listings or prices.",
     parameters: obj({ purpose: { type: "string", enum: ["rent", "sale", "any"] }, kind: { type: "string" }, area: { type: "string" }, include_unpublished: { type: "boolean" } }) },
   { name: "numbers", description: "Counts for today, this week or this month: new requests (rent / buy), viewings, WhatsApp chats, waiting questions, listings available.",
+    parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
+  { name: "customer_requests", description: "Open requests from customers looking for a property: how many, and who (request number, customer, type, area, budget, bedrooms). For 'how many are looking for a flat in Bausher?'. All filters optional.",
+    parameters: obj({ purpose: { type: "string", enum: ["rent", "sale", "any"] }, kind: { type: "string" }, area: { type: "string" } }) },
+  { name: "recent_changes", description: "The change log: what was changed in the system, when, and by whom (staff on the website admin, or by WhatsApp). For 'what changed today?', 'who changed the price?'.",
     parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
   { name: "market_prices", description: "Prices in an area from other sites (Market Radar, last 30 days) next to our own listings: count, lowest, average, highest.",
     parameters: obj({ area: { type: "string" }, purpose: { type: "string", enum: ["rent", "sale"] }, kind: { type: "string" }, bedrooms: { type: "integer" } }, ["area", "purpose"]) },
@@ -107,7 +116,7 @@ async function tellCustomer(row: NonNullable<Awaited<ReturnType<typeof viewingRo
   return result.ok ? "customer told on WhatsApp" : `could not message the customer (${result.error})`;
 }
 
-type AdminCtx = { contactId: number; /** package changes made in one message are undone together */ batch?: string; download?: (mediaId: string) => Promise<{ data: Buffer; mime: string } | null> };
+type AdminCtx = { contactId: number; /** what the admin wrote (this message and the last few), to check a new text is really theirs */ said?: string; /** package changes made in one message are undone together */ batch?: string; download?: (mediaId: string) => Promise<{ data: Buffer; mime: string } | null> };
 
 /** Open requests that fit a listing (the matcher's suggestions), with the customer, for the admin's yes/no. */
 async function fitting(propertyId: number) {
@@ -128,7 +137,7 @@ function kindKey(v: unknown) {
 const kindMatches = (text: string, kind: string) => text.toLowerCase().includes(kind) || kindKey(text) === kind;
 
 /** Tools that only read. Every other tool is a change and always ends in the change log. */
-export const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices"]);
+export const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices", "customer_requests", "recent_changes"]);
 
 /** The new price of a listing from the admin's order: a full price, or raised/lowered by an amount or percent. A price far from the old one is asked about first. */
 export function listingPrice(p: { rentPrice: number | null; salePrice: number | null; purpose: string }, input: Record<string, unknown>): { rentPrice?: number; salePrice?: number } | { error: string } {
@@ -148,6 +157,41 @@ export function listingPrice(p: { rentPrice: number | null; salePrice: number | 
   for (const [old, now] of [[p.rentPrice, rentPrice], [p.salePrice, salePrice]]) if (old && now && (now < old * 0.4 || now > old * 2.5) && input.admin_confirmed !== true)
     return { error: `Not changed: the price now is ${old} and ${now} is very different, so it may be a mistake. If the admin meant raise or lower BY that amount, call again with change_by. Otherwise ask the admin to confirm "${old} → ${now}?" and only after their yes call again with admin_confirmed true.` };
   return { rentPrice, salePrice };
+}
+
+type Described = { descriptionAr: string | null; descriptionEn: string | null };
+/**
+ * A listing's description from the admin's order. "Write that it has new ACs" adds a line and keeps the rest (conditions,
+ * deposit, who it is for); a whole new text replaces the old one only when the admin wrote that text (`adminSaid`).
+ */
+export function listingDescription(p: Described, input: Record<string, unknown>, adminSaid?: string): Partial<Described> | { error: string } {
+  const given = (k: string) => (typeof input[k] === "string" && (input[k] as string).trim() ? (input[k] as string).trim().slice(0, 4000) : undefined);
+  const bag = (t: string) => t.toLowerCase().replace(/[أإآ]/g, "ا").replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 2).map((w) => w.replace(/^(وال|ال|و)/, ""));
+  const share = (part: string, whole: string) => { const w = bag(part), all = new Set(bag(whole)); return w.length ? w.filter((x) => all.has(x)).length / w.length : 1; };
+  const now = { ar: htmlToText(p.descriptionAr ?? ""), en: htmlToText(p.descriptionEn ?? "") };
+  const out: Partial<Described> = {};
+  const drop = given("remove_line");
+  if (drop) {
+    for (const l of ["ar", "en"] as const) {
+      const lines = now[l].split("\n"), kept = lines.filter((x) => !x.trim() || !(x.toLowerCase().includes(drop.toLowerCase()) || share(drop, x) === 1));
+      if (kept.length < lines.length) { now[l] = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim(); out[l === "ar" ? "descriptionAr" : "descriptionEn"] = textToHtml(now[l]); }
+    }
+    if (!Object.keys(out).length) return { error: `No line in the description says that. The description now: ${(now.ar || now.en).slice(0, 1500)}` };
+  }
+  for (const l of ["ar", "en"] as const) {
+    const key = l === "ar" ? "descriptionAr" as const : "descriptionEn" as const;
+    const add = given(`add_${l}`), whole = given(`description_${l}`);
+    if (whole && !add) {
+      // Replacing: fine when there is nothing to lose, when the old text is still in it, or when the admin typed the new text.
+      const keeps = share(now[l], whole) >= 0.8, typed = adminSaid === undefined || (bag(whole).length >= 3 && share(whole, adminSaid) >= 0.7);
+      if (now[l] && !keeps && !typed) return { error: `Not changed: that would delete the rest of the description (${now[l].split("\n").filter(Boolean).length} lines the admin did not ask to remove). To add something use add_ar / add_en with only the new line; to take something out use remove_line.` };
+      now[l] = whole; out[key] = textToHtml(whole);
+    } else if (add && !now[l].includes(add)) {
+      const bullet = /(^|\n)\s*•/.test(now[l]) && !/^\s*•/.test(add) ? "• " : "";
+      now[l] = [now[l], `${bullet}${add}`].filter(Boolean).join(bullet ? "\n" : "\n\n"); out[key] = textToHtml(now[l]);
+    }
+  }
+  return out;
 }
 
 export async function runAdminTool(name: string, input: Record<string, unknown>, ctx: AdminCtx = { contactId: 0 }): Promise<unknown> {
@@ -206,7 +250,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       .leftJoin(contacts, eq(activities.contactId, contacts.id)).leftJoin(properties, eq(activities.propertyId, properties.id))
       .where(and(eq(activities.type, "viewing"), eq(activities.done, false), gte(activities.dueAt, from), lt(activities.dueAt, to)))
       .orderBy(asc(activities.dueAt)).limit(30);
-    return { viewings: rows.map(({ a, c, p }) => ({ id: a.id, time: show(a.dueAt!), customer: c?.name ?? "", property: p?.code ?? "" })) };
+    return { viewings: rows.map(({ a, c, p }) => ({ id: a.id, time: showDay(a.dueAt!), customer: c?.name ?? "", property: p?.code ?? "" })) };
   }
   if (name === "move_viewing") {
     const row = await viewingRow(Number(input.viewing_id));
@@ -219,7 +263,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const told = input.tell_customer === false ? "customer not told (as asked)" : await tellCustomer(row,
       `تم تغيير موعد معاينة العقار ${row.p?.code ?? ""} إلى ${show(at)}. إذا لم يناسبك الموعد ردّ علينا هنا.`,
       `Your viewing of ${row.p?.code ?? "the property"} has moved to ${show(at)}. If that time does not suit you, reply here.`);
-    return { ok: true, id: row.a.id, from: show(old), to: show(at), customer: row.c?.name ?? "", customer_note: told };
+    return { ok: true, id: row.a.id, from: showDay(old), to: showDay(at), customer: row.c?.name ?? "", customer_note: told };
   }
   if (name === "cancel_viewing") {
     const row = await viewingRow(Number(input.viewing_id));
@@ -229,7 +273,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const told = input.tell_customer === false ? "customer not told (as asked)" : await tellCustomer(row,
       `نعتذر، تم إلغاء موعد معاينة العقار ${row.p?.code ?? ""} (${show(row.a.dueAt!)}). يسعدنا ترتيب موعد آخر، ما الوقت المناسب لك؟`,
       `Sorry, your viewing of ${row.p?.code ?? "the property"} (${show(row.a.dueAt!)}) was cancelled. We'd be glad to arrange another time: when suits you?`);
-    return { ok: true, id: row.a.id, was: show(row.a.dueAt!), customer: row.c?.name ?? "", customer_note: told };
+    return { ok: true, id: row.a.id, was: showDay(row.a.dueAt!), customer: row.c?.name ?? "", customer_note: told };
   }
   if (name === "close_times" || name === "list_closed_times" || name === "reopen_times") {
     const [row] = await db.select().from(settings).where(eq(settings.key, BLOCKS_KEY));
@@ -253,7 +297,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     await audit("wa_admin_times_closed", "setting", null, { text: `${show(from)} → ${show(to)}${block.note ? ` (${block.note})` : ""}` });
     const inside = await db.select({ a: activities, c: contacts }).from(activities).leftJoin(contacts, eq(activities.contactId, contacts.id))
       .where(and(eq(activities.type, "viewing"), eq(activities.done, false), gte(activities.dueAt, from), lt(activities.dueAt, to)));
-    return { ok: true, closed: `${show(from)} → ${show(to)}`, already_booked_then: inside.map(({ a, c }) => ({ id: a.id, time: show(a.dueAt!), customer: c?.name ?? "" })) };
+    return { ok: true, closed: `${showDay(from)} → ${showDay(to)}`, already_booked_then: inside.map(({ a, c }) => ({ id: a.id, time: showDay(a.dueAt!), customer: c?.name ?? "" })) };
   }
   if (name === "set_viewing_hours") {
     const changes: Record<string, unknown> = {};
@@ -297,12 +341,13 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     }
     if (name === "edit_listing") {
       const int = (v: unknown) => (Number.isInteger(v) && Number(v) >= 0 && Number(v) < 200 ? Number(v) : undefined);
-      const words = (v: unknown) => (typeof v === "string" && v.trim() ? textToHtml(v.trim().slice(0, 4000)) : undefined);
+      const text = listingDescription(p, input, ctx.said);
+      if ("error" in text) return text;
       const all = { public: typeof input.publish === "boolean" ? input.publish : undefined,
         verified: input.publish === true ? true : undefined, // the website shows only checked listings: the admin telling us to publish is that check
         bedrooms: int(input.bedrooms), bathrooms: int(input.bathrooms), floor: int(input.floor),
         sizeSqm: typeof input.size_sqm === "number" && input.size_sqm > 0 && input.size_sqm < 10_000_000 ? input.size_sqm : undefined,
-        furnished: typeof input.furnished === "string" && input.furnished.trim() ? input.furnished.trim().slice(0, 40) : undefined, descriptionAr: words(input.description_ar), descriptionEn: words(input.description_en) };
+        furnished: typeof input.furnished === "string" && input.furnished.trim() ? input.furnished.trim().slice(0, 40) : undefined, ...text };
       const set = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined)) as Partial<typeof p>;
       if (!Object.keys(set).length) return { error: "say what to change: on the website or not, description, bedrooms, bathrooms, floor, size or furnishing" };
       if (set.public && !(p.purpose === "sale" ? p.salePrice : p.rentPrice ?? p.salePrice)) return { error: "it has no price yet: set the price first, then publish it" };
@@ -312,7 +357,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       const before = Object.fromEntries(Object.keys(set).map((k) => [k, p[k as keyof typeof p]]));
       await auditChange("wa_admin_listing_edited", "property", p.id, p, set);
       const shown = (set.public ?? p.public) && (set.verified ?? p.verified);
-      return { ok: true, code, changed: Object.keys(set), was: before, on_the_website: shown && p.status === "available", ...(shown ? { link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` } : { note: "customers do not see this listing" }) };
+      return { ok: true, code, changed: Object.keys(set), was: before, ...(set.descriptionAr || set.descriptionEn ? { description_now: htmlToText(set.descriptionAr ?? set.descriptionEn ?? "").slice(0, 1500) } : {}), on_the_website: shown && p.status === "available", ...(shown ? { link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` } : { note: "customers do not see this listing" }) };
     }
     const fits = await fitting(p.id);
     if (name === "matching_customers") {
@@ -393,7 +438,28 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       db.select({ n }).from(properties).where(and(eq(properties.public, true), eq(properties.status, "available"))),
     ]);
     return { period: input.period, since: muscatDay(from), new_requests: reqs.n, rent_requests: rentReqs.n, buy_or_other_requests: reqs.n - rentReqs.n,
-      viewings: viewings.n, whatsapp_customers: chats.n, questions_waiting: waiting.n, listings_available_now: listings.n };
+      viewings: viewings.n, whatsapp_customers: chats.n, questions_waiting: waiting.n, listings_available_now: listings.n,
+      note: "These are totals for everything together, not for one area or type. For one area or type use customer_requests (people looking) or our_listings (what we have)." };
+  }
+  if (name === "customer_requests") {
+    const areaRows = await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr }).from(areas);
+    const areaId = input.area ? await areaForText(String(input.area), areaRows, guessArea) : null;
+    if (input.area && !areaId) return { error: "area not recognised: ask the admin which area" };
+    const kind = kindKey(input.kind);
+    const rows = (await db.select({ r: requests, c: contacts }).from(requests).innerJoin(contacts, eq(requests.contactId, contacts.id))
+      .where(and(eq(requests.kind, "search"), inArray(requests.status, [...OPEN_STATUSES]))).orderBy(desc(requests.id)).limit(500))
+      .filter(({ r }) => (input.purpose === "rent" ? r.subtype === "Rent" : input.purpose === "sale" ? r.subtype !== "Rent" : true) && (!kind || kindMatches(r.propertyType ?? "", kind)));
+    const place = (r: typeof requests.$inferSelect) => r.areaIds.map((id) => areaRows.find((a) => a.id === id)?.nameAr).filter(Boolean).join("، ") || "any area";
+    const here = areaId ? rows.filter(({ r }) => r.areaIds.includes(areaId)) : rows;
+    return { looking: here.length, requests: here.slice(0, 15).map(({ r, c }) => ({ number: r.number, customer: c.name, wants: `${r.propertyType ?? "any type"} (${r.subtype ?? ""})`, area: place(r), budget_max: r.budgetMax, bedrooms_from: r.bedroomsMin })),
+      ...(areaId ? { also_open_to_any_area: rows.filter(({ r }) => !r.areaIds.length).length } : {}), note: "Only registered requests that are still open; people who only chatted are not counted." };
+  }
+  if (name === "recent_changes") {
+    const today = Date.parse(`${muscatDay(new Date())}T00:00:00Z`) - OFFSET, days = input.period === "month" ? 30 : input.period === "week" ? 7 : 0;
+    const { rows, next } = await changeLog({ from: new Date(today - days * 86_400_000), limit: 60 }, "ar");
+    const byPeople = rows.filter((r) => r.via === "admin" || r.via === "whatsapp");
+    return { count: byPeople.length, changes: byPeople.slice(0, 15).map((r) => ({ when: showDay(r.at), who: r.who, how: r.via === "whatsapp" ? "WhatsApp" : "admin website", what: r.label, item: r.item, ...(r.lines.length ? { from_to: r.lines.slice(0, 4).map((l) => `${l.field}: ${l.from} → ${l.to}`) } : {}) })),
+      ...(byPeople.length > 15 || next ? { more: "older ones are on the page" } : {}), page: `${siteUrl}/admin/log`, note: byPeople.length ? "Say who changed what, from what to what." : "Nobody changed anything in this period." };
   }
   if (name === "market_prices") {
     const areaRows = await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr }).from(areas);
@@ -490,7 +556,7 @@ const YES = /^(\s*)(اي|إي|ايه|إيه|ايوه|أيوه|نعم|اوكي|أ
 
 export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"];
   /** The agent lab: runs tool calls instead of runAdminTool (so changes can be simulated). */
-  tool?: (name: string, input: Record<string, unknown>) => Promise<unknown> } = {}) {
+  tool?: (name: string, input: Record<string, unknown>, said?: string) => Promise<unknown> } = {}) {
   const s = await botSettings();
   const ai = await integrationConfig("openrouter");
   const model = s.model || ai?.model || "";
@@ -510,7 +576,7 @@ export async function adminAssistant(contactId: number, text: string, deps: { ch
   const messages: ChatMessage[] = [{ role: "system", content: `You are AQAR's control assistant on the admin's own WhatsApp. The admin manages the company's customer WhatsApp agent and its viewing calendar through you, in plain words (Arabic or English, voice notes arrive as 🎤 text).
 What you can do, with your tools: mark listings rented/sold/available, change prices, change what a listing shows (description, rooms, size, furnishing) and put it on or off the website, create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
 - Do what the admin asks with the tools, then confirm in one or two short lines what changed (in the admin's language), with line numbers or ids so they can undo it ("شيل القاعدة رقم 4").
-- Arabic replies in Omani (Muscat) style, short and friendly like a colleague ("تم، غيرت السعر", "ما عندك مواعيد باكر"), not formal Arabic. Never name tools, settings or fields (remove_instruction, kind avoid, waBotAvoid…): say it in plain words.
+- Arabic replies in Omani (Muscat) style, short and friendly like a colleague ("تم، غيرت السعر", "ما عندك مواعيد باكر"), not formal Arabic. Speak to the admin in the masculine ("تبا", "قول لي", never "تبين", "قولي"). Never name tools, settings or fields (remove_instruction, kind avoid, waBotAvoid…): say it in plain words.
 - "Don't say / don't mention X" → add_instruction kind avoid. "Talk like / always / tell customers" → kind instruction. One rule per line: a clear short sentence keeping the admin's exact meaning and words (quote the word or phrase they named); never add anything they did not say, never merge or rewrite other lines. Then tell the admin the exact line you saved (saved_exactly) and its number.
 - To move or cancel a viewing, find it with list_viewings first unless the id is given; if several match, ask which.
 - Times are Muscat time. Now in Muscat: ${new Date(now.getTime() + OFFSET).toISOString().slice(0, 16).replace("T", " ")} (${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(now.getTime() + OFFSET).getUTCDay()]}). Turn "tomorrow 5pm", "Thursday" etc. into exact times.
@@ -531,7 +597,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
   const batch = `wa${Date.now()}`;
   const lastBotText = String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
-  let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false, told = false, emptied = false, undoPushed = false, looked = false, counted = false;
+  let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false, told = false, emptied = false, undoPushed = false, viewingFixed = false, viewingsSeen = "", looked = false, counted = false;
   for (let step = 0; step < 8; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: mustUse ? "required" : "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
     mustUse = false;
@@ -548,7 +614,13 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         looked = mustUse = true;
         messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: `(system) That reply was not sent: you used no tool, so nothing in it is from the system and nothing was done. ${orderGiven(request)
           ? `The admin gave an order: "${request}". Do it now with the right tool. If they named a listing by its type or area ("the shop", "شقة الموالح"), find it with our_listings first and then make the change; never ask for its code when only one fits.`
-          : "Read the answer with the right tool now (numbers for counts and how business is going, our_listings for listings, list_viewings for viewings, show_instructions for the rules, show_plans for packages), then answer from its result only."}` });
+          : "Read the answer with the right tool now (numbers for counts and how business is going, our_listings for listings, list_viewings for viewings, customer_requests for who is looking for what, recent_changes for what was changed, show_instructions for the rules, show_plans for packages), then answer from its result only."}` });
+        continue;
+      }
+      // "You have no viewings on Thursday" when the calendar just returned one.
+      if (viewingsSeen && !viewingFixed && /(ما (عندك|عندنا|في|فيه|شي|لقيت)|مافي|ماشي|لا يوجد|لا توجد|\bno\b|don'?t (have|see)|couldn'?t find)[^.\n]{0,25}(موعد|مواعيد|معاين|viewing|appointment)/i.test(reply)) {
+        viewingFixed = mustUse = true;
+        messages.push({ role: "assistant", content: reply }, { role: "user", content: `(system) That is not true: the calendar has: ${viewingsSeen}. ${orderGiven(request) ? `Do what the admin ordered ("${request}") now with the right tool and that id.` : "Answer again from that."}` });
         continue;
       }
       // "Undo the last change" is a tool, never a conversation.
@@ -676,7 +748,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
           ? `${ar ? (open.length === 1 ? "عندك سؤال واحد ينتظر ردك:" : `عندك ${open.length} أسئلة تنتظر ردك:`) : `${open.length} customer question${open.length === 1 ? "" : "s"} waiting for you:`}\n${open.map((q) => `#${q.id}: ${q.question.slice(0, 160)}${q.code ? ` (${q.code})` : ""}`).join("\n")}\n\n${ar ? "رد علي بالجواب وأوصله للعميل." : "Reply with the answer and I'll pass it on."}`
           : ar ? "ما في أسئلة عملاء تنتظر ردك الحين." : "No customer questions are waiting for you right now.";
       }
-      return { reply: forWhatsApp(plainWords(reply)) || (calls_made.some((c) => WRITES.includes(c.name)) ? say("✅ تم.", "✅ Done.") : say("ما فهمت عليك، وضّح لي أكثر.", "I didn't get that, could you say it another way?")), done, calls: calls_made };
+      return { reply: fixWeekdays(done.some((n) => /instruction/.test(n)) ? forWhatsApp(plainWords(reply)) : omaniWords(forWhatsApp(plainWords(reply)))) || (calls_made.some((c) => WRITES.includes(c.name)) ? say("✅ تم.", "✅ Done.") : say("ما فهمت عليك، وضّح لي أكثر.", "I didn't get that, could you say it another way?")), done, calls: calls_made };
     }
     messages.push({ role: "assistant", content: msg?.content ?? null, tool_calls: calls });
     for (const call of calls) {
@@ -701,6 +773,18 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // "Change the Basic package price": never a listing's price; and package numbers are the admin's own, never worked out by the model.
       const wrongKind = call.function.name === "set_listing_price" && PLAN_TALK.test(request) && !/AQ-\d/i.test(request);
       const notSaid = planWrite || call.function.name === "edit_listing" ? numbersNotSaid(input, [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? ""))].join(" ")) : [];
+      const said = [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).slice(-3)].join("\n");
+      // "Raise the shop by 50" sent as the worked-out 750: the same order, kept as the admin gave it.
+      if (call.function.name === "set_listing_price" && !input.change_by && !input.change_pct) {
+        const v = [input.rent_price, input.sale_price].find((x): x is number => typeof x === "number");
+        const nums = saidNumbers(text);
+        const [p] = v != null && !nums.some((n) => n === v || n * 1000 === v) ? await db.select().from(properties).where(sql`upper(${properties.code}) = ${String(input.code ?? "").trim().toUpperCase()}`) : [];
+        const old = p ? (typeof input.rent_price === "number" ? p.rentPrice : p.salePrice) : null;
+        if (old && v != null) for (const n of nums) {
+          if (n > 0 && Math.abs(Math.abs(v - old) - n) < 0.0005) { input = { code: input.code, change_by: v - old }; break; }
+          if (n > 0 && n <= 90 && Math.abs(Math.abs(v - old) - old * n / 100) < 0.0005) { input = { code: input.code, change_pct: v > old ? n : -n }; break; }
+        }
+      }
       // A listing's new price is the admin's own number (or worked out by the system from it), never the model's.
       const mine = saidNumbers([text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).slice(-3)].join(" "));
       const priceNotSaid = call.function.name === "set_listing_price" ? ["rent_price", "sale_price", "change_by", "change_pct"].map((k) => input[k]).filter((v): v is number => typeof v === "number" && v !== 0
@@ -723,8 +807,10 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         ? { error: "Not saved: a rule can't make the agent tell customers about a discount or offer, because the listings don't show it and it would be untrue. Tell the admin (in Arabic) to change the listing's price instead (e.g. 'غير سعر AQ-1001 إلى 180'), and that nothing was saved." }
         : call.function.name === "answer_question" && fromAdmin < 0.3
         ? { error: "Not sent: the admin did not write this answer. Never answer a customer by yourself; only pass on the admin's own words when the admin is answering that question." }
-        : await (deps.tool ? deps.tool(call.function.name, input) : runAdminTool(call.function.name, input, { contactId, download: deps.download, batch })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
+        : await (deps.tool ? deps.tool(call.function.name, input, said) : runAdminTool(call.function.name, input, { contactId, download: deps.download, batch, said })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
       done.push(call.function.name);
+      if (call.function.name === "list_viewings") viewingsSeen = ((out as { viewings?: { id: number; time: string; customer: string; property: string }[] })?.viewings ?? []).slice(0, 8).map((v) => `#${v.id} ${v.time} ${v.customer} ${v.property}`).join("; ");
+      if (/^(move|cancel)_viewing$/.test(call.function.name)) viewingsSeen = "";
       // Only what really went through counts as done (a refused rule was not saved).
       if (!(out && typeof out === "object" && "error" in out)) calls_made.push({ name: call.function.name, input });
       if (fakeDeal) dealRefused = true;

@@ -6,9 +6,10 @@ import { eq, inArray } from "drizzle-orm";
 
 import { db } from "@/db";
 import { marketingPlans, planChanges, planPrices, properties, settings } from "@/db/schema";
+import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { publicPlans } from "@/lib/plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { runAdminTool } from "@/lib/wa-admin";
+import { adminAssistant, runAdminTool } from "@/lib/wa-admin";
 import { botSettings, catalogFor, runTool, systemPrompt } from "@/lib/wa-agent";
 
 let failures = 0;
@@ -29,6 +30,25 @@ try {
   await admin("edit_listing", { code, description_ar: "شقة للاختبار فيها مكيفات جديدة", bedrooms: 3 });
   const e = await customer();
   check("new description and rooms reach the customer", /مكيفات جديدة/.test(String(e?.about)) && e?.bedrooms === 3, e);
+  // 2026-12-22: "write in the description that it has new ACs" once wiped the rest of the description.
+  await admin("edit_listing", { code, add_ar: "قريبة من المسجد" });
+  const e2 = await customer();
+  check("a line added keeps the rest", /مكيفات جديدة/.test(String(e2?.about)) && /المسجد/.test(String(e2?.about)), e2);
+  const wipe = await runAdminTool("edit_listing", { code, description_ar: "شقة حلوة" }, { contactId: 0, said: "اكتب في الوصف إنها حلوة ومرتبة" }) as { error?: string };
+  check("a text the admin did not write never replaces it", !!wipe.error && /المسجد/.test(String((await customer())?.about)), wipe);
+  const said = (args: Record<string, unknown>[], text: string) => { let n = 0; return adminAssistant(0, text, { chat: (async () => { const a = args[n++]; return { choices: [{ message: a ? { content: null, tool_calls: [{ id: `t${n}`, type: "function", function: { name: a.tool, arguments: JSON.stringify(a.input) } }] } : { content: last } }] }; }) as never }); };
+  const last = "تم.";
+  await saveIntegration("openrouter", { apiKey: "sk-or-fake", model: "fake/default-model" }, [], true);
+  const raised = await said([{ tool: "set_listing_price", input: { code, rent_price: 369 } }], `ارفع سعر ${code} 50`);
+  check("'raise it by 50' sent as the worked-out 369 is done, not asked again", (await customer())?.priceOMR === 369, raised);
+  await said([{ tool: "set_listing_price", input: { code, rent_price: 340 } }], `ارفع سعر ${code} 50`);
+  check("a price that is not the order is still refused", (await customer())?.priceOMR === 369, await customer());
+  const rc = await admin("recent_changes", { period: "today" }) as { changes?: { item: string; from_to?: string[] }[] };
+  check("'what changed today?' has the price change, from and to", !!rc.changes?.some((c) => c.from_to?.some((x) => /319.*369/.test(x))), rc);
+  const cr = await admin("customer_requests", { kind: "Apartment", purpose: "rent" }) as { looking?: number };
+  check("'how many look for a flat?' is counted from the open requests", typeof cr.looking === "number", cr);
+  const over = await runTool("search_properties", { purpose: "rent", property_type: "Apartment", max_price: 300, min_bedrooms: 3 }, ctx) as { count: number; a_little_over_budget?: unknown[] };
+  check("nothing within the budget: a little over it is offered as such", over.count > 0 || !!over.a_little_over_budget?.length, over);
   await admin("set_listing_status", { code, status: "rented" });
   check("rented → no longer offered", (await customer()) === undefined);
   const d = await runTool("property_details", { code }, ctx);
@@ -64,6 +84,7 @@ try {
   check("a hidden package price is not shown", !(await seen()).includes("291"), await seen());
   check("internal costs are never in the public view", !/internal|production|management|supplier/i.test(await seen()), await seen());
 } finally {
+  await removeIntegration("openrouter");
   await db.delete(properties).where(eq(properties.id, p.id));
   const now = await db.select().from(settings);
   const extra = now.filter((x) => !had.some((y) => y.key === x.key)).map((x) => x.key);

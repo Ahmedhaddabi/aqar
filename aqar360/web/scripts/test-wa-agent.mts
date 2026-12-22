@@ -819,7 +819,12 @@ try {
     made.contacts.push(nq.contactId);
     const nqOut = await agentReply(nq.contactId, nq.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }, { name: "property_details", input: { code: `${tag}-A2` } }] }),
       () => ({ text: `These are near Sultan Qaboos University:\n1. Apartment in Al Khoudh Test, OMR 380\nhttp://localhost:3000/en/properties/${tag}-A1\n2. Apartment in Al Khoudh Test, OMR 450\nhttp://localhost:3000/en/properties/${tag}-A2\n3. Apartment in Al Khoudh Test, OMR 300\nhttp://localhost:3000/en/properties/${tag}-A3\n\nWant photos?` })]) });
-    check("'near the university': only the listing whose text says so stays under that claim", (nqOut.text ?? "").includes(`${tag}-A2`) && !(nqOut.text ?? "").includes(`${tag}-A1`) && !(nqOut.text ?? "").includes(`${tag}-A3`) && /don't say they are near/.test(nqOut.text ?? "") && /^1\./m.test(nqOut.text ?? ""), JSON.stringify(nqOut.text));
+    const wq = await customerSays("+96890000174", "want a flat near my work in Ghubrah");
+    made.contacts.push(wq.contactId);
+    const wqOut = await agentReply(wq.contactId, wq.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }),
+      () => ({ text: `Our flats for rent:\n1. Apartment in Al Khoudh Test, OMR 380\nhttp://localhost:3000/en/properties/${tag}-A1\n2. Apartment in Al Khoudh Test, OMR 300\nhttp://localhost:3000/en/properties/${tag}-A3\n\nWant photos?` })]) });
+    check("'near my work': the listings stay (work is no landmark a listing names)", (wqOut.text ?? "").includes(`${tag}-A1`) && (wqOut.text ?? "").includes(`${tag}-A3`) && !/don't say they are near/.test(wqOut.text ?? ""), JSON.stringify(wqOut.text));
+    check("'near the university': only the listing whose text says so stays under that claim", (nqOut.text ?? "").includes(`${tag}-A2`) && !(nqOut.text ?? "").includes(`${tag}-A1`) && !(nqOut.text ?? "").includes(`${tag}-A3`) && /don't say they are near/.test(nqOut.text ?? "") && !/^2\./m.test(nqOut.text ?? ""), JSON.stringify(nqOut.text));
     await db.update(properties).set({ descriptionEn: a2.descriptionEn }).where(eq(properties.id, a2.id));
   }
   {

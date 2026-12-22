@@ -8,7 +8,7 @@
 // A question it cannot answer goes to the admin (ask_team): in the admin page and on the admin's own WhatsApp. The admin's
 // answer is rewritten in the customer's language and sent to them, and the admin chooses whether the agent keeps it
 // (1 for this property, 2 for all properties, 3 not at all).
-import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
@@ -28,6 +28,7 @@ import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
 import { aboutPlans, availabilityReply, ownOrders, planAnswer } from "./wa-agent-plans";
 import { plansText, publicPlans } from "./plans";
+import { fixWeekdays, htmlToText, omaniWords } from "./text";
 import { bookForChat, freeSlots, muscatDay, viewingRules } from "./viewings";
 import { adminPhone, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, waReady, windowOpen } from "./whatsapp";
 
@@ -147,7 +148,7 @@ export async function catalogFor(lang: "ar" | "en", cap = 30) {
       exactLocation: p.lat != null && p.lng != null && p.showExactLocation ? `https://www.google.com/maps?q=${p.lat},${p.lng}` : "not shared (area only)",
       // The listing's own text (who it is for, what the rent includes, contract terms), shortened.
       about: (() => {
-        const t = ((lang === "ar" ? p.descriptionAr || p.descriptionEn : p.descriptionEn || p.descriptionAr) ?? "").replace(/\s+/g, " ").trim();
+        const t = (htmlToText((lang === "ar" ? p.descriptionAr || p.descriptionEn : p.descriptionEn || p.descriptionAr) ?? "")).replace(/\s+/g, " ").trim();
         return !t ? null : t.length <= 420 ? t : `${t.slice(0, 420)}… (more in property_details)`;
       })() };
   });
@@ -358,6 +359,13 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         ...(input.furnished === true ? [sql`lower(coalesce(${properties.furnished}, '')) in ('furnished', 'yes', 'fully furnished', 'semi furnished', 'semi-furnished')`] : [])))
       .orderBy(order).limit(Math.min(num(input.limit) ?? 5, 5) + 1).offset(Math.max(Math.floor(num(input.skip) ?? 0), 0));
     const page = rows.slice(0, Math.min(num(input.limit) ?? 5, 5));
+    // No area named and nothing within the budget: the same kind up to 30% over it is worth saying, as over the budget.
+    if (!page.length && !areaIds.length && maxP !== undefined && !num(input.skip)) {
+      const over = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
+        .where(and(...listed(), ...purposeFilter, ...(typeof input.property_type === "string" ? [inArray(properties.kind, kindsFor(input.property_type))] : []), gt(price, maxP), lte(price, maxP * 1.3))).orderBy(asc(price)).limit(3);
+      if (over.length) return { count: 0, listings: [], a_little_over_budget: over.map(({ p, a }) => summary(p, a, ctx.lang, purposeOf(p, want))),
+        note: "Nothing within the budget. Say so in one line, then offer these as a little over it, with price and link, and ask if they want details." };
+    }
     if (page.length || !areaIds.length || num(input.skip)) {
       if (page.length) ctx.nearest = undefined;
       return { count: page.length, moreAvailable: rows.length > page.length, listings: page.map(({ p, a }) => summary(p, a, ctx.lang, purposeOf(p, want))) };
@@ -403,7 +411,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       p.lat != null && p.lng != null ? Promise.race([nearbyPlaces(p.lat, p.lng), new Promise<null>((r) => setTimeout(() => r(null), 4000))]) : null]);
     const base = summary(p, a, ctx.lang, purpose);
     return { ...base, forSaleAndRent: p.purpose === "sale_or_rent", salePriceOMR: p.salePrice, rentPriceOMR: p.rentPrice,
-      description: (ctx.lang === "ar" ? p.descriptionAr || p.descriptionEn : p.descriptionEn || p.descriptionAr).slice(0, 1200),
+      description: htmlToText(ctx.lang === "ar" ? p.descriptionAr || p.descriptionEn : p.descriptionEn || p.descriptionAr).slice(0, 1200),
       project: project ? { name: ctx.lang === "ar" ? project.nameAr || project.nameEn : project.nameEn, developer: project.developer, status: project.constructionStatus } : null,
       areaMedianPricePerSqm: med?.pricePerSqm ?? null, comparablesInArea: med?.comparables ?? 0, photos: photos.length,
       nearby: (nearby ?? []).map((n) => ({ type: n.cat, name: (ctx.lang === "ar" ? n.nameAr || n.name : n.name || n.nameAr) ?? null,
@@ -537,7 +545,9 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       const wish = viewingWish(ctx.lastAsk ?? "");
       const near = days.slice(0, 5).flatMap((d) => d.slots.slice(0, 2)).slice(0, 6);
       const fit = wish.any ? days.flatMap((d) => d.slots).filter((t) => wish.fits({ time: t.toISOString() })) : [];
-      const times = (fit.length ? fit.slice(0, 6) : near).map(say);
+      // "Saturday at 4" is this coming Saturday, not a choice between it and the next one.
+      const firstDay = wish.wd && fit.length && !/(القادم|الجاي|بعد القادم|next|الثاني)/i.test(ctx.lastAsk ?? "") ? fit.filter((t) => t.getTime() - fit[0].getTime() < 86_400_000) : fit;
+      const times = (firstDay.length ? firstDay.slice(0, 6) : near).map(say);
       const hour = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" });
       const dayName = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Muscat" });
       const free_by_day = days.filter((d) => d.slots.length).slice(0, 7).map((d) => `${dayName.format(d.slots[0])}: ${d.slots.map((t) => hour.format(t)).join("، ")}`);
@@ -899,8 +909,10 @@ export async function factCheck(reply: string, sources: { data: string; rules: s
       && !/(ريال|ر\.ع|omr|م²|sqm|غرف|bedroom)/i.test(x);
     // "We have nothing in Sohar (right now)" after a search: availability comes from the search (a false "nothing"
     // is caught by the other checks), and "nice options in Muscat" style lead-ins claim nothing checkable.
-    const noneThere = /"count":\s*\d|nearestElsewhere|"listings":/.test(all) && !/\d/.test(LATIN(x)) && !codesIn(x).length
-      && /(ما (عندنا|عندي|في|فيه|شي)|ماعندنا|مافي|ماشي|لا يوجد|لا توجد|ليس لدينا|we (don'?t|do not) have|nothing|no (listings?|properties|flats|apartments|villas))/i.test(x.replace(/[’‘]/g, "'"));
+    // (Their own budget repeated in it, "nothing within 200,000", is not a figure of ours.)
+    const theirs = LATIN(sources.chat).replace(/,/g, "").replace(/(\d+)\s*(k\b|ألف|الف)/gi, "$1000");
+    const noneThere = /"count":\s*\d|nearestElsewhere|"listings":/.test(all) && (LATIN(x).replace(/,/g, "").match(/\d+/g) ?? []).every((n) => new RegExp(`(?<!\\d)${n}(?!\\d)`).test(theirs)) && !codesIn(x).length
+      && /(ما (عندنا|عندي|في|فيه|شي)|ماعندنا|مافي|ماشي|لا يوجد|لا توجد|ليس لدينا|we (don'?t|do not) have|nothing|no (\w+ ){0,2}(listings?|properties|flats|apartments|villas|shops|rooms|offices))/i.test(x.replace(/[’‘]/g, "'"));
     const leadIn = /^(بس |لكن |but )?(عندنا|هذي|هذه|here are|we have)[^.\n]{0,40}(خيارات|options|عقارات|listings)[^.\n]{0,30}[:：]?\s*$/i.test(x.trim()) && !/\d/.test(LATIN(x));
     // "هلا والله، عندنا فيلتين:" / "we have 3 flats:" heading a list of exactly that many of our listings.
     const NUM: Record<string, number> = { "ثلاث": 3, "ثلاثة": 3, "اربع": 4, "أربع": 4, "اربعة": 4, "أربعة": 4, "خمس": 5, "خمسة": 5, two: 2, three: 3, four: 4, five: 5 };
@@ -1245,7 +1257,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   const POLICY = /(\bfixed\b|negotia|\bfinal\b|ثابت|نهائي|تفاوض)/i;
   for (const para of text.split(/\n\s*\n/)) {
     // ("175 ر.ع" must not end the sentence: "السعر 175 ر.ع، وما يقبل التفاوض".)
-    if (!/(price|rent|سعر|السعر|الإيجار|الايجار)[^.\n]{0,40}(\bis fixed\b|\bfixed\b|non-negotiable|\bnegotiable\b|\bfinal\b|ثابت|نهائي|قابل للتفاوض|غير قابل|يقبل (ال)?تفاوض|مجال (لل)?تفاوض|بدون تفاوض|ما في تفاوض|مافي تفاوض)/i.test(para.replace(/ر\.ع\.?/g, "ريال"))) continue;
+    if (!/(price|rent|سعر|السعر|الإيجار|الايجار)[^.\n]{0,40}(\bis fixed\b|\bfixed\b|non-negotiable|\bnegotiable\b|\bfinal\b|ثابت|نهائي|قابل للتفاوض|غير قابل|(يقبل|يصير|ينفع|يمكن) (ال)?تفاوض|مجال (لل)?تفاوض|بدون تفاوض|ما في تفاوض|مافي تفاوض)/i.test(para.replace(/ر\.ع\.?/g, "ريال"))) continue;
     if (/(السعر ثابت|السعر نهائي|غير قابل للتفاوض|price is fixed|prices are fixed|non-negotiable)/i.test(src.rules)) continue;
     // Repeating what was already said in this chat (the admin's own rule text, or our earlier line) is not new.
     if (/(قابل للتفاوض|negotia|ثابت|نهائي|fixed|final)/i.exec(para)?.[0] && new RegExp(/(قابل للتفاوض|negotia|ثابت|نهائي|fixed|final)/i.exec(para)![0], "i").test(src.said)) continue;
@@ -1360,7 +1372,7 @@ const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة
 /** How a feature asked about is named in a note ("the building's age", not "old"). */
 const featureName = (word: string, lang: string) => /(\bold\b|\bage\b|built|عمر|انبن|بني|تبن)/i.test(word) ? (lang === "ar" ? "عمر المبنى" : "the building's age")
   : /(مشترك|shared|sharing)/i.test(word) ? (lang === "ar" ? "إذا كانت مشتركة أو خاصة" : "whether it's shared or private")
-  : lang === "ar" ? `ال${word.replace(/^ال/, "")}` : word;
+  : lang === "ar" ? `ال${word.replace(/^(وال|ال)/, "")}` : word;
 const KIND_ASK: Record<string, string[]> = { apartment: ["شقة", "شقق", "flat", "apartment"], villa: ["فيلا", "فلة", "فله", "فلل", "villa"],
   shop: ["محل", "محلات", "shop"], room: ["غرفة", "غرف", "room"], commercial: ["تجاري", "commercial"], land: ["أرض", "ارض", "land"], office: ["مكتب", "office"],
   house: ["بيت", "house"], building: ["بناية", "عمارة", "building"], warehouse: ["مخزن", "warehouse"] };
@@ -1703,7 +1715,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
         return { status: "failed", reason: (error as Error).message.slice(0, 200) };
       }
     }
-    if (reply) return finish(greetingFirst(forWhatsApp(reply)));
+    if (reply) return finish(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(reply)))));
   }
 
   const now = deps.now ?? new Date();
@@ -1858,7 +1870,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
           said: turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join(" "),
           customer: turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" "),
           rules: String(messages[0]?.content ?? "").replace(catalogText, ""), places, placeNames, listings: catalog.list,
-        });
+        }) ?? (v2 ? shopForHome(text, turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")), catalog.list) : null);
         const madeUp = !!madeUpWhat;
         // A property question ("ويش عندكم", "شوفلي بوشر") answered without looking anything up counts too.
         // "Nearest to the area you asked for" from the search's nearestElsewhere is real; landmarks still are not.
@@ -1886,6 +1898,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
             ? "(system) Your reply talks about viewing times or says a viewing is booked, but you did not call viewing_times / book_viewing in this turn, so those times or that booking are not real. Call viewing_times now (and book_viewing for the time the customer chose, or request_viewing), then reply again using only the times the tool returned. Never say booked unless book_viewing returned ok."
             : / (placed in|is not in) /.test(madeUpWhat ?? "") || madeUpWhat?.startsWith("nothing-in") ? "(system) " + madeUpWhat + ": each listing's area is only the one shown for it. Reply again: give each listing with its own area exactly as shown, and do not say any listing is near or next to a place unless a tool gave the distance. If we have nothing where they asked, say that in one line first."
             : madeUpWhat?.startsWith("facts of another listing") ? "(system) " + madeUpWhat.slice(26) + ". Reply again giving each listing only its own rooms, bathrooms and size exactly as its data shows (or leave them out)."
+            : madeUpWhat?.startsWith("shop for a home") ? "(system) The customer is looking for a home to live in; your reply offers a shop or office. Call search_properties for the kind of home they asked for (rent or sale) in the area they named, then reply: if there is none there, say so in one line and offer the nearest home from the result with its area and link. Never offer shops."
             : madeUpWhat?.startsWith("land size") ? "(system) " + madeUpWhat + " is not a land or plot size any listing gives: \"sizeSqm\" is the built-up size, not the land. Call property_details for that listing and give the land/plot size only as its description writes it; if it does not say, tell the customer the listing does not mention it and call ask_team."
             : madeUpWhat?.startsWith("amenity") ? "(system) Your reply states a feature or what the rent includes (" + madeUpWhat.slice(8) + ") that no tool returned, so it is a guess. Call property_details for that listing; if it does not say, tell the customer it is not in the listing and call ask_team so the team answers."
             : nearMadeUp ? "(system) Your reply describes the surroundings (streets, shops, landmarks, distances), but you have not called property_details, so that is made up. Call property_details for that listing and use only its \"nearby\" and \"location\"; if they are empty, say only the area."
@@ -2367,7 +2380,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   {
     const nm = (ctx.lastAsk ?? "").match(/(?:قريب[ةه]?|بالقرب|جنب|يم|near|close to|next to)\s*(?:من|to|from)?\s+([^؟?.!,،\n]{3,40})/i);
     const phrase = nm?.[1]?.trim().replace(/\s+(ولا|او|أو|or)\s.*$/i, "") ?? "";
-    const isArea = !!phrase && catalog.list.some((l) => [l.area, ...(l.areaNames ?? [])].some((n) => !!n && phrase.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase().replace(/^(al[- ]|ال)/, ""))));
+    const isArea = !!phrase && catalog.list.some((l) => [l.area, ...(l.areaNames ?? [])].some((n) => !!n && phrase.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase().replace(/^(al[- ]|ال)/, ""))))
+      // An area we search by distance ("near my work in Ghubrah"), or somewhere only they know (work, family), is no landmark.
+      || !!ctx.nearest?.length || placeNames.some((names) => names.some((n) => n.length >= 3 && hasPlace(phrase.toLowerCase(), n.toLowerCase()))) || /^(ال)?(شغل|دوام|عمل|بيت|أهل|اهل|عائل|my |work)/i.test(phrase);
     const words = phrase.split(/\s+/).map((w) => w.replace(/^(ال|al-?)/i, "").toLowerCase()).filter((w) => w.length >= 3);
     const listed = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()));
     if (v2 && text && !ctx.handedOver && phrase && !isArea && words.length && listed.length >= 2) {
@@ -2383,7 +2398,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const keep = items.filter((b) => { const l = codeOf(b); return !l || near.includes(String(l.code)); });
         const tail = (items.at(-1) ?? "").split(/\n\s*\n/).slice(1).join("\n\n");
         const ar = lang === "ar";
-        if (keep.length) {
+        if (keep.some(codeOf)) {
           let n = 0;
           const body = keep.map((b, i) => (i === keep.length - 1 && tail ? b.split(/\n\s*\n/)[0] : b).replace(/^\s*(?:\d+|[٠-٩]+)([.)])/, () => `${++n}.`)).join("\n");
           text = `${head}\n${body}\n\n${ar ? `وباقي عقاراتنا ما يذكر إعلانها إنها قريبة من ${phrase}.` : `Our other listings don't say they are near ${phrase}.`}${tail ? `\n\n${tail}` : ""}`;
@@ -2569,6 +2584,12 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if (v2 && text && !ctx.handedOver && /(مفروش|مؤثث|furnished)/i.test(ctx.lastAsk ?? "") && !/(غير مفروش|غير مؤثث|unfurnished)/i.test(ctx.lastAsk ?? "")) {
     const shownF = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()));
     const unf = (l: { furnished?: string | null; about?: string | null }) => /unfurnished|غير مؤثث|غير مفروش/i.test(`${l.furnished ?? ""} ${l.about ?? ""}`);
+    if (shownF.length && shownF.every(unf)) {
+      // "Here are some furnished flats:" over an unfurnished one: that line goes.
+      const claims = (x: string) => /(مفروش|مؤثث|furnished)/i.test(x.replace(/(غير (مفروش|مؤثث)\S*|unfurnished|(not|isn't|aren't) furnished|(ما عندنا|ما في|don't have|no)\b[^.\n]{0,40}(مفروش|مؤثث|furnished)\S*)/gi, "")) && !/[؟?]\s*$/.test(x.trim());
+      const rest = text.split("\n").filter((ln) => !claims(ln) || /https?:/.test(ln)).join("\n").trim();
+      if (rest !== text.trim() && rest) text = (lang === "ar" ? "ما عندنا شي مفروش من هالنوع الحين. هذا المتوفر وهو غير مؤثث:\n\n" : "We don't have a furnished one right now. This is what we have, and it's unfurnished:\n\n") + rest;
+    }
     if (shownF.length && shownF.every(unf) && !/(غير مؤثث|غير مفروش|unfurnished|not furnished)/i.test(text)) {
       text = (lang === "ar" ? "ما عندنا شي مفروش من هالنوع الحين. هذا المتوفر وهو غير مؤثث:\n\n" : "We don't have a furnished one right now. This is what we have, and it's unfurnished:\n\n") + text;
     }
@@ -2937,7 +2958,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     if (kept.replace(/https?:\S+/g, "").trim().length >= 5) text = kept;
   }
   // A reply never opens with "But …" (its first half was removed somewhere above).
-  text = text.replace(/^\s*(لكن|ولكن|but|however)[،,]?\s+/i, "");
+  text = text.replace(/^\s*(لكن|ولكن|but|however)[،,]?\s+([a-z])?/i, (_, _w, c) => (c ?? "").toUpperCase());
   // Two "I asked the team, they'll reply here" sentences in one reply (the model's and one added in code): keep the first.
   {
     let seen = false;
@@ -2949,10 +2970,22 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     }).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
     if (kept && kept !== text) { text = kept; (ctx.guard ??= []).push("second team line dropped"); }
   }
-  text = greetingFirst(forWhatsApp(text));
+  // "We have two options:" over one listing: the count goes (the other was left out above, or never there).
+  const linked = new Set(text.match(/\/properties\/[\w-]+/g) ?? []).size;
+  if (v2 && linked === 1) text = text.replace(/(عندنا[^\n:]{0,40}?)\s+(?:خيارين|(?:[2-9٢-٩]|ثلاث[ةه]?|أربع[ةه]?) خيارات)(?=[^\n]{0,30}:)/, "$1").replace(/\b(?:two|three|four|[2-9]) options\b/i, "one option").replace(/(^|\n)\s*[1١][.)]\s+(?![\s\S]*\n\s*[2٢][.)])/, "$1");
+  text = fixWeekdays(greetingFirst(omaniWords(forWhatsApp(text))));
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
   return finish(text);
+}
+
+/** Someone who only asked for a home (flat, room, villa, family) is not offered shops or offices. */
+export function shopForHome(reply: string, asked: string[], listings: { code: string; type?: string | null }[]) {
+  const said = asked.join(" ");
+  if (!/(شق[ةه]|شقق|غرف[ةه]|فيل[اه]|فلل|بيت|سكن|أسكن|اسكن|عايل|عائل|\bflat|apartment|villa|\broom|\bhome\b|house|family|bedroom)/i.test(said)) return null;
+  if (/(محل|محلات|دكان|مكتب|تجاري|مشروع|كوفي|مطعم|مستودع|أرض|shop|office|commercial|restaurant|cafe|business|warehouse|\bland\b|(كل|جميع) (شي|العقارات|اللي عندكم)|everything|all your)/i.test(said)) return null;
+  const shops = listings.filter((l) => /(shop|commercial|office|warehouse)/i.test(String(l.type ?? "")) && reply.toUpperCase().includes(String(l.code).toUpperCase()));
+  return shops.length ? `shop for a home seeker ${shops[0].code}` : null;
 }
 
 /** Sends a reply (text, then photos) and records each WhatsApp message; used by auto mode and when staff approve a draft. */

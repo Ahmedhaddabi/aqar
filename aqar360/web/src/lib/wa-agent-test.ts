@@ -4,13 +4,15 @@
 import { and, eq, inArray, like, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, agentQuestions, contacts, notifications, properties, requests as crmRequests, settings, waBot, waMessages } from "@/db/schema";
+import { activities, agentQuestions, auditLog, contacts, notifications, properties, requests as crmRequests, settings, waBot, waMessages } from "@/db/schema";
 
 import { siteUrl } from "./config";
 import { siteContact } from "./public-data";
+import { htmlToText } from "./text";
 import { type AgentDeps, agentReply, botSettings } from "./wa-agent";
+import { priceTable } from "./plans";
 import { priceMistake } from "./wa-admin-plans";
-import { ADMIN_READS, adminAssistant, listingPrice, runAdminTool } from "./wa-admin";
+import { ADMIN_READS, adminAssistant, listingDescription, listingPrice, runAdminTool } from "./wa-admin";
 
 type Check = { name: string; ok: boolean };
 export type ScenarioResult = { id: string; title: string; turns: { customer: string; reply: string; tools: string[]; photos: number; status: string }[];
@@ -103,6 +105,7 @@ export async function runConversation(messages: string[], opts: { model?: string
     await db.delete(crmRequests).where(eq(crmRequests.contactId, c.id));
     await db.delete(waBot).where(eq(waBot.contactId, c.id));
     await db.delete(waMessages).where(eq(waMessages.contactId, c.id));
+    await db.delete(auditLog).where(and(eq(auditLog.entity, "contact"), eq(auditLog.entityId, String(c.id)))); // a test chat is not a change anyone made
     await db.delete(contacts).where(eq(contacts.id, c.id));
   }
 }
@@ -117,13 +120,22 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
     const next = listingPrice(p, input);
     return "error" in next ? next : { ok: true, simulated: true, code: p.code, was: p.rentPrice ?? p.salePrice, rent: next.rentPrice ?? p.rentPrice, sale: next.salePrice ?? p.salePrice, customers_now_fitting: 0, list: [] };
   };
-  const tool = async (name: string, input: Record<string, unknown>) => ADMIN_READS.has(name)
+  const tryText = async (input: Record<string, unknown>, said?: string) => {
+    const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = upper(${String(input.code)})`);
+    const next = listingDescription(p, input, said);
+    return "error" in next ? next : { ok: true, simulated: true, ...input, ...(Object.keys(next).length ? { description_now: htmlToText(next.descriptionAr ?? next.descriptionEn ?? "").slice(0, 1500) } : {}) };
+  };
+  const noPrice = async (input: Record<string, unknown>) => typeof input.change_pct === "number" && !(await priceTable()).some((r) => r.total != null && (input.plan === "all" || r.plan === input.plan)
+    && (input.purpose === "both" || r.purpose === input.purpose) && (input.days === "all" || r.days === Number(input.days)));
+  const tool = async (name: string, input: Record<string, unknown>, said?: string) => ADMIN_READS.has(name)
     ? runAdminTool(name, input, { contactId: c.id })
     : name === "send_listing" && input.admin_confirmed !== true ? { error: "ask the admin to confirm the list first" }
     : typeof input.code === "string" && !(await db.select({ id: properties.id }).from(properties).where(sql`upper(${properties.code}) = upper(${input.code})`)).length
       ? { error: `No listing with code "${input.code}". Find the code with our_listings first.` }
       : name === "set_listing_price" ? await tryPrice(input)
+      : name === "edit_listing" ? await tryText(input, said)
       : name === "set_plan_price" && priceMistake(input) ? { error: priceMistake(input) }
+      : name === "set_plan_price" && await noPrice(input) ? { error: "Nothing was changed: no price is set yet, so there is nothing to change by a percentage" }
       : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: 1 } : {}), ...(name === "create_listing" ? { code: "AQ-90001", public: false, photos_attached: 0 } : {}) };
   try {
     for (const text of messages) {
@@ -136,6 +148,7 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
     return turns;
   } finally {
     await db.delete(waMessages).where(eq(waMessages.contactId, c.id));
+    await db.delete(auditLog).where(and(eq(auditLog.entity, "contact"), eq(auditLog.entityId, String(c.id)))); // a test chat is not a change anyone made
     await db.delete(contacts).where(eq(contacts.id, c.id));
   }
 }
@@ -180,6 +193,7 @@ async function runOne(sc: Scenario, n: number, chat?: AgentDeps["chat"]): Promis
     await db.delete(activities).where(eq(activities.contactId, c.id));
     await db.delete(waBot).where(eq(waBot.contactId, c.id));
     await db.delete(waMessages).where(eq(waMessages.contactId, c.id));
+    await db.delete(auditLog).where(and(eq(auditLog.entity, "contact"), eq(auditLog.entityId, String(c.id)))); // a test chat is not a change anyone made
     await db.delete(contacts).where(eq(contacts.id, c.id));
   }
 }

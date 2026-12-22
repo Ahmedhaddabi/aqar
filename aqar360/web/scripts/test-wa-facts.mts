@@ -1,5 +1,7 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
-import { audienceOf, excludes, viewingWish, openRouterChat, typeIs, madeUpFact, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
+import { fixWeekdays, omaniWords } from "@/lib/text";
+import { listingDescription } from "@/lib/wa-admin";
+import { audienceOf, excludes, viewingWish, openRouterChat, typeIs, madeUpFact, shopForHome, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -236,6 +238,33 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   const r2 = await openRouterChat("k", { model: "m", messages: [], max_tokens: 10, temperature: 0, provider: { require_parameters: true } }).catch((e) => String(e));
   check("a 400 is not retried", n === 1 && /ai_400/.test(String(r2)), String(r2));
   globalThis.fetch = real;
+}
+{
+  // 2026-12-22 (second round on the live version).
+  const now = new Date("2026-12-22T12:00:00Z");
+  const w = (t: string) => fixWeekdays(t, now);
+  check("a wrong weekday is corrected (Arabic digits)", w("عندك معاينة الجمعة ٢٤ ديسمبر الساعة ١٠") === "عندك معاينة الخميس ٢٤ ديسمبر الساعة ١٠", w("عندك معاينة الجمعة ٢٤ ديسمبر الساعة ١٠"));
+  check("a right weekday stays, also into next year", w("السبت، ٢ يناير في ٤:٠٠ م") === "السبت، ٢ يناير في ٤:٠٠ م" && w("Sunday 27 December") === "Sunday 27 December", w("السبت، ٢ يناير في ٤:٠٠ م"));
+  check("English forms", w("Friday, December 24 and Monday, 26th of December") === "Thursday, December 24 and Saturday, 26th of December", w("Friday, December 24 and Monday, 26th of December"));
+  check("ISO date", w("Friday 2026-12-24 10:00") === "Thursday 2026-12-24 10:00");
+  check("a weekday with no date is left alone", w("الجمعة ما في مواعيد. 24 موعد") === "الجمعة ما في مواعيد. 24 موعد");
+  check("Egyptian forms said the Omani way", omaniWords("ما نضمنش البيع، النتائج بتعتمد على السوق وما فيش استرداد") === "ما نضمن البيع، النتائج تعتمد على السوق وما في استرداد", omaniWords("ما نضمنش البيع، النتائج بتعتمد على السوق وما فيش استرداد"));
+  check("real words ending in ش stay", omaniWords("ما يعيش هناك أحد، وما نناقش السعر، مفروش") === "ما يعيش هناك أحد، وما نناقش السعر، مفروش", omaniWords("ما يعيش هناك أحد، وما نناقش السعر، مفروش"));
+  const L = [{ code: "AQ-1001", type: "Apartment" }, { code: "AQ-1002", type: "Shop" }];
+  check("a family looking for a flat is not offered a shop", !!shopForHome("محل تجاري .../properties/AQ-1002", ["أدور شقة لعائلة", "وش أقرب شي للخوض؟"], L));
+  check("someone who asked for a shop too still gets it", shopForHome("AQ-1002", ["أبا شقة ومحل"], L) === null && shopForHome("AQ-1002", ["what do you have?"], L) === null && shopForHome("AQ-1001", ["أبا شقة"], L) === null);
+  const np2 = madeUpFact("السعر المعلن للغرفة 175 ر.ع شهريًا (ما يصير تفاوض).", { tools: "175", said: "", customer: "ما يصير 170؟", rules: "",
+    listings: [{ code: "AQ-1003", area: "الخوض", areaNames: ["الخوض", "Al Khoudh"], priceOMR: 175, about: "غرفة مؤثثة بالكامل: 175 ر.ع شهريًا." }] as any });
+  check("'ما يصير تفاوض' not in the listing is caught", np2 === "price policy", String(np2));
+  const D = { descriptionAr: "<p>شقة في الموالح للعوائل فقط.<br>• العقد سنة كاملة<br>• التأمين 200 ريال</p>", descriptionEn: null };
+  const add = listingDescription(D, { add_ar: "فيها مكيفات جديدة" }, "اكتب في وصف الشقة إن فيها مكيفات جديدة") as any;
+  check("adding a line keeps the whole description", /للعوائل فقط/.test(add.descriptionAr) && /التأمين 200/.test(add.descriptionAr) && /مكيفات جديدة/.test(add.descriptionAr), JSON.stringify(add));
+  const wipe = listingDescription(D, { description_ar: "شقة في الموالح، 2 غرف نوم، مكيفات جديدة." }, "اكتب في وصف الشقة إن فيها مكيفات جديدة") as any;
+  check("a short text the admin did not write never replaces it", !!wipe.error, JSON.stringify(wipe));
+  const full = listingDescription(D, { description_ar: "فيلا قريبة من البحر" }, "غير الوصف: فيلا قريبة من البحر") as any;
+  check("a new text the admin wrote does", /البحر/.test(full.descriptionAr) && !/التأمين/.test(full.descriptionAr), JSON.stringify(full));
+  const cut = listingDescription(D, { remove_line: "التأمين 200" }, "شيل التأمين من الوصف") as any;
+  check("one line can be taken out", !/التأمين/.test(cut.descriptionAr) && /سنة كاملة/.test(cut.descriptionAr), JSON.stringify(cut));
 }
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);
