@@ -10,7 +10,7 @@ import { requireApp } from "@/lib/auth";
 import { answerQuestion, closeQuestion, switchOffKnowledge } from "../../../wa-actions";
 
 /** Questions the WhatsApp agent could not answer: the team answers here (or from the admin's WhatsApp), and chooses what the agent keeps. */
-export default async function AgentQuestions({ searchParams }: { searchParams: Promise<{ sent?: string; failed?: string; error?: string }> }) {
+export default async function AgentQuestions({ searchParams }: { searchParams: Promise<{ sent?: string; failed?: string; already?: string; error?: string }> }) {
   const user = await requireApp("crm", ["admin", "manager"]);
   const lang = await adminLang(user.language);
   const d = adminDict(lang);
@@ -28,6 +28,7 @@ export default async function AgentQuestions({ searchParams }: { searchParams: P
       <header className="a-head"><h1>❓ {t.questions}</h1><p className="a-muted">{t.questionsIntro}</p>
         <p><Link href="/admin/whatsapp">← {t.title}</Link></p></header>
       {q.sent && <p className="a-ok" role="status">{t.sentOk}</p>}
+      {q.already && <p className="a-alert" role="alert">{t.alreadyAnswered}</p>}
       {q.failed && <p className="a-alert" role="alert">{t.sendFailed}</p>}
       {q.error && <p className="a-alert" role="alert">{d.site.invalid}</p>}
       <section className="a-panel">

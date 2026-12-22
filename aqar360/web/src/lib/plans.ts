@@ -432,8 +432,9 @@ export async function undoChange(id: number | null, who: Who): Promise<ChangeRes
 }
 
 /** Undoes the last change, together with everything changed in the same go (one WhatsApp message). */
-export async function undoLast(who: Who): Promise<{ ok: true; undone: string[] } | { ok: false; error: string }> {
-  const open = and(isNull(planChanges.undoneAt), sql`${planChanges.summary} not like 'Undone:%'`);
+/** `by`: only the changes that person made (several admins write on WhatsApp). */
+export async function undoLast(who: Who, by?: string): Promise<{ ok: true; undone: string[] } | { ok: false; error: string }> {
+  const open = and(isNull(planChanges.undoneAt), sql`${planChanges.summary} not like 'Undone:%'`, by ? eq(planChanges.byName, by.slice(0, 120)) : undefined);
   const [last] = await db.select().from(planChanges).where(open).orderBy(desc(planChanges.id)).limit(1);
   if (!last) return { ok: false, error: "there is no change to undo" };
   const group = last.batch ? await db.select().from(planChanges).where(and(open, eq(planChanges.batch, last.batch))).orderBy(desc(planChanges.id)) : [last];

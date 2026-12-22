@@ -10,7 +10,7 @@ import { activities, agentKnowledge, agentQuestions, contacts, OPEN_STATUSES, re
 import { audit, auditChange, requireApp, settingsNow } from "@/lib/auth";
 import { TEMPLATE_KEYS } from "@/lib/messages";
 import { botSettings, DEFAULT_INSTRUCTIONS, deliver, relayAnswer, saveKnowledge, setPaused } from "@/lib/wa-agent";
-import { recordOut, sendText, waReady, windowOpen } from "@/lib/whatsapp";
+import { adminLines, parseAdmins, recordOut, sendText, waReady, windowOpen } from "@/lib/whatsapp";
 
 /** Staff reply in the conversation: free text, allowed only within 24 hours of the customer's last message. */
 export async function replyWhatsApp(form: FormData) {
@@ -80,17 +80,22 @@ export async function saveAgentSettings(form: FormData) {
   const user = await requireApp("crm", ["admin", "manager"]);
   const parsed = z.object({ mode: z.enum(["auto", "approve"]), hours: z.enum(["always", "after_hours"]), dailyCap: z.coerce.number().int().min(10).max(5000), delay: z.coerce.number().int().min(0).max(60).default(2),
     model: z.string().trim().max(200).regex(/^[\w.:/-]*$/).default(""), instructions: z.string().max(12000).default(""), avoid: z.string().max(3000).default(""), adminRules: z.string().max(7000).default(""),
-    adminPhone: z.string().trim().max(30).regex(/^[\d\s+()-]*$/).default(""), voiceModel: z.string().trim().max(200).regex(/^[\w.:/-]*$/).default(""),
+    voiceModel: z.string().trim().max(200).regex(/^[\w.:/-]*$/).default(""),
     reportTime: z.string().regex(/^(([01]\d|2[0-3]):00|off)$/).default("23:00") })
     .safeParse(Object.fromEntries(form));
   if (!parsed.success) redirect("/admin/whatsapp?error=1");
+  // Admin numbers: a row per person; an empty number removes the person, a wrong or repeated one is refused so nobody is dropped silently.
+  const names = form.getAll("adminName").map((v) => String(v).replace(/\s+/g, " ").trim());
+  const typed = form.getAll("adminPhone").map((v, i) => ({ phone: String(v).trim(), name: names[i] ?? "" })).filter((a) => a.phone);
+  const admins = parseAdmins(typed.map((a) => `${a.phone} ${a.name}`).join("\n"));
+  if (admins.length !== typed.length || typed.some((a) => !/^[\d٠-٩\s+()-]+$/.test(a.phone)) || admins.some((a) => /^\d/.test(a.name))) redirect("/admin/whatsapp?error=admins#admins");
   // The default text is not stored, so later improvements to it reach admins who never changed it.
   const clean = (v: string) => v.replace(/\r\n/g, "\n").trim();
   const own = form.get("reset") === "on" || clean(parsed.data.instructions) === clean(DEFAULT_INSTRUCTIONS) ? "" : clean(parsed.data.instructions);
   const rows = [{ key: "waBotEnabled", value: form.get("enabled") === "on" }, { key: "waBotMode", value: parsed.data.mode },
     { key: "waBotHours", value: parsed.data.hours }, { key: "waBotDailyCap", value: parsed.data.dailyCap }, { key: "waBotDelay", value: parsed.data.delay }, { key: "waBotModel", value: parsed.data.model },
     { key: "waBotInstructions", value: own }, { key: "waBotAvoid", value: clean(parsed.data.avoid) }, { key: "waBotAdminRules", value: clean(parsed.data.adminRules) },
-    { key: "waAdminPhone", value: parsed.data.adminPhone.replace(/[^\d+]/g, "") }, { key: "waBotVoiceModel", value: parsed.data.voiceModel },
+    { key: "waAdminPhone", value: adminLines(admins) }, { key: "waBotVoiceModel", value: parsed.data.voiceModel },
     { key: "waReportTime", value: parsed.data.reportTime === "off" ? "" : parsed.data.reportTime }];
   const had = await settingsNow(rows, { waBotEnabled: false, waBotMode: "approve", waBotHours: "always", waBotDailyCap: 200, waBotDelay: 2, waReportTime: "23:00" });
   await db.insert(settings).values(rows).onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });
@@ -121,6 +126,7 @@ export async function answerQuestion(form: FormData) {
     scope: z.enum(["property", "all", "none"]).default("none") }).safeParse(Object.fromEntries(form));
   if (!parsed.success) redirect("/admin/whatsapp/questions?error=1");
   const sent = await relayAnswer(parsed.data.id, parsed.data.answer, user.id);
+  if (!sent.ok && sent.reason === "already") redirect("/admin/whatsapp/questions?already=1"); // an admin answered on WhatsApp meanwhile
   await saveKnowledge(parsed.data.id, parsed.data.scope, user.id);
   await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", parsed.data.id, { scope: parsed.data.scope, text: parsed.data.answer.slice(0, 300) }, user.id);
   revalidatePath("/admin/whatsapp/questions");

@@ -25,11 +25,24 @@ const digits = (phone: string) => phone.replace(/[^\d]/g, "");
 /** Omani numbers may be saved with 8 digits; WhatsApp sends 968 + 8 digits. */
 export const waDigits = (phone: string) => { const d = digits(phone); return d.length === 8 ? `968${d}` : d; };
 
-/** The admin's own WhatsApp number (Agent settings): their messages to the business number answer the agent's questions. */
-export async function adminPhone() {
+export type WaAdmin = { /** digits only, with the country code, as WhatsApp sends them */ phone: string; name: string };
+export const MAX_ADMINS = 10;
+/** The admins' WhatsApp numbers as saved in Agent settings: one per line, the number and then the person's name. */
+export function parseAdmins(value: unknown): WaAdmin[] {
+  const out: WaAdmin[] = [];
+  for (const line of String(value ?? "").split("\n")) {
+    const text = line.replace(/[٠-٩]/g, (c) => String("٠١٢٣٤٥٦٧٨٩".indexOf(c)));
+    const m = text.match(/^\s*(\+?[\d\s()-]+)(.*)$/);
+    const phone = m ? waDigits(m[1].replace(/^\s*00/, "")) : "";
+    if (phone.length >= 8 && phone.length <= 15 && !out.some((a) => a.phone === phone)) out.push({ phone, name: m![2].trim().slice(0, 60) });
+  }
+  return out.slice(0, MAX_ADMINS);
+}
+export const adminLines = (list: WaAdmin[]) => list.map((a) => `+${a.phone}${a.name ? ` ${a.name}` : ""}`).join("\n");
+/** The people who run the agent from their own WhatsApp: their messages to the business number are orders and answers, not customer chats. */
+export async function adminPhones() {
   const [row] = await db.select().from(settings).where(eq(settings.key, "waAdminPhone"));
-  const d = waDigits(String(row?.value ?? ""));
-  return d.length >= 8 ? d : "";
+  return parseAdmins(row?.value);
 }
 
 /** A file a customer sent (voice note, photo): Meta gives a short-lived link for the media id, which needs the token too. */
@@ -144,13 +157,13 @@ const STOP = /^(stop|unsubscribe|ايقاف|إيقاف|الغاء|إلغاء|ت�
 /**
  * Incoming messages land on the customer's file (and their open request); delivery receipts update what we sent.
  * Returns the new customer messages the WhatsApp agent may answer (newest per customer), and the admin's messages
- * (from the admin number in Agent settings), which answer the agent's questions instead.
+ * (from the admin numbers in Agent settings), which answer the agent's questions instead.
  */
 export async function handleWebhook(payload: { entry?: { changes?: { field?: string; value?: WebhookValue }[] }[] }) {
   let handled = 0;
   const inbound = new Map<number, number>(); // contact → newest message id
   const admin: { contactId: number; messageId: number; text: string; replyTo: string | null }[] = [];
-  const adminNumber = await adminPhone();
+  const admins = new Set((await adminPhones()).map((a) => a.phone));
   for (const change of payload.entry?.flatMap((e) => e.changes ?? []) ?? []) {
     const v = change.value ?? {};
     for (const st of v.statuses ?? []) {
@@ -170,8 +183,8 @@ export async function handleWebhook(payload: { entry?: { changes?: { field?: str
       const text = voice ? VOICE_BODY : m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title
         ?? (m.type === "image" ? `[photo]${caption ? ` ${caption}` : ""}` : m.type === "video" ? `[video]${caption ? ` ${caption}` : ""}`
           : m.type === "document" ? `[file] ${m.document?.filename ?? ""}`.trim() : `[${m.type ?? "message"}]`);
-      // From the admin's own number, a file (a project brochure) is kept by its media id so the agent can read it.
-      const fromAdmin = !!adminNumber && digits(m.from) === adminNumber;
+      // From an admin's own number, a file (a project brochure) is kept by its media id so the agent can read it.
+      const fromAdmin = admins.has(digits(m.from));
       const doc = fromAdmin && m.type === "document" && m.document?.id ? m.document : null;
       // Photos from the admin are kept too: they become a new listing's photos when the admin asks.
       const photo = fromAdmin && m.type === "image" && m.image?.id ? m.image.id : null;
@@ -187,7 +200,7 @@ export async function handleWebhook(payload: { entry?: { changes?: { field?: str
       const inserted = await db.insert(waMessages).values({ contactId: contact.id, direction: "in", phone, body: text, waId: m.id, media,
         ...(stale ? { createdAt: sentAt } : {}) }).onConflictDoNothing().returning();
       if (!inserted.length) continue; // Meta retries: the same message is stored once
-      if (adminNumber && digits(m.from) === adminNumber) {
+      if (fromAdmin) {
         // The admin talking to the agent: not a customer chat, no notification.
         if (!stale) admin.push({ contactId: contact.id, messageId: inserted[0].id, text, replyTo: m.context?.id ?? null });
         handled++;

@@ -740,9 +740,10 @@ export const agentQuestions = pgTable("agent_questions", {
   answer: text("answer"), // what the admin said
   replyText: text("reply_text"), // what the customer was sent
   answeredBy: integer("answered_by").references(() => users.id),
+  answeredContactId: integer("answered_contact_id").references(() => contacts.id, { onDelete: "set null" }), // the admin who answered on WhatsApp
   answeredAt: timestamp("answered_at", { withTimezone: true }),
   scope: text("scope").$type<"property" | "all" | "none">(), // the admin's choice 1 / 2 / 3 for saving the answer
-  adminWaId: text("admin_wa_id"), // the WhatsApp message that asked the admin (a reply to it answers this question)
+  adminWaId: text("admin_wa_id"), // the WhatsApp messages that asked the admins, ids separated by spaces (a reply to one answers this question)
   createdAt: created(),
 }, (t) => [index("agent_questions_status_idx").on(t.status)]);
 

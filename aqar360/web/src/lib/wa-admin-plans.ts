@@ -1,7 +1,7 @@
 // The admin's WhatsApp tools for the marketing packages: see and change what customers see (names, contents, platforms,
 // prices), the internal costs behind them, undo, and follow the orders. Same functions as the admin page (lib/plans.ts),
 // so a change here shows on the website and in the customer agent at once.
-import { and, desc, eq, inArray, isNull, like, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, like, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { auditLog, type ChannelMode, type OrderStage, planChanges, type PlanKey, type PlanPurpose, properties } from "@/db/schema";
@@ -128,7 +128,7 @@ export function priceMistake(input: Record<string, unknown>): string | null {
 
 /** The last thing changed from WhatsApp when it was not a package: undo only knows the packages, so the admin is told what it was and how to put it back. */
 async function lastOther() {
-  const [row] = await db.select().from(auditLog).where(and(eq(auditLog.via, "whatsapp"), or(like(auditLog.action, "wa_admin_%"), like(auditLog.action, "plan_%")))).orderBy(desc(auditLog.id)).limit(1);
+  const [row] = await db.select().from(auditLog).where(and(eq(auditLog.via, "whatsapp"), actor()?.name ? eq(auditLog.byName, actor()!.name.slice(0, 120)) : undefined, or(like(auditLog.action, "wa_admin_%"), like(auditLog.action, "plan_%")))).orderBy(desc(auditLog.id)).limit(1);
   if (!row || row.action.startsWith("plan_")) return null;
   const [change] = await db.select({ at: planChanges.createdAt }).from(planChanges).where(isNull(planChanges.undoneAt)).orderBy(desc(planChanges.id)).limit(1);
   if (change && change.at >= row.at) return null;
@@ -224,7 +224,12 @@ export async function runPlanTool(name: string, input: Record<string, unknown>, 
   if (name === "undo_plan_change") {
     const other = PLAN_TALK.test(actor()?.said ?? "") ? null : await lastOther();
     if (other) return { error: "Nothing was undone: the last change made from this chat was not about the packages. Tell the admin in one or two lines what it was (old and new value) and the short message to write to put the old value back.", last_change: other };
-    const r = await undoLast(who);
+    // Several admins: "undo" is about the writer's own last change, never quietly another admin's.
+    const [last] = await db.select().from(planChanges).where(and(isNull(planChanges.undoneAt), sql`${planChanges.summary} not like 'Undone:%'`)).orderBy(desc(planChanges.id)).limit(1);
+    const by = last?.via === "whatsapp" && last.byName !== who.name ? last.byName.replace(/ \(WhatsApp\)$/, "") : "";
+    const named = !!by && (actor()?.said ?? "").includes(by.split(/\s+/)[0]);
+    const r = await undoLast(who, by && !named ? who.name : undefined);
+    if (!r.ok && by && !named) return { error: `Nothing was undone: this admin has no change to undo. The last change was made by ${by}: "${last.summary}". Tell the admin that, and that to undo it they write: undo ${by}'s change.` };
     return r.ok ? { ok: true, undone: r.undone } : { error: `Nothing was changed: ${r.error}` };
   }
   if (name === "plan_orders") {

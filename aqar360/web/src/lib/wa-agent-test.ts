@@ -111,7 +111,7 @@ export async function runConversation(messages: string[], opts: { model?: string
 }
 
 /** The admin's control chat with the real model; changes (rules, prices, calendar, sending) are simulated, never made. */
-export async function runAdminConversation(messages: string[], opts: { name?: string } = {}) {
+export async function runAdminConversation(messages: string[], opts: { name?: string; model?: string } = {}) {
   const phone = `+96800${String(Date.now()).slice(-5)}${Math.floor(Math.random() * 90 + 10)}`;
   const [c] = await db.insert(contacts).values({ name: opts.name ?? "Admin lab", phone, source: "Agent test" }).returning();
   const turns: { customer: string; reply: string; tools: string[]; calls: { name: string; input: Record<string, unknown> }[]; status: string; ms: number }[] = [];
@@ -141,7 +141,7 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
     for (const text of messages) {
       const t0 = Date.now();
       await db.insert(waMessages).values({ contactId: c.id, direction: "in", phone, body: text });
-      const r = await adminAssistant(c.id, text, { tool });
+      const r = await adminAssistant(c.id, text, { tool, model: opts.model });
       if (r?.reply) await db.insert(waMessages).values({ contactId: c.id, direction: "out", phone, body: r.reply, status: "sent", bot: true });
       turns.push({ customer: text, reply: r?.reply ?? "(no AI)", tools: r?.done ?? [], calls: r?.calls ?? [], status: r ? "sent" : "failed", ms: Date.now() - t0 });
     }

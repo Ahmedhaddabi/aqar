@@ -4,14 +4,16 @@
 // npm run test:wa-agent
 import "./test-guard.mts";
 
-import { and, eq, inArray, like } from "drizzle-orm";
+import { and, desc, eq, inArray, like } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, agentKnowledge, agentQuestions, areas, requests as requestsT, chatUsage, contacts, images, marketProjects, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
+import { activities, agentKnowledge, agentQuestions, areas, auditLog, requests as requestsT, chatUsage, contacts, images, marketingPlans, marketProjects, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { freeSlots, viewingRules } from "@/lib/viewings";
 import { adminMessage, agentReply, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
-import { handleWebhook } from "@/lib/whatsapp";
+import { asActor } from "@/lib/actor";
+import { runPlanTool } from "@/lib/wa-admin-plans";
+import { adminLines, handleWebhook, parseAdmins } from "@/lib/whatsapp";
 
 let failures = 0;
 const check = (name: string, ok: boolean, detail = "") => {
@@ -526,6 +528,66 @@ try {
   const two = await waIn(adminNumber, { type: "text", text: { body: "٢" } });
   await adminMessage(two.admin[0].contactId, two.admin[0].messageId, null);
   check("choice 2 (Arabic digit): kept for all properties, in the prompt", (await systemPrompt({ instructions: "x", avoid: "" })).includes("حسب كل إعلان"));
+  await db.update(agentQuestions).set({ status: "closed" }).where(eq(agentQuestions.contactId, voiceIn.contactId));
+
+  // Several admins: each named, all told, one answer per question, everyone in their own chat.
+  {
+  const parsed = parseAdmins("+968 9111 2222 سعيد الحداد\n٩٣٣٣٤٤٤٤\n00971501234567 Sara\n91112222 Again\n12");
+  check("admins: read one per line with names, Arabic digits and foreign numbers, repeats and bad numbers left out",
+    JSON.stringify(parsed) === JSON.stringify([{ phone: "96891112222", name: "سعيد الحداد" }, { phone: "96893334444", name: "" }, { phone: "971501234567", name: "Sara" }])
+    && JSON.stringify(parseAdmins(adminLines(parsed))) === JSON.stringify(parsed), JSON.stringify(parsed));
+  const admin2 = `+9689${String(Date.now() + 77).slice(-7)}`, admin3 = `+9689${String(Date.now() + 777).slice(-7)}`;
+  await setBot({ waAdminPhone: adminLines([{ phone: adminNumber.slice(1), name: "سعيد" }, { phone: admin2.slice(1), name: "أحمد" }, { phone: admin3.slice(1), name: "Quiet" }]) });
+  const hi2 = await waIn(admin2, { type: "text", text: { body: "هلا" } }, "Ahmed profile");
+  made.contacts.push(hi2.admin[0].contactId);
+  check("second admin number: also an admin, not a customer", hi2.inbound.length === 0 && hi2.admin.length === 1);
+  const to = (n: number, phone: string) => sent.slice(n).filter((x) => x.to === phone.slice(1));
+  let mark = sent.length;
+  await adminMessage(hi2.admin[0].contactId, hi2.admin[0].messageId, null, { chat: fakeAi([() => ({ text: "هلا أحمد" })]) });
+  check("second admin: answered in their own chat only", to(mark, admin2).length === 1 && to(mark, adminNumber).length === 0);
+  mark = sent.length;
+  const q3c = await waIn(phone2, { type: "text", text: { body: "Is there a sauna?" } });
+  await agentReply(voiceIn.contactId, q3c.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
+    () => ({ tools: [{ name: "ask_team", input: { question: "Is there a sauna?", summary: "عام" } }] }), () => ({ text: "Let me check." })]) });
+  const [q3] = await db.select().from(agentQuestions).where(and(eq(agentQuestions.contactId, voiceIn.contactId), eq(agentQuestions.status, "open")));
+  const copies = (q3.adminWaId ?? "").split(" ");
+  check("question: every admin with an open window gets it, the one who never wrote does not", to(mark, adminNumber).length === 1 && to(mark, admin2).length === 1 && to(mark, admin3).length === 0 && copies.length === 2, q3.adminWaId ?? "");
+  // Both answer at the same moment, each by replying to their own copy.
+  const ansA = await waIn(adminNumber, { type: "text", text: { body: "ما في ساونا" }, context: { id: copies[0] } });
+  const ansB = await waIn(admin2, { type: "text", text: { body: "نعم في ساونا" }, context: { id: copies[1] } });
+  mark = sent.length;
+  const both = await Promise.all([ansA, ansB].map((x) => adminMessage(x.admin[0].contactId, x.admin[0].messageId, x.admin[0].replyTo, { chat: fakeAi([() => ({ text: "Reply about the sauna." })]) })));
+  const won = both[0].status === "sent" ? 0 : 1, winner = [adminNumber, admin2][won], loser = [admin2, adminNumber][won];
+  check("two admins answer at once: the customer gets one answer, the other admin is told who answered", both.filter((x) => x.status === "sent").length === 1 && both.filter((x) => x.status === "already").length === 1
+    && to(mark, phone2).length === 1 && to(mark, loser).some((x) => x.text!.includes("ما أرسلت جوابك") && x.text!.includes(["سعيد", "أحمد"][won])) && !to(mark, winner).some((x) => x.text!.includes("ما أرسلت")), JSON.stringify([both, sent.slice(mark)]));
+  check("the other admin also hears the question is done", to(mark, loser).some((x) => x.text!.startsWith("✅") && x.text!.includes(["سعيد", "أحمد"][won])));
+  const oneB = await waIn(loser, { type: "text", text: { body: "2" } });
+  const keptB = await adminMessage(oneB.admin[0].contactId, oneB.admin[0].messageId, null, { chat: fakeAi([() => ({ text: "؟" })]) });
+  check("1 / 2 / 3 from the admin who did not answer: not taken as the choice", keptB.status !== "saved" && !(await db.select().from(agentKnowledge).where(eq(agentKnowledge.questionId, q3.id))).length, JSON.stringify(keptB));
+  const again = await waIn(winner, { type: "text", text: { body: `#${q3.id} تصحيح: الساونا قيد الصيانة` } });
+  check("the admin who answered can still correct it", (await adminMessage(again.admin[0].contactId, again.admin[0].messageId, null, { chat: fakeAi([() => ({ text: "Correction." })]) })).status === "sent");
+  const rule = await waIn(admin2, { type: "text", text: { body: "لا تقول كلمة خصم للعملاء" } });
+  await adminMessage(rule.admin[0].contactId, rule.admin[0].messageId, null, { chat: fakeAi([() => ({ tools: [{ name: "add_instruction", input: { text: "لا تقول كلمة خصم", kind: "avoid" } }] }), () => ({ text: "تم" })]) });
+  const [logged] = await db.select().from(auditLog).where(eq(auditLog.via, "whatsapp")).orderBy(desc(auditLog.id)).limit(1);
+  check("change log: the change carries the second admin's saved name", logged.byName === "أحمد" && !!logged.said?.includes("خصم"), JSON.stringify(logged));
+  await setBot({ waBotAvoid: "" });
+  // "Undo" is about the writer's own last change.
+  const plan0 = (await db.select().from(marketingPlans).limit(1))[0];
+  if (plan0) {
+    const act = <T,>(name: string, said: string, run: () => Promise<T>) => asActor({ via: "whatsapp", name, said }, run);
+    await act("سعيد", "غير السطر القصير", () => runPlanTool("edit_plan", { plan: plan0.key, tagline_en: `Said ${tag}` }, { via: "whatsapp", name: "سعيد (WhatsApp)" }));
+    await act("أحمد", "غير السعر الداخلي للباقة", () => runPlanTool("edit_plan", { plan: plan0.key, tagline_ar: `Ahmed ${tag}` }, { via: "whatsapp", name: "أحمد (WhatsApp)" }));
+    const now = async () => (await db.select().from(marketingPlans).where(eq(marketingPlans.key, plan0.key)))[0];
+    const stranger = await act("Sara", "تراجع عن آخر تغيير في الباقة", () => runPlanTool("undo_plan_change", {}, { via: "whatsapp", name: "Sara (WhatsApp)" })) as { error?: string };
+    check("undo by an admin who changed nothing: refused, says whose change it was", !!stranger.error?.includes("أحمد") && (await now()).taglineAr === `Ahmed ${tag}`, JSON.stringify(stranger));
+    await act("سعيد", "تراجع عن آخر تغيير في الباقة", () => runPlanTool("undo_plan_change", {}, { via: "whatsapp", name: "سعيد (WhatsApp)" }));
+    check("undo: only the writer's own change goes back", (await now()).taglineEn === plan0.taglineEn && (await now()).taglineAr === `Ahmed ${tag}`);
+    await act("سعيد", "تراجع عن تغيير أحمد في الباقة", () => runPlanTool("undo_plan_change", {}, { via: "whatsapp", name: "سعيد (WhatsApp)" }));
+    check("undo another admin's change: only when they are named", (await now()).taglineAr === plan0.taglineAr, JSON.stringify(await now()));
+  } else check("undo with several admins: a package exists to test on", false);
+  await setBot({ waAdminPhone: adminNumber.slice(4) });
+  check("removed admin: a customer again", (await waIn(admin2, { type: "text", text: { body: "هلا" } })).admin.length === 0);
+  }
   await db.update(agentQuestions).set({ status: "closed" }).where(eq(agentQuestions.contactId, voiceIn.contactId));
 
   // A brochure (PDF) from the admin: read, kept in Market Radar once, and the admin is told what is missing.

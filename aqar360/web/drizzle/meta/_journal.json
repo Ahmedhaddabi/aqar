@@ -176,6 +176,13 @@
       "when": 1797960000000,
       "tag": "0024_change_log",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797970000000,
+      "tag": "0025_admins",
+      "breakpoints": true
     }
   ]
 }

@@ -67,7 +67,7 @@ export async function GET(request: NextRequest) {
     const results = await Promise.all(list.map(async (sc) => {
       try {
         if (sc.group === "admin") {
-          const turns = await runAdminConversation(sc.messages, { name: `Lab ${sc.id}` });
+          const turns = await runAdminConversation(sc.messages, { name: `Lab ${sc.id}`, model: q.get("model") || undefined });
           const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status, calls: t.calls })), tools: turns.flatMap((t) => t.tools), calls: turns.flatMap((t) => t.calls) };
           const failed = sc.expect?.(run) ?? [];
           return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, calls: t.calls })) };
@@ -84,7 +84,7 @@ export async function GET(request: NextRequest) {
   if (!messages.length) return NextResponse.json({ error: "pass one or more ?m=" }, { status: 400 });
   // ?as=admin: the same messages from the admin's number (write tools simulated, as in the admin suite).
   if (q.get("as") === "admin") {
-    const turns = await runAdminConversation(messages, { name: "Lab admin" });
+    const turns = await runAdminConversation(messages, { name: "Lab admin", model: q.get("model") || undefined });
     return NextResponse.json({ as: "admin", turns: turns.map((t) => ({ admin: t.customer, reply: t.reply, tools: t.tools, calls: t.calls, status: t.status })) });
   }
   const turns = await runConversation(messages, { model: q.get("model") || undefined, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });

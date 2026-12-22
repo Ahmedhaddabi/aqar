@@ -8,11 +8,11 @@
 // A question it cannot answer goes to the admin (ask_team): in the admin page and on the admin's own WhatsApp. The admin's
 // answer is rewritten in the customer's language and sent to them, and the admin chooses whether the agent keeps it
 // (1 for this property, 2 for all properties, 3 not at all).
-import { and, asc, desc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, lt, lte, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
-  activities, agentKnowledge, agentQuestions, areas, chatUsage, contacts, images, notifications, OPEN_STATUSES, projects, properties, requests, settings, waBot,
+  activities, agentKnowledge, agentQuestions, areas, chatUsage, contacts, images, notifications, OPEN_STATUSES, projects, properties, requests, settings, users, waBot,
   waMessages, type WaPreferences, wilayats,
 } from "@/db/schema";
 
@@ -30,7 +30,7 @@ import { aboutPlans, availabilityReply, ownOrders, planAnswer } from "./wa-agent
 import { plansText, publicPlans } from "./plans";
 import { fixWeekdays, htmlToText, omaniWords } from "./text";
 import { bookForChat, freeSlots, muscatDay, viewingRules } from "./viewings";
-import { adminPhone, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, waReady, windowOpen } from "./whatsapp";
+import { adminPhones, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, type WaAdmin, parseAdmins, waReady, windowOpen } from "./whatsapp";
 
 // ---- Settings -------------------------------------------------------------------------------------------------------
 export const BOT_KEYS = ["waBotEnabled", "waBotMode", "waBotHours", "waBotDailyCap", "waBotDelay", "waBotModel", "waBotInstructions", "waBotAvoid",
@@ -41,7 +41,7 @@ export type BotMode = "auto" | "approve";
 export type BotHours = "always" | "after_hours";
 export type BotSettings = { enabled: boolean; mode: BotMode; hours: BotHours; dailyCap: number; /** Seconds to wait before answering (several quick messages get one reply). */ delay: number; model: string; instructions: string; avoid: string;
   /** Small rules the admin added from WhatsApp, one per line (on top of the instructions, never replacing them). */ adminRules: string;
-  customInstructions: boolean; adminPhone: string; voiceModel: string; /** "HH:MM" Muscat time for the daily report, or "" for no report. */ reportTime: string };
+  customInstructions: boolean; /** the people who run the agent from their own WhatsApp */ admins: WaAdmin[]; voiceModel: string; /** "HH:MM" Muscat time for the daily report, or "" for no report. */ reportTime: string };
 
 export async function botSettings(): Promise<BotSettings> {
   const rows = await db.select().from(settings).where(inArray(settings.key, [...BOT_KEYS]));
@@ -51,7 +51,7 @@ export async function botSettings(): Promise<BotSettings> {
     delay: Number.isFinite(Number(get("waBotDelay"))) && get("waBotDelay") !== undefined ? Math.min(Math.max(Number(get("waBotDelay")), 0), 60) : 2,
     model: String(get("waBotModel") ?? "").trim(), instructions: String(get("waBotInstructions") ?? "").trim() || DEFAULT_INSTRUCTIONS,
     avoid: String(get("waBotAvoid") ?? "").trim(), adminRules: String(get("waBotAdminRules") ?? "").trim(), customInstructions: !!String(get("waBotInstructions") ?? "").trim(),
-    adminPhone: String(get("waAdminPhone") ?? "").trim(), voiceModel: String(get("waBotVoiceModel") ?? "").trim() || DEFAULT_VOICE_MODEL,
+    admins: parseAdmins(get("waAdminPhone")), voiceModel: String(get("waBotVoiceModel") ?? "").trim() || DEFAULT_VOICE_MODEL,
     reportTime: get("waReportTime") === undefined ? "23:00" : /^\d{2}:\d{2}$/.test(String(get("waReportTime"))) ? String(get("waReportTime")) : "" };
 }
 
@@ -3127,22 +3127,33 @@ const SCOPE_CHOICE = (code: string | null) => code
   ? `هل تريد أن أحفظ هذا الجواب للمستقبل؟\n1 لهذا العقار فقط (${code})\n2 لجميع العقارات\n3 لا تحفظ`
   : "هل تريد أن أحفظ هذا الجواب للمستقبل؟\n2 لجميع العقارات\n3 لا تحفظ";
 
-/** The admin's WhatsApp chat (their number in Agent settings), if they have written to the business number. */
-async function adminChat() {
-  const phone = await adminPhone();
-  if (!phone) return null;
-  const [c] = await db.select().from(contacts).where(eq(contacts.phone, `+${phone}`)).limit(1);
-  return { phone: `+${phone}`, contactId: c?.id ?? null };
+/** The admins' WhatsApp chats (their numbers in Agent settings) that can be written to now: WhatsApp allows free text only within 24 hours of their last message. */
+async function adminChats(except?: number) {
+  const list = await adminPhones();
+  if (!list.length) return [];
+  const rows = await db.select().from(contacts).where(inArray(contacts.phone, list.map((a) => `+${a.phone}`)));
+  const open = await Promise.all(rows.map(async (c) => c.id !== except && (await windowOpen(c.id))));
+  return rows.filter((_, i) => open[i]).map((c) => ({ phone: c.phone!, contactId: c.id }));
 }
 
-/** Tells the admin on WhatsApp (only inside the 24-hour window: WhatsApp allows free text only then). */
-async function tellAdmin(dryRun: boolean | undefined, text: string) {
-  if (dryRun) return null;
-  const chat = await adminChat();
-  if (!chat?.contactId || !(await windowOpen(chat.contactId))) return null;
+async function writeTo(chat: { phone: string; contactId: number }, text: string) {
   const result = await sendText(chat.phone, text);
   await recordOut(chat.contactId, chat.phone, text, result, null, { bot: true });
   return result.ok ? result.id : null;
+}
+
+/** Tells every admin on WhatsApp (one failed send never stops the others). Returns the ids of the messages that went out, or null when none did. */
+async function tellAdmin(dryRun: boolean | undefined, text: string, except?: number) {
+  if (dryRun) return null;
+  const sent = await Promise.allSettled((await adminChats(except)).map((chat) => writeTo(chat, text)));
+  const ids = sent.flatMap((x) => (x.status === "fulfilled" && x.value ? [x.value] : []));
+  return ids.length ? ids : null;
+}
+
+/** The name an admin's changes are logged under: the one saved beside their number, else their name in the CRM. */
+async function adminName(contactId: number) {
+  const [c] = await db.select({ name: contacts.name, phone: contacts.phone }).from(contacts).where(eq(contacts.id, contactId));
+  return (await adminPhones()).find((a) => `+${a.phone}` === c?.phone)?.name || c?.name || "";
 }
 
 /** OpenRouter refused for lack of credit: customers are getting no replies, so the admin hears it at once (every 6 hours at most). */
@@ -3157,11 +3168,11 @@ export async function creditAlert(error: string, dryRun?: boolean) {
   return true;
 }
 
-/** For other parts of the system (the listings agent): a plain message to the admin's WhatsApp, if the 24-hour window is open. */
+/** For other parts of the system (the listings agent): a plain message to every admin's WhatsApp whose 24-hour window is open. */
 export const tellAdminText = (text: string) => tellAdmin(false, text);
 
 /**
- * The daily report at the admin's chosen hour (Agent settings). Vercel only runs scheduled jobs daily, so this is also
+ * The daily report to every admin at the chosen hour (Agent settings). Vercel only runs scheduled jobs daily, so this is also
  * checked on every WhatsApp event, admin page visit and daily job: the first check after the hour sends it, once a day.
  */
 export async function maybeSendReport(now = new Date(), send: (text: string) => Promise<unknown> = tellAdminText) {
@@ -3177,8 +3188,9 @@ export async function maybeSendReport(now = new Date(), send: (text: string) => 
 }
 
 async function pingAdmin(q: Question, contact: typeof contacts.$inferSelect, dryRun?: boolean) {
-  const waId = await tellAdmin(dryRun, `❓ سؤال #${q.id} من عميل\n${contact.name} (${contact.phone})${q.propertyCode ? `\nالعقار: ${q.propertyCode}` : ""}\nالسؤال: ${q.question}${q.summary ? `\n${q.summary}` : ""}\n\nرد على هذه الرسالة بالجواب، وسأرسله للعميل.`);
-  if (waId) await db.update(agentQuestions).set({ adminWaId: waId }).where(eq(agentQuestions.id, q.id));
+  const ids = await tellAdmin(dryRun, `❓ سؤال #${q.id} من عميل\n${contact.name} (${contact.phone})${q.propertyCode ? `\nالعقار: ${q.propertyCode}` : ""}\nالسؤال: ${q.question}${q.summary ? `\n${q.summary}` : ""}\n\nرد على هذه الرسالة بالجواب، وسأرسله للعميل.`);
+  // Each admin got their own copy: a reply to any of them answers the question.
+  if (ids) await db.update(agentQuestions).set({ adminWaId: ids.join(" ") }).where(eq(agentQuestions.id, q.id));
 }
 
 /** The team's answer, written as a short WhatsApp reply in the customer's language (or as given, if the AI is not reachable). */
@@ -3200,13 +3212,29 @@ async function customerReply(q: Question, answer: string, deps: Pick<AgentDeps, 
   }
 }
 
-/** Sends the team's answer to the customer and records it; the choice to keep it for later is separate (saveKnowledge). */
-export async function relayAnswer(questionId: number, answer: string, by: number | null, deps: Pick<AgentDeps, "chat"> = {}) {
-  const [q] = await db.select().from(agentQuestions).where(eq(agentQuestions.id, questionId));
-  if (!q) return { ok: false as const, reason: "not_found" };
-  const [contact] = await db.select().from(contacts).where(eq(contacts.id, q.contactId));
+/** Who answered a question already: the staff member, or the admin on WhatsApp. */
+async function answeredByName(q: Question) {
+  if (q.answeredContactId) return adminName(q.answeredContactId);
+  const [u] = q.answeredBy ? await db.select({ name: users.name }).from(users).where(eq(users.id, q.answeredBy)) : [];
+  return u?.name ?? "";
+}
+
+/**
+ * Sends the team's answer to the customer and records it; the choice to keep it for later is separate (saveKnowledge).
+ * `fromContact`: the admin who answered on WhatsApp. A question is answered by one person: when two admins answer it, the
+ * first answer goes out and the second is told so (the same person may still send a correction).
+ */
+export async function relayAnswer(questionId: number, answer: string, by: number | null, deps: Pick<AgentDeps, "chat"> & { fromContact?: number } = {}) {
   const clean = answer.trim().slice(0, 2000);
-  await db.update(agentQuestions).set({ answer: clean, answeredBy: by, answeredAt: new Date(), status: "answered" }).where(eq(agentQuestions.id, q.id));
+  const me = deps.fromContact ? eq(agentQuestions.answeredContactId, deps.fromContact) : by ? eq(agentQuestions.answeredBy, by) : sql`false`;
+  const [q] = await db.update(agentQuestions).set({ answer: clean, answeredBy: by, answeredContactId: deps.fromContact ?? null, answeredAt: new Date(), status: "answered" })
+    .where(and(eq(agentQuestions.id, questionId), or(notInArray(agentQuestions.status, ["answered", "sent"]), me,
+      and(eq(agentQuestions.status, "answered"), lt(agentQuestions.answeredAt, new Date(Date.now() - 5 * 60_000)))))).returning(); // (an answer that stopped half-way)
+  if (!q) {
+    const [taken] = await db.select().from(agentQuestions).where(eq(agentQuestions.id, questionId));
+    return taken ? { ok: false as const, reason: "already", question: taken, who: await answeredByName(taken) } : { ok: false as const, reason: "not_found" };
+  }
+  const [contact] = await db.select().from(contacts).where(eq(contacts.id, q.contactId));
   if (!contact?.phone || !(await windowOpen(contact.id))) {
     await db.update(agentQuestions).set({ status: "failed" }).where(eq(agentQuestions.id, q.id));
     return { ok: false as const, reason: "window_closed", question: q };
@@ -3218,6 +3246,8 @@ export async function relayAnswer(questionId: number, answer: string, by: number
   const open = await staffFor(contact.id);
   await db.insert(activities).values({ requestId: open?.id ?? null, contactId: contact.id, userId: by, type: "whatsapp", done: true,
     body: `➡ 🤖 (team answer #${q.id}) ${text}`.slice(0, 2000) });
+  // The other admins were asked too: they hear it is done.
+  if (result.ok && deps.fromContact) await tellAdmin(false, `✅ ${await adminName(deps.fromContact) || "أدمن ثاني"} جاوب على سؤال #${q.id} (${contact.name}):\n«${clean.slice(0, 300)}»`, deps.fromContact).catch(() => null);
   return result.ok ? { ok: true as const, text, question: q, contact } : { ok: false as const, reason: result.error, question: q };
 }
 
@@ -3234,7 +3264,7 @@ export async function saveKnowledge(questionId: number, scope: "property" | "all
   return { ok: true as const, scope: kept };
 }
 
-/** A message from the admin's own WhatsApp: an answer to a question (a reply to the agent's message, or "#12 …"), or 1/2/3. */
+/** A message from an admin's own WhatsApp: an answer to a question (a reply to the agent's message, or "#12 …"), or 1/2/3. */
 export async function adminMessage(contactId: number, messageId: number, replyTo: string | null, deps: Pick<AgentDeps, "chat" | "transcribe" | "download" | "readBrochure" | "lockWaitMs"> = {}) {
   // The admin's messages are handled one at a time, in order, even when they arrive in separate webhook calls.
   const res = await oneAtATime(contactId, () => adminTurn(contactId, messageId, replyTo, deps), deps.lockWaitMs ?? 280_000);
@@ -3247,13 +3277,13 @@ async function adminTurn(contactId: number, messageId: number, replyTo: string |
   const [m] = await db.select().from(waMessages).where(eq(waMessages.id, messageId));
   if (!m) return { status: "skipped" as const };
   const text = m.body.replace(/^🎤\s*/, "").trim();
-  const [who] = await db.select({ name: contacts.name }).from(contacts).where(eq(contacts.id, contactId));
   // Everything this message changes is logged under the name of the person who wrote it.
-  return asActor({ via: "whatsapp", name: who?.name ?? "", said: text }, () => adminTurnAs(contactId, m, text, replyTo, deps));
+  return asActor({ via: "whatsapp", name: await adminName(contactId), said: text }, () => adminTurnAs(contactId, m, text, replyTo, deps));
 }
 
 async function adminTurnAs(contactId: number, m: typeof waMessages.$inferSelect, text: string, replyTo: string | null, deps: Pick<AgentDeps, "chat" | "transcribe" | "download" | "readBrochure">) {
-  const say = async (t: string) => { await tellAdmin(false, t); return t; };
+  // Answered in their own chat only; the other admins do not see it.
+  const say = async (t: string) => { if (await windowOpen(contactId)) await writeTo({ phone: m.phone, contactId }, t); return t; };
 
   // A brochure (PDF) from the admin: read it, keep the project in Market Radar, and say what was found and what is missing.
   const doc = m.media.find((x) => x.caption?.startsWith("document:") && x.url.startsWith(VOICE_URL));
@@ -3281,7 +3311,7 @@ async function adminTurnAs(contactId: number, m: typeof waMessages.$inferSelect,
   // 1 / 2 / 3 after an answer: keep it for this property, for all, or not at all.
   const choice = text.match(/^\s*([123١٢٣])\s*$/)?.[1];
   if (choice && !replyTo) {
-    const [last] = await db.select().from(agentQuestions).where(and(eq(agentQuestions.status, "sent"), sql`${agentQuestions.scope} is null`,
+    const [last] = await db.select().from(agentQuestions).where(and(eq(agentQuestions.status, "sent"), sql`${agentQuestions.scope} is null`, eq(agentQuestions.answeredContactId, contactId),
       gte(agentQuestions.answeredAt, new Date(Date.now() - 24 * 3_600_000)))).orderBy(desc(agentQuestions.answeredAt)).limit(1);
     if (last) {
       const n = "1١".includes(choice) ? "property" : "2٢".includes(choice) ? "all" : "none";
@@ -3294,7 +3324,7 @@ async function adminTurnAs(contactId: number, m: typeof waMessages.$inferSelect,
 
   // Which question: the one the admin replied to, "#id" at the start, or the only one waiting.
   let q: Question | undefined;
-  if (replyTo) [q] = await db.select().from(agentQuestions).where(eq(agentQuestions.adminWaId, replyTo));
+  if (replyTo) [q] = await db.select().from(agentQuestions).where(sql`${replyTo} = any(string_to_array(${agentQuestions.adminWaId}, ' '))`);
   const tagged = text.match(/^#\s*(\d+)\s*[:\-–]?\s*/);
   if (!q && tagged) { [q] = await db.select().from(agentQuestions).where(eq(agentQuestions.id, Number(tagged[1]))); text = text.slice(tagged[0].length).trim(); }
   // Anything else: the control assistant (change the agent's instructions, move viewings, close times…), if AI is connected.
@@ -3310,7 +3340,10 @@ async function adminTurnAs(contactId: number, m: typeof waMessages.$inferSelect,
     else return { status: "none" as const, reply: await say("لا توجد أسئلة من العملاء تنتظر جوابك الآن. سأرسل لك هنا أي سؤال لا أعرف جوابه.") };
   }
   if (!text) return { status: "skipped" as const };
-  const sent = await relayAnswer(q.id, text, null, deps);
+  const sent = await relayAnswer(q.id, text, null, { chat: deps.chat, fromContact: contactId });
+  if (!sent.ok && sent.reason === "already") {
+    return { status: "already" as const, reply: await say(`${"who" in sent && sent.who ? `${sent.who} جاوب` : "تم الجواب"} على سؤال #${q.id} قبلك، والعميل وصله الرد${"question" in sent && sent.question?.answer ? `:\n«${sent.question.answer.slice(0, 300)}»` : "."}\nما أرسلت جوابك. لو تبا تضيف شي، اكتب للعميل من صفحة المحادثة.`) };
+  }
   await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", q.id, { text: text.slice(0, 300) });
   if (!sent.ok) {
     return { status: "failed" as const, reply: await say(sent.reason === "window_closed"

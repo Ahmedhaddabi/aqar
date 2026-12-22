@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { AdminNumbers } from "@/admin/AdminNumbers";
 import { ago } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { Field, Toggle } from "@/admin/ListingParts";
@@ -7,7 +8,7 @@ import { ModelPicker } from "@/admin/ModelPicker";
 import { requireApp } from "@/lib/auth";
 import { integrationConfig, openRouterModels } from "@/lib/integrations";
 import { botSettings, draftsWaiting, openQuestions } from "@/lib/wa-agent";
-import { conversations, waReady } from "@/lib/whatsapp";
+import { conversations, MAX_ADMINS, waReady } from "@/lib/whatsapp";
 
 import { saveAgentSettings } from "../../wa-actions";
 
@@ -30,7 +31,7 @@ export default async function WhatsAppInbox({ searchParams }: { searchParams: Pr
       </header>
       {!ready && <p className="a-alert">{t.notConnected}</p>}
       {q.saved && <p className="a-ok" role="status">{t.saved}</p>}
-      {q.error && <p className="a-alert" role="alert">{d.site.invalid}</p>}
+      {q.error && <p className="a-alert" role="alert">{q.error === "admins" ? t.adminsError : d.site.invalid}</p>}
       <section className="a-panel">
         {rows.length === 0 ? <p className="a-muted">{t.none}</p> : (
           <ul className="a-list">
@@ -74,7 +75,7 @@ export default async function WhatsAppInbox({ searchParams }: { searchParams: Pr
               {models.length ? <ModelPicker name="model" value={bot.model || ai?.model || ""} models={models} t={d.integ.modelPicker} />
                 : <input name="model" defaultValue={bot.model} dir="ltr" spellCheck={false} placeholder={ai?.model ?? ""} />}
             </Field>
-            <Field label={t.adminPhone} help={t.adminPhoneHelp}><input name="adminPhone" type="tel" defaultValue={bot.adminPhone} dir="ltr" placeholder="9xxxxxxx" /></Field>
+            <AdminNumbers key={bot.admins.map((a) => a.phone + a.name).join()} list={bot.admins} max={MAX_ADMINS} t={t} />
             <Field label={t.reportTime} help={t.reportTimeHelp}>
               <select name="reportTime" defaultValue={bot.reportTime || "off"}>
                 <option value="off">{t.reportOff}</option>
