@@ -24,13 +24,14 @@ export const PLAN_TOOLS = [
   { name: "edit_plan_platform", description: "An ad platform of the packages (Snapchat, OpenSooq, Google…): in which package and how, sale or rent only, show or hide it, stop using it, or its internal fee per 30 days. add true for a new platform. Give only what changes.",
     parameters: obj({ platform: { type: "string" }, add: { type: "boolean" }, name_ar: { type: "string" }, name_en: { type: "string" }, visible: { type: "boolean" }, in_use: { type: "boolean" }, for: { type: "string", enum: ["both", "sale", "rent"] },
       in_basic: mode, in_advanced: mode, in_premium: mode, currency: { type: "string", enum: ["OMR", "USD"] }, listing_fee: { type: "number" }, sale_fee: { type: "number" }, rent_fee: { type: "number" }, vat_rate: { type: "number" }, vat_included: { type: "boolean" } }, ["platform"]) },
-  { name: "set_plan_costs", description: "Internal percentages behind the calculated prices: USD rate, percent added to USD costs, our management percent.",
-    parameters: obj({ usd_rate: { type: "number" }, usd_markup_pct: { type: "number" }, management_pct: { type: "number" } }) },
+  { name: "set_plan_costs", description: "Internal numbers behind the calculated prices: USD rate, percent added to USD costs, our management percent, and the card payment fee (percent, fixed OMR, VAT percent on that fee).",
+    parameters: obj({ usd_rate: { type: "number" }, usd_markup_pct: { type: "number" }, management_pct: { type: "number" },
+      card_fee_pct: { type: "number" }, card_fee_fixed: { type: "number" }, card_fee_vat_pct: { type: "number" } }) },
   { name: "undo_plan_change", description: "Undo the last change to packages, prices, platforms or costs (everything from that one message).", parameters: obj({}) },
   { name: "plan_orders", description: "Owners' package orders: open ones, one stage, or one order by its number (AQ-O-0001).",
     parameters: obj({ number: { type: "string" }, stage: { type: "string", enum: Object.keys(STAGE_NAMES) } }) },
-  { name: "update_plan_order", description: "Set the agreed price of one new order, or move an order to its next stage (review, matching, production, live, paused, done, cancelled).",
-    parameters: obj({ number: { type: "string" }, price: { type: "number" }, stage: { type: "string", enum: Object.keys(STAGE_NAMES) }, reason: { type: "string" } }, ["number"]) },
+  { name: "update_plan_order", description: "Set the agreed price of one new order, or move an order to its next stage (review, matching, production, live, paused, done, cancelled). When the property was sold or rented give outcome: it closes the order, takes the listing off, cancels its viewings and lists the ads to stop.",
+    parameters: obj({ number: { type: "string" }, price: { type: "number" }, stage: { type: "string", enum: Object.keys(STAGE_NAMES) }, outcome: { type: "string", enum: ["sold", "rented"] }, reason: { type: "string" } }, ["number"]) },
 ];
 export const PLAN_WRITES = ["set_plan_price", "edit_plan", "edit_plan_feature", "edit_plan_platform", "set_plan_costs", "undo_plan_change", "update_plan_order"];
 export const PLAN_READS = ["show_plans", "plan_orders"];
@@ -52,10 +53,13 @@ export function planWriteAsked(name: string, text: string, lastBot: string) {
   return about && (PLAN_VERB.test(text) || YES.test(text) || (STATES.test(text) && !QUESTION.test(text)) || (/^\s*[\d٠-٩.,٬]+\s*(ريال|omr|%|٪)?\s*$/i.test(text) && /[؟?]/.test(lastBot)));
 }
 const latin = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/٫/g, ".").replace(/(\d)[,٬](?=\d{3})/g, "$1");
+const SPOKEN = [/(واحد|غرفة نوم|\bone\b)/i, /(غرفتين|حمامين|اثنين|ثنتين|\btwo\b)/i, /(ثلاث|\bthree\b)/i, /([أا]ربع|\bfour\b)/i, /(خمس|\bfive\b)/i, /((?<![\p{L}])ست(?!ود|ي)|\bsix\b)/iu, /(سبع|\bseven\b)/i, /(ثمان|\beight\b)/i];
 /** Money and percentages must be the admin's own numbers, never the model's: returns the ones they did not write. */
 export function numbersNotSaid(input: Record<string, unknown>, said: string) {
   const mine = (latin(said).match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
-  return ["total", "change_pct", "production_price", "listing_fee", "sale_fee", "rent_fee", "vat_rate", "usd_rate", "usd_markup_pct", "management_pct", "price"]
+  // Small numbers are often written as words: "غرفتين", "three bedrooms".
+  SPOKEN.forEach((w, n) => { if (w.test(said)) mine.push(n + 1); });
+  return ["total", "change_pct", "production_price", "listing_fee", "sale_fee", "rent_fee", "vat_rate", "usd_rate", "usd_markup_pct", "management_pct", "card_fee_pct", "card_fee_fixed", "card_fee_vat_pct", "price", "bedrooms", "bathrooms", "floor", "size_sqm"]
     .filter((k) => typeof input[k] === "number" && !mine.some((n) => Math.abs(n - Math.abs(input[k] as number)) < 0.0005));
 }
 
@@ -82,6 +86,7 @@ export async function runPlanTool(name: string, input: Record<string, unknown>, 
     if (detail === "costs") {
       const missing = [...new Set(plans.flatMap((p) => PLAN_PURPOSES.flatMap((x) => { const c = calcPrice(p, channels, money, x, 30); return [...c.missing, ...c.notIncluded.map((n) => `${n} fee (not in the calculated price)`)]; })))];
       return { internal_never_shown_to_customers: true, production_once_omr: Object.fromEntries(plans.map((p) => [p.key, p.productionPrice])), usd_rate: money.usdRate, usd_markup_pct: money.usdMarkupPct, management_pct: money.managementPct,
+        card_payment_fee: money.payPct == null && money.payFixed == null ? "not entered" : `${money.payPct ?? 0}% + ${money.payFixed ?? 0} OMR, VAT on the fee ${money.payVatPct ?? 0}%`,
         platforms_per_30_days: channels.filter((c) => c.active).map((c) => `${c.nameEn}: ${[c.listingFee != null && `listing ${c.listingFee}`, c.saleFee != null && `sale ${c.saleFee}`, c.rentFee != null && `rent ${c.rentFee}`].filter(Boolean).join(", ") || "no fee entered"} ${c.currency}${c.vatRate ? `, VAT ${c.vatRate}% ${c.vatIncluded ? "included" : "added"}` : ""}`), missing };
     }
     const terms = await termsList();
@@ -133,7 +138,8 @@ export async function runPlanTool(name: string, input: Record<string, unknown>, 
     return { ...out(r), ...(r.ok ? await moved(before) : {}) };
   }
   if (name === "set_plan_costs") {
-    const patch = Object.fromEntries(([["usdRate", num("usd_rate")], ["usdMarkupPct", num("usd_markup_pct")], ["managementPct", num("management_pct")]] as const).filter(([, v]) => v !== undefined));
+    const patch = Object.fromEntries(([["usdRate", num("usd_rate")], ["usdMarkupPct", num("usd_markup_pct")], ["managementPct", num("management_pct")],
+      ["payPct", num("card_fee_pct")], ["payFixed", num("card_fee_fixed")], ["payVatPct", num("card_fee_vat_pct")]] as const).filter(([, v]) => v !== undefined));
     if (!Object.keys(patch).length) return { error: "nothing to change" };
     const before = await priceTable();
     const r = await setMoney(patch, who);
@@ -156,7 +162,8 @@ export async function runPlanTool(name: string, input: Record<string, unknown>, 
   if (name === "update_plan_order") {
     const order = await orderByNumber(str("number") ?? "");
     if (!order) return { error: `Nothing was changed: no order with number ${str("number") ?? ""} (see plan_orders)` };
-    const price = num("price"), stage = str("stage") as OrderStage | undefined;
+    const outcome = (["sold", "rented"] as const).find((x) => x === input.outcome);
+    const price = num("price"), stage = (outcome ? "done" : str("stage")) as OrderStage | undefined;
     if (price === undefined && !stage) return { error: "say the price or the new stage" };
     const result: Record<string, unknown> = { ok: true, number: order.number };
     if (price !== undefined) {
@@ -166,7 +173,7 @@ export async function runPlanTool(name: string, input: Record<string, unknown>, 
       result.owner = r.terms_ready ? "can now accept it and pay on their order page" : "sees the price once the agreement is in force (Admin → Marketing packages → Agreements)";
     }
     if (stage) {
-      const r = await moveOrder(order.id, stage, who.name || "Admin (WhatsApp)", str("reason") ?? "");
+      const r = await moveOrder(order.id, stage, who.name || "Admin (WhatsApp)", str("reason") ?? "", outcome);
       if (!r.ok) return price !== undefined ? { ...result, stage_not_changed: r.error } : { error: `Nothing was changed: ${r.error}` };
       Object.assign(result, { was: STAGE_NAMES[order.stage].ar, now: STAGE_NAMES[stage].ar }, r.note ? { note: r.note } : {});
     }

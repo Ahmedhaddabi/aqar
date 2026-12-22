@@ -6,13 +6,13 @@ import "./test-guard.mts";
 import { eq, inArray, like, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, agentQuestions, chatUsage, consents, contacts, invoices, marketingPlans, notifications, outbox, payments, planChanges, planChannels, planOrderEvents, planOrders, planOrderTasks,
-  planPrices, planReports, planTerms, properties, requests, settings, waBot, waMessages } from "@/db/schema";
+import { activities, agentQuestions, chatUsage, consents, contacts, expenses, invoices, marketingPlans, notifications, outbox, payments, planChanges, planChannels, planOrderEvents, planOrders, planOrderTasks,
+  planPrices, planReports, planTerms, properties, requests, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { recalcInvoice } from "@/lib/invoices";
-import { acceptOffer, confirmAvailable, createOrder, moveOrder, orderById, renewOrder, runPlanOrders, saveDetails, setOrderPrice } from "@/lib/plan-orders";
+import { acceptOffer, addOrderCost, changeAskingPrice, confirmAvailable, countsFor, createOrder, filesOpenUntil, moveOrder, orderById, orderCalc, orderMoney, ordersOverview, renewOrder, runPlanOrders, saveDetails, sendFiles, setOrderPrice, tickTask } from "@/lib/plan-orders";
 import { addTerms, approveTerms, belowCost, calcPrice, editChannel, editFeature, editPlan, internalPlans, plansText, priceTable, publicPlans, setMoney, setPrice, termsList, undoLast } from "@/lib/plans";
-import { adminAssistant } from "@/lib/wa-admin";
+import { adminAssistant, runAdminTool } from "@/lib/wa-admin";
 import { numbersNotSaid, planWriteAsked, runPlanTool } from "@/lib/wa-admin-plans";
 import { agentReply, type ChatRequest, type ChatResponse } from "@/lib/wa-agent";
 import { aboutPlans, planReplyFault } from "@/lib/wa-agent-plans";
@@ -90,6 +90,15 @@ try {
   check("undo shows it again", (await publicPlans("en")).length === 3);
   check("nonsense is refused", !(await setPrice({ plan: "gold", purpose: "sale", days: 30, total: 10 }, who)).ok && !(await setPrice({ plan: "basic", purpose: "sale", days: 30, total: -4 }, who)).ok
     && !(await setPrice({ plan: "basic", purpose: "sale", days: 45, total: 10 }, who)).ok);
+
+  // ---- The card fee is part of the price ----
+  const bare = calcPrice((await internalPlans()).plans[0], (await internalPlans()).channels, (await internalPlans()).money, "sale", 30);
+  await setMoney({ payPct: 2, payFixed: 0.1, payVatPct: 5 }, who);
+  const { plans: ps, channels: cs, money: ms } = await internalPlans();
+  const withFee = calcPrice(ps[0], cs, ms, "sale", 30);
+  check("card fee: said to be missing until it is entered", bare.notIncluded.includes("card payment fee") && !withFee.notIncluded.includes("card payment fee"));
+  check("card fee: after the provider takes it, the cost is still covered", Math.abs(withFee.total! - (withFee.total! * 0.02 + 0.1) * 1.05 - bare.total!) < 0.002, { bare: bare.total, withFee: withFee.total });
+  await undoLast(who);
 
   // ---- The admin's WhatsApp tools ------------------------------------------------------------------------------------------------
   const batch = { ...wa, batch: "b1" };
@@ -227,22 +236,75 @@ try {
   await confirmAvailable(order.id, true);
 
   // ---- Renewal and the end -------------------------------------------------------------------------------------------------------------
+  // ---- Launch items: owner's price change, costs, final files, campaign numbers, sold ----
+  check("owner: a new asking price reaches the listing", (await changeAskingPrice(order.id, 87000)).ok && (await db.select().from(properties).where(eq(properties.id, order.propertyId!)))[0].salePrice === 87000);
+  check("owner: a nonsense price is refused", !(await changeAskingPrice(order.id, -1)).ok && !(await changeAskingPrice(first.id, 5)).ok);
+  const [staffer] = await db.select().from(users).limit(1);
+  const c1 = await addOrderCost(order.id, { description: "Meta ads", amount: 40, category: "marketing", spentOn: "2026-01-05", paidFrom: "card" }, staffer.id, "Tester");
+  const cash = await orderMoney((await orderById(order.id))!);
+  check("costs: income, spent and what is left", c1.ok && cash.cost === 40 && cash.income === 310 && cash.left === 270, cash);
+  check("costs: the planned ad cost is fixed with the price", (await orderById(order.id))!.budget != null && (await ordersOverview()).cost === 40);
+  check("costs: the owner never gets them", !/Meta ads|270/.test(JSON.stringify(await countsFor((await orderById(order.id))!, new Date(0), new Date()))));
+  check("files: only a real link", !(await sendFiles(order.id, "javascript:alert(1)", "Tester")).ok);
+  await sendFiles(order.id, "https://files.example.com/x", "Tester");
+  const withFiles = (await orderById(order.id))!;
+  check("files: open for 3 months, owner told", !!withFiles.filesAt && filesOpenUntil(withFiles)!.getTime() - Date.now() > 85 * DAY && sent.some((t) => /الملفات|ملفات/.test(t)), sent.slice(-3));
+  check("renewal: the internal price has no filming in it", (await orderCalc({ ...order, renewalOf: 1 }))!.production === 0 && (await orderCalc(order))!.production !== 0);
+  sent.length = 0;
+  await runPlanOrders(new Date(order.endsAt!.getTime() - 4 * DAY)); await runPlanOrders(new Date(order.endsAt!.getTime() - 3 * DAY));
+  check("renewal: the link goes out once, before the end", (await db.select().from(planOrderEvents).where(eq(planOrderEvents.orderId, order.id))).filter((e) => e.kind === "renew_offer").length === 1);
+  await confirmAvailable(order.id, true);
   const ren = await renewOrder(order.id, 60);
   check("renewal: a new order with no price until staff set it", ren.ok && ren.order.total == null && ren.order.propertyId === order.propertyId, ren);
-  await db.update(planOrderTasks).set({ doneAt: new Date() }).where(eq(planOrderTasks.id, starts[0].id));
-  await runPlanOrders(new Date(Date.now() + 31 * DAY));
+  await tickTask(starts[0].id, true, "Tester", { ref: "CAMP-77" });
+  const visitor = await says(phones[1], "هلا");
+  const [visit] = await db.insert(activities).values({ contactId: visitor.contactId, type: "viewing", propertyId: order.propertyId, dueAt: new Date(Date.now() + 2 * DAY) }).returning();
+  sent.length = 0;
+  await says(phones[0], "x");
+  const sold = await runPlanTool("update_plan_order", { number: order.number, outcome: "sold", reason: "outside AQAR" }, wa) as { ok?: boolean; note?: string };
   const end = (await orderById(order.id))!;
   const stops = (await db.select().from(planOrderTasks).where(eq(planOrderTasks.orderId, order.id))).filter((t) => t.kind === "stop");
-  check("end: closed, with a stop task for what was really started", end.stage === "done" && stops.length === 1, { stage: end.stage, stops: stops.length });
+  check("end: closed, with a stop task for what was really started", sold.ok && end.stage === "done" && stops.length === 1 && stops[0].ref === "CAMP-77", { stage: end.stage, stops: stops.length });
+  const [gone] = await db.select().from(properties).where(eq(properties.id, order.propertyId!));
+  const [cancelled] = await db.select().from(activities).where(eq(activities.id, visit.id));
+  check("sold: the listing is off, the viewing cancelled and the visitor told", gone.status === "sold" && cancelled.result === "cancelled" && sent.some((t) => t.includes(gone.code) && /ما عاد متاح/.test(t)), { s: gone.status, r: cancelled.result, sent });
+  check("sold: the reason is kept", end.closeReason === "sold · outside AQAR", end.closeReason);
+  const later = (n: number) => runPlanOrders(new Date(Date.now() + n * DAY));
+  check("stop: staff hear about an ad that still runs", (await later(1)).stops === 1);
+  await tickTask(stops[0].id, false, "Tester", { note: "account locked", checkOn: new Date(Date.now() + 5 * DAY).toISOString().slice(0, 10) });
+  check("stop: quiet until the day staff chose, then again", (await later(2)).stops === 0 && (await later(6)).stops === 1);
+  await tickTask(stops[0].id, true, "Tester");
+  check("stop: done is done", (await later(7)).stops === 0);
+
+  // ---- The admin edits a listing from WhatsApp ----
+  const ctx = { contactId: admin.contactId };
+  const made = await runAdminTool("create_listing", { kind: "Apartment", purpose: "rent", price: 410, bedrooms: 2, description_ar: "شقة هادئة" }, ctx) as { code: string };
+  const listing = async () => (await db.select().from(properties).where(eq(properties.code, made.code)))[0];
+  await db.update(planOrders).set({ propertyId: (await listing()).id }).where(eq(planOrders.id, first.id)); // removed with the test data
+  const say = (text: string, input: Record<string, unknown>) => adminAssistant(admin.contactId, text, { chat: ai({ tools: [{ name: "edit_listing", input: { code: made.code, ...input } }] }, { text: "تم." }) });
+  await say(`انشر العقار ${made.code}`, { publish: true });
+  check("admin chat: a draft goes on the website", (await listing()).public === true && (await listing()).verified === true);
+  await say(`عدل ${made.code} خليها ثلاث غرف`, { bedrooms: 3 });
+  check("admin chat: rooms changed from words", (await listing()).bedrooms === 3);
+  await say(`عدل مساحة ${made.code}`, { size_sqm: 150 });
+  check("admin chat: a size they never wrote is refused", (await listing()).sizeSqm === null);
+  await say(`كم غرفة في ${made.code}؟`, { bedrooms: 5 });
+  check("admin chat: a question changes nothing", (await listing()).bedrooms === 3);
+  await say(`غير وصف ${made.code}: شقة مطلة على البحر`, { description_ar: "شقة مطلة على البحر <script>" });
+  check("admin chat: a new description, made safe", /البحر/.test((await listing()).descriptionAr) && !/<script>/.test((await listing()).descriptionAr));
+  await say(`اخفي ${made.code} من الموقع`, { publish: false });
+  check("admin chat: taken off the website", (await listing()).public === false);
   void ownerMsg;
 } catch (error) {
   console.error(error); failures++;
 } finally {
   const ids = (await db.select({ id: contacts.id }).from(contacts).where(or(inArray(contacts.phone, phones), eq(contacts.email, `${tag}@example.com`)))).map((c) => c.id);
   const props = (await db.select({ p: planOrders.propertyId }).from(planOrders)).map((x) => x.p).filter((x): x is number => !!x);
+  await db.delete(expenses).where(like(expenses.description, "AQ-O-%"));
   await wipe();
   await db.insert(marketingPlans).values(before.plans); await db.insert(planChannels).values(before.channels);
   await db.delete(settings).where(inArray(settings.key, KEYS)); if (before.settings.length) await db.insert(settings).values(before.settings);
+  if (props.length) await db.delete(activities).where(inArray(activities.propertyId, props));
   if (props.length) await db.delete(properties).where(inArray(properties.id, props));
   if (ids.length) {
     const inv = (await db.select({ id: invoices.id }).from(invoices).where(inArray(invoices.contactId, ids))).map((x) => x.id);

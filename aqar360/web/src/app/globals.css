@@ -437,7 +437,7 @@ textarea { min-height: 96px; resize: vertical; }
 .chat-panel form { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--line); }
 .chat-panel form input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
 .chat-note { padding: 0 12px 10px; color: #5b6b7c; font-size: 0.78rem; }
-@media print { .chat { display: none; } }
+@media print { .chat, .gnav, .foot, .wa, .crumbs, .noprint { display: none !important; } .ph h1 { background: none !important; color: #000 !important; } }
 
 /* Reviews */
 .review-card { margin: 0; display: grid; gap: 8px; }

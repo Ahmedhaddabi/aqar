@@ -51,7 +51,8 @@ export async function availabilityReply(ask: string, lastOurs: string, orders: O
   const no = /(^\s*(لا|لأ|no|nope)(?![\p{L}])|(?<![\p{L}])(انباع|إنباع|بعته|بعتها|انباعت|تأجر|تاجر|انأجر|اجرته|أجرته|تأجرت|تم بيعه|تم تأجيره|غير متاح|مو متاح|ما متاح|غير متوفر|مو متوفر|ما متوفر)(?![\p{L}])|\b(sold|rented|not available|no longer)\b)/iu.test(ask);
   const yes = !no && /(^\s*(نعم|اي|إي|ايه|إيه|ايوه|أيوه|هيه|yes|yep|yeah)(?![\p{L}])|(?<![\p{L}])(متاح|متوفر|موجود|باقي)(ة|ه)?(?![\p{L}])|\b(still )?available\b)/iu.test(ask);
   if (!yes && !no) return null;
-  if (!dryRun && !(await confirmAvailable(order.id, yes)).ok) return null;
+  const why = /(نباع|بعت|بيع|\bsold\b)/i.test(ask) ? "sold" as const : /([أا]جر|تأجير|\brented\b)/i.test(ask) ? "rented" as const : undefined;
+  if (!dryRun && !(await confirmAvailable(order.id, yes, yes ? undefined : why)).ok) return null;
   if (yes) return lang === "ar" ? `تمام، شكرًا لك 👍 سجلنا إن عقارك في الطلب ${order.number} ما زال متاح ومستمرين في عرضه.` : `Great, thank you 👍 We've noted that the property in order ${order.number} is still available and will keep offering it.`;
   return lang === "ar" ? `شكرًا إنك خبرتنا. وقفنا عرض العقار في الطلب ${order.number}، والفريق بيتواصل معك بخصوص الحملة.` : `Thanks for letting us know. We've stopped offering the property in order ${order.number}, and the team will contact you about the campaign.`;
 }

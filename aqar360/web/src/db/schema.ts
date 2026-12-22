@@ -400,6 +400,7 @@ export const expenses = pgTable("expenses", {
   paidFrom: text("paid_from").$type<"bank" | "petty_cash" | "card">().notNull(),
   vendor: text("vendor").notNull().default(""),
   receiptUrl: text("receipt_url"),
+  planOrderId: integer("plan_order_id").references((): AnyPgColumn => planOrders.id, { onDelete: "set null" }), // a cost of one marketing order
   createdBy: integer("created_by").references(() => users.id),
   createdAt: created(),
 });
@@ -1115,6 +1116,9 @@ export const planOrders = pgTable("plan_orders", {
   closeReason: text("close_reason"),
   availableConfirmedAt: timestamp("available_confirmed_at", { withTimezone: true }),
   availableAskedAt: timestamp("available_asked_at", { withTimezone: true }),
+  budget: money("budget"), // internal: what the platforms should cost for the whole period, fixed with the price
+  filesUrl: text("files_url"), // the finished files, for the owner to download
+  filesAt: timestamp("files_at", { withTimezone: true }), // when the owner was told; available for 3 months
   internalNote: text("internal_note").notNull().default(""),
   idempotencyKey: text("idempotency_key").unique(),
   createdAt: created(),
@@ -1142,6 +1146,9 @@ export const planOrderTasks = pgTable("plan_order_tasks", {
   titleEn: text("title_en").notNull(),
   doneAt: timestamp("done_at", { withTimezone: true }),
   doneBy: text("done_by"),
+  ref: text("ref"), // the campaign or listing number on that platform
+  note: text("note"), // e.g. why it could not be stopped yet
+  checkOn: date("check_on"), // look again on this day
   createdAt: created(),
 }, (t) => [uniqueIndex("plan_order_tasks_unique").on(t.orderId, t.kind, t.channelKey)]);
 

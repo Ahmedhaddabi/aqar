@@ -54,5 +54,5 @@ Codes: `validation_error`, `terms_required` (the agreement changed: load the GET
 ## Pages that already exist
 
 - `/{lang}/market-my-property`: simple version of the section and form (`src/components/forms/PlanForm.tsx`), to be replaced by the final design.
-- `/{lang}/market-my-property/agreement/{sale|rent}`: the agreement in force (404 while it is a draft).
-- `/portal/plan/{id}?…`: the owner's private order page, opened only with the signed link.
+- `/{lang}/market-my-property/agreement/{sale|rent}`: the agreement in force (404 while it is a draft), with a back link and a download (print to PDF) button.
+- `/portal/plan/{id}?…`: the owner's private order page, opened only with the signed link. It also has: accepted agreement, invoice, available / sold / rented, a new asking price, and the final files for 3 months.

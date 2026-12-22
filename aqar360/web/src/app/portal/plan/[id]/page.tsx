@@ -2,10 +2,10 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
 import { docLink, validPlanLink } from "@/lib/doc-link";
-import { countsFor, offeredPrice, orderPage, STAGE_NAMES } from "@/lib/plan-orders";
+import { countsFor, filesOpenUntil, offeredPrice, orderPage, STAGE_NAMES } from "@/lib/plan-orders";
 import { approvedTerms, internalPlans } from "@/lib/plans";
 
-import { acceptAction, availableAction, detailsAction, fileAction, priceAction, renewAction } from "../actions";
+import { acceptAction, askingPriceAction, availableAction, detailsAction, fileAction, priceAction, renewAction } from "../actions";
 import { EVENTS, FIELDS } from "@/admin/plan-labels";
 
 const T = {
@@ -13,13 +13,15 @@ const T = {
     offer: "السعر والاتفاقية", read: "اقرأ الاتفاقية كاملة", accept: "قرأت الاتفاقية وأوافق عليها", confirm: "أوافق وأنتقل للدفع", payTitle: "بانتظار الدفع", pay: "الفاتورة والدفع",
     details: "تفاصيل العقار", detailsHelp: "أكمل هذه المعلومات حتى نبدأ. الحقول ذات العلامة * مطلوبة.", save: "حفظ وإرسال", files: "إثبات الملكية والصور", filesHelp: "أرسل سند الملكية أو التفويض، وصورا مرجعية إن وجدت (PDF أو صورة، حتى 4 ميجابايت لكل ملف).", ownership: "إثبات الملكية", permission: "تفويض أو تصريح", photo: "صورة مرجعية", upload: "رفع الملف",
     advice: "توصية السعر", adviceHelp: "نطاق استرشادي من إعلانات مشابهة، وليس تقييما رسميا. القرار لك.", range: "العروض المشابهة", your: "سعرك الحالي", choose: "اختيار هذا السعر", keep: "الاستمرار بسعري", chosen: "اخترت السعر", kept: "اخترت الاستمرار بسعرك.",
-    avail: "هل عقارك ما زال متاحا؟", yes: "نعم، متاح", no: "لا، لم يعد متاحا", report: "تقرير التسويق", reach: "الوصول", views: "المشاهدات", clicks: "النقرات", messages: "الرسائل", enquiries: "الاستفسارات المسجلة", viewings: "المعاينات التي تمت", noNumber: "غير متوفر",
+    avail: "هل عقارك ما زال متاحا؟", yes: "نعم، متاح", no: "غير متاح", sold: "تم البيع", rented: "تم التأجير", newPrice: "تعديل السعر (ر.ع)", savePrice: "حفظ السعر الجديد", newPriceHelp: "يتغير السعر في الموقع مباشرة، ويحدّث فريقنا الإعلانات.",
+    finalFiles: "ملفاتك النهائية", filesUntil: "متاحة للتحميل حتى", openFiles: "تحميل الملفات", myAgreement: "الاتفاقية التي وافقت عليها", invoice: "الفاتورة", qualified: "المهتمون الجادون", report: "تقرير التسويق", reach: "الوصول", views: "المشاهدات", clicks: "النقرات", messages: "الرسائل", enquiries: "الاستفسارات المسجلة", viewings: "المعاينات التي تمت", noNumber: "غير متوفر",
     renew: "تجديد التسويق", renewHelp: "تسويق فقط دون إنتاج جديد. نؤكد لك السعر أولا، ولا يوجد تجديد تلقائي.", renewBtn: "اطلب التجديد", steps: "خطوات طلبك", version: "نسخة" },
   en: { order: "Marketing order", sale: "Sale", rent: "Rent", days: "days", ends: "Period ends", total: "Total", omr: "OMR", waiting: "Our team will confirm the price and the agreement soon. You will find both here before any payment.",
     offer: "Price and agreement", read: "Read the full agreement", accept: "I have read the agreement and accept it", confirm: "Accept and continue to payment", payTitle: "Waiting for payment", pay: "Invoice and payment",
     details: "Property details", detailsHelp: "Complete this so we can start. Fields marked * are required.", save: "Save and send", files: "Ownership proof and photos", filesHelp: "Send the ownership deed or authorisation, and reference photos if you have them (PDF or image, up to 4 MB each).", ownership: "Ownership proof", permission: "Authorisation or permit", photo: "Reference photo", upload: "Upload",
     advice: "Price guidance", adviceHelp: "A guide from similar ads, not an official valuation. The decision is yours.", range: "Similar offers", your: "Your price now", choose: "Choose this price", keep: "Keep my price", chosen: "You chose", kept: "You chose to keep your price.",
-    avail: "Is your property still available?", yes: "Yes, it is", no: "No, not any more", report: "Marketing report", reach: "Reach", views: "Views", clicks: "Clicks", messages: "Messages", enquiries: "Enquiries recorded", viewings: "Viewings done", noNumber: "not available",
+    avail: "Is your property still available?", yes: "Yes, it is", no: "Not available", sold: "It was sold", rented: "It was rented", newPrice: "Change the price (OMR)", savePrice: "Save the new price", newPriceHelp: "The website shows it at once, and our team updates the ads.",
+    finalFiles: "Your final files", filesUntil: "Available to download until", openFiles: "Download the files", myAgreement: "The agreement you accepted", invoice: "Invoice", qualified: "Serious enquiries", report: "Marketing report", reach: "Reach", views: "Views", clicks: "Clicks", messages: "Messages", enquiries: "Enquiries recorded", viewings: "Viewings done", noNumber: "not available",
     renew: "Renew the marketing", renewHelp: "Marketing only, no new filming. We confirm the price first; nothing renews by itself.", renewBtn: "Ask to renew", steps: "Your order so far", version: "Version" },
 };
 type Lang = keyof typeof T;
@@ -59,6 +61,7 @@ export default async function PlanOrderPortal({ params, searchParams }: { params
   const a = o.priceAdvice;
   const banner = done ? DONE[done] : undefined;
   const editing = ["details", "review"].includes(o.stage);
+  const filesUntil = filesOpenUntil(o);
   return (
     <div dir={lang === "ar" ? "rtl" : "ltr"} lang={lang}>
       <header className="a-head"><h1>{t.order} <span dir="ltr">{o.number}</span></h1>
@@ -94,14 +97,20 @@ export default async function PlanOrderPortal({ params, searchParams }: { params
               <form action={priceAction}>{hidden}<input type="hidden" name="choice" value="keep" /><button className="a-btn">{t.keep}</button></form></div>)}</section>
       )}
 
+      {o.filesUrl && filesUntil && filesUntil > new Date() && (
+        <section className="a-panel p-action"><h2>{t.finalFiles}</h2><p className="a-muted">{t.filesUntil} {day(filesUntil, lang)}</p><a className="a-btn primary" href={o.filesUrl} target="_blank" rel="noreferrer">{t.openFiles}</a></section>
+      )}
+
       {["matching", "production", "live", "paused"].includes(o.stage) && (
         <section className="a-panel"><h2>{t.avail}</h2><div className="a-inline"><form action={availableAction}>{hidden}<input type="hidden" name="available" value="yes" /><button className="a-btn primary">{t.yes}</button></form>
-          <form action={availableAction}>{hidden}<input type="hidden" name="available" value="no" /><button className="a-btn">{t.no}</button></form></div></section>
+          {([o.purpose === "sale" ? "sold" : "rented", "no"] as const).map((v) => <form action={availableAction} key={v}>{hidden}<input type="hidden" name="available" value={v} /><button className="a-btn">{t[v]}</button></form>)}</div>
+          <form action={askingPriceAction} className="a-inline" style={{ marginTop: 14 }}>{hidden}<label className="a-inline">{t.newPrice} <input name="price" type="number" min={1} step="any" defaultValue={d.asking_price ?? ""} required dir="ltr" style={{ width: 130 }} /></label><button className="a-btn">{t.savePrice}</button></form>
+          <p className="a-muted">{t.newPriceHelp}</p></section>
       )}
 
       {reports.map((r) => (
         <section className="a-panel" key={r.id}><h2>{t.report} <span dir="ltr" className="a-muted">{r.fromDate} → {r.toDate}</span></h2>
-          <p>{t.enquiries}: <strong>{r.counts.enquiries}</strong> · {t.viewings}: <strong>{r.counts.viewings}</strong></p>
+          <p>{t.enquiries}: <strong>{r.counts.enquiries}</strong> · {t.qualified}: <strong>{r.counts.qualified}</strong> · {t.viewings}: <strong>{r.counts.viewings}</strong></p>
           {r.channels.length > 0 && <div style={{ overflowX: "auto" }}><table className="a-table"><thead><tr><th /><th>{t.reach}</th><th>{t.views}</th><th>{t.clicks}</th><th>{t.messages}</th></tr></thead><tbody>
             {r.channels.map((c) => <tr key={c.key}><td>{nameOf(c.key)}</td>{(["reach", "views", "clicks", "messages"] as const).map((m) => <td key={m}>{c[m] ?? <span className="a-muted">{t.noNumber}</span>}</td>)}</tr>)}</tbody></table></div>}
           {r.note && <p dir="auto">{r.note}</p>}</section>
@@ -109,6 +118,11 @@ export default async function PlanOrderPortal({ params, searchParams }: { params
 
       {["live", "done"].includes(o.stage) && (!property || property.status === "available") && (
         <section className="a-panel"><h2>{t.renew}</h2><p className="a-muted">{t.renewHelp}</p><form action={renewAction} className="a-inline">{hidden}<select name="days">{[30, 60, 90].map((n) => <option key={n} value={n}>{n} {t.days}</option>)}</select><button className="a-btn">{t.renewBtn}</button></form></section>
+      )}
+
+      {o.stage !== "new" && (o.invoiceId || data.terms) && (
+        <section className="a-panel">{o.invoiceId && o.paidAt && <p><a className="a-btn small" href={docLink(o.invoiceId)}>{t.invoice}</a></p>}
+          {data.terms && <details><summary>{t.myAgreement}: {data.terms.title} · {t.version} {data.terms.version}</summary><div style={{ whiteSpace: "pre-wrap", maxHeight: 420, overflow: "auto", lineHeight: 1.8 }}>{data.terms.body}</div></details>}</section>
       )}
 
       <section className="a-panel"><h2>{t.steps}</h2><ul className="a-list">{data.events.filter((e) => e.public).map((e) => (

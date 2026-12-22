@@ -7,7 +7,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { CHANNEL_MODES, type ChannelMode, type OrderStage, planChannels, PLAN_DAYS, PLAN_KEYS, PLAN_PURPOSES, planOrders, type PlanPurpose, type ReportChannel } from "@/db/schema";
 import { requireApp } from "@/lib/auth";
-import { moveOrder, saveReport, sendPriceAdvice, setOrderPrice, tickTask } from "@/lib/plan-orders";
+import { addOrderCost, moveOrder, saveReport, sendFiles, sendPriceAdvice, setOrderPrice, tickTask } from "@/lib/plan-orders";
 import { addChannel, addTerms, approveTerms, type ChangeResult, editChannel, editPlan, priceTable, setFeatures, setMoney, setPrice, undoChange, type Who } from "@/lib/plans";
 
 const EDITORS = ["admin", "manager"] as const;
@@ -57,7 +57,8 @@ export async function savePrices(f: FormData) {
   finish("prices", results);
 }
 export async function saveMoney(f: FormData) {
-  finish("prices", [await setMoney({ usdRate: num(f, "usdRate"), usdMarkupPct: num(f, "usdMarkupPct"), managementPct: num(f, "managementPct") }, await who())]);
+  finish("prices", [await setMoney({ usdRate: num(f, "usdRate"), usdMarkupPct: num(f, "usdMarkupPct"), managementPct: num(f, "managementPct"),
+    payPct: num(f, "payPct"), payFixed: num(f, "payFixed"), payVatPct: num(f, "payVatPct") }, await who())]);
 }
 
 const channelPatch = (f: FormData) => ({
@@ -98,6 +99,27 @@ export async function moveOrderAction(f: FormData) {
   const id = Number(f.get("id"));
   backToOrder(id, await moveOrder(id, text(f, "to") as OrderStage, w.name, text(f, "reason")));
 }
+/** Sold or rented: one step closes everything that belongs to the order. */
+export async function closeOrderAction(f: FormData) {
+  const w = await who();
+  const id = Number(f.get("id"));
+  const outcome = text(f, "outcome") === "rented" ? "rented" : "sold";
+  backToOrder(id, await moveOrder(id, "done", w.name, text(f, "how").slice(0, 60), outcome));
+}
+export async function filesAction(f: FormData) {
+  const w = await who();
+  const id = Number(f.get("id"));
+  backToOrder(id, await sendFiles(id, text(f, "url"), w.name));
+}
+export async function costAction(f: FormData) {
+  const w = await who();
+  const id = Number(f.get("id"));
+  const pick = <T extends string>(k: string, list: readonly T[]) => list.find((x) => x === text(f, k)) ?? list[0];
+  const r = await addOrderCost(id, { description: text(f, "description"), amount: num(f, "amount") ?? NaN, spentOn: text(f, "spent_on"),
+    category: pick("category", ["marketing", "photography", "other"]), paidFrom: pick("paid_from", ["bank", "card", "petty_cash"]) }, w.userId, w.name);
+  revalidatePath("/admin/expenses"); revalidatePath("/admin/finance");
+  backToOrder(id, r);
+}
 export async function orderPriceAction(f: FormData) {
   const w = await who();
   const id = Number(f.get("id"));
@@ -111,7 +133,7 @@ export async function orderNoteAction(f: FormData) {
 }
 export async function taskAction(f: FormData) {
   const w = await who();
-  const t = await tickTask(Number(f.get("task")), f.get("done") === "1", w.name);
+  const t = await tickTask(Number(f.get("task")), f.get("done") === "1", w.name, { ref: f.has("ref") ? text(f, "ref") : undefined, note: f.has("note") ? text(f, "note") : undefined, checkOn: f.has("check_on") ? text(f, "check_on") : undefined });
   backToOrder(t?.orderId ?? Number(f.get("id")), { ok: !!t, error: "no such task" });
 }
 export async function adviceAction(f: FormData) {

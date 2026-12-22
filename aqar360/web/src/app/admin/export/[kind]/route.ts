@@ -2,7 +2,7 @@ import { asc, desc, eq, sql } from "drizzle-orm";
 import { type NextRequest, NextResponse } from "next/server";
 
 import { db } from "@/db";
-import { applications, contacts, employees, expenses, invoices, payments, properties, requests, users } from "@/db/schema";
+import { applications, contacts, employees, expenses, invoices, payments, planOrders, properties, requests, users } from "@/db/schema";
 import { audit, canOpen, currentUser } from "@/lib/auth";
 
 type Row = Record<string, unknown>;
@@ -47,6 +47,11 @@ const EXPORTS: Record<string, () => Promise<Row[]>> = {
     nationality: employees.nationality, id_number: employees.idNumber, id_expiry: employees.idExpiry, passport_expiry: employees.passportExpiry,
     visa_expiry: employees.visaExpiry, joined: employees.joinDate, basic_salary: employees.basicSalary, allowances: employees.allowances,
     active: employees.active }).from(employees).orderBy(asc(employees.name)),
+  "plan-orders": () => db.select({ number: planOrders.number, customer: contacts.name, phone: contacts.phone, package: planOrders.planKey, purpose: planOrders.purpose, days: planOrders.days,
+    stage: planOrders.stage, total: planOrders.total, planned_ad_cost: planOrders.budget, spent: sql<number>`coalesce((select sum(${expenses.amount}) from ${expenses} where ${expenses.planOrderId} = ${planOrders.id}), 0)::float`,
+    listing: properties.code, invoice: invoices.number, ordered: planOrders.createdAt, paid: planOrders.paidAt, live: planOrders.liveAt, ends: planOrders.endsAt, closed: planOrders.closedAt, close_reason: planOrders.closeReason })
+    .from(planOrders).innerJoin(contacts, eq(planOrders.contactId, contacts.id)).leftJoin(properties, eq(planOrders.propertyId, properties.id))
+    .leftJoin(invoices, eq(planOrders.invoiceId, invoices.id)).orderBy(desc(planOrders.id)),
   applications: () => db.select({ kind: applications.kind, name: applications.name, phone: applications.phone, email: applications.email,
     status: applications.status, details: applications.details, file: applications.fileUrl, received: applications.createdAt })
     .from(applications).orderBy(desc(applications.createdAt)),

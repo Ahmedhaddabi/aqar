@@ -18,6 +18,8 @@ import { uploadImage } from "./storage";
 import { integrationConfig } from "./integrations";
 import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBlock, viewingRules } from "./viewings";
 import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, madeUpFact, openRouterChat, relayAnswer, toolCallInText } from "./wa-agent";
+import { refreshSite } from "./plans";
+import { textToHtml } from "./text";
 import { isPlanTool, numbersNotSaid, PLAN_TALK, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool } from "./wa-admin-plans";
 import { downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
@@ -62,6 +64,9 @@ const TOOLS: Tool[] = [
     parameters: obj({ code: { type: "string" }, status: { type: "string", enum: ["available", "reserved", "rented", "sold", "hidden"] } }, ["code", "status"]) },
   { name: "set_listing_price", description: "Change a listing's monthly rent and/or sale price in OMR. Customers whose requests now fit are listed.",
     parameters: obj({ code: { type: "string" }, rent_price: { type: "number" }, sale_price: { type: "number" } }, ["code"]) },
+  { name: "edit_listing", description: "Change what the website shows about one of our listings: put a draft on the website or take it off (publish), its description, bedrooms, bathrooms, size, floor or furnishing. Give only what the admin asked to change, with their own words and numbers. Not for price or sold/rented.",
+    parameters: obj({ code: { type: "string" }, publish: { type: "boolean" }, bedrooms: { type: "integer" }, bathrooms: { type: "integer" }, floor: { type: "integer" }, size_sqm: { type: "number" }, furnished: { type: "string" },
+      description_ar: { type: "string", description: "the whole new description" }, description_en: { type: "string" } }, ["code"]) },
   { name: "create_listing", description: "Create a new listing as a DRAFT (not on the website until approved) from what the admin wrote, with the photos they sent in the last hour. Use only facts the admin gave; leave the rest out.",
     parameters: obj({ kind: { type: "string", description: "Apartment, Villa, Townhouse, Land, Shop, Office, Commercial, Room…" }, purpose: { type: "string", enum: ["rent", "sale"] },
       price: { type: "number", description: "OMR; monthly for rent" }, area: { type: "string", description: "neighbourhood or wilayat as the admin wrote it" },
@@ -228,7 +233,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
     await audit("wa_admin_agent_switched", "setting", null, { on: input.on === true });
     return { ok: true, on: input.on === true };
   }
-  if (name === "set_listing_status" || name === "set_listing_price" || name === "matching_customers" || name === "send_listing") {
+  if (name === "set_listing_status" || name === "set_listing_price" || name === "edit_listing" || name === "matching_customers" || name === "send_listing") {
     const code = String(input.code ?? "").trim().toUpperCase();
     const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = ${code}`);
     if (!p) return { error: `No listing with code "${code}". Find the right code with our_listings, then call this again with it. Do not say it is done.` };
@@ -236,6 +241,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
       const status = String(input.status) as typeof p.status;
       await db.update(properties).set({ status, updatedAt: new Date() }).where(eq(properties.id, p.id));
       await matchSupply({ propertyIds: [p.id] });
+      await refreshSite();
       await audit("wa_admin_listing_status", "property", p.id, { from: p.status, to: status });
       return { ok: true, code, was: p.status, now: status };
     }
@@ -245,9 +251,29 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
       if (!rentPrice && !salePrice) return { error: "give rent_price or sale_price" };
       await db.update(properties).set({ ...(rentPrice ? { rentPrice } : {}), ...(salePrice ? { salePrice } : {}), updatedAt: new Date() }).where(eq(properties.id, p.id));
       await matchSupply({ propertyIds: [p.id] });
+      await refreshSite();
       await audit("wa_admin_listing_price", "property", p.id, { rentFrom: p.rentPrice, rentTo: rentPrice ?? null, saleFrom: p.salePrice, saleTo: salePrice ?? null });
       const fits = await fitting(p.id);
       return { ok: true, code, rent: rentPrice ?? p.rentPrice, sale: salePrice ?? p.salePrice, customers_now_fitting: fits.length, list: fits.slice(0, 10).map((f) => f.line) };
+    }
+    if (name === "edit_listing") {
+      const int = (v: unknown) => (Number.isInteger(v) && Number(v) >= 0 && Number(v) < 200 ? Number(v) : undefined);
+      const words = (v: unknown) => (typeof v === "string" && v.trim() ? textToHtml(v.trim().slice(0, 4000)) : undefined);
+      const all = { public: typeof input.publish === "boolean" ? input.publish : undefined,
+        verified: input.publish === true ? true : undefined, // the website shows only checked listings: the admin telling us to publish is that check
+        bedrooms: int(input.bedrooms), bathrooms: int(input.bathrooms), floor: int(input.floor),
+        sizeSqm: typeof input.size_sqm === "number" && input.size_sqm > 0 && input.size_sqm < 10_000_000 ? input.size_sqm : undefined,
+        furnished: typeof input.furnished === "string" && input.furnished.trim() ? input.furnished.trim().slice(0, 40) : undefined, descriptionAr: words(input.description_ar), descriptionEn: words(input.description_en) };
+      const set = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined)) as Partial<typeof p>;
+      if (!Object.keys(set).length) return { error: "say what to change: on the website or not, description, bedrooms, bathrooms, floor, size or furnishing" };
+      if (set.public && !(p.purpose === "sale" ? p.salePrice : p.rentPrice ?? p.salePrice)) return { error: "it has no price yet: set the price first, then publish it" };
+      await db.update(properties).set({ ...set, updatedAt: new Date() }).where(eq(properties.id, p.id));
+      await matchSupply({ propertyIds: [p.id] });
+      await refreshSite();
+      const before = Object.fromEntries(Object.keys(set).map((k) => [k, p[k as keyof typeof p]]));
+      await audit("wa_admin_listing_edited", "property", p.id, { before, after: set });
+      const shown = (set.public ?? p.public) && (set.verified ?? p.verified);
+      return { ok: true, code, changed: Object.keys(set), was: before, on_the_website: shown && p.status === "available", ...(shown ? { link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` } : { note: "customers do not see this listing" }) };
     }
     const fits = await fitting(p.id);
     if (name === "matching_customers") {
@@ -279,7 +305,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
     const [created] = await db.insert(properties).values({ code: sql`'AQ-' || lpad(nextval('property_code_seq')::text, 5, '0')`, kind, purpose,
       ...(purpose === "rent" ? { rentPrice: price } : { salePrice: price }), areaId, bedrooms: int(input.bedrooms), bathrooms: int(input.bathrooms),
       sizeSqm: typeof input.size_sqm === "number" && input.size_sqm > 0 ? input.size_sqm : null, furnished: input.furnished ? String(input.furnished).slice(0, 40) : null,
-      descriptionAr: String(input.description_ar ?? "").slice(0, 4000), descriptionEn: String(input.description_en ?? "").slice(0, 4000),
+      descriptionAr: textToHtml(String(input.description_ar ?? "").slice(0, 4000)), descriptionEn: textToHtml(String(input.description_en ?? "").slice(0, 4000)),
       title: `${kind}${input.area ? ` in ${String(input.area).slice(0, 60)}` : ""}`, status: "available", public: false }).returning();
     // The admin's photos from the last hour that no listing has used yet.
     const since = new Date(Date.now() - 3_600_000);
@@ -301,7 +327,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
     }
     await audit("wa_admin_listing_created", "property", created.id, { photos });
     return { ok: true, code: created.code, draft: true, photos, area_found: !!areaId, ...(storage ? {} : { photo_note: "photo storage is not set up, so no photos were saved" }),
-      next: `Not on the website yet. Check and publish it here: ${siteUrl}/admin/properties/${created.id}` };
+      next: `Not on the website yet. Tell the admin they can write "publish ${created.code}" (انشر ${created.code}) here, or check it first: ${siteUrl}/admin/properties/${created.id}` };
   }
   if (name === "our_listings") {
     const rows = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
@@ -376,6 +402,7 @@ export function plainWords(reply: string): string {
 const WRITE_INTENT: Record<string, RegExp> = {
   set_listing_price: /(سعر|ايجار|إيجار|بيع|ريال|خصم|نزل|ارفع|price|rent|\d)/i,
   set_listing_status: /(مؤجر|مأجر|تأجر|انأجر|استأجر|انباع|مباع|بيع|تباع|متاح|متوفر|رجع|اخف|أخف|وقف الإعلان|نشر|انشر|rented|sold|available|publish|hide|status)/i,
+  edit_listing: /(غي[ّ]?ر|عد[ّ]?ل|حد[ّ]?ث|خل|حط|اكتب|ضيف|أضف|اضف|شيل|احذف|انشر|نشر|اعرض|أظهر|اظهر|اخف|أخف|نز[ّ]?ل|صار|\b(change|edit|update|set|make|add|remove|write|publish|show|hide|unpublish)\b)/i,
   create_listing: /(جديد|جديدة|ضيف|أضف|اضف|نزل|سجل|عقار|إعلان|اعلان|new|add|draft|listing)/i,
   add_instruction: /(قول|تقول|يقول|قل|لا تذكر|ما تذكر|تذكر|خل الوكيل|خلي الوكيل|قاعدة|قاعده|اسلوب|أسلوب|ممنوع|تكلم|يتكلم|رد|يرد|رسمي|مختصر|كن|خلك|rule|say|mention|tell|speak|tone|reply|never|always|avoid|don'?t)/i,
   remove_instruction: /(احذف|حذف|شيل|امسح|الغ|ألغ|remove|delete)/i,
@@ -407,7 +434,7 @@ export async function adminAssistant(contactId: number, text: string, deps: { ch
   const history: ChatMessage[] = recent.reverse().slice(0, -1).filter((m) => m.body.trim())
     .map((m) => ({ role: m.direction === "in" ? "user" as const : "assistant" as const, content: m.body.slice(0, 1500) }));
   const messages: ChatMessage[] = [{ role: "system", content: `You are AQAR's control assistant on the admin's own WhatsApp. The admin manages the company's customer WhatsApp agent and its viewing calendar through you, in plain words (Arabic or English, voice notes arrive as 🎤 text).
-What you can do, with your tools: mark listings rented/sold/available, change prices, create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
+What you can do, with your tools: mark listings rented/sold/available, change prices, change what a listing shows (description, rooms, size, furnishing) and put it on or off the website, create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
 - Do what the admin asks with the tools, then confirm in one or two short lines what changed (in the admin's language), with line numbers or ids so they can undo it ("شيل القاعدة رقم 4").
 - Arabic replies in Omani (Muscat) style, short and friendly like a colleague ("تم، غيرت السعر", "ما عندك مواعيد باكر"), not formal Arabic. Never name tools, settings or fields (remove_instruction, kind avoid, waBotAvoid…): say it in plain words.
 - "Don't say / don't mention X" → add_instruction kind avoid. "Talk like / always / tell customers" → kind instruction. One rule per line: a clear short sentence keeping the admin's exact meaning and words (quote the word or phrase they named); never add anything they did not say, never merge or rewrite other lines. Then tell the admin the exact line you saved (saved_exactly) and its number.
@@ -463,7 +490,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         continue;
       }
       // Said it changed something although no write tool went through: ask once to really do it, then say it wasn't done.
-      const WRITES = ["set_listing_price", "set_listing_status", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", ...PLAN_WRITES];
+      const WRITES = ["set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", ...PLAN_WRITES];
       const claimsChange = /(تم إبلاغ|تم ابلاغ|بلغت|أبلغت|ابلغت|غيرت|غيّرت|تم تغيير|تم تعديل|عدلت|عدّلت|حدثت|حدّثت|تم تحديث|نقلت|تم نقل|ألغيت|الغيت|تم إلغاء|تم الغاء|سكرت|قفلت|أغلقت|اغلقت|تم إغلاق|تم اغلاق|فتحت|أوقفت|اوقفت|تم إيقاف|شغلت|شغّلت|تم تشغيل|أضفت|اضفت|تمت إضافة|تمت اضافة|حذفت|تم حذف|أرسلت|ارسلت|تم إرسال|تم ارسال|صار السعر|السعر الحين|نشرت|تم نشر|أخفيت|اخفيت|تم إخفاء|تم اخفاء|رجعت|رجّعت|تراجعت|تم التراجع|\b(published|unpublished|hidden now|undone|renamed|changed|updated|moved|cancelled|canceled|closed|reopened|added|removed|deleted|sent|set to|turned (on|off))\b)/i.test(reply);
       const wrote = calls_made.some((c) => WRITES.includes(c.name));
       if (claimsChange && !wrote && !dealRefused && !failedTool && !/(مشكلة|خطأ|ما تم|لم يتم|ما قدرت|لم أستطع|not done|couldn'?t|could not|\?|؟)/i.test(reply)) {
@@ -537,7 +564,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       const tooMany = planWrite ? calls_made.filter((c) => PLAN_WRITES.includes(c.name)).length >= 12 : !!asked && !unasked && calls_made.filter((c) => WRITE_INTENT[c.name]).length >= 3;
       // "Change the Basic package price": never a listing's price; and package numbers are the admin's own, never worked out by the model.
       const wrongKind = call.function.name === "set_listing_price" && PLAN_TALK.test(text) && !/AQ-\d/i.test(text);
-      const notSaid = planWrite ? numbersNotSaid(input, [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? ""))].join(" ")) : [];
+      const notSaid = planWrite || call.function.name === "edit_listing" ? numbersNotSaid(input, [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? ""))].join(" ")) : [];
       const out = unasked || tooMany
         ? { error: "Not done: the admin did not ask for this change in this message. Do only what the admin asked; never change rules, listings, viewings or the agent on your own." }
         : wrongKind

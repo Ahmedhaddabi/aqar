@@ -5,12 +5,12 @@ import { and, asc, eq } from "drizzle-orm";
 import { adminLang } from "@/admin/i18n";
 import { Field, Toggle } from "@/admin/ListingParts";
 import { planText } from "@/admin/plan-text";
-import { adviceAction, moveOrderAction, orderNoteAction, orderPriceAction, reportAction, taskAction } from "@/app/admin/plan-actions";
+import { adviceAction, closeOrderAction, costAction, filesAction, moveOrderAction, orderNoteAction, orderPriceAction, reportAction, taskAction } from "@/app/admin/plan-actions";
 import { db } from "@/db";
 import { documents, planChannels } from "@/db/schema";
 import { requireApp } from "@/lib/auth";
 import { planLink } from "@/lib/doc-link";
-import { comparables, countsFor, fittingCustomers, NEXT, orderPage, STAGE_NAMES } from "@/lib/plan-orders";
+import { comparables, countsFor, fittingCustomers, NEXT, orderCalc, orderMoney, orderPage, STAGE_NAMES } from "@/lib/plan-orders";
 import { eventName, fieldName } from "@/admin/plan-labels";
 
 const when = (d: Date) => new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Muscat" }).format(d);
@@ -27,12 +27,14 @@ export default async function PlanOrderPage({ params, searchParams }: { params: 
   const q = await searchParams;
   const paid = !["new", "awaiting_payment"].includes(o.stage);
   const from = new Date((o.liveAt?.getTime() ?? Date.now()) + reports.length * 30 * DAY), to = new Date(Math.min(from.getTime() + 30 * DAY, Date.now()));
-  const [fits, similar, files, channels, counts] = await Promise.all([
+  const [fits, similar, files, channels, counts, calc, money] = await Promise.all([
     o.propertyId && ["matching", "production"].includes(o.stage) ? fittingCustomers(o.propertyId) : [],
     paid ? comparables(o) : null,
     db.select().from(documents).where(and(eq(documents.ownerType, "request"), eq(documents.ownerId, o.requestId ?? 0))),
     db.select().from(planChannels).where(eq(planChannels.active, true)).orderBy(asc(planChannels.sort)),
     o.liveAt ? countsFor(o, from, to) : null,
+    o.stage === "new" ? orderCalc(o) : null,
+    orderMoney(o),
   ]);
   const mine = channels.filter((c) => (c.purpose === "both" || c.purpose === o.purpose) && c.modes[o.planKey]);
   const snap = o.snapshot as { name?: string; features?: string[]; paid?: string[]; published_on?: string[] };
@@ -61,16 +63,26 @@ export default async function PlanOrderPage({ params, searchParams }: { params: 
         )}
       </section>
 
+      {["matching", "production", "live", "paused"].includes(o.stage) && (
+        <form action={closeOrderAction} className="a-panel">{id_}<h2>{t.closeAs}</h2><p className="a-muted">{t.closeHelp}</p>
+          <div className="a-inline"><select name="outcome" aria-label={t.closeAs} defaultValue={o.purpose === "sale" ? "sold" : "rented"}>{(["sold", "rented"] as const).map((x) => <option key={x} value={x}>{t[x]}</option>)}</select>
+            <label>{t.how} <select name="how" required defaultValue=""><option value="" disabled />{([["through AQAR", t.viaAqar], ["outside AQAR", t.outside], ["not known", t.unknown]] as const).map(([v, x]) => <option key={v} value={v}>{x}</option>)}</select></label>
+            <button className="a-btn">{t.closeBtn}</button></div></form>
+      )}
+
       {o.stage === "new" && (
         <form action={orderPriceAction} className="a-panel a-form">{id_}<Field label={t.price} help={t.priceHelp}><input name="total" inputMode="decimal" defaultValue={o.total ?? ""} dir="ltr" required /></Field>
+          {calc?.total != null && <p className="a-muted">{t.calcNow} <span dir="ltr">{calc.total.toFixed(3)} OMR</span></p>}
           <div><button className="a-btn primary">{t.setPrice}</button></div></form>
       )}
 
       {tasks.length > 0 && (
         <section className="a-panel"><h2>{t.tasks}</h2><ul className="a-list">{tasks.map((k) => (
-          <li key={k.id} className="a-inline"><form action={taskAction}>{id_}<input type="hidden" name="task" value={k.id} /><input type="hidden" name="done" value={k.doneAt ? "0" : "1"} />
-            <button className="a-btn small">{k.doneAt ? t.untick : t.tick}</button></form>
-            <span>{k.doneAt ? "✓ " : ""}{lang === "ar" ? k.titleAr : k.titleEn}{k.doneAt && <span className="a-muted"> · {k.doneBy} · <span dir="ltr">{when(k.doneAt)}</span></span>}</span></li>))}</ul></section>
+          <li key={k.id}><span>{k.doneAt ? "✓ " : ""}<strong>{lang === "ar" ? k.titleAr : k.titleEn}</strong>{k.doneAt && k.ref && <span dir="ltr"> · {k.ref}</span>}{k.doneAt && k.note && <span dir="auto"> · {k.note}</span>}{k.doneAt && <span className="a-muted"> · {k.doneBy} · <span dir="ltr">{when(k.doneAt)}</span></span>}</span>
+            <form action={taskAction} className="a-inline">{id_}<input type="hidden" name="task" value={k.id} />
+              {!k.doneAt && k.kind !== "produce" && <input name="ref" defaultValue={k.ref ?? ""} placeholder={t.ref} aria-label={t.ref} dir="ltr" style={{ width: 150 }} />}
+              {!k.doneAt && k.kind === "stop" && <><input name="note" defaultValue={k.note ?? ""} placeholder={t.taskNote} aria-label={t.taskNote} dir="auto" /><label className="a-inline">{t.checkOn} <input type="date" name="check_on" defaultValue={k.checkOn ?? ""} /></label><button className="a-btn small" name="done" value="0">{t.save}</button></>}
+              <button className="a-btn small" name="done" value={k.doneAt ? "0" : "1"}>{k.doneAt ? t.untick : t.tick}</button></form></li>))}</ul></section>
       )}
 
       {fits.length > 0 && <section className="a-panel"><h2>{t.fits}</h2><ul className="a-list">{fits.map((f) => <li key={f.requestId}><Link href={`/admin/requests/${f.requestId}`}>{f.name} · <span dir="ltr">{f.number}</span></Link>{f.budget && <span className="a-muted" dir="ltr"> · {f.budget} OMR</span>}</li>)}</ul></section>}
@@ -95,12 +107,30 @@ export default async function PlanOrderPage({ params, searchParams }: { params: 
       {o.liveAt && (
         <form action={reportAction} className="a-panel a-form">{id_}<h2>{t.report}</h2><p className="a-muted">{t.reportHelp}</p>
           <div className="a-grid-fields"><Field label={t.from}><input type="date" name="from" defaultValue={from.toISOString().slice(0, 10)} required /></Field><Field label={t.to}><input type="date" name="to" defaultValue={to.toISOString().slice(0, 10)} required /></Field></div>
-          {counts && <p className="a-muted">{t.counted} {counts.enquiries} {t.enquiries} · {counts.viewings} {t.viewings}</p>}
+          {counts && <p className="a-muted">{t.counted} {counts.enquiries} {t.enquiries} · {counts.qualified} {t.qualified} · {counts.viewings} {t.viewings}</p>}
           <div style={{ overflowX: "auto" }}><table className="a-table"><thead><tr><th>{t.channel}</th><th>{t.reach}</th><th>{t.views}</th><th>{t.clicks}</th><th>{t.messages}</th></tr></thead><tbody>
             {mine.map((c) => <tr key={c.key}><td>{lang === "ar" ? c.nameAr : c.nameEn}</td>{["reach", "views", "clicks", "messages"].map((m) => <td key={m}><input name={`${c.key}_${m}`} inputMode="numeric" dir="ltr" style={{ width: 90 }} aria-label={`${c.nameEn} ${m}`} /></td>)}</tr>)}</tbody></table></div>
           <Field label={t.reason} wide><textarea name="note" rows={2} dir="auto" /></Field><Toggle name="publish" label={t.publishReport} checked={false} />
           <div><button className="a-btn primary">{t.save}</button></div>
           {reports.map((r) => <p key={r.id} className="a-muted" dir="ltr">{r.fromDate} → {r.toDate} · {r.published ? "✓" : t.draft}</p>)}</form>
+      )}
+
+      {paid && o.stage !== "cancelled" && (
+        <form action={filesAction} className="a-panel a-form">{id_}<h2>{t.finalFiles}</h2><p className="a-muted">{t.filesHelp}</p>
+          <Field label={t.filesLink} wide><input name="url" type="url" defaultValue={o.filesUrl ?? ""} dir="ltr" required /></Field>
+          <div className="a-inline"><button className="a-btn">{t.sendFiles}</button>{o.filesAt && <span className="a-muted">{t.sentOn} <span dir="ltr">{when(o.filesAt)}</span></span>}</div></form>
+      )}
+
+      {paid && (
+        <form action={costAction} className="a-panel a-form">{id_}<h2>{t.money2}</h2>
+          <table className="a-table"><tbody>{([[t.income, money.income], [t.budget, money.budget], [t.spent, money.cost], [t.left, money.left]] as const).map(([k, v]) => <tr key={k}><th>{k}</th><td dir="ltr">{v == null ? "—" : `${v.toFixed(3)} OMR`}</td></tr>)}</tbody></table>
+          {money.spent.length > 0 && <ul className="a-list">{money.spent.map((x) => <li key={x.id}><span dir="ltr">{x.spentOn} · {x.amount.toFixed(3)} OMR</span> · <span dir="auto">{x.description}</span></li>)}</ul>}
+          <p className="a-muted">{t.costHelp}</p>
+          <div className="a-grid-fields"><Field label={t.costFor}><input name="description" dir="auto" required /></Field><Field label={t.amount}><input name="amount" inputMode="decimal" dir="ltr" required /></Field>
+            <Field label={t.spentOn}><input type="date" name="spent_on" defaultValue={new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 10)} required /></Field>
+            <Field label={t.plan}><select name="category">{(["marketing", "photography", "other"] as const).map((x) => <option key={x} value={x}>{t.cat[x]}</option>)}</select></Field>
+            <Field label={t.from}><select name="paid_from">{(["bank", "card", "petty_cash"] as const).map((x) => <option key={x} value={x}>{t.from2[x]}</option>)}</select></Field></div>
+          <div><button className="a-btn">{t.addCost}</button></div></form>
       )}
 
       <form action={orderNoteAction} className="a-panel a-form">{id_}<Field label={t.internalNote}><textarea name="internalNote" rows={2} defaultValue={o.internalNote} dir="auto" /></Field><div><button className="a-btn">{t.save}</button></div></form>

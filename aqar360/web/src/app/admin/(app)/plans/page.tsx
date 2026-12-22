@@ -6,7 +6,7 @@ import { planText, type PlanText } from "@/admin/plan-text";
 import { putTermsInForce, saveChannel, saveMoney, savePlan, savePrices, saveTerms, undoPlanChange } from "@/app/admin/plan-actions";
 import { CHANNEL_MODES, PLAN_KEYS } from "@/db/schema";
 import { requireApp } from "@/lib/auth";
-import { listOrders, STAGE_NAMES } from "@/lib/plan-orders";
+import { listOrders, ordersOverview, STAGE_NAMES } from "@/lib/plan-orders";
 import { belowCost, calcPrice, type Channel, internalPlans, priceTable, recentChanges, termsList } from "@/lib/plans";
 
 const TABS = ["orders", "plans", "prices", "channels", "terms", "history"] as const;
@@ -39,9 +39,13 @@ export default async function PlansPage({ searchParams }: { searchParams: Promis
 }
 
 async function Orders({ t, lang }: { t: PlanText; lang: "ar" | "en" }) {
-  const rows = await listOrders();
+  const [rows, sum] = await Promise.all([listOrders(), ordersOverview()]);
+  const omr = (n: number) => `${n.toFixed(3)} OMR`;
   return (
     <section className="a-panel">
+      {rows.length > 0 && <p>{([[t.paidOrders, sum.paid], [t.liveNow, sum.live], [t.inMatch, sum.matching], [t.income, omr(sum.income)], [t.budget, omr(sum.budget)], [t.spent, omr(sum.cost)]] as const)
+        .map(([k, v]) => <span key={k} style={{ marginInlineEnd: 18, display: "inline-block" }}>{k}: <strong dir="ltr">{v}</strong></span>)}
+        <a className="a-btn small" href="/admin/export/plan-orders" download>{t.exportCsv}</a></p>}
       <p className="a-muted">{t.payReady}</p>
       {!rows.length ? <p>{t.noOrders}</p> : (
         <div className="a-scroll" style={{ overflowX: "auto" }}><table className="a-table">
@@ -124,6 +128,9 @@ async function Prices({ t, lang }: { t: PlanText; lang: "ar" | "en" }) {
           <Field label={t.usd}><input name="usdRate" inputMode="decimal" defaultValue={money.usdRate ?? ""} dir="ltr" /></Field>
           <Field label={t.markup}><input name="usdMarkupPct" inputMode="decimal" defaultValue={money.usdMarkupPct ?? ""} dir="ltr" /></Field>
           <Field label={t.management}><input name="managementPct" inputMode="decimal" defaultValue={money.managementPct ?? ""} dir="ltr" /></Field>
+          <Field label={t.payPct}><input name="payPct" inputMode="decimal" defaultValue={money.payPct ?? ""} dir="ltr" /></Field>
+          <Field label={t.payFixed}><input name="payFixed" inputMode="decimal" defaultValue={money.payFixed ?? ""} dir="ltr" /></Field>
+          <Field label={t.payVat}><input name="payVatPct" inputMode="decimal" defaultValue={money.payVatPct ?? ""} dir="ltr" /></Field>
         </div>
         <div><button className="a-btn primary">{t.save}</button></div>
       </form>

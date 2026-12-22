@@ -23,7 +23,7 @@ export type Price = typeof planPrices.$inferSelect;
 const r3 = (n: number) => Math.round((n + Number.EPSILON) * 1000) / 1000;
 
 /** The website sections, forms and menus read cached content: a change must show at once. Outside Next (tests) this is a no-op. */
-async function refreshSite() {
+export async function refreshSite() {
   try {
     const { revalidateTag } = await import("next/cache");
     revalidateTag("aqar-content");
@@ -71,18 +71,20 @@ export async function approvedTerms(purpose: PlanPurpose) {
 }
 
 // ---- Internal prices ---------------------------------------------------------------------------------------------
-export type PlanMoney = { usdRate: number | null; usdMarkupPct: number | null; managementPct: number | null };
+export type PlanMoney = { usdRate: number | null; usdMarkupPct: number | null; managementPct: number | null;
+  /** What the card provider keeps from each payment: a percentage, a fixed amount and the tax on that fee. */
+  payPct: number | null; payFixed: number | null; payVatPct: number | null };
 const MONEY_KEY = "planMoney";
 export async function planMoney(): Promise<PlanMoney> {
   const [row] = await db.select().from(settings).where(eq(settings.key, MONEY_KEY));
   const v = (row?.value ?? {}) as Partial<PlanMoney>;
   const n = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? x : null);
-  return { usdRate: n(v.usdRate), usdMarkupPct: n(v.usdMarkupPct), managementPct: n(v.managementPct) };
+  return { usdRate: n(v.usdRate), usdMarkupPct: n(v.usdMarkupPct), managementPct: n(v.managementPct), payPct: n(v.payPct), payFixed: n(v.payFixed), payVatPct: n(v.payVatPct) };
 }
 
 export type Calc = {
   total: number | null; // null when something needed is not entered yet
-  production: number | null; marketing: number; management: number;
+  production: number | null; marketing: number; management: number; fees: number;
   lines: { key: string; name: string; perMonth: number }[];
   missing: string[]; // needed before there is a total
   notIncluded: string[]; // platforms whose fee is not entered: the total does not cover them
@@ -126,8 +128,13 @@ export function calcPrice(plan: Plan, channels: Channel[], money: PlanMoney, pur
   const marketing = lines.reduce((sum, l) => sum + l.perMonth, 0);
   const management = marketing * ((money.managementPct ?? 0) / 100);
   const production = withProduction ? plan.productionPrice : 0;
-  const total = missing.length ? null : r3((production ?? 0) + (marketing + management) * (days / 30));
-  return { total, production, marketing: r3(marketing), management: r3(management), lines: lines.map((l) => ({ ...l, perMonth: r3(l.perMonth) })), missing, notIncluded };
+  const cost = (production ?? 0) + (marketing + management) * (days / 30);
+  // The card fee is taken from the whole amount paid, so the total is solved for: after the fee, the cost is still covered.
+  const feeVat = 1 + (money.payVatPct ?? 0) / 100, share = ((money.payPct ?? 0) / 100) * feeVat;
+  if (money.payPct == null && money.payFixed == null) notIncluded.push("card payment fee");
+  const full = share < 1 ? (cost + (money.payFixed ?? 0) * feeVat) / (1 - share) : cost;
+  const total = missing.length ? null : r3(full);
+  return { total, production, marketing: r3(marketing), management: r3(management), fees: r3(full - cost), lines: lines.map((l) => ({ ...l, perMonth: r3(l.perMonth) })), missing, notIncluded };
 }
 
 /** Everything about the plans, for the admin only. */

@@ -14,10 +14,10 @@ import { Check, Field, SelectInput, TextInput } from "./fields";
 
 const T = {
   ar: { property: "عقارك", sale: "بيع", rent: "تأجير", location: "الموقع", find: "ابحث عن المنطقة", howLong: "مدة التسويق", days: "يوم", pick: "اختر الباقة", get: "ماذا تحصل عليه؟", paid: "التسويق المدفوع", also: "إدراج ونشر عضوي",
-    saleOnly: "للبيع فقط", rentOnly: "للإيجار فقط", later: "السعر يظهر حسب عقارك", total: "إجمالي طلبك", omr: "ر.ع", you: "بياناتك", email: "البريد الإلكتروني", own: "أقر بأني مالك العقار أو مفوّض من مالكه", terms: "قرأت وأوافق على", privacy: "اطلعت على", policy: "سياسة الخصوصية",
+    summary: "ملخص طلبك", saleOnly: "للبيع فقط", rentOnly: "للإيجار فقط", later: "السعر يظهر حسب عقارك", total: "إجمالي طلبك", omr: "ر.ع", you: "بياناتك", email: "البريد الإلكتروني", own: "أقر بأني مالك العقار أو مفوّض من مالكه", terms: "قرأت وأوافق على", privacy: "اطلعت على", policy: "سياسة الخصوصية",
     offers: "أرغب بالعروض مستقبلا (اختياري)", send: "إرسال الطلب", pay: "تأكيد والانتقال للدفع", choose: "اختر الغرض والمدة والباقة أولا.", done: "استلمنا طلبك", doneText: "سيراجع فريقنا طلبك ويؤكد لك السعر. تابع طلبك من صفحته الخاصة:", number: "رقم الطلب", follow: "متابعة الطلب", desc: "وصف مختصر للعقار", agreementLater: "نرسل لك الاتفاقية والسعر للموافقة عليهما قبل أي دفع." },
   en: { property: "Your property", sale: "Sale", rent: "Rent", location: "Location", find: "Search for the area", howLong: "How long?", days: "days", pick: "Choose a package", get: "What you get", paid: "Paid ads", also: "Also published on",
-    saleOnly: "sale only", rentOnly: "rent only", later: "The price depends on your property", total: "Your total", omr: "OMR", you: "Your details", email: "Email", own: "I own this property or am authorised by its owner", terms: "I have read and accept the", privacy: "I have read the", policy: "privacy policy",
+    summary: "Your order", saleOnly: "sale only", rentOnly: "rent only", later: "The price depends on your property", total: "Your total", omr: "OMR", you: "Your details", email: "Email", own: "I own this property or am authorised by its owner", terms: "I have read and accept the", privacy: "I have read the", policy: "privacy policy",
     offers: "I would like to receive offers (optional)", send: "Send the order", pay: "Confirm and continue to payment", choose: "Choose sale or rent, the period and a package first.", done: "We received your order", doneText: "Our team will review it and confirm the price. Follow your order on its private page:", number: "Order number", follow: "Follow the order", desc: "Short description", agreementLater: "We will send you the agreement and the price to accept before any payment." },
 };
 const tick = <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>;
@@ -127,7 +127,7 @@ export function PlanForm({ lang, dict, plans, types, agreements, captcha }: { la
       <Check name="privacy" required errors={errors} label={<>{t.privacy} <Link href={`/${lang}/legal/privacy`} target="_blank">{t.policy}</Link></>} />
       <Check name="offers" errors={errors} label={t.offers} />
       {captcha && turnstileSiteKey && <Turnstile />}
-      {total != null && <p className="mksum" role="status">{t.total}: <strong>{total} {t.omr}</strong></p>}
+      {purpose && days > 0 && picked && <p className="mksum" role="status">{t.summary}: {picked.name} · {t[purpose]} · {days} {t.days}{total != null && <> · {t.total}: <strong>{total} {t.omr}</strong></>}</p>}
       {error && <div className="form-error" role="alert">{error}</div>}
       <button className="btn primary" type="submit" disabled={busy}>{busy ? f.submitting : total != null && agreement ? t.pay : t.send}</button>
     </form>

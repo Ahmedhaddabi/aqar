@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { db } from "@/db";
 import {
-  activities, areas, consents, contacts, invoices, marketListings, matches, OPEN_STATUSES, ORDER_STAGES, type OrderStage, PLAN_KEYS, PLAN_PURPOSES,
+  activities, areas, consents, contacts, expenses, invoices, marketListings, matches, OPEN_STATUSES, ORDER_STAGES, type OrderStage, PLAN_KEYS, PLAN_PURPOSES,
   planChannels, type PlanKey, planOrderEvents, planOrders, planOrderTasks, type PlanPurpose, planReports, planTerms, properties, requests,
 } from "@/db/schema";
 
@@ -20,7 +20,7 @@ import { sendMessage } from "./messages";
 import { notify } from "./notify";
 import { areaForText } from "./oman-places";
 import { locationName, PLAN_LOCATIONS } from "./plan-locations";
-import { approvedTerms, publicPlans, publishedPrice } from "./plans";
+import { approvedTerms, calcPrice, internalPlans, publicPlans, publishedPrice, refreshSite } from "./plans";
 import { recordOut, sendText, waReady, windowOpen } from "./whatsapp";
 
 export type Order = typeof planOrders.$inferSelect;
@@ -167,6 +167,13 @@ export async function offeredPrice(order: Order) {
   return order.total ?? (order.renewalOf ? null : await publishedPrice(order.planKey, order.purpose, order.days));
 }
 
+/** What the calculator says for this order today (internal). A renewal has no production in it. */
+export async function orderCalc(order: Pick<Order, "planKey" | "purpose" | "days" | "renewalOf">) {
+  const { plans, channels, money } = await internalPlans();
+  const plan = plans.find((p) => p.key === order.planKey);
+  return plan ? calcPrice(plan, channels, money, order.purpose, order.days, { production: !order.renewalOf }) : null;
+}
+
 /** Fixes the price in the order and makes its invoice. Only once: a second call returns the invoice already made. */
 async function lockPrice(order: Order, total: number) {
   const design = await invoiceDesign();
@@ -174,9 +181,11 @@ async function lockPrice(order: Order, total: number) {
   // The price shown is the final total, so any VAT is inside it.
   const subtotal = vat ? r3(total / (1 + vat / 100)) : total;
   const s = order.snapshot as { name?: string };
+  const calc = await orderCalc(order);
+  const budget = calc && !calc.missing.length ? r3(calc.marketing * (order.days / 30)) : null;
   const p = order.purpose === "sale" ? { ar: "بيع", en: "Sale" } : { ar: "تأجير", en: "Rent" };
   await db.transaction(async (tx) => {
-    const [mine] = await tx.update(planOrders).set({ total, stage: "awaiting_payment", stageAt: new Date(), updatedAt: new Date() })
+    const [mine] = await tx.update(planOrders).set({ total, budget, stage: "awaiting_payment", stageAt: new Date(), updatedAt: new Date() })
       .where(and(eq(planOrders.id, order.id), isNull(planOrders.invoiceId), eq(planOrders.stage, "new"))).returning();
     if (!mine) return;
     const today = new Date(Date.now() + 4 * 3_600_000);
@@ -285,6 +294,24 @@ export async function sendPriceAdvice(orderId: number, low: number, high: number
     : `We prepared price guidance for your property in order ${order.number}. It is your decision: take the suggested price or keep yours.`, "plan_update", `plan_advice:${Date.now()}`);
   return { ok: true as const, told };
 }
+/** The owner changes their own asking price during the campaign: the listing follows, and staff update the ads. */
+export async function changeAskingPrice(orderId: number, price: number) {
+  const order = await orderById(orderId);
+  if (!order || !["matching", "production", "live", "paused"].includes(order.stage)) return { ok: false as const, error: "not_open" };
+  if (!(Number.isFinite(price) && price > 0 && price <= 100_000_000)) return { ok: false as const, error: "invalid" };
+  const details = (order.details ?? {}) as Record<string, unknown>;
+  const before = Number(details.asking_price) || null;
+  if (before === r3(price)) return { ok: true as const };
+  await db.update(planOrders).set({ details: { ...details, asking_price: r3(price) }, updatedAt: new Date() }).where(eq(planOrders.id, orderId));
+  if (order.propertyId) {
+    await db.update(properties).set({ ...(order.purpose === "sale" ? { salePrice: r3(price) } : { rentPrice: r3(price) }), updatedAt: new Date() }).where(eq(properties.id, order.propertyId));
+    await matchSupply({ propertyIds: [order.propertyId] }); await refreshSite();
+  }
+  await addOrderEvent(orderId, "owner_price", `${r3(price)} OMR`, { public: true, data: { before } });
+  await staff(order, "plan_price", `owner changed the price${before ? ` from ${before}` : ""} to ${r3(price)} OMR: update the ads`);
+  await tellAdminToo(`الطلب ${order.number}: المالك غيّر سعر العقار${before ? ` من ${before}` : ""} إلى ${r3(price)} ر.ع. تحدث السعر في الموقع، ويبقى تحديث الإعلانات.`);
+  return { ok: true as const };
+}
 /** The owner's decision is recorded; the price only changes when they chose one inside the suggested range. */
 export async function choosePrice(orderId: number, choice: "suggested" | "keep", price?: number) {
   const order = await orderById(orderId);
@@ -296,7 +323,7 @@ export async function choosePrice(orderId: number, choice: "suggested" | "keep",
     ...(choice === "suggested" ? { details: { ...details, asking_price: r3(price!) } } : {}), updatedAt: new Date() }).where(eq(planOrders.id, orderId));
   if (choice === "suggested" && order.propertyId) {
     await db.update(properties).set({ ...(order.purpose === "sale" ? { salePrice: r3(price!) } : { rentPrice: r3(price!) }), updatedAt: new Date() }).where(eq(properties.id, order.propertyId));
-    await matchSupply({ propertyIds: [order.propertyId] });
+    await matchSupply({ propertyIds: [order.propertyId] }); await refreshSite();
   }
   await addOrderEvent(orderId, "price_choice", choice === "suggested" ? `${r3(price!)} OMR` : "", { public: true, data: { choice, before: details.asking_price ?? null } });
   await staff(order, "plan_price", choice === "suggested" ? `owner chose ${r3(price!)} OMR` : "owner keeps their price");
@@ -342,13 +369,13 @@ async function addTasks(order: Order, kind: "start" | "stop" | "produce") {
   } else {
     // Only what was really started needs stopping.
     const started = await db.select().from(planOrderTasks).where(and(eq(planOrderTasks.orderId, order.id), eq(planOrderTasks.kind, "start"), isNotNull(planOrderTasks.doneAt)));
-    rows = started.map((t) => ({ orderId: order.id, kind, channelKey: t.channelKey, titleAr: t.titleAr.replace("تشغيل", "إيقاف"), titleEn: t.titleEn.replace("Start", "Stop") }));
+    rows = started.map((t) => ({ orderId: order.id, kind, channelKey: t.channelKey, ref: t.ref, titleAr: t.titleAr.replace("تشغيل", "إيقاف"), titleEn: t.titleEn.replace("Start", "Stop") }));
   }
   if (rows.length) await db.insert(planOrderTasks).values(rows).onConflictDoNothing();
   return rows.length;
 }
 
-export async function moveOrder(orderId: number, to: OrderStage, by: string, reason = ""): Promise<{ ok: true; note?: string } | { ok: false; error: string }> {
+export async function moveOrder(orderId: number, to: OrderStage, by: string, reason = "", outcome?: "sold" | "rented"): Promise<{ ok: true; note?: string } | { ok: false; error: string }> {
   const order = await orderById(orderId);
   if (!order) return { ok: false, error: "no such order" };
   if (!(ORDER_STAGES as readonly string[]).includes(to)) return { ok: false, error: "no such stage" };
@@ -364,18 +391,22 @@ export async function moveOrder(orderId: number, to: OrderStage, by: string, rea
     if (!order.liveAt) { set.liveAt = now; set.endsAt = new Date(now.getTime() + order.days * DAY); set.availableConfirmedAt = now; } // the period starts when the campaign starts
     else if (order.stage === "paused" && order.endsAt) set.endsAt = new Date(order.endsAt.getTime() + (now.getTime() - order.stageAt.getTime())); // paused days are given back
   }
-  if (to === "done" || to === "cancelled") { set.closedAt = now; set.closeReason = reason.slice(0, 500) || null; }
+  if (to === "done" || to === "cancelled") { set.closedAt = now; set.closeReason = [outcome, reason.trim()].filter(Boolean).join(" · ").slice(0, 500) || null; }
   const [moved] = await db.update(planOrders).set(set).where(and(eq(planOrders.id, orderId), eq(planOrders.stage, order.stage))).returning();
   if (!moved) return { ok: false, error: "the order was just changed by someone else, look again" };
   if (to === "matching") {
     const propertyId = await ensureProperty(moved);
-    await matchSupply({ propertyIds: [propertyId] });
+    await matchSupply({ propertyIds: [propertyId] }); await refreshSite();
     note = `${(await fittingCustomers(propertyId)).length} of our customers fit`;
   }
   if (to === "production") await addTasks(moved, "produce");
   if (to === "live") await addTasks(moved, "start");
   if (to === "done" || to === "cancelled") {
     const n = await addTasks(moved, "stop");
+    if (to === "done" && outcome && moved.propertyId) {
+      await db.update(properties).set({ status: outcome, updatedAt: now }).where(eq(properties.id, moved.propertyId));
+      await matchSupply({ propertyIds: [moved.propertyId] }); await refreshSite(); // it is no longer suggested to anyone
+    }
     if (n) note = `${n} platforms to stop: tick each one after it is really stopped`;
     if (to === "cancelled" && moved.invoiceId) {
       // An unpaid invoice is cancelled with the order; money already received is a decision for a person.
@@ -383,7 +414,11 @@ export async function moveOrder(orderId: number, to: OrderStage, by: string, rea
       if (!gone) note = [note, "money was received for this order: decide about it in Invoices"].filter(Boolean).join(". ");
     }
   }
-  await addOrderEvent(orderId, "stage", reason, { public: true, by, data: { from: order.stage, to } });
+  if (to === "done" && moved.propertyId) {
+    const v = await cancelGoneViewings(moved);
+    if (v) note = [note, v].filter(Boolean).join(". ");
+  }
+  await addOrderEvent(orderId, "stage", [outcome, reason].filter(Boolean).join(" · "), { public: true, by, data: { from: order.stage, to } });
   await audit("plan_order_stage", "plan_order", orderId, { from: order.stage, to, by });
   if (["live", "done", "production"].includes(to)) {
     await tellOwner(moved, order.language === "ar" ? `طلبك ${order.number}: ${STAGE_NAMES[to].ar}.` : `Your order ${order.number}: ${STAGE_NAMES[to].en}.`, "plan_update", `plan_stage:${to}`);
@@ -391,25 +426,93 @@ export async function moveOrder(orderId: number, to: OrderStage, by: string, rea
   return { ok: true, note };
 }
 
-export async function tickTask(taskId: number, done: boolean, by: string) {
-  const [t] = await db.update(planOrderTasks).set({ doneAt: done ? new Date() : null, doneBy: done ? by : null }).where(eq(planOrderTasks.id, taskId)).returning();
-  if (t) await addOrderEvent(t.orderId, "task", `${done ? "✓" : "✗"} ${t.titleEn}`, { by });
+/** People with a booked viewing of a property that was sold or rented: the viewing is cancelled and they are told, or staff are asked to call. */
+async function cancelGoneViewings(order: Order) {
+  const [p] = await db.select().from(properties).where(eq(properties.id, order.propertyId!));
+  if (!p || (p.status !== "sold" && p.status !== "rented")) return "";
+  const rows = await db.select({ a: activities, c: contacts, lang: requests.language }).from(activities).innerJoin(contacts, eq(activities.contactId, contacts.id)).leftJoin(requests, eq(activities.requestId, requests.id))
+    .where(and(eq(activities.propertyId, p.id), eq(activities.type, "viewing"), eq(activities.done, false), gte(activities.dueAt, new Date())));
+  const call: string[] = [];
+  for (const { a, c, lang } of rows) {
+    await db.update(activities).set({ done: true, result: "cancelled" }).where(eq(activities.id, a.id));
+    let told = false;
+    if (c.phone && (await waReady().catch(() => false)) && (await windowOpen(c.id))) {
+      const body = lang === "en" ? `Sorry, property ${p.code} is no longer available, so we cancelled your viewing. Would you like us to suggest similar options?`
+        : `نعتذر منك، العقار ${p.code} ما عاد متاح، فألغينا موعد المعاينة. تحب نقترح لك خيارات مشابهة؟`;
+      const result = await sendText(c.phone, body);
+      await recordOut(c.id, c.phone, body, result, null, { bot: true });
+      told = result.ok;
+    }
+    if (!told) call.push(c.name);
+  }
+  if (call.length) await staff(order, "plan_viewings", `viewings cancelled, call to tell them: ${call.join(", ")}`, `plan_viewings:${order.id}`);
+  return rows.length ? `${rows.length} viewings cancelled${call.length ? `, call to tell: ${call.join(", ")}` : ", customers told on WhatsApp"}` : "";
+}
+
+/** The finished files (without AQAR's branding): the owner is told and can download them for 3 months. */
+export async function sendFiles(orderId: number, url: string, by: string) {
+  const order = await orderById(orderId);
+  if (!order || ["new", "awaiting_payment", "cancelled"].includes(order.stage)) return { ok: false as const, error: "not possible at this stage" };
+  if (!/^https:\/\/[^\s]{4,500}$/.test(url)) return { ok: false as const, error: "give a link that starts with https://" };
+  await db.update(planOrders).set({ filesUrl: url, filesAt: new Date(), updatedAt: new Date() }).where(eq(planOrders.id, orderId));
+  await addOrderEvent(orderId, "files_ready", "", { public: true, by });
+  await tellOwner(order, order.language === "ar" ? `ملفات عقارك النهائية في الطلب ${order.number} جاهزة. تستطيع تحميلها من صفحة طلبك خلال 3 أشهر.`
+    : `The final files for your order ${order.number} are ready. You can download them from your order page for 3 months.`, "plan_update", `plan_files:${Date.now()}`);
+  return { ok: true as const };
+}
+export const filesOpenUntil = (o: Pick<Order, "filesAt">) => { if (!o.filesAt) return null; const d = new Date(o.filesAt); d.setMonth(d.getMonth() + 3); return d; };
+
+/** Money of one order, for staff only: what came in, what the ads should cost, and what was really spent (Expenses). */
+export async function orderMoney(order: Order) {
+  const [spent, [inv]] = await Promise.all([
+    db.select().from(expenses).where(eq(expenses.planOrderId, order.id)).orderBy(expenses.id),
+    order.invoiceId ? db.select().from(invoices).where(eq(invoices.id, order.invoiceId)) : Promise.resolve([]),
+  ]);
+  const cost = r3(spent.reduce((n, x) => n + x.amount, 0));
+  const income = order.paidAt && inv ? r3(inv.total - inv.vatTotal) : 0;
+  return { spent, cost, income, budget: order.budget, left: r3(income - cost) };
+}
+export async function addOrderCost(orderId: number, input: { description: string; amount: number; category: "marketing" | "photography" | "other"; spentOn: string; paidFrom: "bank" | "petty_cash" | "card" }, userId: number, by: string) {
+  const order = await orderById(orderId);
+  if (!order || !(input.amount > 0 && input.amount < 1_000_000) || !input.description.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(input.spentOn)) return { ok: false as const, error: "give what it was for, the amount and the date" };
+  const [row] = await db.insert(expenses).values({ ...input, amount: r3(input.amount), description: `${order.number}: ${input.description.trim().slice(0, 250)}`, planOrderId: orderId, createdBy: userId }).returning();
+  await audit("expense_added", "expense", row.id, { amount: row.amount, order: order.number, by }, userId);
+  return { ok: true as const };
+}
+/** The numbers above the order list. */
+export async function ordersOverview() {
+  const rows = await db.select().from(planOrders);
+  const paid = rows.filter((o) => o.paidAt);
+  const [[money], [cost]] = await Promise.all([
+    db.select({ n: sql<number>`coalesce(sum(${invoices.total} - ${invoices.vatTotal}), 0)::float` }).from(planOrders).innerJoin(invoices, eq(planOrders.invoiceId, invoices.id)).where(isNotNull(planOrders.paidAt)),
+    db.select({ n: sql<number>`coalesce(sum(${expenses.amount}), 0)::float` }).from(expenses).where(isNotNull(expenses.planOrderId)),
+  ]);
+  return { paid: paid.length, live: rows.filter((o) => o.stage === "live").length, matching: rows.filter((o) => o.stage === "matching").length,
+    income: r3(money.n), budget: r3(paid.reduce((n, o) => n + (o.budget ?? 0), 0)), cost: r3(cost.n) };
+}
+
+/** Staff tick a job, note the campaign number, or write why it is not done yet and when to look again. */
+export async function tickTask(taskId: number, done: boolean, by: string, more: { ref?: string; note?: string; checkOn?: string } = {}) {
+  const [t] = await db.update(planOrderTasks).set({ doneAt: done ? new Date() : null, doneBy: done ? by : null,
+    ...(more.ref !== undefined ? { ref: more.ref.slice(0, 200) || null } : {}), ...(more.note !== undefined ? { note: more.note.slice(0, 500) || null } : {}),
+    ...(more.checkOn !== undefined ? { checkOn: !done && /^\d{4}-\d{2}-\d{2}$/.test(more.checkOn) ? more.checkOn : null } : {}) }).where(eq(planOrderTasks.id, taskId)).returning();
+  if (t) await addOrderEvent(t.orderId, "task", [`${done ? "✓" : "✗"} ${t.titleEn}`, t.ref, t.note, t.checkOn && `check again ${t.checkOn}`].filter(Boolean).join(" · "), { by });
   return t ?? null;
 }
 
 // ---- 6. Availability, reports, renewal ---------------------------------------------------------------------------------
-/** The owner says whether the property is still available (their order page). */
-export async function confirmAvailable(orderId: number, available: boolean) {
+/** The owner says whether the property is still available, or that it was sold or rented (order page, WhatsApp). Staff confirm the closing. */
+export async function confirmAvailable(orderId: number, available: boolean, why?: "sold" | "rented") {
   const order = await orderById(orderId);
   if (!order || !["live", "paused", "production", "matching"].includes(order.stage)) return { ok: false as const };
   await db.update(planOrders).set({ availableConfirmedAt: available ? new Date() : order.availableConfirmedAt, availableAskedAt: null, updatedAt: new Date() }).where(eq(planOrders.id, orderId));
-  await addOrderEvent(orderId, available ? "available" : "not_available", "", { public: true });
+  await addOrderEvent(orderId, available ? "available" : "not_available", why ?? "", { public: true });
   if (available) {
     if (order.propertyId) await unhide(order);
   } else {
-    if (order.propertyId) { await db.update(properties).set({ status: "hidden", updatedAt: new Date() }).where(and(eq(properties.id, order.propertyId), eq(properties.status, "available"))); await matchSupply({ propertyIds: [order.propertyId] }); }
-    await staff(order, "plan_unavailable", "owner says it is no longer available: close the order and stop the ads");
-    await tellAdminToo(`الطلب ${order.number}: المالك يقول العقار لم يعد متاحا. أوقفنا عرضه، ويبقى إيقاف الإعلانات وإغلاق الطلب.`);
+    if (order.propertyId) { await db.update(properties).set({ status: "hidden", updatedAt: new Date() }).where(and(eq(properties.id, order.propertyId), eq(properties.status, "available"))); await matchSupply({ propertyIds: [order.propertyId] }); await refreshSite(); }
+    await staff(order, "plan_unavailable", `owner says it ${why ? `was ${why}` : "is no longer available"}: close the order and stop the ads`);
+    await tellAdminToo(`الطلب ${order.number}: المالك يقول العقار ${why === "sold" ? "تم بيعه" : why === "rented" ? "تم تأجيره" : "لم يعد متاحا"}. أوقفنا عرضه، ويبقى إيقاف الإعلانات وإغلاق الطلب.`);
   }
   return { ok: true as const };
 }
@@ -418,19 +521,21 @@ async function unhide(order: Order) {
   const [last] = await db.select().from(planOrderEvents).where(and(eq(planOrderEvents.orderId, order.id), inArray(planOrderEvents.kind, [HIDDEN, "shown_again", "not_available"]))).orderBy(desc(planOrderEvents.id)).limit(1);
   if (!last || last.kind === "shown_again") return;
   await db.update(properties).set({ status: "available", updatedAt: new Date() }).where(and(eq(properties.id, order.propertyId!), eq(properties.status, "hidden")));
-  await matchSupply({ propertyIds: [order.propertyId!] });
+  await matchSupply({ propertyIds: [order.propertyId!] }); await refreshSite();
   await addOrderEvent(order.id, "shown_again");
 }
 
 /** Enquiries and viewings for the order's property in a period, counted from our own records. */
 export async function countsFor(order: Order, from: Date, to: Date) {
-  if (!order.propertyId) return { enquiries: 0, viewings: 0 };
-  const [[asked], [seen]] = await Promise.all([
-    db.select({ n: count() }).from(requests).where(and(eq(requests.interestPropertyId, order.propertyId), gte(requests.createdAt, from), lt(requests.createdAt, to))),
+  if (!order.propertyId) return { enquiries: 0, qualified: 0, viewings: 0 };
+  const mine = and(eq(requests.interestPropertyId, order.propertyId), gte(requests.createdAt, from), lt(requests.createdAt, to));
+  const [[asked], [good], [seen]] = await Promise.all([
+    db.select({ n: count() }).from(requests).where(mine),
+    db.select({ n: count() }).from(requests).where(and(mine, inArray(requests.status, ["working", "viewing", "offer", "won"]))), // our team talked to them and it is a real need
     db.select({ n: count() }).from(activities).where(and(eq(activities.propertyId, order.propertyId), eq(activities.type, "viewing"), eq(activities.done, true),
       sql`coalesce(${activities.result}, '') not in ('cancelled', 'no_show')`, gte(activities.dueAt, from), lt(activities.dueAt, to))),
   ]);
-  return { enquiries: asked.n, viewings: seen.n };
+  return { enquiries: asked.n, qualified: good.n, viewings: seen.n };
 }
 
 /** A renewal is a new order for marketing only, on the same property. Its price is set by staff; nothing renews by itself. */
@@ -466,13 +571,21 @@ export async function saveReport(orderId: number, from: string, to: string, chan
 
 /** Once a day (cron): the end of the 24-hour match, availability checks, reports due and the end of the period. Touches plan orders only. */
 export async function runPlanOrders(now = new Date()) {
-  const done = { matched: 0, asked: 0, hidden: 0, reports: 0, ended: 0, closed: 0 };
+  const done = { matched: 0, asked: 0, hidden: 0, reports: 0, ended: 0, closed: 0, renew: 0, stops: 0 };
   const day = now.toISOString().slice(0, 10);
   const waiting = await db.select().from(planOrders).where(and(eq(planOrders.stage, "matching"), lt(planOrders.matchUntil, now)));
   for (const o of waiting) {
     const fits = o.propertyId ? await fittingCustomers(o.propertyId) : [];
     if (fits.length) await staff(o, "plan_match", `${fits.length} of our customers fit: talk to them, or start filming`, `plan_match:${o.id}`);
     else { await moveOrder(o.id, "production", "System", "no matching customer in 24 hours"); done.matched++; await staff(o, "plan_match", "nobody in our list fits: filming can start", `plan_match:${o.id}`); }
+  }
+  // An ad that should have stopped is never forgotten: staff hear about it every day until it is ticked (or until the day they chose).
+  const open = await db.select({ t: planOrderTasks, o: planOrders }).from(planOrderTasks).innerJoin(planOrders, eq(planOrderTasks.orderId, planOrders.id))
+    .where(and(eq(planOrderTasks.kind, "stop"), isNull(planOrderTasks.doneAt), lt(planOrderTasks.createdAt, new Date(now.getTime() - DAY / 2))));
+  for (const id of new Set(open.filter(({ t }) => !t.checkOn || t.checkOn <= day).map(({ o }) => o.id))) {
+    const mine = open.filter(({ t, o }) => o.id === id && (!t.checkOn || t.checkOn <= day));
+    await staff(mine[0].o, "plan_stop", `still not stopped: ${mine.map(({ t }) => t.titleEn.replace("Stop: ", "") + (t.ref ? ` (${t.ref})` : "")).join(", ")}`, `plan_stop:${id}:${day}`);
+    done.stops++;
   }
   const live = await db.select({ o: planOrders, status: properties.status }).from(planOrders).leftJoin(properties, eq(planOrders.propertyId, properties.id)).where(eq(planOrders.stage, "live"));
   for (const { o, status } of live) {
@@ -487,13 +600,23 @@ export async function runPlanOrders(now = new Date()) {
       if (r.ok) { done.ended++; await staff(o, "plan_done", "the period ended: stop the ads and send the closing report", `plan_done:${o.id}`); }
       continue;
     }
+    // The renewal link goes out once, 5 days before the end. Nothing renews by itself.
+    if (o.endsAt && status === "available" && o.endsAt.getTime() - now.getTime() <= 5 * DAY) {
+      const [had] = await db.select({ id: planOrderEvents.id }).from(planOrderEvents).where(and(eq(planOrderEvents.orderId, o.id), eq(planOrderEvents.kind, "renew_offer"))).limit(1);
+      if (!had) {
+        const told = await tellOwner(o, o.language === "ar" ? `مدة تسويق عقارك في الطلب ${o.number} تنتهي قريبا. إذا تحب تكمل، تقدر تطلب التجديد من صفحة طلبك: تسويق فقط بدون إنتاج جديد، ولا يوجد تجديد تلقائي.`
+          : `The marketing period of your order ${o.number} ends soon. If you would like to continue, you can ask to renew on your order page: marketing only, no new filming, and nothing renews by itself.`, "plan_update", "plan_renew");
+        await addOrderEvent(o.id, "renew_offer", told ? "" : "no message could be sent: call the owner");
+        done.renew++;
+      }
+    }
     const liveDays = Math.floor((now.getTime() - (o.liveAt?.getTime() ?? now.getTime())) / DAY);
     if (liveDays >= 30 && liveDays % 30 === 0) { await staff(o, "plan_report", `report for the last 30 days is due`, `plan_report:${o.id}:${liveDays}`); done.reports++; }
     // Still available? 7 days after going live, then every 7 days for rent and 14 for sale.
     if (o.availableAskedAt) {
       if (now.getTime() - o.availableAskedAt.getTime() >= 2 * DAY && status === "available" && o.propertyId) {
         await db.update(properties).set({ status: "hidden", updatedAt: now }).where(eq(properties.id, o.propertyId));
-        await matchSupply({ propertyIds: [o.propertyId] });
+        await matchSupply({ propertyIds: [o.propertyId] }); await refreshSite();
         await addOrderEvent(o.id, HIDDEN);
         await staff(o, "plan_unconfirmed", "owner has not confirmed availability for 48 hours: it is hidden until they do. Call them", `plan_unconfirmed:${o.id}:${o.availableAskedAt.toISOString().slice(0, 10)}`);
         done.hidden++;

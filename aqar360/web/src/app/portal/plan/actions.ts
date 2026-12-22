@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { db } from "@/db";
 import { documents } from "@/db/schema";
 import { docLink, planLink, validPlanLink } from "@/lib/doc-link";
-import { acceptOffer, addOrderEvent, choosePrice, confirmAvailable, DETAIL_FIELDS, orderById, renewOrder, saveDetails } from "@/lib/plan-orders";
+import { acceptOffer, addOrderEvent, changeAskingPrice, choosePrice, confirmAvailable, DETAIL_FIELDS, orderById, renewOrder, saveDetails } from "@/lib/plan-orders";
 import { notify } from "@/lib/notify";
 import { uploadImage } from "@/lib/storage";
 
@@ -56,8 +56,14 @@ export async function priceAction(f: FormData) {
 }
 export async function availableAction(f: FormData) {
   const id = orderId(f);
-  const r = await confirmAvailable(id, f.get("available") === "yes");
+  const said = String(f.get("available"));
+  const r = await confirmAvailable(id, said === "yes", said === "sold" || said === "rented" ? said : undefined);
   back(id, r.ok ? "available" : "not_open");
+}
+export async function askingPriceAction(f: FormData) {
+  const id = orderId(f);
+  const r = await changeAskingPrice(id, Number(f.get("price")));
+  back(id, r.ok ? "price" : r.error);
 }
 export async function renewAction(f: FormData) {
   const id = orderId(f);
