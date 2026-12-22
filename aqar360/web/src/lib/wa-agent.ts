@@ -2706,6 +2706,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       if (forWomen ? /(طالبات|موظفات|بنات|نساء|حريم|women|female|ladies|girls)/i.test(near) : /(عوائل|عائلات|عائل[ةه]|عايل[ةه]|famil)/i.test(near)) continue;
       const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `The ${l.type}${l.area ? ` in ${l.area}` : ""}`;
       const say = lang === "ar" ? `${what} ${forWomen ? "للطالبات والموظفات بس" : "للعوائل بس"}.` : `${what} is ${forWomen ? "for women only (students and employees)" : "for families only"}.`;
+      // Said once in this chat is enough: not again under every later reply that links it.
+      if (before.includes(say.slice(0, 30))) continue;
       lines.splice(at, 0, say);
       text = lines.join("\n");
       (ctx.guard ??= []).push(`who it's for added (${l.code})`);
