@@ -1,5 +1,5 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
-import { typeIs, madeUpFact, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
+import { openRouterChat, typeIs, madeUpFact, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -200,6 +200,21 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   const np = madeUpFact("السعر المحدد للغرفة هو 175 ر.ع شهريًا، وما يقبل التفاوض.", { tools: "175", said: "", customer: "ممكن تنزلون الغرفة لـ 150؟", rules: "",
     listings: [{ code: "AQ-1003", area: "الخوض", areaNames: ["الخوض", "Al Khoudh"], priceOMR: 175, about: "غرفة مؤثثة بالكامل: 175 ر.ع شهريًا." }] as any });
   check("'175 ر.ع، وما يقبل التفاوض' with no such line in the listing is caught", np === "price policy", String(np));
+}
+{
+  // A provider 429 once, then a normal answer: the same request is sent again and the answer comes back.
+  const real = globalThis.fetch;
+  let n = 0;
+  globalThis.fetch = (async () => { n++; return n === 1
+    ? new Response(JSON.stringify({ error: { code: 429, message: "Provider returned error" } }), { status: 429 })
+    : new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 }); }) as typeof fetch;
+  const r = await openRouterChat("k", { model: "m", messages: [], max_tokens: 10, temperature: 0, provider: { require_parameters: true } }).catch((e) => ({ err: String(e) }));
+  check("a 429 from the provider is retried once and the reply comes through", n === 2 && (r as { choices?: unknown[] }).choices?.length === 1, JSON.stringify(r));
+  n = 0;
+  globalThis.fetch = (async () => { n++; return new Response(JSON.stringify({ error: { code: 400, message: "bad" } }), { status: 400 }); }) as typeof fetch;
+  const r2 = await openRouterChat("k", { model: "m", messages: [], max_tokens: 10, temperature: 0, provider: { require_parameters: true } }).catch((e) => String(e));
+  check("a 400 is not retried", n === 1 && /ai_400/.test(String(r2)), String(r2));
+  globalThis.fetch = real;
 }
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

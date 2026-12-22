@@ -714,13 +714,27 @@ export type ChatRequest = { model: string; messages: ChatMessage[]; tools?: type
   provider: { require_parameters: boolean }; response_format?: { type: "json_object" } };
 export type ChatResponse = { choices?: { finish_reason?: string; message?: { content?: string | null; tool_calls?: ToolCall[] } }[]; error?: { code?: number | string; message?: string } };
 
-export async function openRouterChat(apiKey: string, body: ChatRequest): Promise<ChatResponse> {
+export async function openRouterChat(apiKey: string, body: ChatRequest, attempt = 0): Promise<ChatResponse> {
+  try {
+    return await openRouterOnce(apiKey, body);
+  } catch (e) {
+    // A busy provider (429), a gateway hiccup (502/503/504) or a dropped connection: the same model again, shortly,
+    // up to twice, so a customer is not left without a reply because of one bad second at the provider.
+    const msg = String((e as Error)?.message ?? e);
+    const transient = /^ai_(429|502|503|504|408)\b/.test(msg) || /(fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|network)/i.test(msg);
+    if (!transient || attempt >= 2) throw e;
+    await new Promise((r) => setTimeout(r, attempt === 0 ? 1200 : 3000));
+    return openRouterChat(apiKey, body, attempt + 1);
+  }
+}
+
+async function openRouterOnce(apiKey: string, body: ChatRequest): Promise<ChatResponse> {
   const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(60_000),
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "X-Title": "AQAR WhatsApp agent" }, body: JSON.stringify(body) });
   const json = (await res.json().catch(() => ({}))) as ChatResponse;
   // Some providers serve a model but not every parameter (e.g. a forced tool choice): then any provider of it may answer.
   if (body.provider.require_parameters && String(json.error?.code ?? res.status) === "404" && /no endpoints/i.test(json.error?.message ?? "")) {
-    return openRouterChat(apiKey, { ...body, provider: { require_parameters: false } });
+    return openRouterOnce(apiKey, { ...body, provider: { require_parameters: false } });
   }
   // A failure can also arrive inside a normal 200 reply.
   const failed = json.error?.code ?? (res.ok ? null : res.status);
