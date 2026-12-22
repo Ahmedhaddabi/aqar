@@ -10,7 +10,7 @@ import { db } from "@/db";
 import { settings, waMessages } from "@/db/schema";
 import { siteUrl } from "@/lib/config";
 import { integrationConfig } from "@/lib/integrations";
-import { catalogFor, listen, madeUpFact } from "@/lib/wa-agent";
+import { catalogFor, customerReply, listen, madeUpFact } from "@/lib/wa-agent";
 import { everyChat, LAB_SUITE } from "@/lib/wa-agent-lab-suite";
 import { runAdminConversation, runConversation } from "@/lib/wa-agent-test";
 
@@ -73,6 +73,12 @@ export async function GET(request: NextRequest) {
     }));
     return NextResponse.json({ model, results });
   }
+  // ?relay=<the team's answer>&question=: how an admin's answer would reach the customer (nothing is saved or sent).
+  if (q.get("relay") !== null) {
+    const question = (q.get("question") ?? "").slice(0, 500);
+    const reply = await customerReply({ id: 0, contactId: 0, question, propertyCode: q.get("code") }, (q.get("relay") ?? "").slice(0, 500), {});
+    return NextResponse.json({ question, team: q.get("relay"), reply: reply ?? "(nothing sent: the admin is asked for the answer)" });
+  }
   // ?suite=omani|arabic|english|other|break|all or ?ids=a,b: the built-in conversations, side by side.
   const group = q.get("suite"), ids = (q.get("ids") ?? "").split(",").filter(Boolean);
   if (group || ids.length) {
@@ -85,7 +91,7 @@ export async function GET(request: NextRequest) {
           const failed = sc.expect?.(run) ?? [];
           return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, calls: t.calls })) };
         }
-        const turns = await runConversation(sc.messages, { model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
+        const turns = await runConversation(sc.messages, { history: sc.history, model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
         const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status, photos: t.photos })), tools: turns.flatMap((t) => t.tools), calls: [] };
         const failed = [...(sc.expect?.(run) ?? []), ...everyChat(run), ...(await flags(turns)).filter((f) => !((sc.id === "ft-human" || sc.id === "ft-cancel" || sc.id === "hd-reschedule" || sc.id === "re-change-mind" || sc.id === "re-foreigner") && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
         return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status, ...(t.guard?.length ? { stopped: t.guard } : {}) })) };

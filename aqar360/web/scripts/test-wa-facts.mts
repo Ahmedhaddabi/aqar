@@ -2,6 +2,7 @@
 import { fixWeekdays, omaniWords } from "@/lib/text";
 import { listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
+import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
 import { audienceOf, excludes, viewingWish, openRouterChat, typeIs, madeUpFact, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
@@ -297,6 +298,53 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   check("a listing's link is never touched", cut("الشقة بـ 200 ريال:\nhttps://x.example/ar/properties/AQ-1001", "سلام عليكم").includes("AQ-1001"));
   for (const n of ["ما اريد اسوق", "ما ابا باقات", "I don't want to sell", "not interested in marketing", "ما ابا أبيع"]) check(`declines: '${n}'`, declinesMarketing(n));
   for (const y of ["ابا اسوق شقتي", "ما هي باقات التسويق؟", "don't you market villas?", "كم تكلفة التسويق؟", "ليش ما تسوقون في صحار؟"]) check(`does not decline: '${y}'`, !declinesMarketing(y));
+}
+{
+  // The real chats of November and December 2026: what was made up there, and why it kept coming back.
+  const L = "https://aqar360-demo.vercel.app/ar/properties/";
+  const flat = { code: "AQ-1001", type: "Apartment", purpose: "rent (OMR per month)", priceOMR: 200, bedrooms: 2, bathrooms: 2, sizeSqm: 90, area: "الموالح", areaNames: ["الموالح", "Al Mawaleh"], about: "شقة غرفتين" };
+  const shop = { code: "AQ-1004", type: "Shop", purpose: "rent (OMR per month)", priceOMR: 300, bedrooms: null, bathrooms: 1, sizeSqm: 60, area: "الخوض", areaNames: ["الخوض", "Al Khoudh"], about: "محل" };
+  const tools = [flat, shop].map((l) => JSON.stringify({ ...l, link: `${L}${l.code}` })).join("\n");
+  const placeNames = [["الموالح", "Al Mawaleh"], ["الخوض", "Al Khoudh"], ["القرم", "Qurum"]];
+  const back = (customer: string) => ({ tools, said: "", customer, rules: "https://aqar360-demo.vercel.app/ar/properties", places: placeNames.flat(), placeNames, listings: [flat, shop] });
+  const row = (id: number, direction: "in" | "out", body: string, o: { userId?: number; bot?: boolean } = {}) => ({ id, direction, body, userId: o.userId ?? null, bot: o.bot ?? direction === "out" });
+  const chat = [row(1, "in", "عندكم فلل للبيع؟"), row(2, "out", "عندنا فيلا في القرم بسعر 250,000 ريال، كودها DEMO-104.\nتبا تحجز معاينة؟"), row(3, "in", "وشقة للإيجار؟"),
+    row(4, "out", `شقة في الموالح، غرفتين، 200 ريال بالشهر.\n${L}AQ-1001`), row(5, "out", "الفيلا بسعر 90,000 ريال", { userId: 7, bot: false }), row(6, "out", "رسوم الخدمة 25 ريال."), row(7, "in", "كم سعر الفيلا؟")];
+  const words = chat.filter((x) => x.direction === "in").map((x) => x.body).join(" ");
+  const clean = cleanHistory(chat, (t) => madeUpFact(t, back(words)), (b) => b === "رسوم الخدمة 25 ريال.");
+  const text = clean.rows.map((r) => r.body).join("\n");
+  check("an old invented villa leaves the chat, the question beside it stays", !/250,000|DEMO-104/.test(text) && /تبا تحجز معاينة/.test(text), text);
+  check("an old reply that is still true stays whole", text.includes(`${L}AQ-1001`) && text.includes("200 ريال"), text);
+  check("what a colleague wrote and what the admin confirmed stay", text.includes("90,000") && text.includes("25 ريال"), text);
+  check("the invented code is named, so the agent knows it is not ours", clean.dropped.length === 1 && clean.dropped[0].codes.includes("DEMO-104"), JSON.stringify(clean.dropped));
+  check("the same invented price today: caught, now that the old line is no proof", !!madeUpFact("سعر الفيلا 250,000 ريال", { ...back(words), said: text }), "");
+  const swapped = cleanHistory([row(1, "out", `شقة الموالح:\n300 ريال بالشهر\n${L}AQ-1001`)], (t) => (/1001/.test(t) && /300/.test(t) ? "facts of another listing" : null), () => false);
+  check("lines fine alone but wrong together: none of it is kept", swapped.rows.length === 0, JSON.stringify(swapped.rows));
+  // "No shops in Khoudh" while there is one; "yes, we have offices" while there is none.
+  check("'no shops in Khoudh' with a shop there is caught", !!madeUpFact("للأسف ما عندنا محلات في الخوض حاليًا.", back("عندكم محل في الخوض؟"))?.startsWith("nothing-type"), "");
+  check("'no villas in Khoudh' is fine", madeUpFact("للأسف ما عندنا فلل في الخوض حاليًا.", back("عندكم فيلا في الخوض؟")) === null, String(madeUpFact("للأسف ما عندنا فلل في الخوض حاليًا.", back("عندكم فيلا في الخوض؟"))));
+  check("'no shops for sale in Khoudh' (it is for rent) is fine", madeUpFact("ما عندنا محلات للبيع في الخوض.", back("محل للبيع في الخوض؟")) === null, "");
+  check("'yes, we have offices' with none is caught", !!madeUpFact("نعم، عندنا مكاتب للإيجار.", back("عندكم مكاتب؟"))?.startsWith("we-have"), "");
+  check("'yes, we have shops' is fine", madeUpFact("نعم، عندنا محلات للإيجار.", back("عندكم محلات؟")) === null, "");
+  // Services nobody offers.
+  for (const [x, t] of [["لا تنسى تجيب بطاقتك الشخصية معك وقت المعاينة.", "البطاقة الشخصية"], ["بحولك لزميل في قسم التمويل.", "التمويل"], ["ونساعدك في التفاوض على السعر.", "التفاوض على السعر"], ["نقدم جولات افتراضية ثلاثية الأبعاد.", "الجولة الافتراضية"], ["نضمن لك بيع العقار بسرعة.", "ضمان النتيجة"]] as const)
+    check(`made-up service goes: ${t}`, unbackedService(x, tools, "ar") === t, String(unbackedService(x, tools, "ar")));
+  for (const x of ["ما نقدر نضمن لك البيع.", "تبا نساعدك في التفاوض على السعر؟", "الفيلا 5 غرف نوم.", "ما عندنا خصم على هالشقة."]) check(`fine: ${x}`, unbackedService(x, tools, "ar") === null, String(unbackedService(x, tools, "ar")));
+  check("a service our rules offer is fine", unbackedService("نقدم جولات افتراضية.", "الباقة تشمل جولة افتراضية", "ar") === null);
+  check("a rule that forbids it is no source", unbackedService("We can offer you a discount.", "Never promise a discount.", "en") === "a discount");
+  check("the rest of the reply stays", dropServices("موعدك باكر. لا تنسى تجيب بطاقتك الشخصية.\nحياك الله.", "", "ar").text === "موعدك باكر.\nحياك الله.", dropServices("موعدك باكر. لا تنسى تجيب بطاقتك الشخصية.\nحياك الله.", "", "ar").text);
+  // The admin wrote "Test" and a customer was told "pets are not allowed".
+  for (const x of ["Test", "test.", "تجربة", "ok 👍", "؟", "👍", "تم", "السلام عليكم"]) check(`answers nothing: ${x}`, x === "ok 👍" ? !nonAnswer("ok, allowed") : nonAnswer(x));
+  for (const x of ["لا", "نعم", "لا توجد", "مسموح", "25", "yes", "متوفرة"]) check(`is an answer: ${x}`, !nonAnswer(x));
+  check("a 'no' the admin did not write is caught", !!addedToAnswer("Unfortunately, pets are not allowed in this villa.", "Test", "Are pets allowed?"));
+  check("a lost 'no' is caught", !!addedToAnswer("الفيلا فيها بركة سباحة.", "لا", "فيها بركة سباحة؟"));
+  check("an added number is caught", !!addedToAnswer("التأمين 100 ريال", "التأمين شهر واحد", "كم التأمين؟"));
+  for (const [r, a2] of [["لا توجد بركة سباحة في الفلة.", "لا توجد"], ["Sorry, pets are not allowed in this flat.", "لا، الحيوانات الأليفة غير مسموحة في هذه الشقة"], ["نعم، القطط مسموحة.", "مسموح"], ["Yes, the deposit is 1,450 OMR.", "التأمين ١٤٥٠"]] as const)
+    check(`a faithful answer passes: ${r}`, addedToAnswer(r, a2, "") === null, String(addedToAnswer(r, a2, "")));
+  // Told 1 pm, booked at 5 pm (13 December): the reply must say what the calendar holds. 13:00 UTC is 5 pm in Muscat.
+  const at = new Date("2026-12-14T13:00:00Z");
+  for (const [r, want] of [["تم حجز المعاينة يوم الإثنين الساعة 1:00 م", "wrong"], ["تم الحجز يوم الاثنين ١٤ ديسمبر ٥:٠٠ م", "ok"], ["Your viewing is booked for Monday 14 December at 5 pm", "ok"], ["Booked for Monday at 17:00", "ok"], ["تم الحجز يوم الثلاثاء 5:00 م", "wrong"], ["Booked for Monday 5:00 am", "wrong"], ["تم، حجزت لك 👍", "missing"],
+    ["تم يوم الإثنين 5:00 م، نرجو الاتصال على 93331177 قبل الموعد بساعتين", "ok"], ["Booked for Monday at 5:00 pm. Call two hours before.", "ok"]] as const) check(`booking told as ${want}: ${r}`, bookedAs(r, at) === want, bookedAs(r, at));
 }
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

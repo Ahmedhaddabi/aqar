@@ -10,7 +10,7 @@ import { db } from "@/db";
 import { activities, agentKnowledge, agentQuestions, areas, auditLog, requests as requestsT, chatUsage, contacts, images, marketingPlans, marketProjects, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { adminMessage, agentReply, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
+import { adminMessage, agentReply, relayAnswer, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
 import { asActor } from "@/lib/actor";
 import { siteUrl } from "@/lib/config";
 import { runPlanTool } from "@/lib/wa-admin-plans";
@@ -1494,6 +1494,75 @@ try {
     const rp3 = await customerSays("+96890000121", "ايش قوانين الايجار معكم؟");
     const rp3Out = await agentReply(rp3.contactId, rp3.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "العقد سنة كاملة، وتدفع أول شهر مقدم والباقي شيكات." })]) });
     check("the same question again: the same answer is fine", /العقد سنة/.test(rp3Out.text ?? "") && !rp3Out.guard?.some((g) => /earlier reply/.test(g)), JSON.stringify(rp3Out.guard));
+  }
+  {
+    // The real chats of Nov-Dec 2026: an invented listing stayed in the chat and "proved" itself in every later reply.
+    const ph = "+96890000141";
+    const old = await customerSays(ph, "عندكم فلل للبيع في القرم؟");
+    made.contacts.push(old.contactId);
+    await db.insert(waMessages).values({ contactId: old.contactId, direction: "out", phone: ph, status: "sent", bot: true, body: "عندنا فيلا في القرم بسعر 250,000 ريال، كودها DEMO-104.\nتبا تحجز معاينة؟" });
+    const ask = await customerSays(ph, "كم سعر الفيلا اللي قلت عنها؟");
+    const from = requests.length;
+    const out = await agentReply(ask.contactId, ask.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "سعر الفيلا 250,000 ريال." }), () => ({ tools: [{ name: "search_properties", input: { purpose: "buy" } }] }),
+      () => ({ text: `فيلا القرم للبيع بـ 180,000 ريال، 5 غرف نوم.\n${siteUrl}/ar/properties/${tag}-V1` })]) });
+    const chat1 = requests[from].messages.slice(1).map((m) => String(m.content)).join("\n");
+    check("an old invented villa: not shown to the AI again, and its price is stopped", !/250,000/.test(chat1) && /NOT OURS TODAY[^\n]*DEMO-104/.test(systemText(requests[from])) && !/250/.test(out.text ?? "") && /180,000/.test(out.text ?? ""), JSON.stringify({ chat1, t: out.text, g: out.guard }));
+    // A true reply, then the chat turns to English: the Arabic link of the same listing stays.
+    const e = await customerSays(ph, "Sorry, how many bedrooms does it have please?");
+    const from2 = requests.length;
+    await agentReply(e.contactId, e.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `The villa has 5 bedrooms.\n${siteUrl}/en/properties/${tag}-V1` })]) });
+    check("a true earlier reply stays in the chat after the language changes", requests[from2].messages.slice(1).some((m) => String(m.content).includes(`/ar/properties/${tag}-V1`)), JSON.stringify(requests[from2].messages.slice(1)).slice(0, 600));
+  }
+  {
+    // 13 December: the customer was told 1:00 pm and the calendar said 5:00 pm.
+    const all = (await runTool("viewing_times", { code: `${tag}-A3`, all: true }, { ...vctx, v2: true, convo: `${tag}-A3` }) as { times: { time: string; say: string }[] }).times;
+    const mus = (t: string) => new Date(new Date(t).getTime() + 4 * 3_600_000), slot = all.find((t) => mus(t.time).getUTCHours() === 11)!;
+    const day = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"][mus(slot.time).getUTCDay()];
+    const a = await customerSays("+96890000142", `احجز لي معاينة ${tag}-A3 يوم ${day} الساعة 11 الصبح`);
+    made.contacts.push(a.contactId);
+    const out = await agentReply(a.contactId, a.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A3`, time: slot.time, customer_agreed: true } }] }), () => ({ text: "تم حجز المعاينة الساعة 3:00 م، حياك الله." })]) });
+    const [vis] = await db.select().from(activities).where(and(eq(activities.contactId, a.contactId), eq(activities.type, "viewing")));
+    check("the customer is told the hour the calendar holds, and which property", vis?.dueAt?.toISOString() === slot.time && !/3:00/.test(out.text ?? "") && (out.text ?? "").includes(slot.say) && /الشقة/.test(out.text ?? ""), JSON.stringify({ t: out.text, at: vis?.dueAt }));
+    if (vis) await db.delete(activities).where(eq(activities.id, vis.id));
+    // The times listed were the flat's; the AI books the villa.
+    const b = await customerSays("+96890000143", `ابا اشوف ${tag}-A3`);
+    made.contacts.push(b.contactId);
+    await agentReply(b.contactId, b.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A3` } }] }), (req) => ({ text: `المواعيد الفاضية لـ ${tag}-A3:\n${((lastToolResults(req)[0]?.times ?? []) as { say: string }[]).slice(0, 3).map((t) => `- ${t.say}`).join("\n")}` })]) });
+    const c = await customerSays("+96890000143", `يناسبني يوم ${day} الساعة 11 بالضبط لو سمحت`);
+    let no = "";
+    await agentReply(c.contactId, c.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-V1`, time: slot.time, customer_agreed: true } }] }), (req) => { no ||= JSON.stringify(lastToolResults(req)); return { text: "المعاينة للشقة صح؟" }; }]) });
+    const wrong = await db.select().from(activities).where(and(eq(activities.contactId, c.contactId), eq(activities.type, "viewing")));
+    const [v1] = await db.select().from(properties).where(eq(properties.code, `${tag}-V1`));
+    check("a time chosen for the flat never books the villa", !wrong.some((w) => w.propertyId === v1.id), JSON.stringify({ no, wrong: wrong.length }));
+    if (wrong.length) await db.delete(activities).where(inArray(activities.id, wrong.map((w) => w.id)));
+  }
+  {
+    // 12 December: the admin wrote "Test" and the customer was told "pets are not allowed".
+    const ph = "+96890000144";
+    const a = await customerSays(ph, `Are pets allowed in ${tag}-A1?`);
+    made.contacts.push(a.contactId);
+    const [q] = await db.insert(agentQuestions).values({ contactId: a.contactId, question: "Are pets allowed?", propertyCode: `${tag}-A1`, status: "open" }).returning();
+    const now = async () => (await db.select().from(agentQuestions).where(eq(agentQuestions.id, q.id)))[0];
+    const n0 = sent.length;
+    const r1 = await relayAnswer(q.id, "Test", null, { chat: fakeAi([() => ({ text: "Unfortunately, pets are not allowed in this villa." })]) });
+    check("the admin's 'Test' answers nothing: nothing is sent, the question waits", !r1.ok && r1.reason === "unclear" && sent.length === n0 && (await now()).status === "open", JSON.stringify(r1));
+    const r2 = await relayAnswer(q.id, "توجد التفاصيل", null, { chat: fakeAi([() => ({ text: "NO_ANSWER" })]) });
+    check("words that don't answer the question: nothing is sent", !r2.ok && r2.reason === "unclear" && sent.length === n0, JSON.stringify(r2));
+    const r3 = await relayAnswer(q.id, "ask the building guard", null, { chat: fakeAi([() => ({ text: "Unfortunately pets are not allowed, and there is a 50 OMR fee." }), () => ({ text: "Please ask the building guard about pets." })]) });
+    check("what the AI adds to the admin's answer is sent back once", r3.ok && r3.text === "Please ask the building guard about pets.", JSON.stringify(r3));
+    await db.update(agentQuestions).set({ status: "open", answer: "Test" }).where(eq(agentQuestions.id, q.id));
+    const r4 = await relayAnswer(q.id, "Test", null, { chat: fakeAi([() => ({ text: "should not be asked" })]) });
+    check("the same words sent again go exactly as written", r4.ok && r4.text === "Test", JSON.stringify(r4));
+  }
+  {
+    // Made-up services and "I'll add your request" without adding it.
+    const a = await customerSays("+96890000145", `كم ايجار ${tag}-A1؟`);
+    made.contacts.push(a.contactId);
+    const out = await agentReply(a.contactId, a.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `الإيجار 380 ريال بالشهر. لا تنسى تجيب بطاقتك الشخصية وقت المعاينة.\n${siteUrl}/ar/properties/${tag}-A1` })]) });
+    check("an invented rule (bring your ID) goes, the price stays", /380/.test(out.text ?? "") && !/بطاق/.test(out.text ?? ""), out.text);
+    const b = await customerSays("+96890000145", "ما عندكم شي في صحار؟");
+    const o2 = await agentReply(b.contactId, b.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "ما عندنا شي في صحار الحين. سأضيف طلبك وببلغك أول ما يتوفر." }), () => ({ text: "ما عندنا شي في صحار الحين. سأضيف طلبك وببلغك أول ما يتوفر." })]) });
+    check("'I'll add your request' without adding it becomes a question", !/سأضيف طلبك/.test(o2.text ?? "") && /أسجل طلبك/.test(o2.text ?? ""), JSON.stringify({ t: o2.text, g: o2.guard }));
   }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })

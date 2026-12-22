@@ -481,6 +481,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
   if (name === "answer_question") {
     const sent = await relayAnswer(Number(input.question_id), String(input.answer ?? ""), null, ctx.contactId ? { fromContact: ctx.contactId } : {});
     if (!sent.ok && sent.reason === "already") return { error: `Not sent: ${("who" in sent && sent.who) || "someone"} already answered this question and the customer got it. Tell the admin who answered and what.`, their_answer: "question" in sent ? sent.question?.answer : null };
+    if (!sent.ok && sent.reason === "unclear") return { error: "Not sent: those words do not answer the customer's question. Ask the admin what the answer is; never write one yourself.", question: "question" in sent ? sent.question?.question : null };
     await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", Number(input.question_id), { text: String(input.answer ?? "").slice(0, 300) });
     return sent.ok ? { ok: true, sent_to: sent.contact.name, text: sent.text } : { error: String(sent.reason) };
   }

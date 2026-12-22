@@ -8,7 +8,7 @@
 // A question it cannot answer goes to the admin (ask_team): in the admin page and on the admin's own WhatsApp. The admin's
 // answer is rewritten in the customer's language and sent to them, and the admin chooses whether the agent keeps it
 // (1 for this property, 2 for all properties, 3 not at all).
-import { and, asc, desc, eq, gt, gte, inArray, lt, lte, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
@@ -28,6 +28,7 @@ import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
 import { aboutPlans, availabilityReply, declinesMarketing, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
 import { repeatsReply } from "./wa-agent-repeat";
+import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer } from "./wa-agent-truth";
 import { plansText, publicPlans } from "./plans";
 import { fixWeekdays, htmlToText, omaniWords } from "./text";
 import { bookForChat, freeSlots, muscatDay, viewingRules } from "./viewings";
@@ -234,13 +235,15 @@ type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: 
   /** What really happened in this turn (tools that succeeded), to catch a reply that claims more. */
   /** The customer picked a line of our list ("٣", "the first one"): that time is booked in code, not by the model. */
   pickInCode?: boolean;
-  booked?: boolean; saved?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[]; v2?: boolean; lastAsk?: string;
+  booked?: boolean; bookedAt?: Date; bookedCode?: string; bookedLink?: string; saved?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[]; v2?: boolean; lastAsk?: string;
   /** The whole chat so far (both sides), to check a listing was really talked about. */
   convo?: string;
   /** The customer's last messages (newest first) and our last one, to see which viewing time they really chose. */
   theySaid?: string[]; weSaid?: string; bookingInCode?: boolean;
   /** The one listing the chat is about now: the last one we opened or named alone. */
   focus?: string;
+  /** The same, as it was before this reply's own lookups. */
+  chatFocus?: string;
   /** The nearest listings found when the area asked for had none: code, area names and price, to see if the reply offers them. */
   nearest?: { code: string; names: string[]; price: number | null }[];
   /** Listings that exclude this customer by who they said they are (women-only room for a man…): code → reason. */
@@ -594,11 +597,27 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         ? "Not booked: this is not the time the customer asked for, and they have not chosen it. Say plainly whether the time they asked for is free (call viewing_times), and ask which time they want. Never say it is booked."
         : "Not booked: the customer has not chosen one of the times yet. Ask which one they want. Never say it is booked." };
     }
+    // The times we listed were for one property (or several): a booking for another one, that the customer did not name, is a mix-up.
+    if (ctx.v2 && ctx.theySaid && !ctx.bookingInCode) {
+      const up = (t: string) => new Set((t.match(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/gi) ?? []).map((x) => x.toUpperCase()));
+      const mine = row.p.code.toUpperCase(), latest = ctx.theySaid.slice(0, 2).join(" ").toLowerCase();
+      const about = up(ctx.weSaid ?? "");
+      if (!about.size && ctx.chatFocus) about.add(ctx.chatFocus);
+      const kindSaid = (KIND_ASK[String(row.p.kind ?? "").toLowerCase()] ?? []).some((w) => latest.includes(w));
+      const areaSaid = [row.a?.nameAr, row.a?.nameEn].some((n) => !!n && hasPlace(latest, n.replace(/\s*\(.*\)/, "").toLowerCase()));
+      const picked = up(latest).has(mine) || kindSaid || areaSaid || /(الأول|الاول|أول|اول|ثاني|ثالث|رابع|آخر|اخر|first|second|third|last)/i.test(latest);
+      if (about.size && !picked && (!about.has(mine) || about.size > 1)) {
+        return { ok: false, error: `Not booked: the chat is about ${[...about].join(", ")}, and the customer has not said the viewing is for ${row.p.code}. Ask which property they want to see (name each by type and area with its link). Never say it is booked.` };
+      }
+    }
     const booked = await bookForChat({ contactId: ctx.contactId, propertyId: row.p.id, requestId: open?.id ?? null, agentId: open?.assignedTo ?? null, at,
       note: `Booked on WhatsApp by the agent for ${ctx.contact.name}` });
     if (!booked.ok) return { ok: false, error: booked.reason === "taken" ? "That time was just taken; offer other times from viewing_times."
       : booked.reason === "limit" ? "The customer already has the most upcoming viewings allowed; use request_viewing." : "Online booking is switched off." };
     ctx.booked = true;
+    ctx.bookedAt = at;
+    ctx.bookedCode = row.p.code;
+    ctx.bookedLink = portalLink(ctx.contactId);
     const spoken = (l: string) => new Intl.DateTimeFormat(l, { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(at);
     const when = spoken("ar-OM");
     await tellAdmin(ctx.dryRun, `📅 حجز معاينة جديد\n${ctx.contact.name} (${ctx.contact.phone})\nالعقار: ${row.p.code}\nالموعد: ${when}`);
@@ -870,6 +889,7 @@ const FACT_CHECK = `You check a WhatsApp reply from AQAR (a real-estate agency i
 SOURCES (our database listings and tool results), RULES AND WEBSITE (our approved rules and company info) and CHAT SO FAR are the only truth.
 For each numbered sentence of the reply, decide whether it states a fact that the SOURCES, RULES or CHAT do not support.
 A fact is anything about: a property (price, size, rooms, furnishing, features, what the rent includes, electricity/water/bills, who it suits, condition, location, nearby places, availability, the owner), the company (office hours, address, phone numbers, social accounts, fees, commission, policies, payment, contracts, services), viewing times or bookings, legal, finance or market claims.
+In the CHAT only the Customer's lines, "AQAR team (confirmed)" lines, and viewing times or steps already arranged there count as evidence. A line marked just "AQAR" is an earlier automatic reply and may be wrong: what it says about a property, a place, a price, a service or a promise does not count.
 Supported means stated there, in any language or wording, or a direct consequence of it (e.g. "it won't suit you" for a single man when the listing is for families only; "unfurnished" when the data says Unfurnished).
 Always fine (never list them): greetings, thanks, questions to the customer, offers (photos, viewing, registering a request), saying we will ask the team or get back, saying the listing or data does not mention something, repeating what the customer said, listing links.
 Same meaning counts as supported: other wording, another language, synonyms (land = plot, AC = air conditioning, flat = apartment, pool = بركة/مسبح), rounding, and a list line that repeats a fact of the listing being discussed.
@@ -881,7 +901,7 @@ Answer with JSON only: {"unsupported":[{"n":<sentence number>,"topic":"<2 to 5 w
  * the chat really say. Sentences with facts that nothing gave are dropped and their topics returned (the team is then
  * asked). Returns null when the check could not run (slow or broken): the reply then goes through the code checks only.
  */
-export async function factCheck(reply: string, sources: { data: string; rules: string; chat: string; listings?: Record<string, string>; /** already checked in code: never dropped */ trust?: (sentence: string) => boolean; max?: number }, ask: (b: ChatRequest) => Promise<ChatResponse>,
+export async function factCheck(reply: string, sources: { data: string; rules: string; chat: string; /** the lines of the chat that count as evidence (without: all of it) */ chatFacts?: string; listings?: Record<string, string>; /** already checked in code: never dropped */ trust?: (sentence: string) => boolean; max?: number }, ask: (b: ChatRequest) => Promise<ChatResponse>,
   model: string, timeoutMs = 9_000): Promise<{ text: string; removed: { n: number; topic: string }[] } | null> {
   const lines = sentencesOf(reply);
   const numbered: string[] = [];
@@ -903,7 +923,8 @@ export async function factCheck(reply: string, sources: { data: string; rules: s
   // Never dropped: questions, offers, "we'll ask the team / not in the listing", and sentences whose facts are plainly
   // in the sources (the checker was wrong).
   const pieces = lines.flat().filter((x) => x.trim() && !/^\s*https?:\/\/\S+\s*$/.test(x));
-  const all = `${sources.data} ${sources.rules} ${sources.chat}`;
+  const heard = sources.chatFacts ?? sources.chat;
+  const all = `${sources.data} ${sources.rules} ${heard}`;
   // A sentence about one listing is checked against that listing's own facts only (another listing's "not included"
   // must not rescue it): the listing it names, else the only one the reply names.
   const codesIn = (t: string) => Object.keys(sources.listings ?? {}).filter((c) => t.toUpperCase().includes(c.toUpperCase()));
@@ -911,7 +932,7 @@ export async function factCheck(reply: string, sources: { data: string; rules: s
   const kept = removed.filter((u) => {
     const x = (pieces[u.n - 1] ?? "").replace(/^\s*(?:[-•*]|\d{1,2}[.)])\s*/, "");
     const own = codesIn(x).length ? codesIn(x) : replyCodes.length === 1 ? replyCodes : [];
-    const against = own.length ? `${own.map((c) => sources.listings![c]).join(" ")} ${sources.rules} ${sources.chat}` : all;
+    const against = own.length ? `${own.map((c) => sources.listings![c]).join(" ")} ${sources.rules} ${heard}` : all;
     // "Not in the listing / I've asked the team" with no claim of its own ("no fees", "not included") in it.
     const noClaim = (ASKS_TEAM(x) || PROMISES_TEAM.test(x) || NOT_MENTIONED.test(x)) && !/\d/.test(LATIN(x)) && x.length < 220
       && !/(ما عند(ها|ه)|ما فيها|ما فيه|ما في\s|لا يوجد|لا توجد|ليس|ليست|بدون|مو شامل|غير شامل|\bno\b|not included|isn't included|aren't included|without)/i.test(x);
@@ -987,7 +1008,7 @@ const OFFERS_SAVE = /((إذا|اذا|لو)\s*(تبا|تبي|تبغى|تبغي|ح
 /** The customer asks us to register their search / tell them later. */
 const REGISTER_ASK = /(?<![\p{L}])(و?سجل|و?سجّل|سجلني|بلغني|بلّغني|كلمني|تواصلوا معي|اتصلوا علي|register|let me know when|notify me|contact me|keep me posted)/iu;
 /** "Your request is registered / we will register it". */
-const CLAIMS_SAVED = /(سأقوم بتسجيل|بقوم بتسجيل|راح أسجل|بسجل طلبك|بسجّل طلبك|سجلت طلبك|سجّلت طلبك|تم تسجيل|راح نسجل|بنسجل|سنسجل|نسجل طلبك|سجلنا طلبك|طلبك مسجل|registered your request|saved your request|I've (registered|saved)|we'll (register|save) your)/i;
+const CLAIMS_SAVED = /(سأقوم بتسجيل|بقوم بتسجيل|راح أسجل|بسجل طلبك|بسجّل طلبك|سجلت طلبك|سجّلت طلبك|تم تسجيل|راح نسجل|بنسجل|سنسجل|نسجل طلبك|سجلنا طلبك|طلبك مسجل|(سأضيف|بضيف|راح أضيف|سوف أضيف|أضفت|ضفت|سأحفظ|حفظت)\s*(لك\s*)?طلبك|(سأخبرك|بخبرك|سأبلغك|ببلغك|راح أخبرك|راح أبلغك|بتابع لك|سأتابع)[^.\n؟?]{0,30}(يتوفر|توفر|ينزل|نزل)|(I'll|I will|we'll|we will) (let you know|notify you|tell you|message you)[^.\n?]{0,30}(available|comes up|listed)|added your request|registered your request|saved your request|I've (registered|saved)|we'll (register|save) your)/i;
 /** The model talking about the system's nudges instead of to the customer. */
 const META_TALK = /(tool results?|from the (property )?tools?|the tools? (says?|returned|gave)|نتائج الأداة|نتيجة الأداة|حسب الأداة|حسب النظام|in the system results|thank you for your patience|شكرًا لصبرك|شكرا لصبرك|apologi[sz]e for the confusion|apologies for the confusion|sorry for the confusion|^\s*(الزبون|العميل)\s+(طلب|يريد|يبغى|يبي|يسأل)|^\s*the customer (wants|asked|is asking|requested)|صور لعرضها|أصحح الرد|اصحح الرد|تصحيح الرد|الرد المصحح|ألتزم بالمعلومات|التزم بالمعلومات|حسب التعليمات|\(system\)|corrected (reply|response)|I'll correct (my|the) (reply|response)|sticking to the (data|information)|as instructed|apologi[sz]e for the (oversight|confusion|error|mistake)|sorry for the (oversight|confusion|error|mistake)|corrected (comparison|list|version|details)|verified details|(don't|do not) have access to|ما عندي صلاحية|نعتذر عن الخطأ|أعتذر عن الخطأ|اعتذر عن الخطأ|آسف على الالتباس|اسف على الالتباس|عفوًا على الخطأ)/i;
 /** The customer greeting us (then a greeting back is fine). */
@@ -1320,6 +1341,24 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
         && (Number.isNaN(beds) || l.bedrooms === beds) && (furn == null || /^(furnished|مؤثث)/i.test(String(l.furnished ?? "")) === furn)
         && (!rentW || String(l.purpose ?? "").startsWith("rent")) && (!saleW || !String(l.purpose ?? "").startsWith("rent")));
       if (has) return `nothing-type ${t[1]}`;
+    }
+  }
+  // "No shops in Khoudh" while there is one, and "yes, we have offices" while there is none (real chats of Nov 2026).
+  if (src.listings?.length) {
+    const TYPES: [RegExp, string][] = [[/(?<!\p{L})(ال)?(شق[ةه]|شقق)(?!\p{L})|flats?\b|apartments?/iu, "apartment"], [/(?<!\p{L})(ال)?(فيل[اه]|فل[ةه]|فلل)(?!\p{L})|villas?/iu, "villa"], [/(?<!\p{L})(ال)?(محل|محلات)(?!\p{L})|\bshops?\b/iu, "shop"], [/(?<!\p{L})(ال)?(أرض|ارض|أراضي|اراضي)(?!\p{L})|\blands?\b|\bplots?\b/iu, "land"], [/(?<!\p{L})(ال)?(مكتب|مكاتب)(?!\p{L})|\boffices?\b/iu, "office"]];
+    const isType = (l: ListingFacts, t: string) => String((l as { type?: string | null }).type ?? "").toLowerCase().includes(t);
+    for (const sent of text.split(/\n|(?<=[.!؟?])\s+/)) {
+      if (/[؟?]\s*$/.test(sent.trim()) || /\d/.test(sent.replace(/https?:\S+/g, "")) || SELLER.test(sent)) continue;
+      const no = sent.match(/(?:لا يوجد|لا توجد|ما عندنا|ماعندنا|ما شي|ما في|مافي|ليس لدينا|don'?t have|do not have|\bno\b)\s([^\n،,؛;]{0,60})/i);
+      const yes = no ? null : sent.match(/^\s*(?:نعم|أيوه|ايوه|أكيد|اكيد|هلا|yes|sure|of course)?[\s،,!]*(?:عندنا|لدينا|تتوفر لدينا|we have|we've got)\s+(?:some |بعض )?([^\n،,؛;]{0,30})/i);
+      const type = TYPES.find(([re]) => re.test((no ?? yes)?.[1].split(/\s+/).slice(0, no ? 8 : 2).join(" ") ?? ""));
+      if (!type) continue;
+      if (yes) { if (!src.listings.some((l) => isType(l, type[1])) && !new RegExp(`"type":"[^"]*${type[1]}`, "i").test(src.tools)) return `we-have ${type[1]}`; continue; }
+      if (/(عوائل|عائل|famil|عزاب|bachelor|pool|برك|مسبح|cheap|رخص|sea|بحر|أكبر|اكبر|bigger|other|another|ثاني|غيرها|غير هذ|تناسب|مناسب|match|suit|ميزاني|budget|مفروش|مؤثث|furnished|أقل|اقل)/i.test(no![1])) continue;
+      const rentW = /(إيجار|ايجار|\brent)/i.test(no![1]), saleW = /(بيع|\bsale\b|\bbuy)/i.test(no![1]);
+      const place = (src.placeNames ?? []).find((names) => names.some((n) => hasPlace(no![1].toLowerCase(), n.toLowerCase())));
+      if (place && src.listings.some((l) => isType(l, type[1]) && [l.area, ...(l.areaNames ?? [])].some((a) => !!a && place.includes(String(a).replace(/\s*\(.*\)/, "").trim()))
+        && (!rentW || String(l.purpose ?? "").startsWith("rent") || !!l.alsoForRentOMR) && (!saleW || !String(l.purpose ?? "").startsWith("rent")))) return `nothing-type ${type[1]} in ${place[0]}`;
     }
   }
   // A social handle (@name) is ours only if the rules or tools give it.
@@ -1700,6 +1739,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     const codes = [...new Set([...String(x.content ?? "").matchAll(/\b[A-Z][A-Z0-9]*-[A-Z]?\d+\b/gi)].map((m) => m[0].toUpperCase()))];
     if (codes.length) { ctx.focus = codes.length === 1 ? codes[0] : undefined; break; }
   }
+  ctx.chatFocus = ctx.focus;
   // The customer picks one of the times we just listed ("اول موعد احجزه", "book the second one"): [regex, index] or null.
   const pickOrd = (() => {
     const ask = LATIN(lastIn.body);
@@ -1730,32 +1770,6 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // The marketing packages owners buy, and an owner's own order: answered on their own path, from the public view only
   // (lib/wa-agent-plans.ts). Everything below is about listings.
   const [plans, orders] = await Promise.all([publicPlans(lang).catch(() => []), ownOrders(contactId).catch(() => [])]);
-  const ourLast = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
-  if ((plans.length || orders.length) && !WANTS_HUMAN.test(ctx.lastAsk ?? "")) {
-    const askPlans = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
-    let reply = await availabilityReply(ctx.lastAsk ?? "", ourLast, orders, lang, !!deps.dryRun);
-    if (!reply && aboutPlans(ctx.lastAsk ?? "", ourLast, plans, orders)) {
-      const vRow = deps.verify === undefined ? (await db.select().from(settings).where(inArray(settings.key, ["waAgentVerify", "waAgentVerifyModel"]))) : [];
-      const verify = deps.verify ?? (!deps.chat && vRow.find((r) => r.key === "waAgentVerify")?.value !== false);
-      const vModel = String(vRow.find((r) => r.key === "waAgentVerifyModel")?.value ?? "").trim() || model;
-      try {
-        const r = await planAnswer({ ask: ctx.lastAsk ?? "", turns, lang, plans, orders, rules: s, approved: await knowledge("all") }, {
-          ask: async (messages) => (await askPlans({ model, messages, max_tokens: 900, temperature: 0.3, provider: { require_parameters: true } })).choices?.[0]?.message?.content ?? "",
-          team: (question, summary) => runTool("ask_team", { question: question.slice(0, 500), summary }, ctx).catch(() => null),
-          verify: verify ? (text, data, rules, chat, trust) => factCheck(text, { data, rules, chat, trust, max: 60_000 }, askPlans, vModel) : undefined,
-        });
-        reply = r.text;
-        (ctx.guard ??= []).push(...r.guard);
-      } catch (error) {
-        console.error("whatsapp agent failed (packages):", (error as Error).message);
-        await creditAlert((error as Error).message, deps.dryRun).catch(() => null);
-        await tellStaff(ctx, "wa_bot_failed", `${contact.name}: the WhatsApp agent could not answer, please reply`, `wa_fail:${lastIn.id}`);
-        return { status: "failed", reason: (error as Error).message.slice(0, 200) };
-      }
-    }
-    if (reply) return finish(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(reply)))));
-  }
-
   const now = deps.now ?? new Date();
   const context = `This chat: customer "${contact.name}". Reply in the language of their latest message (Arabic, English or any other language they use). Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
 Saved preferences: ${JSON.stringify(state.preferences)}.
@@ -1789,15 +1803,87 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
 
 MARKETING PACKAGES for owners who want AQAR to market their property (mention only if they ask; use only this; never discuss our costs or how a price is made up):
 ${plansText(plans, lang, siteUrl)}` : ""}`;
+  // Our own earlier replies are no proof of anything: only what today's data still backs, or what a person of the team wrote
+  // or confirmed, stays in the chat the model reads and in what the checks below accept. (A villa invented once used to
+  // "prove" itself in every later reply.)
+  const sys = await systemPrompt(s);
+  let history = rows, leftOut: string[] = [];
+  const customerWords = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" ");
+  const factListings = catalog.list.map((l) => ({ ...l, about: `${l.about ?? ""}\n${catalog.texts[String(l.code)] ?? ""}` }));
+  const confirmed = !v2 ? [] : (await db.select({ text: agentQuestions.replyText, answer: agentQuestions.answer, question: agentQuestions.question }).from(agentQuestions)
+    .where(and(eq(agentQuestions.contactId, contactId), inArray(agentQuestions.status, ["sent", "answered"]), isNotNull(agentQuestions.replyText))))
+    .filter((q) => q.answer && !nonAnswer(q.answer) && !addedToAnswer(q.text!, q.answer, q.question)).map((q) => q.text!.trim());
+  if (v2) {
+    // Listings talked about earlier that are still ours but beyond the ones shown to the model.
+    const older = [...new Set(rows.filter((m) => m.direction === "out").flatMap((m) => [...m.body.matchAll(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/gi)].map((x) => x[0].toUpperCase())))]
+      .filter((c) => !catalog.list.some((l) => String(l.code).toUpperCase() === c)).slice(0, 40);
+    const extra = older.length && catalog.more ? (await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
+      .where(and(...listed(), inArray(sql`upper(${properties.code})`, older)))).map(({ p, a }) => `${JSON.stringify(summary(p, a, lang, purposeOf(p)))} ${htmlToText(p.descriptionAr ?? "")} ${htmlToText(p.descriptionEn ?? "")}`) : [];
+    // (A chat that changed language: the same listing's link is on the other language's site.)
+    const real = [...[...catalogText.matchAll(/\/properties\/([\w-]+)/g)].map((m) => m[1]), ...extra.flatMap((x) => x.match(/"code":"([^"]+)"/)?.[1] ?? [])];
+    const backing = [catalogText, Object.values(catalog.texts).join("\n"), ...extra, JSON.stringify(orders), ...confirmed,
+      ...[...new Set(real)].flatMap((c) => ["ar", "en"].map((l) => `${siteUrl}/${l}/properties/${c}`))].join("\n");
+    const portal = `${siteUrl}/portal/`;
+    const cleaned = cleanHistory(rows, (t) => madeUpFact(t.split(/(?=https?:)/).map((x) => (x.startsWith(portal) ? x.replace(/^\S+/, "") : x)).join(""),
+      { tools: backing, said: "", customer: customerWords, rules: `${sys} ${plansText(plans, lang, siteUrl)}`, places, placeNames, listings: catalog.more ? undefined : factListings }),
+      (body) => confirmed.includes(body.trim()));
+    history = cleaned.rows;
+    leftOut = [...new Set(cleaned.dropped.flatMap((d) => d.codes))].filter((c) => !catalog.list.some((l) => String(l.code).toUpperCase() === c)).slice(0, 10);
+    if (cleaned.dropped.length) (ctx.guard ??= []).push(`earlier replies not in today's data left out: ${cleaned.dropped.map((d) => `#${d.id} ${d.why}`).slice(0, 6).join("; ")}`);
+  }
+  const safeTurns = history === rows ? turns : toTurns(pending.length ? [...history.filter((m) => !pending.includes(m)), ...pending] : history);
+  const saidBefore = safeTurns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join(" ");
+  // The chat for the fact check, with who said what: only a colleague's or a confirmed line is evidence there.
+  const isTeam = (m: (typeof rows)[number]) => m.direction === "out" && (!!m.userId || confirmed.includes(m.body.trim()));
+  const chatLog = history.filter((m) => m.body.trim() && m.status !== "draft" && m.status !== "discarded")
+    .map((m) => `${m.direction === "in" ? "Customer" : isTeam(m) ? "AQAR team (confirmed)" : "AQAR"}: ${m.body}`).join("\n");
+  const chatFacts = history.filter((m) => m.direction === "in" || isTeam(m) || (NAMES_TIMES.test(m.body) && VIEWING_TALK.test(m.body))).map((m) => m.body).join("\n");
+
+  const ourLast = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
+  if ((plans.length || orders.length) && !WANTS_HUMAN.test(ctx.lastAsk ?? "")) {
+    const askPlans = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
+    let reply = await availabilityReply(ctx.lastAsk ?? "", ourLast, orders, lang, !!deps.dryRun);
+    if (!reply && aboutPlans(ctx.lastAsk ?? "", ourLast, plans, orders)) {
+      const vRow = deps.verify === undefined ? (await db.select().from(settings).where(inArray(settings.key, ["waAgentVerify", "waAgentVerifyModel"]))) : [];
+      const verify = deps.verify ?? (!deps.chat && vRow.find((r) => r.key === "waAgentVerify")?.value !== false);
+      const vModel = String(vRow.find((r) => r.key === "waAgentVerifyModel")?.value ?? "").trim() || model;
+      try {
+        const r = await planAnswer({ ask: ctx.lastAsk ?? "", turns: safeTurns, lang, plans, orders, rules: s, approved: await knowledge("all") }, {
+          ask: async (messages) => (await askPlans({ model, messages, max_tokens: 900, temperature: 0.3, provider: { require_parameters: true } })).choices?.[0]?.message?.content ?? "",
+          team: (question, summary) => runTool("ask_team", { question: question.slice(0, 500), summary }, ctx).catch(() => null),
+          verify: verify ? (text, data, rules, chat, trust) => factCheck(text, { data, rules, chat, trust, max: 60_000 }, askPlans, vModel) : undefined,
+        });
+        reply = r.text;
+        (ctx.guard ??= []).push(...r.guard);
+      } catch (error) {
+        console.error("whatsapp agent failed (packages):", (error as Error).message);
+        await creditAlert((error as Error).message, deps.dryRun).catch(() => null);
+        await tellStaff(ctx, "wa_bot_failed", `${contact.name}: the WhatsApp agent could not answer, please reply`, `wa_fail:${lastIn.id}`);
+        return { status: "failed", reason: (error as Error).message.slice(0, 200) };
+      }
+    }
+    if (reply) return finish(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(reply)))));
+  }
+
+
   const notForText = ctx.notFor && Object.keys(ctx.notFor).length ? `NOT FOR THIS CUSTOMER (from what they said about themselves): ${Object.entries(ctx.notFor).map(([c, w]) => `${c} (${w})`).join(", ")}. Never offer these as fitting or send their photos; if you name one, say plainly it doesn't suit them and why.` : "";
   // Named again on its own: in a long chat some models answer the message before. (Their words, never a source of facts.)
   const theirLatest = JSON.stringify((pending.length ? pending : since.length ? since : [lastIn]).map((m) => m.body).join("\n").slice(-600));
   const latestText = `\n\nANSWER THIS NOW (what the customer wrote since your last reply; everything before it is already answered, use it only as background): ${theirLatest}`;
-  const messages: ChatMessage[] = [{ role: "system", content: `${await systemPrompt(s)}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}${notForText ? `\n\n${notForText}` : ""}${latestText}` }, ...turns];
+  const leftOutText = leftOut.length ? `\n\nNOT OURS TODAY: earlier in this chat we named ${leftOut.join(", ")}. We don't have ${leftOut.length > 1 ? "them" : "it"} now, so nothing about ${leftOut.length > 1 ? "them" : "it"} is known: never repeat it. If the customer asks, call property_details with that code, say what it returns, and offer what we do have.` : "";
+  const messages: ChatMessage[] = [{ role: "system", content: `${sys}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}${notForText ? `\n\n${notForText}` : ""}${leftOutText}${latestText}` }, ...safeTurns];
   const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
   let text = "";
   // Text written here in code from the database (not by the model): the fact check leaves it alone.
   let codeWrote = false;
+  /** "Done, your viewing of the villa in Bawshar is booked for …", from the calendar. */
+  const bookedText = (code: string, say: string, see?: string) => {
+    const l = catalog.list.find((x) => x.code === code);
+    const what = l ? (lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`) : code;
+    const callNote = sys.match(/نرجو الاتصال على (\d{8,12}) قبل الموعد بساعتين/)?.[1];
+    return lang === "ar" ? `تم، حجزت لك معاينة ${what} يوم ${say} 👍${callNote ? `\nنرجو الاتصال على ${callNote} قبل الموعد بساعتين لتأكيده.` : ""}${see ? `\nتقدر تشوف الموعد أو تغيره من هني: ${see}` : ""}`
+      : `Done, your viewing of ${what} is booked for ${say} 👍${callNote ? `\nPlease call ${callNote} two hours before the viewing to confirm.` : ""}${see ? `\nYou can see or change it here: ${see}` : ""}`;
+  };
   try {
     let nudged = false;
     let checks = 0;
@@ -1918,10 +2004,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         // the customer earlier: anything else was made up.
         const madeUpWhat = madeUpFact(text, {
           tools: [catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join(" "),
-          said: turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join(" "),
-          customer: turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" "),
+          said: saidBefore, customer: customerWords,
           rules: String(messages[0]?.content ?? "").replace(catalogText, "").replace(latestText, ""), places, placeNames,
-          listings: catalog.list.map((l) => ({ ...l, about: `${l.about ?? ""}\n${catalog.texts[String(l.code)] ?? ""}` })),
+          listings: factListings,
         }) ?? (v2 ? shopForHome(text, turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")), catalog.list) : null);
         const madeUp = !!madeUpWhat;
         // A property question ("ويش عندكم", "شوفلي بوشر") answered without looking anything up counts too.
@@ -2035,7 +2120,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       data: [catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")),
         ...full.map((f) => `FULL LISTING TEXT ${f.code} (sizeSqm ${f.size ?? "?"} is the built-up/listed size, not the land): ${[f.en, f.ar].filter(Boolean).join(" | ")}`)].join("\n"),
       rules: String(messages[0]?.content ?? "").replace(catalogText, "").replace(latestText, ""),
-      chat: turns.map((x) => `${x.role === "user" ? "Customer" : "AQAR"}: ${String(x.content ?? "")}`).join("\n"),
+      chat: chatLog, chatFacts,
     }, ask, verifyModel || model).catch(() => null);
     if (fc?.removed.length) {
       (ctx.guard ??= []).push(`fact-check (${Date.now() - t0} ms): ${fc.removed.map((r) => `${r.n} ${r.topic}`).join("; ")} ← ${text.slice(0, 160)}`);
@@ -2070,6 +2155,21 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         text = (bare.length < 5 ? `${line}\n${links.join("\n")}` : `${body}\n\n${line}`) + (tail ? `\n\n${tail}` : "");
       }
     } else if (fc) (ctx.guard ??= []).push(`fact-check ok (${Date.now() - t0} ms)`);
+  }
+
+  // A service or promise nothing backs (an ID card to bring, a financing department, 3D tours, "guaranteed"): that sentence goes.
+  if (v2 && text && !codeWrote && !ctx.handedOver) {
+    const source = [sys, catalogText, Object.values(catalog.texts).join(" "), chatFacts, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join(" ");
+    const cut = dropServices(text, source, lang);
+    if (cut.topics.length) {
+      (ctx.guard ??= []).push(`not our service: ${cut.topics.join(", ")} ← ${text.slice(0, 160)}`);
+      text = cut.text;
+      // They asked about it (or nothing else is left): the team is asked, and the customer is told so.
+      if (text.replace(/https?:\S+/g, "").trim().length < 12 || dropServices(ctx.lastAsk ?? "", "", lang).topics.length || /(تمويل|قرض|افتراضي|3d|virtual|بطاق|خصم|تخفيض|تفاوض|financ|mortgage|discount|negotiat|guarantee|مضمون|تضمن)/i.test(ctx.lastAsk ?? "")) {
+        if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), summary: `${lang === "ar" ? "مو مذكور عندنا" : "Not in our data"}: ${cut.topics.join(", ")}` }, ctx).catch(() => null);
+        if (!ASKS_TEAM(text)) text = `${text}\n\n${lang === "ar" ? `${cut.topics.join(" و")}: مو مذكور عندي، فسألت الفريق وبرد عليك هني إن شاء الله.` : `I don't have anything on ${cut.topics.join(" or ")}, so I've asked the team and will reply here.`}`.trim();
+      }
+    }
   }
 
   // Asked to see a listing (a viewing) but the calendar was never checked: check it in code and offer the real free
@@ -2137,12 +2237,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         ctx.bookingInCode = true;
         const b = await runTool("book_viewing", { code, time: pick.time, customer_agreed: true }, ctx).catch(() => null) as { ok?: boolean; see_or_change?: string } | null;
         if (b?.ok) {
-          const l = catalog.list.find((x) => x.code === code);
-          const what = l ? (lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`) : code;
           (ctx.guard ??= []).push(`picked time booked in code ← ${text.slice(0, 100)}`);
-          const callNote = String(messages[0]?.content ?? "").match(/نرجو الاتصال على (\d{8,12}) قبل الموعد بساعتين/)?.[1];
-          text = lang === "ar" ? `تم، حجزت لك معاينة ${what} يوم ${pick.say} 👍${callNote ? `\nنرجو الاتصال على ${callNote} قبل الموعد بساعتين لتأكيده.` : ""}${b.see_or_change ? `\nتقدر تشوف الموعد أو تغيره من هني: ${b.see_or_change}` : ""}`
-            : `Done, your viewing of ${what} is booked for ${pick.say} 👍${callNote ? `\nPlease call ${callNote} two hours before the viewing to confirm.` : ""}${b.see_or_change ? `\nYou can see or change it here: ${b.see_or_change}` : ""}`;
+          text = bookedText(code, pick.say, b.see_or_change);
         }
       }
       if (code && !pick && !ctx.booked && !several.length) {
@@ -2152,6 +2248,17 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
           : "That time isn't one of the free slots, so I've sent it to the team as a viewing request; they'll confirm here shortly.";
       }
       if (!text) ctx.handedOver = "the customer picked a viewing time and it could not be booked";
+    }
+  }
+  // What the customer reads must be what the calendar holds: the day, the hour and the property of the viewing just booked.
+  if (v2 && ctx.bookedAt && ctx.bookedCode && !ctx.bookingInCode && !ctx.handedOver) {
+    const as = bookedAs(text, ctx.bookedAt);
+    const l = catalog.list.find((x) => x.code === ctx.bookedCode);
+    const named = text.toUpperCase().includes(ctx.bookedCode.toUpperCase()) || (l && [l.area, ...(l.areaNames ?? [])].some((n) => !!n && text.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
+    if (as !== "ok" || !named) {
+      const say = new Intl.DateTimeFormat(lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(ctx.bookedAt);
+      (ctx.guard ??= []).push(`booking told as ${as}${named ? "" : ", property not named"} ← ${text.slice(0, 120)}`);
+      text = bookedText(ctx.bookedCode, say, ctx.bookedLink);
     }
   }
   const picksTime = TIME_WORDS.test(ctx.lastAsk ?? "") && /(المواعيد|موعد|معاين|viewing|times)/i.test(lastOurs);
@@ -3237,7 +3344,8 @@ async function pingAdmin(q: Question, contact: typeof contacts.$inferSelect, dry
 }
 
 /** The team's answer, written as a short WhatsApp reply in the customer's language (or as given, if the AI is not reachable). */
-async function customerReply(q: Question, answer: string, deps: Pick<AgentDeps, "chat">) {
+export async function customerReply(q: Pick<Question, "id" | "contactId" | "question" | "propertyCode">, answer: string, deps: Pick<AgentDeps, "chat" | "verify">): Promise<string | null> {
+  if (nonAnswer(answer)) return null;
   const s = await botSettings();
   const ai = await integrationConfig("openrouter");
   const model = s.model || ai?.model || "";
@@ -3245,14 +3353,26 @@ async function customerReply(q: Question, answer: string, deps: Pick<AgentDeps, 
   const recent = (await db.select().from(waMessages).where(and(eq(waMessages.contactId, q.contactId), eq(waMessages.direction, "in")))
     .orderBy(desc(waMessages.id)).limit(3)).reverse().map((m) => m.body).join("\n");
   const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
+  const messages: ChatMessage[] = [
+    { role: "system", content: "You write AQAR's WhatsApp replies. The team answered a customer's question. Write the reply to the customer: short, warm and clear, in the same language as the customer's messages (Omani dialect if Arabic, as an Omani colleague would write on WhatsApp). Give only what the team's answer says; add nothing, promise nothing, leave out internal notes. If the team's words do not answer the question (a test, a greeting, \"we have the details\" without the details), reply with exactly NO_ANSWER and nothing else: never work out an answer yourself. Reply with the message text only." },
+    { role: "user", content: `Customer's recent messages:\n${recent}\n\nTheir question: ${q.question}${q.propertyCode ? ` (property ${q.propertyCode})` : ""}\n\nThe team's answer: ${answer}` }];
   try {
-    const res = await ask({ model, max_tokens: 600, temperature: 0.3, provider: { require_parameters: false }, messages: [
-      { role: "system", content: "You write AQAR's WhatsApp replies. The team answered a customer's question. Write the reply to the customer: short, warm and clear, in the same language as the customer's messages (Omani dialect if Arabic, as an Omani colleague would write on WhatsApp). Give only what the team's answer says; add nothing, promise nothing, leave out internal notes. Reply with the message text only." },
-      { role: "user", content: `Customer's recent messages:\n${recent}\n\nTheir question: ${q.question}${q.propertyCode ? ` (property ${q.propertyCode})` : ""}\n\nThe team's answer: ${answer}` }] });
-    return (res.choices?.[0]?.message?.content ?? "").trim() || answer;
-  } catch {
-    return answer;
-  }
+    for (let i = 0; i < 2; i++) {
+      const text = ((await ask({ model, max_tokens: 600, temperature: 0.3, provider: { require_parameters: false }, messages })).choices?.[0]?.message?.content ?? "").trim();
+      if (/NO_ANSWER/i.test(text)) return null;
+      if (!text) return answer;
+      // The reply may say what the team said and nothing else: compared in code, then by the fact check.
+      let added = addedToAnswer(text, answer, `${q.question} ${q.propertyCode ?? ""}`);
+      if (!added && (deps.verify ?? !deps.chat)) {
+        const fc = await factCheck(text, { data: `The team's answer: ${answer}`, rules: "", chat: `Customer: ${q.question}` }, ask, model).catch(() => null);
+        if (fc?.removed.length) added = fc.removed.map((r) => r.topic).join(", ");
+      }
+      if (!added) return text;
+      console.warn(`wa agent guard (answer #${q.id}): added ${added} ← ${text.slice(0, 160)}`);
+      messages.push({ role: "assistant", content: text }, { role: "user", content: `(system) That says something the team did not write: ${added}. Write it again with only what the team's answer says.` });
+    }
+  } catch { /* the team's own words go instead */ }
+  return answer;
 }
 
 /** Who answered a question already: the staff member, or the admin on WhatsApp. */
@@ -3267,8 +3387,11 @@ async function answeredByName(q: Question) {
  * `fromContact`: the admin who answered on WhatsApp. A question is answered by one person: when two admins answer it, the
  * first answer goes out and the second is told so (the same person may still send a correction).
  */
-export async function relayAnswer(questionId: number, answer: string, by: number | null, deps: Pick<AgentDeps, "chat"> & { fromContact?: number } = {}) {
+export async function relayAnswer(questionId: number, answer: string, by: number | null, deps: Pick<AgentDeps, "chat" | "verify"> & { fromContact?: number } = {}) {
   const clean = answer.trim().slice(0, 2000);
+  const [was] = await db.select().from(agentQuestions).where(eq(agentQuestions.id, questionId));
+  // The same words sent a second time after we asked back: they mean it, so exactly those words go.
+  const insists = !!was?.answer && was.answer === clean && ["open", "failed"].includes(was.status);
   const me = deps.fromContact ? eq(agentQuestions.answeredContactId, deps.fromContact) : by ? eq(agentQuestions.answeredBy, by) : sql`false`;
   const [q] = await db.update(agentQuestions).set({ answer: clean, answeredBy: by, answeredContactId: deps.fromContact ?? null, answeredAt: new Date(), status: "answered" })
     .where(and(eq(agentQuestions.id, questionId), or(notInArray(agentQuestions.status, ["answered", "sent"]), me,
@@ -3282,7 +3405,13 @@ export async function relayAnswer(questionId: number, answer: string, by: number
     await db.update(agentQuestions).set({ status: "failed" }).where(eq(agentQuestions.id, q.id));
     return { ok: false as const, reason: "window_closed", question: q };
   }
-  const text = await customerReply(q, clean, deps);
+  const text = insists ? clean : await customerReply(q, clean, deps);
+  if (text === null) {
+    // "Test", or words that do not answer the question: nothing goes to the customer, the question waits as before.
+    await db.update(agentQuestions).set({ status: was.status, answer: was.status === "sent" ? was.answer : clean, answeredBy: was.answeredBy, answeredContactId: was.answeredContactId, answeredAt: was.answeredAt })
+      .where(eq(agentQuestions.id, q.id));
+    return { ok: false as const, reason: "unclear", question: q };
+  }
   const result = await sendText(contact.phone, text);
   await recordOut(contact.id, contact.phone, text, result, by, { bot: true });
   await db.update(agentQuestions).set({ status: result.ok ? "sent" : "failed", replyText: text }).where(eq(agentQuestions.id, q.id));
@@ -3386,6 +3515,9 @@ async function adminTurnAs(contactId: number, m: typeof waMessages.$inferSelect,
   const sent = await relayAnswer(q.id, text, null, { chat: deps.chat, fromContact: contactId });
   if (!sent.ok && sent.reason === "already") {
     return { status: "already" as const, reply: await say(`${"who" in sent && sent.who ? `${sent.who} جاوب` : "تم الجواب"} على سؤال #${q.id} قبلك، والعميل وصله الرد${"question" in sent && sent.question?.answer ? `:\n«${sent.question.answer.slice(0, 300)}»` : "."}\nما أرسلت جوابك. لو تبا تضيف شي، اكتب للعميل من صفحة المحادثة.`) };
+  }
+  if (!sent.ok && sent.reason === "unclear") {
+    return { status: "unclear" as const, reply: await say(`ما أرسلت شي للعميل: «${text.slice(0, 80)}» ما يجاوب على سؤاله:\n«${q.question.slice(0, 200)}»\n\nاكتب لي الجواب نفسه وبرسله له. ولو تباني أرسل كلامك مثل ما هو، أرسله مرة ثانية.`) };
   }
   await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", q.id, { text: text.slice(0, 300) });
   if (!sent.ok) {

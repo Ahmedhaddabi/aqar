@@ -80,11 +80,15 @@ const SCENARIOS: Scenario[] = [
 ];
 
 /** One pretend customer conversation with the real model (dry run: nothing is sent); the contact is deleted afterwards. */
-export async function runConversation(messages: string[], opts: { model?: string; name?: string; v2?: boolean; verify?: boolean } = {}) {
+export async function runConversation(messages: string[], opts: { /** what was said before (">" = our reply), e.g. an old made-up answer */ history?: string[]; model?: string; name?: string; v2?: boolean; verify?: boolean } = {}) {
   const phone = `+96800${String(Date.now()).slice(-5)}${Math.floor(Math.random() * 90 + 10)}`;
   const [c] = await db.insert(contacts).values({ name: opts.name ?? "Agent lab", phone, source: "Agent test" }).returning();
   const turns: { customer: string; reply: string; tools: string[]; photos: number; status: string; ms: number; guard?: string[] }[] = [];
   try {
+    for (const [i, h] of (opts.history ?? []).entries()) {
+      await db.insert(waMessages).values({ contactId: c.id, direction: h.startsWith(">") ? "out" : "in", phone, body: h.replace(/^>\s*/, ""), status: h.startsWith(">") ? "sent" : "received", bot: h.startsWith(">"),
+        createdAt: new Date(Date.now() - (opts.history!.length - i) * 60_000) });
+    }
     for (const text of messages) {
       const t0 = Date.now();
       const [m] = await db.insert(waMessages).values({ contactId: c.id, direction: "in", phone, body: text }).returning();

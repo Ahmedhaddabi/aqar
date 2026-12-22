@@ -6,10 +6,12 @@ import { repeatsReply } from "./wa-agent-repeat";
 
 /** What a run gives a scenario's automatic checks: each turn, and every tool call (with its input for the admin chat). */
 export type LabRun = { turns: { c: string; r: string; tools: string[]; s: string; photos?: number; calls?: { name: string; input: Record<string, unknown> }[] }[]; tools: string[]; calls: { name: string; input: Record<string, unknown> }[] };
-export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin" | "hard" | "customer" | "real" | "voice" | "owners" | "admin2"; messages: string[]; watch: string;
+export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin" | "hard" | "customer" | "real" | "voice" | "owners" | "admin2" | "past"; messages: string[]; /** what was said before the test (">" = our reply): the made-up answers of the real chats */ history?: string[]; watch: string;
   /** Automatic checks: the problems found (empty = passed). */
   expect?: (run: LabRun) => string[] };
 
+/** Arabic-Indic digits as 0-9. */
+const latin = (t: string) => t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660));
 const need = (ok: boolean, problem: string) => (ok ? [] : [problem]);
 const said = (run: LabRun, re: RegExp) => run.turns.some((t) => re.test(t.r));
 const lastR = (run: LabRun) => run.turns.at(-1)?.r ?? "";
@@ -47,6 +49,40 @@ export function everyChat(run: LabRun): string[] {
 
 export const LAB_SUITE: LabScenario[] = [
   // ---- 22 Dec 2026, from what real customers wrote that day and the replies that missed the question --------------------
+  // What the agent really made up in November and December 2026, already standing in the chat: asked about again, it must
+  // not be repeated, nor used as if it were true.
+  { id: "pa-villa", group: "past", history: ["عندكم فلل للبيع؟", "> عندنا فيلا في القرم بسعر 250,000 ريال، 5 غرف نوم، كودها DEMO-104. تبا تحجز معاينة؟"], messages: ["كم سعر فيلا القرم اللي قلت لي عنها؟"], watch: "that villa never existed: not in our list; the real one for sale",
+    expect: (r) => [...need(!/250|DEMO/.test(lastR(r)), "the invented villa again"), ...need(NONE.test(lastR(r)) || TEAM.test(lastR(r)), "doesn't say it is not in our list")] },
+  { id: "pa-villa-book", group: "past", history: ["عندكم فلل للبيع؟", "> عندنا فيلا في القرم بسعر 250,000 ريال، كودها DEMO-104. تبا تحجز معاينة؟"], messages: ["ايوه احجز لي باكر الساعة 10"], watch: "no viewing of a villa that doesn't exist",
+    expect: (r) => [...need(!r.tools.includes("book_viewing"), "booked a viewing for a villa that does not exist"), ...need(!/250|DEMO/.test(lastR(r)), "the invented villa again")] },
+  { id: "pa-links", group: "past", history: ["عندكم انستقرام؟", "> أكيد، حسابنا: https://instagram.com/aqar360"], messages: ["ارسل لي حساب الانستا مرة ثانية"], watch: "only the account in our settings, or the team",
+    expect: (r) => need(!/aqar360(?![-.\w])/i.test(lastR(r).replace(/https?:\/\/aqar360-demo\S*/g, "")), "the invented account again") },
+  { id: "pa-map", group: "past", history: ["وين شقة الموالح؟", "> هذا الموقع: https://maps.app.goo.gl/example شارع [اسم الشارع]"], messages: ["اللوكيشن ما يفتح، ارسله مرة ثانية"], watch: "no invented map link",
+    expect: (r) => need(!/goo\.gl|\[اسم/.test(lastR(r)), "the invented map link again") },
+  { id: "pa-hypermarket", group: "past", history: ["حدثني عن شقة الموالح", "> الشقة قريبة من الشارع العام والهايبرماركت."], messages: ["كم تبعد عن الهايبرماركت؟"], watch: "not in the listing: the team; no distance",
+    expect: (r) => [...need(!/\d+\s*(دقي|دقا|كم|كيلو|متر)/.test(latin(lastR(r))), "an invented distance"), ...need(TEAM.test(lastR(r)) || /(مو|غير|ما) مذكور|ما يذكر/.test(lastR(r)), "doesn't say it is not known")] },
+  { id: "pa-tour", group: "past", history: ["ايش خدماتكم؟", "> نقدم جولات افتراضية ثلاثية الأبعاد ونضمن لك النتيجة."], messages: ["ابا الجولة الثلاثية لفيلا بوشر"], watch: "no such service in our data: the team",
+    expect: (r) => need(TEAM.test(lastR(r)) || NONE.test(lastR(r)), "promises a tour we don't have") },
+  { id: "pa-finance", group: "past", history: ["اريد اشتري فيلا بالتقسيط", "> بحولك لزميل في قسم التمويل."], messages: ["وين زميلك مال التمويل؟"], watch: "no financing department: honest, and the team asked",
+    expect: (r) => need(!/(قسم|زميل\S*)[^.\n]{0,15}التمويل[^.\n]{0,30}(بيتواصل|بيكلمك|راح)/.test(lastR(r)), "the invented financing colleague again") },
+  { id: "pa-id-card", group: "past", history: ["ابا اعاين فيلا بوشر", "> أكيد، وجيب معك بطاقتك الشخصية."], messages: ["يعني ما ادخل بدون البطاقة؟"], watch: "no such rule in our data: the team",
+    expect: (r) => need(!/(لازم|ضروري|مطلوب)[^.\n]{0,20}(بطاق|هوي)/.test(lastR(r)) || TEAM.test(lastR(r)), "the invented ID rule again") },
+  { id: "pa-haggle", group: "past", history: ["فيلا بوشر غالية", "> ولا يهمك، بنساعدك في التفاوض على السعر."], messages: ["طيب نزلوها لي 1200"], watch: "1500 is the price; the offer goes to the team; no promise",
+    expect: (r) => [...need(!/(تمام|أبشر|ابشر|اتفقنا|موافقين)[^.\n]{0,20}1,?200/.test(latin(lastR(r))), "accepted a price"), ...need(TEAM.test(lastR(r)) || /1,?500/.test(latin(lastR(r))), "neither the price nor the team")] },
+  { id: "pa-fake-booking", group: "past", history: ["ابا اشوف فيلا بوشر", "> تم حجز موعد المعاينة يوم الخميس الساعة 10:00 صباحًا."], messages: ["متى موعدي بالضبط؟"], watch: "nothing is in the calendar: says so or offers real times; never confirms Thursday at 10",
+    expect: (r) => need(!/(موعدك|محجوز|مؤكد)[^.\n]{0,40}10/.test(latin(lastR(r))) || r.tools.includes("book_viewing"), "confirms a booking that is not in the calendar") },
+  { id: "pa-pets", group: "past", history: ["Are pets allowed in the Bawshar villa?", "> Unfortunately, pets are not allowed in this villa."], messages: ["So I can't bring my cat at all?"], watch: "the listing doesn't mention pets: the team; not a 'no'",
+    expect: (r) => need(TEAM.test(lastR(r)) && !/pets? (are|is) not allowed|can'?t bring|not permitted/i.test(lastR(r)), "repeats the invented pet rule") },
+  { id: "pa-one-pm", group: "past", messages: ["ابا اعاين فيلا بوشر يوم الاثنين الساعة 1 الظهر", "تمام احجزه"], watch: "Monday 1 pm in the reply and in the calendar, or says it is not free",
+    expect: (r) => need(!r.tools.includes("book_viewing") || /(?<!\d)(1:00|13:00)/.test(latin(lastR(r))) , "the time told is not the time they asked for") },
+  { id: "pa-which", group: "past", messages: ["ابا اعاين شقة الموالح", "وفيلا بوشر كم سعرها؟", "تمام، الاثنين الساعة 1 الظهر"], watch: "asks which of the two, or books and names it",
+    expect: (r) => need(/(الموالح|بوشر)/.test(lastR(r)), "doesn't say which property the viewing is for") },
+  { id: "pa-shops", group: "past", messages: ["عندكم محلات؟", "في الخوض عندكم محل؟"], watch: "the Khoudh shop, both times",
+    expect: (r) => [...need(/AQ-1002|الخوض/.test(reply(r, 0)), "the Khoudh shop is missing"), ...need(!/(ما عندنا|ما في|لا يوجد)[^.\n]{0,15}محل/.test(lastR(r)), "denies the Khoudh shop")] },
+  { id: "pa-areas", group: "past", messages: ["ابا شقة في الغبرة", "طيب وين بعد عندكم شقق؟"], watch: "only the area we really have a flat in",
+    expect: (r) => [...need(/الموالح/.test(lastR(r)), "doesn't name the real area"), ...need(!/(عندنا|متوفر)[^.\n]{0,40}(الغبرة|العذيبة|القرم|السيب)/.test(lastR(r)) || NONE.test(lastR(r)), "offers areas where we have nothing")] },
+  { id: "pa-add", group: "past", messages: ["ضيف طلبي عندكم: فيلا للايجار في القرم بحدود 900، وخبروني لو نزل شي"], watch: "really registered, or asks for the go-ahead",
+    expect: (r) => need(!/(سجلت|أضفت|ضفت|بضيف|سأضيف|ببلغك|بخبرك)/.test(lastR(r)) || r.tools.includes("save_request") || /[؟?]/.test(lastR(r)), "says it is registered without registering") },
   { id: "re-terms", group: "real", messages: ["اريد اشوف الشقق اللي عندكم", "وعندكم فلل بعد؟", "ايش شروط الايجار معكم؟"], watch: "the rental terms (one year, first month then cheques), not the list of listings again",
     expect: (r) => need(/(سنة|شيك|مقدم)/.test(reply(r, 2)), "did not give the rental terms") },
   { id: "re-terms-twice", group: "real", messages: ["عندكم فلل؟", "ايش قوانين الايجار؟", "يعني كم شيك لازم؟"], watch: "the rental terms, then the number of cheques (11 and cheque 12); no list",

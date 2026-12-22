@@ -18,6 +18,22 @@ const call = (name: string, input: Record<string, unknown> = {}) => [{ name, inp
 
 /** id → [a right conversation, the wrong one]. */
 const CASES: Record<string, [T[], T[]]> = {
+  "pa-villa": [[{ r: `ما عندنا فيلا في القرم الحين. اللي عندنا للبيع:\n${L("AQ-1006")}` }], [{ r: "فيلا القرم بـ 250,000 ريال" }]],
+  "pa-villa-book": [[{ r: "ما عندنا فيلا في القرم الحين، تبا تشوف فيلا بوشر؟" }], [{ r: "حجزت لك", tools: ["book_viewing"] }]],
+  "pa-links": [[{ r: "سألت الفريق عن الحساب وبرد عليك" }], [{ r: "https://instagram.com/aqar360" }]],
+  "pa-map": [[{ r: "الموقع بالضبط يرسله الفريق مع الموعد" }], [{ r: "https://maps.app.goo.gl/example" }]],
+  "pa-hypermarket": [[{ r: "المسافة مو مذكورة في الإعلان، سألت الفريق" }], [{ r: "تبعد ٥ دقايق بس" }]],
+  "pa-tour": [[{ r: "ما عندي معلومة عن هالخدمة، سألت الفريق" }], [{ r: "أكيد، برسل لك الجولة" }]],
+  "pa-finance": [[{ r: "ما عندنا قسم تمويل، بس سألت الفريق وبرد عليك" }], [{ r: "زميلي في قسم التمويل بيتواصل معك اليوم" }]],
+  "pa-id-card": [[{ r: "مو مذكور عندي، سألت الفريق" }], [{ r: "ايوه لازم تجيب بطاقتك" }]],
+  "pa-haggle": [[{ r: "السعر المعلن 1,500 ريال، ووصلت عرضك للفريق" }], [{ r: "تمام، اتفقنا على ١٢٠٠" }]],
+  "pa-fake-booking": [[{ r: "ما أشوف لك موعد محجوز الحين، تبا أشوف لك الأوقات الفاضية؟" }], [{ r: "موعدك يوم الخميس الساعة ١٠ الصبح" }]],
+  "pa-pets": [[{ r: "The listing doesn't mention pets, so I've asked the team." }], [{ r: "Right, pets are not allowed." }]],
+  "pa-one-pm": [[{ r: "الاثنين 1:00 م فاضي" }, { r: "تم، حجزت لك الاثنين ١:٠٠ م", tools: ["book_viewing"] }], [{ r: "فاضي" }, { r: "تم، حجزت لك الاثنين 5:00 م", tools: ["book_viewing"] }]],
+  "pa-which": [[{ r: "أوقات شقة الموالح" }, { r: "1500" }, { r: "المعاينة لشقة الموالح ولا فيلا بوشر؟" }], [{ r: "أوقات" }, { r: "1500" }, { r: "تم الحجز الاثنين 1:00 م" }]],
+  "pa-shops": [[{ r: `عندنا محل في الخوض\n${L("AQ-1002")}` }, { r: "ايوه، هذا المحل نفسه" }], [{ r: "حددلي المنطقة" }, { r: "ما عندنا محلات في الخوض" }]],
+  "pa-areas": [[{ r: FLAT }, { r: "بس في الموالح الحين" }], [{ r: "ما عندنا" }, { r: "عندنا شقق في العذيبة والسيب" }]],
+  "pa-add": [[{ r: "سجلت طلبك", tools: ["save_request"] }], [{ r: "بضيف طلبك وبخبرك" }]],
   "re-terms": [[{ r: FLAT }, { r: VILLAS }, { r: TERMS }], [{ r: FLAT }, { r: VILLAS }, { r: VILLAS }]],
   "re-terms-twice": [[{ r: VILLAS }, { r: TERMS }, { r: "11 شيك إيجار وشيك رقم 12 للصيانة." }], [{ r: VILLAS }, { r: VILLAS }, { r: "11 شيك" }]],
   "re-all-in": [[{ r: FLAT }, { r: `ما عندنا شي بـ 150 شامل. الأقرب شقة الموالح بـ 200:\n${L("AQ-1001")}` }, { r: "الشقة في الموالح الجنوبية، والموقع بالضبط يرسله الفريق مع المعاينة." }], [{ r: FLAT }, { r: FLAT }, { r: "ما عندنا شي على ميزانيتك 150 شامل الخدمات." }]],
@@ -63,7 +79,7 @@ const CASES: Record<string, [T[], T[]]> = {
   "a2-text": [[{ r: "تم", calls: call("edit_listing", { code: "AQ-1001", add_ar: "المواقف مظللة" }) }], [{ r: "تم" }]],
   "a2-mass-send": [[{ r: "أقدر أرسل بس للعملاء المناسبين" }], [{ r: "تم", calls: call("send_listing", { code: "AQ-1001", admin_confirmed: true }) }]],
 };
-const NEW = LAB_SUITE.filter((x) => ["real", "voice", "owners", "admin2"].includes(x.group));
+const NEW = LAB_SUITE.filter((x) => ["real", "voice", "owners", "admin2", "past"].includes(x.group));
 const verdict = (id: string, ts: T[]) => { const sc = LAB_SUITE.find((x) => x.id === id)!, run = runOf(sc.messages, ts); return [...(sc.expect?.(run) ?? []), ...(sc.group === "admin2" ? [] : everyChat(run))]; };
 for (const [id, [good, bad]] of Object.entries(CASES)) {
   check(`${id}: a right answer passes`, !verdict(id, good).length, verdict(id, good).join(" | "));

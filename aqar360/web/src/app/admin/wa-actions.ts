@@ -127,6 +127,7 @@ export async function answerQuestion(form: FormData) {
   if (!parsed.success) redirect("/admin/whatsapp/questions?error=1");
   const sent = await relayAnswer(parsed.data.id, parsed.data.answer, user.id);
   if (!sent.ok && sent.reason === "already") redirect("/admin/whatsapp/questions?already=1"); // an admin answered on WhatsApp meanwhile
+  if (!sent.ok && sent.reason === "unclear") redirect("/admin/whatsapp/questions?unclear=1"); // "test", or no answer to the question
   await saveKnowledge(parsed.data.id, parsed.data.scope, user.id);
   await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", parsed.data.id, { scope: parsed.data.scope, text: parsed.data.answer.slice(0, 300) }, user.id);
   revalidatePath("/admin/whatsapp/questions");
