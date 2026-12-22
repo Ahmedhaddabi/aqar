@@ -1043,6 +1043,15 @@ try {
     check("'Monday at 1' and the listed times aren't Monday: no false 'no free time on Monday'", !/الاثنين ما عندي وقت فاضي/.test(moOut.text ?? ""), moOut.text);
   }
   {
+    // "الساعه ٦ مناسب": an hour with no day, and none of the free times is at that hour → said plainly, sent to the team.
+    await customerSays("+96890000193", `ابا اشوف ${tag}-A3`);
+    const h6 = await customerSays("+96890000193", "الساعه ٦ مناسب");
+    made.contacts.push(h6.contactId);
+    const h6Out = await agentReply(h6.contactId, h6.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A3` } }] }),
+      (req) => ({ text: `مواعيد المعاينة المتاحة لـ ${tag}-A3:\n${((lastToolResults(req)[0]?.times ?? []) as { say: string }[]).slice(0, 3).map((t, i) => `${i + 1}. ${t.say}`).join("\n")}\n\nتبا تحدد واحد منهم؟` })]) });
+    check("'at 6' with no day and no free time at 6: says so and sends the time to the team", /الساعة 6/.test(h6Out.text ?? "") && /طلب/.test(h6Out.text ?? ""), h6Out.text);
+  }
+  {
     const fb = await customerSays("+96890000190", "طيب فيسبوك او تيك توك؟");
     made.contacts.push(fb.contactId);
     const fbOut = await agentReply(fb.contactId, fb.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "إيه عندنا." })]) });

@@ -1993,19 +1993,22 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const wd = rel < 0 ? WD.find(([re]) => re.test(ask)) : undefined;
     const pm = /(العصر|عصر|المغرب|المسا|مساء|بالليل|بعد الظهر|afternoon|evening|\bpm\b)/i.test(ask);
     const am = !pm && /(الصبح|الصباح|صباح|morning|\bam\b)/i.test(ask);
+    // "الساعه ٣ مناسب" / "at 3": an hour with no day. 1–7 means the afternoon (viewings run in the day).
+    const hm = LATIN(ask).match(/(?:الساع[ةه]|\bat)\s*(\d{1,2})(?![\d:.])/i);
+    const hr = hm ? (Number(hm[1]) <= 7 && !am ? Number(hm[1]) + 12 : Number(hm[1])) : -1;
     const codes = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()) || ask.toUpperCase().includes(String(l.code).toUpperCase())).map((l) => l.code);
     const fromWords = codes.length ? undefined : (await findListing(ask, ctx).catch(() => null))?.p.code;
     const code = codes.length === 1 ? codes[0] : fromWords;
-    if ((rel >= 0 || wd || pm || am) && code) {
+    if ((rel >= 0 || wd || pm || am || hr >= 0) && code) {
       // Every free slot, not only the nearest few: "nothing on Monday" must mean Monday is really full.
       const r = await runTool("viewing_times", { code, all: true }, ctx).catch(() => null) as { times?: { say: string; time?: string }[] } | null;
       const muscat = (t: { time?: string }) => t.time ? new Date(new Date(t.time).getTime() + 4 * 3_600_000) : null;
       const day0 = new Date(Date.now() + 4 * 3_600_000 + Math.max(rel, 0) * 86_400_000).toISOString().slice(0, 10);
       const fits = (t: { time?: string }) => { const d = muscat(t); if (!d) return false; const h = d.getUTCHours();
-        return (rel < 0 || d.toISOString().slice(0, 10) === day0) && (!wd || d.getUTCDay() === wd[1]) && (!pm || h >= 12) && (!am || h < 12); };
+        return (rel < 0 || d.toISOString().slice(0, 10) === day0) && (!wd || d.getUTCDay() === wd[1]) && (!pm || h >= 12) && (!am || h < 12) && (hr < 0 || h === hr); };
       if (r?.times?.length && !r.times.some(fits)) {
-        const when = lang === "ar" ? `${rel === 1 ? "باكر" : rel === 0 ? "اليوم" : wd ? `يوم ${wd[2]}` : ""}${pm ? " العصر" : am ? " الصبح" : ""}`.trim()
-          : `${rel === 1 ? "tomorrow" : rel === 0 ? "today" : wd ? `on ${wd[3]}` : ""}${pm ? " afternoon" : am ? " morning" : ""}`.trim();
+        const when = lang === "ar" ? `${rel === 1 ? "باكر" : rel === 0 ? "اليوم" : wd ? `يوم ${wd[2]}` : ""}${pm ? " العصر" : am ? " الصبح" : ""}${hr >= 0 ? ` الساعة ${hr > 12 ? hr - 12 : hr}` : ""}`.trim()
+          : `${rel === 1 ? "tomorrow" : rel === 0 ? "today" : wd ? `on ${wd[3]}` : ""}${pm ? " afternoon" : am ? " morning" : ""}${hr >= 0 ? ` at ${hr > 12 ? hr - 12 : hr}${hr >= 12 ? "pm" : "am"}` : ""}`.trim();
         // A weekday past the calendar window ("Monday" when the free times reach Thursday): we can't say it is full.
         const lastDay = r.times.map(muscat).filter((d): d is Date => !!d).map((d) => d.toISOString().slice(0, 10)).sort().at(-1) ?? "";
         const todayM = new Date(Date.now() + 4 * 3_600_000);
