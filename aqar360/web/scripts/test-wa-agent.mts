@@ -1035,6 +1035,20 @@ try {
     check("photos sent with the reply: no 'want to see its photos?' in it, the viewing question stays", (poOut.photos ?? 0) > 0 && !/صور/.test(pt) && /تبا تحدد موعد معاينة؟/.test(pt) && !/^\s*أو/m.test(pt), `${poOut.photos} ${pt}`);
   }
   {
+    // "Monday at 1" when the model only listed the nearest (non-Monday) times: Monday is not said to be full.
+    const mo = await customerSays("+96890000189", `احجز لي معاينة ${tag}-A3 يوم الاثنين الساعة 1 الظهر`);
+    made.contacts.push(mo.contactId);
+    const moOut = await agentReply(mo.contactId, mo.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A3` } }] }),
+      (req) => ({ text: `أقرب المواعيد:\n${((lastToolResults(req)[0]?.times ?? []) as { say: string; time: string }[]).filter((t) => new Date(new Date(t.time).getTime() + 4 * 3_600_000).getUTCDay() !== 1).slice(0, 2).map((t) => `- ${t.say}`).join("\n")}\n\nأي وقت يناسبك؟` })]) });
+    check("'Monday at 1' and the listed times aren't Monday: no false 'no free time on Monday'", !/الاثنين ما عندي وقت فاضي/.test(moOut.text ?? ""), moOut.text);
+  }
+  {
+    const fb = await customerSays("+96890000190", "طيب فيسبوك او تيك توك؟");
+    made.contacts.push(fb.contactId);
+    const fbOut = await agentReply(fb.contactId, fb.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "إيه عندنا." })]) });
+    check("'Facebook or TikTok?': those platforms named (not Instagram), team asked", /الفيسبوك والتيك توك/.test(fbOut.text ?? "") && !/الانستقرام/.test(fbOut.text ?? ""), fbOut.text);
+  }
+  {
     const br = await customerSays("+96890000107", "ابا شقة 4 غرف نوم للايجار");
     made.contacts.push(br.contactId);
     const brOut = await agentReply(br.contactId, br.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `السعر 380 ر.ع بالشهر. http://localhost:3000/ar/properties/${tag}-A1` })]) });

@@ -498,7 +498,8 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const days = await freeSlots({ agentId: open?.assignedTo ?? null, propertyId: row.p.id, rules });
     if (name === "viewing_times") {
       const fmt = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" });
-      const times = days.slice(0, 5).flatMap((d) => d.slots.slice(0, 2)).slice(0, 6).map((t) => ({ time: t.toISOString(), say: fmt.format(t) }));
+      // (all: every free slot in the calendar window, for checks in code; the model gets the nearest few.)
+      const times = (input.all === true ? days.flatMap((d) => d.slots) : days.slice(0, 5).flatMap((d) => d.slots.slice(0, 2)).slice(0, 6)).map((t) => ({ time: t.toISOString(), say: fmt.format(t) }));
       return times.length ? { code: row.p.code, times } : { code: row.p.code, times: [], note: "No free time soon. Use request_viewing." };
     }
     if (ctx.pickInCode) {
@@ -1996,7 +1997,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const fromWords = codes.length ? undefined : (await findListing(ask, ctx).catch(() => null))?.p.code;
     const code = codes.length === 1 ? codes[0] : fromWords;
     if ((rel >= 0 || wd || pm || am) && code) {
-      const r = await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { say: string; time?: string }[] } | null;
+      // Every free slot, not only the nearest few: "nothing on Monday" must mean Monday is really full.
+      const r = await runTool("viewing_times", { code, all: true }, ctx).catch(() => null) as { times?: { say: string; time?: string }[] } | null;
       const muscat = (t: { time?: string }) => t.time ? new Date(new Date(t.time).getTime() + 4 * 3_600_000) : null;
       const day0 = new Date(Date.now() + 4 * 3_600_000 + Math.max(rel, 0) * 86_400_000).toISOString().slice(0, 10);
       const fits = (t: { time?: string }) => { const d = muscat(t); if (!d) return false; const h = d.getUTCHours();
@@ -2004,9 +2006,16 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       if (r?.times?.length && !r.times.some(fits)) {
         const when = lang === "ar" ? `${rel === 1 ? "باكر" : rel === 0 ? "اليوم" : wd ? `يوم ${wd[2]}` : ""}${pm ? " العصر" : am ? " الصبح" : ""}`.trim()
           : `${rel === 1 ? "tomorrow" : rel === 0 ? "today" : wd ? `on ${wd[3]}` : ""}${pm ? " afternoon" : am ? " morning" : ""}`.trim();
-        const only = /(الا|إلا|بس |فقط|ما يناسبني غير|only|just)/i.test(ask);
+        // A weekday past the calendar window ("Monday" when the free times reach Thursday): we can't say it is full.
+        const lastDay = r.times.map(muscat).filter((d): d is Date => !!d).map((d) => d.toISOString().slice(0, 10)).sort().at(-1) ?? "";
+        const todayM = new Date(Date.now() + 4 * 3_600_000);
+        const wdDate = wd ? new Date(todayM.getTime() + (((wd[1] - todayM.getUTCDay() + 7) % 7) || 7) * 86_400_000).toISOString().slice(0, 10) : "";
+        const beyond = !!wd && wdDate > lastDay;
+        const only = beyond || /((?<![\p{L}])(الا|إلا)(?![\p{L}])|بس |فقط|ما يناسبني غير|\bonly\b|\bjust\b|الساع[ةه]\s*\d|\bat \d)/iu.test(LATIN(ask));
         const q = only ? await runTool("request_viewing", { code, preferred_time: ask.slice(0, 200) }, ctx).catch(() => null) as { ok?: boolean } | null : null;
-        if (q?.ok) text = lang === "ar" ? `${when} ما عندي وقت فاضي في التقويم، فأرسلت طلب معاينة بهالوقت للفريق، وبيأكدون لك الموعد هني إن شاء الله.`
+        if (q?.ok && beyond) text = lang === "ar" ? `أرسلت طلب معاينتك ${when} للفريق بالوقت اللي تباه، وبيأكدون لك الموعد هني إن شاء الله.`
+          : `I've sent your viewing request for ${when} at the time you want to the team; they'll confirm it with you here.`;
+        else if (q?.ok) text = lang === "ar" ? `${when} ما عندي وقت فاضي في التقويم، فأرسلت طلب معاينة بهالوقت للفريق، وبيأكدون لك الموعد هني إن شاء الله.`
           : `There's no free calendar time ${when}, so I've sent a viewing request for that time to the team; they'll confirm with you here.`;
         else if (!/(ما (عندنا|عندي|في|فيه) (مواعيد|موعد|وقت)|لا يوجد موعد|مو متاح|غير متاح|مافي وقت|not available|no (free )?(slots?|times?)|isn'?t free|fully booked)/i.test(text))
           text = lang === "ar" ? `${when} ما عندي وقت فاضي للمعاينة. هذي أقرب المواعيد، وإذا تبا ${when} بالذات قول لي الساعة وأرسلها للفريق يأكدونها.\n\n${text}`
@@ -2021,13 +2030,20 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   const socialAsk = ctx.lastAsk ?? "";
   const aboutListing = /(فيلا|فلة|شق[ةه]|غرف[ةه]|محل|ارض|أرض|بيت|سعر|(?<![\p{L}])ب?كم(?![\p{L}])|villa|flat|apartment|room|shop|price|how much)/iu.test(socialAsk)
     && !/(حساب|رابط|لينك|يوزر|اسم الحساب|account|link|handle|username|follow)/i.test(socialAsk);
-  if (v2 && !ctx.handedOver && !aboutListing && /(انستقرام|إنستقرام|انستغرام|إنستغرام|انستا|instagram|insta\b|تيك ?توك|tiktok|سناب|snapchat)/i.test(socialAsk)
+  if (v2 && !ctx.handedOver && !aboutListing && /(انستقرام|إنستقرام|انستغرام|إنستغرام|انستا|instagram|insta\b|تيك ?توك|tiktok|سناب|snapchat|فيس ?بوك|فيسبوك|facebook|\bfb\b|تويتر|twitter|(?<![\p{L}])اكس(?![\p{L}])|يوتيوب|youtube|لينكد|linkedin)/iu.test(socialAsk)
     && !/instagram\.com|tiktok\.com|snapchat\.com/i.test(text)) {
     const site = await siteContact().catch(() => null);
     if (!site?.instagram) {
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), summary: "العميل يطلب رابط حساباتنا في السوشال ميديا؛ الرابط مو مضاف في إعدادات الوكيل (أُرسل تلقائيًا)." }, ctx).catch(() => null);
-      text = lang === "ar" ? `موقعنا هني: ${siteUrl}\nورابط حسابنا في الانستقرام بطلبه من الفريق وأرسله لك هني.`
-        : `Our website: ${siteUrl}\nI'm getting our Instagram link from the team and will send it here.`;
+      // The platforms they named ("Facebook or TikTok?"), not always Instagram.
+      const PLAT: [RegExp, string, string][] = [[/(انستقرام|إنستقرام|انستغرام|إنستغرام|انستا|instagram|insta\b)/i, "الانستقرام", "Instagram"], [/(فيس ?بوك|facebook|\bfb\b)/i, "الفيسبوك", "Facebook"],
+        [/(تيك ?توك|tiktok)/i, "التيك توك", "TikTok"], [/(سناب|snapchat)/i, "السناب", "Snapchat"], [/(تويتر|twitter|(?<![\p{L}])اكس(?![\p{L}]))/iu, "اكس (تويتر)", "X (Twitter)"],
+        [/(يوتيوب|youtube)/i, "اليوتيوب", "YouTube"], [/(لينكد|linkedin)/i, "لينكدإن", "LinkedIn"]];
+      const named = PLAT.filter(([re]) => re.test(socialAsk));
+      const ar = named.map((x) => x[1]).join(" و") || "الانستقرام", en = named.map((x) => x[2]).join(" and ") || "Instagram";
+      text = lang === "ar"
+        ? `موقعنا هني: ${siteUrl}\n${named.length > 1 ? `وروابط حساباتنا في ${ar} بطلبها من الفريق وأرسلها لك هني.` : `ورابط حسابنا في ${ar} بطلبه من الفريق وأرسله لك هني.`}`
+        : `Our website: ${siteUrl}\nI'm getting our ${en} link${named.length > 1 ? "s" : ""} from the team and will send ${named.length > 1 ? "them" : "it"} here.`;
     }
   }
   // An owner wanting us to rent out / sell their property: the marketing form (and the team), never listing talk.
