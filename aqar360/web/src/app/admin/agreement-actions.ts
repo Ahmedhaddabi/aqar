@@ -9,7 +9,7 @@ import { canSeeRequest } from "@/admin/crm";
 import { db } from "@/db";
 import { agreements } from "@/db/schema";
 import { AGREEMENT_TEMPLATES, type AgreementTemplate, createAgreement, sendAgreement } from "@/lib/agreements";
-import { audit, requireApp } from "@/lib/auth";
+import { audit, auditChange, requireApp } from "@/lib/auth";
 
 const id = z.coerce.number().int().positive();
 
@@ -27,9 +27,10 @@ export async function saveAgreementDraft(form: FormData) {
   const user = await requireApp("crm");
   const parsed = z.object({ id, title: z.string().trim().min(3).max(200), body: z.string().trim().min(10).max(30_000) }).safeParse(Object.fromEntries(form));
   if (!parsed.success) redirect(`/admin/agreements/${Number(form.get("id"))}?error=1`);
+  const [had] = await db.select().from(agreements).where(and(eq(agreements.id, parsed.data.id), eq(agreements.status, "draft")));
   await db.update(agreements).set({ title: parsed.data.title, body: parsed.data.body, updatedAt: new Date() })
     .where(and(eq(agreements.id, parsed.data.id), eq(agreements.status, "draft")));
-  await audit("agreement_edited", "agreement", parsed.data.id, {}, user.id);
+  if (had) await auditChange("agreement_edited", "agreement", had.id, had, { title: parsed.data.title, body: parsed.data.body }, user.id);
   if (form.get("send") === "1") {
     await sendAgreement(parsed.data.id, user.id);
     redirect(`/admin/agreements/${parsed.data.id}?sent=1`);

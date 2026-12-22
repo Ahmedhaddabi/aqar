@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { db } from "@/db";
 import { areas, pages } from "@/db/schema";
-import { audit, requireUser } from "@/lib/auth";
+import { audit, auditChange, requireUser } from "@/lib/auth";
 import { slugify, textToHtml } from "@/lib/text";
 
 const STAFF = ["admin", "manager"] as const;
@@ -36,9 +36,11 @@ export async function saveArea(form: FormData) {
   const values = { nameEn: v.nameEn, nameAr: v.nameAr, slug, wilayatId: v.wilayatId ?? null, lat: v.lat ?? null, lng: v.lng ?? null,
     boundary, active: form.get("active") === "on" };
   let areaId = Number(target);
+  const [had] = target === "new" ? [] : await db.select().from(areas).where(eq(areas.id, areaId));
   if (target === "new") [{ id: areaId }] = await db.insert(areas).values(values).returning({ id: areas.id });
   else await db.update(areas).set(values).where(eq(areas.id, areaId));
-  await audit(target === "new" ? "area_created" : "area_updated", "area", areaId, { slug }, user.id);
+  if (target === "new") await audit("area_created", "area", areaId, { slug }, user.id);
+  else await auditChange("area_updated", "area", areaId, had, values, user.id);
   revalidateTag("aqar-content");
   redirect(`/admin/site/areas/${areaId}?saved=1`);
 }
@@ -65,9 +67,11 @@ export async function savePage(form: FormData) {
   const values = { ...v, slug, bodyEn: textToHtml(v.bodyEn), bodyAr: textToHtml(v.bodyAr), sources: v.sources || null,
     areaId: v.areaId ?? null, lastReviewed: v.lastReviewed ?? null, published: form.get("published") === "on", updatedAt: new Date() };
   let pageId = Number(target);
+  const [had] = target === "new" ? [] : await db.select().from(pages).where(eq(pages.id, pageId));
   if (target === "new") [{ id: pageId }] = await db.insert(pages).values(values).returning({ id: pages.id });
   else await db.update(pages).set(values).where(eq(pages.id, pageId));
-  await audit(target === "new" ? "page_created" : "page_updated", "page", pageId, { slug, published: values.published }, user.id);
+  if (target === "new") await audit("page_created", "page", pageId, { slug, published: values.published }, user.id);
+  else await auditChange("page_updated", "page", pageId, had, values, user.id);
   revalidateTag("aqar-content");
   redirect(`/admin/site/pages/${pageId}?saved=1`);
 }

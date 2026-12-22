@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { db } from "@/db";
 import { contacts, EXPENSE_CATEGORIES, expenses, invoices, PAYMENT_METHODS, payments, properties } from "@/db/schema";
-import { audit, requireUser } from "@/lib/auth";
+import { audit, auditChange, requireUser } from "@/lib/auth";
 import { docLink } from "@/lib/doc-link";
 import { normalizePhone } from "@/lib/intake";
 import { invoiceDesign } from "@/lib/invoice-design";
@@ -109,7 +109,7 @@ export async function updateInvoice(form: FormData) {
   const money = priced(parsed.data);
   await db.update(invoices).set({ ...money, propertyId: bill.propertyId, dueDate: parsed.data.dueDate ?? null, notes: parsed.data.notes, updatedAt: new Date() })
     .where(eq(invoices.id, inv.id));
-  await audit("invoice_edited", "invoice", inv.id, { total: money.total }, user.id);
+  await auditChange("invoice_edited", "invoice", inv.id, inv, { ...money, propertyId: bill.propertyId, dueDate: parsed.data.dueDate ?? null, notes: parsed.data.notes }, user.id);
   revalidatePath("/admin/invoices");
   redirect(`/admin/invoices/${inv.id}?saved=1`);
 }

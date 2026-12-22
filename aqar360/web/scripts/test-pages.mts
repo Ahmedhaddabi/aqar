@@ -66,7 +66,7 @@ try {
     "/admin/agents", "/admin/agents?tab=done", "/admin/agents/sources", "/admin/market", "/admin/messages", "/admin/messages?tab=log", "/admin/messages?tab=whatsapp", "/admin/notifications", "/admin/payment-methods", "/admin/invoice-design",
     "/admin/performance", "/admin/plots", project ? `/admin/projects/${project.id}` : null, prop ? `/admin/properties/${prop.id}` : null, "/admin/recurring",
     "/admin/reports", "/admin/reports/weekly", "/admin/requests", `/admin/requests/${r.id}`, "/admin/requests/new", "/admin/reviews", "/admin/reviews?tab=referrals",
-    "/admin/search?q=test", "/admin/settings", "/admin/settings?tab=audit", "/admin/site", area ? `/admin/site/areas/${area.id}` : null,
+    "/admin/search?q=test", "/admin/settings", "/admin/log", "/admin/log?kind=prices&via=whatsapp", "/admin/log?kind=access", "/admin/site", area ? `/admin/site/areas/${area.id}` : null,
     page ? `/admin/site/pages/${page.id}` : null, "/admin/users", "/admin/whatsapp", `/admin/whatsapp/${c.id}`,
   ];
   const skipped = paths.filter((p) => p === null).length;

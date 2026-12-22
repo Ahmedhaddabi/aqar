@@ -16,6 +16,8 @@ import {
   waMessages, type WaPreferences, wilayats,
 } from "@/db/schema";
 
+import { asActor } from "./actor";
+import { audit } from "./auth";
 import { siteUrl } from "./config";
 import { brochureReply, dailyReport, readBrochure, reportDue, saveProjects } from "./radar";
 import { integrationConfig, openRouterAudioModels } from "./integrations";
@@ -805,14 +807,14 @@ Answer with JSON only: {"unsupported":[{"n":<sentence number>,"topic":"<2 to 5 w
  * the chat really say. Sentences with facts that nothing gave are dropped and their topics returned (the team is then
  * asked). Returns null when the check could not run (slow or broken): the reply then goes through the code checks only.
  */
-export async function factCheck(reply: string, sources: { data: string; rules: string; chat: string; listings?: Record<string, string> }, ask: (b: ChatRequest) => Promise<ChatResponse>,
+export async function factCheck(reply: string, sources: { data: string; rules: string; chat: string; listings?: Record<string, string>; /** already checked in code: never dropped */ trust?: (sentence: string) => boolean; max?: number }, ask: (b: ChatRequest) => Promise<ChatResponse>,
   model: string, timeoutMs = 9_000): Promise<{ text: string; removed: { n: number; topic: string }[] } | null> {
   const lines = sentencesOf(reply);
   const numbered: string[] = [];
   let n = 0;
   for (const parts of lines) for (const x of parts) if (x.trim() && !/^\s*https?:\/\/\S+\s*$/.test(x)) numbered.push(`[${++n}] ${x.trim()}`);
   if (!n) return { text: reply, removed: [] };
-  const content = `SOURCES:\n${sources.data.slice(0, 24_000) || "(none)"}\n\nRULES AND WEBSITE:\n${sources.rules.slice(0, 16_000)}\n\nCHAT SO FAR:\n${sources.chat.slice(-3_000)}\n\nREPLY SENTENCES:\n${numbered.join("\n")}`;
+  const content = `SOURCES:\n${sources.data.slice(0, sources.max ?? 24_000) || "(none)"}\n\nRULES AND WEBSITE:\n${sources.rules.slice(0, 16_000)}\n\nCHAT SO FAR:\n${sources.chat.slice(-3_000)}\n\nREPLY SENTENCES:\n${numbered.join("\n")}`;
   const res = await Promise.race([
     ask({ model, messages: [{ role: "system", content: FACT_CHECK }, { role: "user", content }], max_tokens: 300, temperature: 0,
       response_format: { type: "json_object" }, provider: { require_parameters: false } }).catch(() => null),
@@ -857,7 +859,7 @@ export async function factCheck(reply: string, sources: { data: string; rules: s
     const nums7 = LATIN(x).match(/\d{7,}/g) ?? [];
     const callUs = nums7.length > 0 && /(اتصل|تتصل|يتصل|اتصال|كلمن|call|phone|contact|تواصل)/i.test(x)
       && (LATIN(x).match(/\d+/g) ?? []).every((d) => LATIN(all).includes(d));
-    return !(/[؟?]\s*$/.test(x) || noClaim || noSlot || noneThere || leadIn || countLead || callUs || plainlyInSources(x, against));
+    return !(/[؟?]\s*$/.test(x) || noClaim || noSlot || noneThere || leadIn || countLead || callUs || sources.trust?.(x) || plainlyInSources(x, against));
   });
   removed.splice(0, removed.length, ...kept);
   if (!removed.length) return { text: reply, removed: [] };
@@ -1599,7 +1601,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
         const r = await planAnswer({ ask: ctx.lastAsk ?? "", turns, lang, plans, orders, rules: s, approved: await knowledge("all") }, {
           ask: async (messages) => (await askPlans({ model, messages, max_tokens: 900, temperature: 0.3, provider: { require_parameters: true } })).choices?.[0]?.message?.content ?? "",
           team: (question, summary) => runTool("ask_team", { question: question.slice(0, 500), summary }, ctx).catch(() => null),
-          verify: verify ? (text, data, rules, chat) => factCheck(text, { data, rules, chat }, askPlans, vModel) : undefined,
+          verify: verify ? (text, data, rules, chat, trust) => factCheck(text, { data, rules, chat, trust, max: 60_000 }, askPlans, vModel) : undefined,
         });
         reply = r.text;
         (ctx.guard ??= []).push(...r.guard);
@@ -1879,8 +1881,11 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     if (fc?.removed.length) {
       (ctx.guard ??= []).push(`fact-check (${Date.now() - t0} ms): ${fc.removed.map((r) => `${r.n} ${r.topic}`).join("; ")} ← ${text.slice(0, 160)}`);
       const ar = (text.match(/[\u0600-\u06FF]/g) ?? []).length > (text.replace(/https?:\S+/g, "").match(/[A-Za-z]/g) ?? []).length;
+      // A topic is named only when its words come from the reply or the question ("misunderstanding: not in our listing" helps nobody).
+      const talk = `${text} ${ctx.lastAsk ?? ""}`.toLowerCase();
+      const aboutIt = (t: string) => t.toLowerCase().split(/[^\p{L}\p{N}]+/u).some((w) => w.length >= 3 && talk.includes(w.replace(/^ال/, "").slice(0, 5)));
       // Topics in the reply's language only (the checker sometimes names them in English for an Arabic reply).
-      const topics = [...new Set(fc.removed.map((r) => r.topic).filter((t) => !!t && (!ar || /[\u0600-\u06FF]/.test(t))))].slice(0, 3).join(ar ? " و" : ", ");
+      const topics = [...new Set(fc.removed.map((r) => r.topic).filter((t) => !!t && (!ar || /[\u0600-\u06FF]/.test(t)) && aboutIt(t)))].slice(0, 3).join(ar ? " و" : ", ");
       if (!ctx.used?.includes("ask_team")) {
         const code = [...text.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1);
         await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: code,
@@ -3084,7 +3089,13 @@ async function adminTurn(contactId: number, messageId: number, replyTo: string |
   await transcribeVoices(contactId, s, deps);
   const [m] = await db.select().from(waMessages).where(eq(waMessages.id, messageId));
   if (!m) return { status: "skipped" as const };
-  let text = m.body.replace(/^🎤\s*/, "").trim();
+  const text = m.body.replace(/^🎤\s*/, "").trim();
+  const [who] = await db.select({ name: contacts.name }).from(contacts).where(eq(contacts.id, contactId));
+  // Everything this message changes is logged under the name of the person who wrote it.
+  return asActor({ via: "whatsapp", name: who?.name ?? "", said: text }, () => adminTurnAs(contactId, m, text, replyTo, deps));
+}
+
+async function adminTurnAs(contactId: number, m: typeof waMessages.$inferSelect, text: string, replyTo: string | null, deps: Pick<AgentDeps, "chat" | "transcribe" | "download" | "readBrochure">) {
   const say = async (t: string) => { await tellAdmin(false, t); return t; };
 
   // A brochure (PDF) from the admin: read it, keep the project in Market Radar, and say what was found and what is missing.
@@ -3100,6 +3111,7 @@ async function adminTurn(contactId: number, messageId: number, replyTo: string |
         : found.error === "no_ai" ? "الذكاء الاصطناعي غير مربوط (OpenRouter)، فلا أستطيع قراءة الملف." : `تعذرت قراءة الملف (${found.error}).`) };
     }
     const saved = await saveProjects(found, { sourceId: null, origin: `brochure: ${name}` });
+    await audit("wa_admin_brochure", "market_project", null, { text: name });
     return { status: "brochure" as const, reply: await say(await brochureReply(found, saved, name)) };
   }
 
@@ -3117,6 +3129,7 @@ async function adminTurn(contactId: number, messageId: number, replyTo: string |
     if (last) {
       const n = "1١".includes(choice) ? "property" : "2٢".includes(choice) ? "all" : "none";
       const saved = await saveKnowledge(last.id, n, null);
+      await audit("wa_admin_answer_kept", "agent_question", last.id, { scope: n, text: (last.answer ?? "").slice(0, 300) });
       return { status: "saved" as const, reply: await say(saved.scope === "property" ? `✅ حفظت الجواب لهذا العقار (${last.propertyCode}).`
         : saved.scope === "all" ? "✅ حفظت الجواب لجميع العقارات." : "تم، لن أحفظ هذا الجواب.") };
     }
@@ -3141,6 +3154,7 @@ async function adminTurn(contactId: number, messageId: number, replyTo: string |
   }
   if (!text) return { status: "skipped" as const };
   const sent = await relayAnswer(q.id, text, null, deps);
+  await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", q.id, { text: text.slice(0, 300) });
   if (!sent.ok) {
     return { status: "failed" as const, reply: await say(sent.reason === "window_closed"
       ? `لم أستطع الإرسال: مرّ أكثر من 24 ساعة على آخر رسالة من العميل، وواتساب لا يسمح بالرد الحر بعدها. تواصل معه من صفحة المحادثة.`

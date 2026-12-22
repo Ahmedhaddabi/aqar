@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 
 import { db } from "@/db";
 import { CHANNEL_MODES, type ChannelMode, type OrderStage, planChannels, PLAN_DAYS, PLAN_KEYS, PLAN_PURPOSES, planOrders, type PlanPurpose, type ReportChannel } from "@/db/schema";
-import { requireApp } from "@/lib/auth";
+import { auditChange, requireApp } from "@/lib/auth";
 import { addOrderCost, moveOrder, saveReport, sendFiles, sendPriceAdvice, setOrderPrice, tickTask } from "@/lib/plan-orders";
 import { addChannel, addTerms, approveTerms, type ChangeResult, editChannel, editPlan, priceTable, setFeatures, setMoney, setPrice, undoChange, type Who } from "@/lib/plans";
 
@@ -126,9 +126,12 @@ export async function orderPriceAction(f: FormData) {
   backToOrder(id, await setOrderPrice(id, num(f, "total") ?? NaN, w.name));
 }
 export async function orderNoteAction(f: FormData) {
-  await who();
+  const w = await who();
   const id = Number(f.get("id"));
-  await db.update(planOrders).set({ internalNote: text(f, "internalNote").slice(0, 4000), updatedAt: new Date() }).where(eq(planOrders.id, id));
+  const internalNote = text(f, "internalNote").slice(0, 4000);
+  const [had] = await db.select().from(planOrders).where(eq(planOrders.id, id));
+  await db.update(planOrders).set({ internalNote, updatedAt: new Date() }).where(eq(planOrders.id, id));
+  await auditChange("plan_order_note", "plan_order", id, had, { internalNote }, w.userId);
   backToOrder(id, { ok: true });
 }
 export async function taskAction(f: FormData) {

@@ -169,6 +169,13 @@
       "when": 1797950000000,
       "tag": "0023_plan_launch",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797960000000,
+      "tag": "0024_change_log",
+      "breakpoints": true
     }
   ]
 }

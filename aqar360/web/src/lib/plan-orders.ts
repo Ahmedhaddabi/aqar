@@ -50,6 +50,8 @@ export async function orderById(id: number) {
 }
 export async function addOrderEvent(orderId: number, kind: string, body = "", opts: { public?: boolean; by?: string; data?: Record<string, unknown> } = {}) {
   await db.insert(planOrderEvents).values({ orderId, kind, body: body.slice(0, 4000), public: opts.public ?? false, byName: opts.by ?? "", data: opts.data ?? {} });
+  // The change log gets every step of an order; the price and the stage write their own line with more detail.
+  if (kind !== "price_set" && kind !== "stage") await audit(`plan_order_${kind}`, "plan_order", orderId, { text: body.slice(0, 300), by: opts.by ?? "" });
 }
 const staff = (order: Pick<Order, "id" | "number">, kind: string, text: string, key?: string) =>
   notify({ app: "crm", roles: ["admin", "manager"] }, { kind, title: `${order.number} · ${text}`, href: `/admin/plans/orders/${order.id}`, key });
@@ -221,7 +223,7 @@ export async function setOrderPrice(orderId: number, total: number, by: string) 
   if (!(Number.isFinite(total) && total > 0 && total < 1_000_000)) return { ok: false as const, error: "the price must be a positive number" };
   await db.update(planOrders).set({ total: r3(total), updatedAt: new Date() }).where(eq(planOrders.id, orderId));
   await addOrderEvent(orderId, "price_set", `${r3(total)} OMR`, { by });
-  await audit("plan_order_price", "plan_order", orderId, { total: r3(total), by });
+  await audit("plan_order_price", "plan_order", orderId, { before: { total: order.total }, after: { total: r3(total) }, by });
   return { ok: true as const, terms_ready: !!(await approvedTerms(order.purpose)) };
 }
 
@@ -419,7 +421,7 @@ export async function moveOrder(orderId: number, to: OrderStage, by: string, rea
     if (v) note = [note, v].filter(Boolean).join(". ");
   }
   await addOrderEvent(orderId, "stage", [outcome, reason].filter(Boolean).join(" · "), { public: true, by, data: { from: order.stage, to } });
-  await audit("plan_order_stage", "plan_order", orderId, { from: order.stage, to, by });
+  await audit("plan_order_stage", "plan_order", orderId, { before: { stage: order.stage }, after: { stage: to }, text: [outcome, reason].filter(Boolean).join(" · "), by });
   if (["live", "done", "production"].includes(to)) {
     await tellOwner(moved, order.language === "ar" ? `طلبك ${order.number}: ${STAGE_NAMES[to].ar}.` : `Your order ${order.number}: ${STAGE_NAMES[to].en}.`, "plan_update", `plan_stage:${to}`);
   }

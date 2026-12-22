@@ -9,7 +9,8 @@ import { activities, agentQuestions, contacts, notifications, properties, reques
 import { siteUrl } from "./config";
 import { siteContact } from "./public-data";
 import { type AgentDeps, agentReply, botSettings } from "./wa-agent";
-import { adminAssistant, runAdminTool } from "./wa-admin";
+import { priceMistake } from "./wa-admin-plans";
+import { ADMIN_READS, adminAssistant, runAdminTool } from "./wa-admin";
 
 type Check = { name: string; ok: boolean };
 export type ScenarioResult = { id: string; title: string; turns: { customer: string; reply: string; tools: string[]; photos: number; status: string }[];
@@ -106,9 +107,6 @@ export async function runConversation(messages: string[], opts: { model?: string
   }
 }
 
-/** Admin tools that only read: these run for real in the lab; every other admin tool is simulated. */
-const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices"]);
-
 /** The admin's control chat with the real model; changes (rules, prices, calendar, sending) are simulated, never made. */
 export async function runAdminConversation(messages: string[], opts: { name?: string } = {}) {
   const phone = `+96800${String(Date.now()).slice(-5)}${Math.floor(Math.random() * 90 + 10)}`;
@@ -119,6 +117,7 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
     : name === "send_listing" && input.admin_confirmed !== true ? { error: "ask the admin to confirm the list first" }
     : typeof input.code === "string" && !(await db.select({ id: properties.id }).from(properties).where(sql`upper(${properties.code}) = upper(${input.code})`)).length
       ? { error: `No listing with code "${input.code}". Find the code with our_listings first.` }
+      : name === "set_plan_price" && priceMistake(input) ? { error: priceMistake(input) }
       : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: 1 } : {}), ...(name === "create_listing" ? { code: "AQ-90001", public: false, photos_attached: 0 } : {}) };
   try {
     for (const text of messages) {

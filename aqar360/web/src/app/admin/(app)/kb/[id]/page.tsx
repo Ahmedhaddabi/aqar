@@ -6,7 +6,7 @@ import { z } from "zod";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { db } from "@/db";
 import { kbArticles, ROLES } from "@/db/schema";
-import { audit, requireUser } from "@/lib/auth";
+import { audit, auditChange, requireUser } from "@/lib/auth";
 
 async function saveArticle(form: FormData) {
   "use server";
@@ -20,9 +20,11 @@ async function saveArticle(form: FormData) {
   const values = { ...parsed.data, effectiveFrom: parsed.data.effectiveFrom ?? null, roles: roles.length ? roles : [...ROLES], updatedBy: user.id,
     updatedAt: new Date() };
   let id = Number(target);
+  const [had] = target === "new" ? [] : await db.select().from(kbArticles).where(eq(kbArticles.id, id));
   if (target === "new") [{ id }] = await db.insert(kbArticles).values(values).returning({ id: kbArticles.id });
   else await db.update(kbArticles).set(values).where(eq(kbArticles.id, id));
-  await audit(target === "new" ? "kb_created" : "kb_updated", "kb_article", id, { title: values.title }, user.id);
+  if (target === "new") await audit("kb_created", "kb_article", id, { title: values.title }, user.id);
+  else await auditChange("kb_updated", "kb_article", id, had, values, user.id);
   redirect("/admin/kb");
 }
 

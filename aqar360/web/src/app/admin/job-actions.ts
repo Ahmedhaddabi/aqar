@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { db } from "@/db";
 import { JOB_STATUSES, serviceJobs } from "@/db/schema";
-import { audit, requireApp } from "@/lib/auth";
+import { audit, auditChange, requireApp } from "@/lib/auth";
 import { jobLink } from "@/lib/doc-link";
 import { addEvent, createJob, createJobsFromInvoice, dueFor, setJobStatus } from "@/lib/jobs";
 import { sendMessage } from "@/lib/messages";
@@ -54,7 +54,7 @@ export async function updateJob(form: FormData) {
   if (v.assignedTo && v.assignedTo !== before.assignedTo && v.assignedTo !== user.id) {
     await notify({ userIds: [v.assignedTo] }, { kind: "job_assigned", title: `${before.number} · ${before.title}`, href: `/admin/jobs/${jobId}` });
   }
-  await audit("job_updated", "job", jobId, { assignedTo: v.assignedTo, supplierId: v.supplierId }, user.id);
+  await auditChange("job_updated", "job", jobId, before, { assignedTo: v.assignedTo ?? null, supplierId: v.supplierId ?? null, supplierCost: v.supplierCost ?? null, notes: v.notes }, user.id);
   refresh(jobId);
 }
 
@@ -69,6 +69,7 @@ export async function scheduleJob(form: FormData) {
   await db.update(serviceJobs).set({ scheduledAt, dueAt: dueFor({ scheduledAt, slaHours: job.slaHours, createdAt: job.createdAt }),
     status: job.status === "new" ? "scheduled" : job.status, updatedAt: new Date() }).where(eq(serviceJobs.id, job.id));
   await addEvent(job.id, "status", `scheduled ${parsed.data.scheduledAt}`, user.id);
+  await auditChange("job_scheduled", "job", job.id, job, { scheduledAt }, user.id);
   refresh(job.id);
 }
 
@@ -91,6 +92,7 @@ export async function addDelivery(form: FormData) {
   const deliverables = [...job.deliverables, { label: parsed.data.label, url: parsed.data.url, at: new Date().toISOString() }];
   await db.update(serviceJobs).set({ deliverables, updatedAt: new Date() }).where(eq(serviceJobs.id, job.id));
   await addEvent(job.id, "delivery", parsed.data.label, user.id);
+  await audit("job_delivery_added", "job", job.id, { text: parsed.data.label }, user.id);
   refresh(job.id);
 }
 

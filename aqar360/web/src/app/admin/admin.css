@@ -932,3 +932,22 @@ input[type="checkbox"], input[type="radio"] { width: 16px; height: 16px; min-hei
 .viz-spark-dot { position: absolute; inset-inline-end: -4px; width: 8px; height: 8px; margin-bottom: -4px; border-radius: 50%; background: var(--s1); box-shadow: 0 0 0 2px var(--surface); }
 @media (max-width: 560px) { .viz-col:nth-last-child(even) .viz-x, .viz-hit:nth-last-child(even) .viz-x { visibility: hidden; } .viz-plot { padding-inline-start: 38px; }
   .viz-grid > div { inset-inline-start: 38px; } }
+
+/* Change log */
+.a-log-filter { flex-wrap: wrap; margin-bottom: 16px; }
+.a-log-filter label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.a-log { list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 10px; }
+.a-log > li { padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.a-log p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.a-log-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.a-log-top time { margin-inline-start: auto; font-size: 12.5px; color: var(--muted); }
+.a-log-via { font-size: 11.5px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); color: var(--muted); }
+.a-log-via.whatsapp { color: #128c4b; border-color: currentColor; }
+:root[data-theme="dark"] .a-log-via.whatsapp { color: #4fd68c; }
+.a-log ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.a-log ul li { overflow-wrap: anywhere; white-space: pre-line; }
+.a-log ul span, .a-log-said span, .a-log-note { color: var(--muted); }
+.a-log del { color: var(--muted); }
+.a-log ins { text-decoration: none; font-weight: 600; }
+.a-log i { font-style: normal; color: var(--muted); }
+.a-log-said, .a-log-note { font-size: 13.5px; }

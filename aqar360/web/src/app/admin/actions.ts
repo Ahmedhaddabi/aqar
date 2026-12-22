@@ -12,8 +12,7 @@ import { LANG_COOKIE } from "@/admin/i18n";
 import { db } from "@/db";
 import { type AppKey, APPS, ROLES, sessions, users } from "@/db/schema";
 import {
-  audit, clearPendingMfa, currentUser, endSession, hashPassword, hasAnyUser, isLockedOut, MIN_PASSWORD, pendingMfaUser, requireUser,
-  startPendingMfa, startSession, verifyLogin,
+  audit, auditChange, clearPendingMfa, currentUser, endSession, hasAnyUser, hashPassword, isLockedOut, MIN_PASSWORD, pendingMfaUser, requireUser, startPendingMfa, startSession, verifyLogin,
 } from "@/lib/auth";
 import { newSecret, openSecret, sealSecret, verifyCode } from "@/lib/totp";
 
@@ -115,8 +114,9 @@ export async function setApps(form: FormData) {
   const id = Number(form.get("id"));
   if (!Number.isInteger(id)) return;
   const apps = APPS.filter((a) => form.getAll("apps").includes(a));
+  const [had] = await db.select().from(users).where(eq(users.id, id));
   await db.update(users).set({ apps: apps.length ? apps : ["crm"] }).where(eq(users.id, id));
-  await audit("user_apps_changed", "user", id, { apps }, admin.id);
+  await auditChange("user_apps_changed", "user", id, had, { apps: apps.length ? apps : ["crm"] }, admin.id);
   revalidatePath("/admin/users");
 }
 
@@ -127,8 +127,9 @@ export async function setReceivesRequests(form: FormData) {
   if (!Number.isInteger(id)) return;
   const on = form.get("receives") === "on";
   const areaIds = form.getAll("areas").map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 50);
+  const [had] = await db.select().from(users).where(eq(users.id, id));
   await db.update(users).set({ receivesRequests: on, areaIds }).where(eq(users.id, id));
-  await audit("user_rotation_changed", "user", id, { receivesRequests: on, areaIds }, admin.id);
+  await auditChange("user_rotation_changed", "user", id, had, { receivesRequests: on, areaIds }, admin.id);
   revalidatePath("/admin/users");
 }
 
@@ -164,8 +165,9 @@ export async function changeRole(form: FormData) {
   const id = Number(form.get("id"));
   const role = z.enum(ROLES).safeParse(form.get("role"));
   if (!role.success || id === admin.id) return; // admins keep their own role, so the system always has one
+  const [had] = await db.select().from(users).where(eq(users.id, id));
   await db.update(users).set({ role: role.data }).where(eq(users.id, id));
-  await audit("user_role_changed", "user", id, { role: role.data }, admin.id);
+  await auditChange("user_role_changed", "user", id, had, { role: role.data }, admin.id);
   revalidatePath("/admin/users");
 }
 

@@ -12,6 +12,7 @@ import {
   type PlanKey, planPrices, type PlanPurpose, planTerms, settings,
 } from "@/db/schema";
 
+import { changes } from "./actor";
 import { audit } from "./auth";
 
 export { PLAN_DAYS, PLAN_KEYS, PLAN_PURPOSES };
@@ -166,7 +167,7 @@ type Json = Record<string, unknown>;
 
 async function log(entity: typeof planChanges.$inferInsert["entity"], key: string, summary: string, before: Json | null, after: Json | null, who: Who): Promise<ChangeResult> {
   const [row] = await db.insert(planChanges).values({ entity, entityKey: key, summary: summary.slice(0, 500), before, after, via: who.via, byName: (who.name ?? "").slice(0, 120), batch: who.batch ?? null }).returning();
-  await audit(`plan_${entity}_changed`, entity, key, { change: row.id, via: who.via }, who.userId ?? null);
+  await audit(`plan_${entity}_changed`, entity, key, { change: row.id, text: summary.slice(0, 500), ...(before || after ? changes(before, after ?? {}) : {}) }, who.userId ?? null);
   await refreshSite();
   return { ok: true, id: row.id, summary, now: after ?? undefined };
 }
@@ -460,6 +461,7 @@ export function plansText(plans: PublicPlan[], lang: Lang, site: string) {
       ...(p.published_on.length ? [`- ${ar ? "ونشر على" : "Also published on"}: ${names(p.published_on)}`] : []),
       p.prices.length ? `- ${ar ? "السعر النهائي" : "Final price"}: ${p.prices.map((x) => `${P[x.purpose]} ${x.days} ${ar ? "يوم" : "days"} = ${x.total} ${ar ? "ر.ع" : "OMR"}`).join(ar ? "، " : ", ")}`
         : `- ${ar ? "السعر: غير معلن بعد، يحدده الفريق حسب العقار" : "Price: not announced yet, the team confirms it for the property"}`].join("\n")),
+    ar ? "وين: عقارات محافظة مسقط فقط" : "Where: properties in Muscat Governorate only",
     `${ar ? "مدة التسويق" : "Period"}: 30 / 60 / 90 ${ar ? "يوم" : "days"}. ${ar ? "الطلب من هنا" : "Order here"}: ${site}/${lang}${PLANS_PATH}`,
   ].join("\n");
 }

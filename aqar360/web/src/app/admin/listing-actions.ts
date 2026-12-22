@@ -8,7 +8,7 @@ import { z } from "zod";
 
 import { db } from "@/db";
 import { AVAILABILITY, images, projects, projectUnitTypes, properties, PROPERTY_STATUS } from "@/db/schema";
-import { audit, requireUser } from "@/lib/auth";
+import { audit, auditChange, requireUser } from "@/lib/auth";
 import { matchSupply } from "@/lib/matching";
 import { uploadImage } from "@/lib/storage";
 import { slugify, textToHtml } from "@/lib/text";
@@ -62,15 +62,20 @@ export async function saveProject(_prev: FormState, form: FormData): Promise<For
     priceFrom: p.priceFrom ?? (prices.length ? Math.min(...prices) : null), priceTo: p.priceTo ?? (prices.length ? Math.max(...prices) : null),
     updatedAt: new Date() };
   let projectId = id;
+  const [had] = id ? await db.select().from(projects).where(eq(projects.id, id)) : [];
   if (id) {
     await db.update(projects).set(values).where(eq(projects.id, id));
   } else {
     const [created] = await db.insert(projects).values({ ...values, slug: await uniqueSlug(p.nameEn) }).returning({ id: projects.id });
     projectId = created.id;
   }
+  const hadTypes = await db.select().from(projectUnitTypes).where(eq(projectUnitTypes.projectId, projectId!)).orderBy(asc(projectUnitTypes.sort));
   await db.delete(projectUnitTypes).where(eq(projectUnitTypes.projectId, projectId!));
   if (unitTypes.length) await db.insert(projectUnitTypes).values(unitTypes.map((u, i) => ({ ...u, projectId: projectId!, sort: i })));
-  await audit(id ? "project_updated" : "project_created", "project", projectId!, { public: p.public, verified: p.verified }, user.id);
+  // Unit types are compared by the fields of the form (their ids are new on every save).
+  const typeList = (rows: object[]) => rows.map((r) => Object.fromEntries(Object.keys(unitTypes[0] ?? r).filter((k) => !["id", "projectId", "sort"].includes(k)).map((k) => [k, (r as Record<string, unknown>)[k] ?? null])));
+  if (id) await auditChange("project_updated", "project", id, { ...had, unitTypes: typeList(hadTypes) }, { ...values, unitTypes: typeList(unitTypes) }, user.id);
+  else await audit("project_created", "project", projectId!, { public: p.public, verified: p.verified }, user.id);
   await matchSupply({ projectIds: [projectId!] });
   refreshWebsite();
   if (!id) redirect(`/admin/projects/${projectId}?saved=1`);
@@ -95,6 +100,7 @@ export async function saveProperty(_prev: FormState, form: FormData): Promise<Fo
   const { id, descriptionEn, descriptionAr, ...p } = parsed.data;
   const values = { ...p, descriptionEn: textToHtml(descriptionEn), descriptionAr: textToHtml(descriptionAr), updatedAt: new Date() };
   let propertyId = id;
+  const [had] = id ? await db.select().from(properties).where(eq(properties.id, id)) : [];
   if (id) {
     await db.update(properties).set(values).where(eq(properties.id, id));
   } else {
@@ -102,7 +108,8 @@ export async function saveProperty(_prev: FormState, form: FormData): Promise<Fo
       code: sql`'AQ-' || lpad(nextval('property_code_seq')::text, 5, '0')` }).returning({ id: properties.id });
     propertyId = created.id;
   }
-  await audit(id ? "property_updated" : "property_created", "property", propertyId!, { public: p.public, status: p.status }, user.id);
+  if (id) await auditChange("property_updated", "property", id, had, values, user.id);
+  else await audit("property_created", "property", propertyId!, { after: { kind: p.kind, purpose: p.purpose, rentPrice: p.rentPrice, salePrice: p.salePrice, status: p.status, public: p.public } }, user.id);
   await matchSupply({ propertyIds: [propertyId!] });
   refreshWebsite();
   if (!id) redirect(`/admin/properties/${propertyId}?saved=1`);
@@ -136,9 +143,10 @@ export async function setUnitStatus(form: FormData) {
   const user = await requireUser([...EDITORS]);
   const parsed = z.object({ id: z.coerce.number().int().positive(), status: z.enum(PROPERTY_STATUS) }).safeParse(Object.fromEntries(form));
   if (!parsed.success) return;
+  const [had] = await db.select({ status: properties.status }).from(properties).where(eq(properties.id, parsed.data.id));
   const [unit] = await db.update(properties).set({ status: parsed.data.status, updatedAt: new Date() })
     .where(eq(properties.id, parsed.data.id)).returning({ projectId: properties.projectId });
-  await audit("unit_status", "property", parsed.data.id, { status: parsed.data.status }, user.id);
+  await auditChange("unit_status", "property", parsed.data.id, had, { status: parsed.data.status }, user.id);
   await matchSupply({ propertyIds: [parsed.data.id] });
   refreshWebsite();
   if (unit?.projectId) revalidatePath(`/admin/projects/${unit.projectId}`);
@@ -175,12 +183,13 @@ export async function uploadPhoto(form: FormData): Promise<{ ok: boolean; error?
 }
 
 export async function makeCover(form: FormData) {
-  await requireUser([...EDITORS]);
+  const user = await requireUser([...EDITORS]);
   const parsed = z.object({ id: z.coerce.number().int().positive() }).safeParse(Object.fromEntries(form));
   if (!parsed.success) return;
   const [image] = await db.select().from(images).where(eq(images.id, parsed.data.id));
   if (!image) return;
   await setCoverFor(image.ownerType, image.ownerId, image.url);
+  await audit("cover_changed", image.ownerType, image.ownerId, {}, user.id);
   refreshWebsite();
   revalidatePath(editPath(image.ownerType, image.ownerId));
 }

@@ -7,7 +7,7 @@ import { adminDict, adminLang } from "@/admin/i18n";
 import { Field, Section, Toggle } from "@/admin/ListingParts";
 import { db } from "@/db";
 import { settings } from "@/db/schema";
-import { audit, requireApp } from "@/lib/auth";
+import { auditChange, requireApp, settingsNow } from "@/lib/auth";
 import { siteUrl } from "@/lib/config";
 import { gatewayStatus } from "@/lib/payments";
 import { payMethods } from "@/lib/payment-methods";
@@ -24,8 +24,9 @@ async function save(form: FormData) {
     { key: "chequePayee", value: text("chequePayee") }, { key: "payCard", value: on("payCard") }, { key: "payNoteEn", value: text("payNoteEn") },
     { key: "payNoteAr", value: text("payNoteAr") }, { key: "payThawani", value: on("payThawani") }, { key: "payPaymob", value: on("payPaymob") },
   ];
+  const had = await settingsNow(rows);
   await db.insert(settings).values(rows).onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });
-  await audit("payment_methods_saved", "settings", null, {}, user.id);
+  await auditChange("payment_methods_saved", "settings", null, had.before, had.after, user.id);
   revalidateTag("aqar-content");
   revalidatePath("/admin/payment-methods");
   redirect("/admin/payment-methods?saved=1");

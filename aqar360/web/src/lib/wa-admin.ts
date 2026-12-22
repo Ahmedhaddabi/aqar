@@ -8,7 +8,8 @@ import { db } from "@/db";
 import { activities, agentQuestions, areas, contacts, images, marketListings, matches, OPEN_STATUSES, properties, requests, settings, waMessages } from "@/db/schema";
 
 import { guessArea } from "./agent-web";
-import { audit } from "./auth";
+import { actor, asActor } from "./actor";
+import { audit, auditChange } from "./auth";
 import { siteUrl } from "./config";
 import { matchSupply } from "./matching";
 import { sendMessage } from "./messages";
@@ -20,7 +21,7 @@ import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBl
 import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, madeUpFact, openRouterChat, relayAnswer, toolCallInText } from "./wa-agent";
 import { refreshSite } from "./plans";
 import { textToHtml } from "./text";
-import { fullPriceOrder, isPlanTool, numbersNotSaid, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool } from "./wa-admin-plans";
+import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, numbersNotSaid, orderGiven, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool, undoAsked } from "./wa-admin-plans";
 import { downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
 const OFFSET = 4 * 3_600_000;
@@ -126,8 +127,22 @@ function kindKey(v: unknown) {
 }
 const kindMatches = (text: string, kind: string) => text.toLowerCase().includes(kind) || kindKey(text) === kind;
 
+/** Tools that only read. Every other tool is a change and always ends in the change log. */
+export const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices"]);
+
 export async function runAdminTool(name: string, input: Record<string, unknown>, ctx: AdminCtx = { contactId: 0 }): Promise<unknown> {
-  if (isPlanTool(name)) return runPlanTool(name, input, { via: "whatsapp", name: "Admin (WhatsApp)", batch: ctx.batch });
+  const who = actor();
+  if (!who) return asActor({ via: "whatsapp", name: "Admin", said: "" }, () => runAdminTool(name, input, ctx));
+  const before = who.logged;
+  const out = await adminTool(name, input, ctx);
+  // A change whose tool wrote no line of its own (a new tool, a forgotten case) is still logged, with what was asked.
+  const ok = !!out && typeof out === "object" && "ok" in out && !("error" in out) && !("already_there" in out);
+  if (ok && !ADMIN_READS.has(name) && who.logged === before) await audit(`wa_admin_${name}`, "setting", null, { input });
+  return out;
+}
+
+async function adminTool(name: string, input: Record<string, unknown>, ctx: AdminCtx): Promise<unknown> {
+  if (isPlanTool(name)) return runPlanTool(name, input, { via: "whatsapp", name: `${actor()?.name || "Admin"} (WhatsApp)`, batch: ctx.batch });
   const s = await botSettings();
   if (name === "show_instructions") {
     return { added_from_whatsapp: lines(s.adminRules).map((l, i) => `${i + 1}. ${l}`), never_say: lines(s.avoid).map((l, i) => `${i + 1}. ${l}`),
@@ -179,7 +194,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
     if (!at || at.getTime() < Date.now()) return { error: "new_time must be a future time like 2026-12-24 17:00" };
     const old = row.a.dueAt!;
     await db.update(activities).set({ dueAt: at }).where(eq(activities.id, row.a.id));
-    await audit("wa_admin_viewing_moved", "activity", row.a.id, { from: old.toISOString(), to: at.toISOString() });
+    await audit("wa_admin_viewing_moved", "activity", row.a.id, { before: { dueAt: old.toISOString() }, after: { dueAt: at.toISOString() }, customer: row.c?.name ?? "" });
     const told = input.tell_customer === false ? "customer not told (as asked)" : await tellCustomer(row,
       `تم تغيير موعد معاينة العقار ${row.p?.code ?? ""} إلى ${show(at)}. إذا لم يناسبك الموعد ردّ علينا هنا.`,
       `Your viewing of ${row.p?.code ?? "the property"} has moved to ${show(at)}. If that time does not suit you, reply here.`);
@@ -189,7 +204,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
     const row = await viewingRow(Number(input.viewing_id));
     if (!row) return { error: "no upcoming viewing with that id (use list_viewings)" };
     await db.update(activities).set({ done: true, result: "cancelled" }).where(eq(activities.id, row.a.id));
-    await audit("wa_admin_viewing_cancelled", "activity", row.a.id, {});
+    await audit("wa_admin_viewing_cancelled", "activity", row.a.id, { customer: row.c?.name ?? "", due: row.a.dueAt?.toISOString() ?? null });
     const told = input.tell_customer === false ? "customer not told (as asked)" : await tellCustomer(row,
       `نعتذر، تم إلغاء موعد معاينة العقار ${row.p?.code ?? ""} (${show(row.a.dueAt!)}). يسعدنا ترتيب موعد آخر، ما الوقت المناسب لك؟`,
       `Sorry, your viewing of ${row.p?.code ?? "the property"} (${show(row.a.dueAt!)}) was cancelled. We'd be glad to arrange another time: when suits you?`);
@@ -203,8 +218,9 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
     if (name === "reopen_times") {
       const i = Number(input.number) - 1;
       if (!(i >= 0 && i < blocks.length)) return { error: `no closed time ${input.number}`, closed: listed() };
-      blocks.splice(i, 1);
+      const [gone] = blocks.splice(i, 1);
       await put(BLOCKS_KEY, blocks);
+      await audit("wa_admin_times_reopened", "setting", null, { text: `${show(new Date(gone.from))} → ${show(new Date(gone.to))}` });
       return { ok: true, closed: listed() };
     }
     const from = muscatMoment(String(input.from));
@@ -213,7 +229,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
     const block: TimeBlock = { from: from.toISOString(), to: to.toISOString(), ...(input.note ? { note: String(input.note).slice(0, 100) } : {}) };
     blocks.push(block);
     await put(BLOCKS_KEY, blocks);
-    await audit("wa_admin_times_closed", "setting", null, block);
+    await audit("wa_admin_times_closed", "setting", null, { text: `${show(from)} → ${show(to)}${block.note ? ` (${block.note})` : ""}` });
     const inside = await db.select({ a: activities, c: contacts }).from(activities).leftJoin(contacts, eq(activities.contactId, contacts.id))
       .where(and(eq(activities.type, "viewing"), eq(activities.done, false), gte(activities.dueAt, from), lt(activities.dueAt, to)));
     return { ok: true, closed: `${show(from)} → ${show(to)}`, already_booked_then: inside.map(({ a, c }) => ({ id: a.id, time: show(a.dueAt!), customer: c?.name ?? "" })) };
@@ -224,13 +240,15 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
     if (Number.isInteger(input.end) && Number(input.end) > 0 && Number(input.end) <= 24) changes[RULE_KEYS.end] = Number(input.end);
     if (Array.isArray(input.days)) changes[RULE_KEYS.days] = [...new Set(input.days.map(Number).filter((d) => d >= 0 && d <= 6))].join(",");
     if (!Object.keys(changes).length) return { error: "nothing to change" };
+    const was = await viewingRules();
     for (const [k, v] of Object.entries(changes)) await put(k, v);
     const r = await viewingRules();
+    await auditChange("wa_admin_viewing_hours", "setting", null, { viewingStart: was.start, viewingEnd: was.end, viewingDays: was.days.join(",") }, { viewingStart: r.start, viewingEnd: r.end, viewingDays: r.days.join(",") });
     return { ok: true, hours: `${r.start}:00–${r.end}:00`, days: r.days };
   }
   if (name === "set_agent") {
     await put("waBotEnabled", input.on === true);
-    await audit("wa_admin_agent_switched", "setting", null, { on: input.on === true });
+    await audit("wa_admin_agent_switched", "setting", null, { before: { waBotEnabled: s.enabled }, after: { waBotEnabled: input.on === true } });
     return { ok: true, on: input.on === true };
   }
   if (name === "set_listing_status" || name === "set_listing_price" || name === "edit_listing" || name === "matching_customers" || name === "send_listing") {
@@ -242,7 +260,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
       await db.update(properties).set({ status, updatedAt: new Date() }).where(eq(properties.id, p.id));
       await matchSupply({ propertyIds: [p.id] });
       await refreshSite();
-      await audit("wa_admin_listing_status", "property", p.id, { from: p.status, to: status });
+      await audit("wa_admin_listing_status", "property", p.id, { before: { status: p.status }, after: { status } });
       return { ok: true, code, was: p.status, now: status };
     }
     if (name === "set_listing_price") {
@@ -252,7 +270,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
       await db.update(properties).set({ ...(rentPrice ? { rentPrice } : {}), ...(salePrice ? { salePrice } : {}), updatedAt: new Date() }).where(eq(properties.id, p.id));
       await matchSupply({ propertyIds: [p.id] });
       await refreshSite();
-      await audit("wa_admin_listing_price", "property", p.id, { rentFrom: p.rentPrice, rentTo: rentPrice ?? null, saleFrom: p.salePrice, saleTo: salePrice ?? null });
+      await auditChange("wa_admin_listing_price", "property", p.id, p, { rentPrice, salePrice });
       const fits = await fitting(p.id);
       return { ok: true, code, rent: rentPrice ?? p.rentPrice, sale: salePrice ?? p.salePrice, customers_now_fitting: fits.length, list: fits.slice(0, 10).map((f) => f.line) };
     }
@@ -271,7 +289,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
       await matchSupply({ propertyIds: [p.id] });
       await refreshSite();
       const before = Object.fromEntries(Object.keys(set).map((k) => [k, p[k as keyof typeof p]]));
-      await audit("wa_admin_listing_edited", "property", p.id, { before, after: set });
+      await auditChange("wa_admin_listing_edited", "property", p.id, p, set);
       const shown = (set.public ?? p.public) && (set.verified ?? p.verified);
       return { ok: true, code, changed: Object.keys(set), was: before, on_the_website: shown && p.status === "available", ...(shown ? { link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` } : { note: "customers do not see this listing" }) };
     }
@@ -325,7 +343,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
       photos++;
       await db.update(waMessages).set({ media: m.media.map((x) => (x === photo ? { ...x, caption: "photo:used" } : x)) }).where(eq(waMessages.id, m.id));
     }
-    await audit("wa_admin_listing_created", "property", created.id, { photos });
+    await audit("wa_admin_listing_created", "property", created.id, { photos, after: { kind, purpose, ...(purpose === "rent" ? { rentPrice: price } : { salePrice: price }) } });
     return { ok: true, code: created.code, draft: true, photos, area_found: !!areaId, ...(storage ? {} : { photo_note: "photo storage is not set up, so no photos were saved" }),
       next: `Not on the website yet. Tell the admin they can write "publish ${created.code}" (انشر ${created.code}) here, or check it first: ${siteUrl}/admin/properties/${created.id}` };
   }
@@ -375,6 +393,7 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
   }
   if (name === "answer_question") {
     const sent = await relayAnswer(Number(input.question_id), String(input.answer ?? ""), null);
+    await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", Number(input.question_id), { text: String(input.answer ?? "").slice(0, 300) });
     return sent.ok ? { ok: true, sent_to: sent.contact.name, text: sent.text } : { error: String(sent.reason) };
   }
   return { error: "unknown tool" };
@@ -390,6 +409,8 @@ export function plainWords(reply: string): string {
   let undo = "";
   const out = reply.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((sen) => {
     const bare = sen.replace(/https?:\S+/g, "");
+    // "I didn't use the right tool" is about how this works inside: not for the admin.
+    if (/(?<![\p{L}])(ال)?(أداة|اداة|أدوات|ادوات)(?![\p{L}])|\b(the|a|right|correct) tools?\b|\(system\)/iu.test(bare)) return false;
     if (!/\b[a-z]+(?:_[a-z]+)+\b|\bkind (avoid|instruction)\b|\bwaBot\w+/.test(bare)) return true;
     const n = bare.match(/line\s*(\d+)|السطر\s*(\d+)|رقم\s*(\d+)/i);
     if (/remove_instruction/.test(bare) && n) undo = ar ? `تقدر تشيلها بعدين بقول: شيل القاعدة رقم ${n[1] ?? n[2] ?? n[3]}.` : `To undo it, say: remove rule ${n[1] ?? n[2] ?? n[3]}.`;
@@ -414,6 +435,33 @@ const WRITE_INTENT: Record<string, RegExp> = {
   cancel_viewing: /(الغ|ألغ|إلغ|كنسل|شيل|احذف|cancel|delete|remove)/i,
   send_listing: /(ارسل|أرسل|ارسله|أرسله|ابعث|send)/i,
 };
+const WRITES = ["set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", ...PLAN_WRITES];
+const ASKS = /([؟?]|(?<![\p{L}])(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
+const NO = /^\s*(لا|لأ|خلاص|مو الحين|no|nope|never mind|leave it)(?![\p{L}])/iu;
+const NEW_ASK = /^\s*(ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|اعرض|وريني|ارسل|أرسل|عطني|أعطني|اعطني|i want|i need|show|send|give|list)(?![\p{L}])/iu;
+/**
+ * The whole request: "غير سعر الباقة الأساسية إلى 400" → we ask "للبيع أو للإيجار؟" → "للبيع 60 يوم". A short answer to our
+ * question belongs to the order it completes, so every check below reads them together.
+ */
+export function wholeRequest(text: string, history: { role: string; content?: unknown }[]) {
+  const parts = [text];
+  for (let i = history.length - 1; i > 0 && parts.length < 4; i -= 2) {
+    const ours = history[i], theirs = history[i - 1], now = parts[0];
+    if (ours.role !== "assistant" || theirs.role !== "user" || !/[؟?]/.test(String(ours.content ?? ""))) break;
+    if (now.length > 60 || ASKS.test(now) || NO.test(now) || orderGiven(now) || NEW_ASK.test(now)) break;
+    parts.unshift(String(theirs.content ?? ""));
+  }
+  return parts.length > 1 && orderGiven(parts[0]) ? parts.join(" ") : text;
+}
+/** The language to answer in: this message's; for "ok" or "AQ-1001" alone, the one they wrote in before. */
+export function adminLang(text: string, history: { role: string; content?: unknown }[]): "ar" | "en" {
+  for (const t of [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).reverse()]) {
+    const bare = t.replace(/https?:\S+|\bAQ-[\w-]+/gi, ""), ar = (bare.match(/[\u0600-\u06FF]/g) ?? []).length, en = (bare.match(/[A-Za-z]/g) ?? []).length;
+    if (ar >= 2 && ar >= en) return "ar";
+    if (en >= 6 && en > ar) return "en";
+  }
+  return /[A-Za-z]{2}/.test(text.replace(/\bAQ-[\w-]+/gi, "")) && !/[\u0600-\u06FF]/.test(text) && !history.some((x) => /[\u0600-\u06FF]/.test(String(x.content ?? ""))) ? "en" : "ar";
+}
 const YES = /^(\s*)(اي|إي|ايه|إيه|ايوه|أيوه|نعم|اوكي|أوكي|تمام|يلا|اوك|ok|okay|yes|yep|sure|go ahead)\b/i;
 
 export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"];
@@ -433,6 +481,8 @@ export async function adminAssistant(contactId: number, text: string, deps: { ch
   ]);
   const history: ChatMessage[] = recent.reverse().slice(0, -1).filter((m) => m.body.trim())
     .map((m) => ({ role: m.direction === "in" ? "user" as const : "assistant" as const, content: m.body.slice(0, 1500) }));
+  const lang = adminLang(text, history), request = wholeRequest(text, history);
+  const say = (ar: string, en: string) => (lang === "ar" ? ar : en);
   const messages: ChatMessage[] = [{ role: "system", content: `You are AQAR's control assistant on the admin's own WhatsApp. The admin manages the company's customer WhatsApp agent and its viewing calendar through you, in plain words (Arabic or English, voice notes arrive as 🎤 text).
 What you can do, with your tools: mark listings rented/sold/available, change prices, change what a listing shows (description, rooms, size, furnishing) and put it on or off the website, create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
 - Do what the admin asks with the tools, then confirm in one or two short lines what changed (in the admin's language), with line numbers or ids so they can undo it ("شيل القاعدة رقم 4").
@@ -451,13 +501,14 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - Marketing packages (الباقة الأساسية / المتقدمة / الاحترافية): answer and change them only with the package tools, never the listing tools. A change shows on the website and to customers' agent at once. Use only the admin's own numbers; never work out a price yourself (for "raise by 10%" use change_pct). If the admin did not say sale or rent, or how many days, and it matters, ask one short question. If a price is saved but customers don't see it yet, say so and ask if you should publish it. Say clearly what is shown to customers and what is internal. The agreements can only be changed on the website (Admin → Marketing packages).
 - This chat is for managing AQAR. If the admin writes like a customer to test the agent, answer briefly from the tools and remind them that customer testing needs another phone number (this number is the admin's).
 - Write like a person texting: short natural lines, no bold, no stars, no headings, no tables. When you list listings, give each one's link.
-- If unclear, ask one short question. Plain text, no markdown tables.` }, ...history, { role: "user", content: text }];
+- If unclear, ask one short question. Plain text, no markdown tables.
+- Answer this message in ${lang === "ar" ? "Arabic (Omani)" : "English"}.` }, ...history, { role: "user", content: request === text ? text : `${text}\n(system: this answers your question; the whole request is: "${request}". Do it now if nothing is missing.)` }];
   const done: string[] = [];
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
   const batch = `wa${Date.now()}`;
   const lastBotText = String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
-  let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false;
-  for (let step = 0; step < 6; step++) {
+  let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false, told = false, emptied = false, undoPushed = false;
+  for (let step = 0; step < 8; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: mustUse ? "required" : "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
     mustUse = false;
     const msg = res.choices?.[0]?.message;
@@ -467,21 +518,42 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
     const calls = textCall ? [textCall] : msg?.tool_calls ?? [];
     if (!calls.length) {
       let reply = (msg?.content ?? "").trim();
+      // "Undo the last change" is a tool, never a conversation.
+      if (undoAsked(text) && !done.includes("undo_plan_change") && !undoPushed) {
+        undoPushed = mustUse = true;
+        messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: "(system) The admin wants the last change undone and nothing was undone. Call undo_plan_change now; it also tells you when the last change was something else." });
+        continue;
+      }
+      // What customers see is answered with the public view itself, not a retelling of it.
+      if (PLAN_TALK.test(request) && asksCustomerView(text) && done.includes("show_plans") && !done.some((n) => WRITES.includes(n)))
+        return { reply: await customerViewText(text, lang), done, calls: calls_made };
       // Anything about the packages is read from the system first: an answer or a question back ("you have two prices, which
       // one?") written without looking is the model's own idea of what exists.
-      if (PLAN_TALK.test(text) && !/AQ-\d/i.test(text) && !lookup && !done.some(isPlanTool)) {
+      if (PLAN_TALK.test(request) && !/AQ-\d/i.test(request) && !lookup && !done.some(isPlanTool)) {
         lookup = mustUse = true;
-        messages.push({ role: "assistant", content: reply }, { role: "user", content: `(system) You answered about the marketing packages without looking at them, so that reply was not sent. ${fullPriceOrder(text) ? "The admin's message has the package, sale or rent, the days and the number: call set_plan_price now." : "Make the change with the right package tool, or read show_plans (or plan_orders) first, then answer only from it."}` });
+        messages.push({ role: "assistant", content: reply }, { role: "user", content: `(system) You answered about the marketing packages without looking at them, so that reply was not sent. ${fullPriceOrder(request) ? "The admin's message has the package, sale or rent, the days and the number: call set_plan_price now." : "Make the change with the right package tool, or read show_plans (or plan_orders) first, then answer only from it."}` });
         continue;
       }
       // An order about the packages ("add a line", "remove Snapchat") answered with a promise ("it will be removed") is not done.
-      if (planChangeAsked(text) && !done.some((n) => PLAN_WRITES.includes(n)) && (fullPriceOrder(text) || !/[؟?]/.test(reply))) {
+      if (planChangeAsked(request) && !done.some((n) => PLAN_WRITES.includes(n)) && (fullPriceOrder(request) || !/[؟?]/.test(reply))) {
         if (!ordered) {
           ordered = mustUse = true;
           messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) Nothing has been changed yet and that reply was not sent. Make the change the admin asked for now, with the package tool that fits (price, name, a line of what it includes, a platform, costs, an order), using only the admin's own words and numbers." });
           continue;
         }
-        return { reply: /[\u0600-\u06FF]/.test(text) ? "ما تم التغيير، ما قدرت أنفذه. اكتب لي الباقة والتغيير بوضوح، مثلًا: «شيل سناب شات من الباقة المتقدمة»." : "Nothing was changed: I couldn't do it. Tell me the package and the change, e.g. \"remove Snapchat from the Advanced package\".", done, calls: calls_made };
+        return { reply: lang === "ar" ? "ما تم التغيير، ما قدرت أنفذه. اكتب لي الباقة والتغيير بوضوح، مثلًا: «شيل سناب شات من الباقة المتقدمة»." : "Nothing was changed: I couldn't do it. Tell me the package and the change, e.g. \"remove Snapchat from the Advanced package\".", done, calls: calls_made };
+      }
+      // Any other order ("غير وصف AQ-1001…", "غير نسبة الإدارة…") that ended without its tool, a question back or a refusal.
+      if (orderGiven(request) && !done.some((n) => WRITES.includes(n)) && !told && !/[؟?]/.test(reply)) {
+        told = mustUse = true;
+        messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: `(system) That reply was not sent: the admin gave an order and nothing has been changed yet. The order: "${request}". Call the tool that does it now (find a listing's code with our_listings first if needed), using only the admin's words and numbers. If it cannot be done from this chat, say so plainly in one line.` });
+        continue;
+      }
+      // An empty reply, or one that was only about tools: once more, instead of "I didn't understand you".
+      if (!forWhatsApp(plainWords(reply)) && !emptied) {
+        emptied = true;
+        messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: "(system) Your reply was empty or talked about tools, so it was not sent. Write the answer for the admin in one or two plain lines, from the tool results above; if something is missing, ask one short question." });
+        continue;
       }
       // A price or listing in the reply that no tool returned is invented: ask once more, then refuse to send it.
       // (The admin's own words count as a source here: "set AQ-1001 to 400" may be repeated back.)
@@ -498,26 +570,24 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) A tool returned an error, so nothing was changed. Fix it (e.g. find the code with our_listings and call the tool again), or tell the admin plainly it was not done and why." });
         continue;
       }
-      // Same language as the admin: Arabic in, Arabic out.
-      const arIn = (text.match(/[\u0600-\u06FF]/g) ?? []).length, enIn = (text.match(/[A-Za-z]/g) ?? []).length;
+      // Same language as the admin, both ways.
       const arOut = (reply.replace(/https?:\S+/g, "").match(/[\u0600-\u06FF]/g) ?? []).length, enOut = (reply.replace(/https?:\S+|AQ-\d+/g, "").match(/[A-Za-z]/g) ?? []).length;
-      if (!langFixed && arIn > enIn && enOut > arOut * 2) {
+      if (!langFixed && (lang === "ar" ? enOut > arOut * 2 : arOut > enOut)) {
         langFixed = true;
-        messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) The admin writes in Arabic: say the same thing again in Arabic (Omani/Gulf style), same facts." });
+        messages.push({ role: "assistant", content: reply }, { role: "user", content: lang === "ar" ? "(system) The admin writes in Arabic: say the same thing again in Arabic (Omani/Gulf style), same facts." : "(system) The admin writes in English: say the same thing again in English, same facts." });
         continue;
       }
       // Said it changed something although no write tool went through: ask once to really do it, then say it wasn't done.
-      const WRITES = ["set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", ...PLAN_WRITES];
       const claimsChange = /(تم إبلاغ|تم ابلاغ|بلغت|أبلغت|ابلغت|غيرت|غيّرت|تم تغيير|تم تعديل|عدلت|عدّلت|حدثت|حدّثت|تم تحديث|نقلت|تم نقل|ألغيت|الغيت|تم إلغاء|تم الغاء|سكرت|قفلت|أغلقت|اغلقت|تم إغلاق|تم اغلاق|فتحت|أوقفت|اوقفت|تم إيقاف|شغلت|شغّلت|تم تشغيل|أضفت|اضفت|تمت إضافة|تمت اضافة|حذفت|تم حذف|أرسلت|ارسلت|تم إرسال|تم ارسال|صار السعر|السعر الحين|نشرت|تم نشر|أخفيت|اخفيت|تم إخفاء|تم اخفاء|رجعت|رجّعت|تراجعت|تم التراجع|\b(published|unpublished|hidden now|undone|renamed|changed|updated|moved|cancelled|canceled|closed|reopened|added|removed|deleted|sent|set to|turned (on|off))\b)/i.test(reply);
       const wrote = calls_made.some((c) => WRITES.includes(c.name));
       if (claimsChange && !wrote && !dealRefused && !failedTool && !/(مشكلة|خطأ|ما تم|لم يتم|ما قدرت|لم أستطع|not done|couldn'?t|could not|\?|؟)/i.test(reply)) {
         if (!fakeFixed) {
           fakeFixed = true;
-          messages.push({ role: "assistant", content: reply }, { role: "user", content: `(system) You said it was changed, but no tool made the change: nothing has changed yet. Call the right tool now (${PLAN_TALK.test(text) ? "e.g. set_plan_price or edit_plan" : "e.g. set_listing_price with the code from our_listings"}), or tell the admin plainly it was not done and why.` });
+          messages.push({ role: "assistant", content: reply }, { role: "user", content: `(system) You said it was changed, but no tool made the change: nothing has changed yet. Call the right tool now (${PLAN_TALK.test(request) ? "e.g. set_plan_price or edit_plan" : "e.g. set_listing_price with the code from our_listings"}), or tell the admin plainly it was not done and why.` });
           continue;
         }
-        reply = PLAN_TALK.test(text) ? "ما تم التغيير، ما قدرت أنفذه. اكتب لي الباقة والغرض والمدة، مثلًا: «غير سعر الباقة الأساسية للبيع 30 يوم إلى 300»."
-          : "ما تم التغيير، ما قدرت أنفذه من هنا. جرب تكتب الطلب مع رمز العقار، مثلًا: «غير سعر AQ-1001 إلى 220».";
+        reply = PLAN_TALK.test(request) ? say("ما تم التغيير، ما قدرت أنفذه. اكتب لي الباقة والغرض والمدة، مثلًا: «غير سعر الباقة الأساسية للبيع 30 يوم إلى 300».", "Nothing was changed. Tell me the package, sale or rent, and the days, e.g. \"set the Basic package for sale, 30 days, to 300\".")
+          : say("ما تم التغيير، ما قدرت أنفذه من هنا. جرب تكتب الطلب مع رمز العقار، مثلًا: «غير سعر AQ-1001 إلى 220».", "Nothing was changed. Try it with the listing code, e.g. \"change the price of AQ-1001 to 220\".");
       }
       // Asked for a clear action and answered without doing it ("سيتم تغيير…، هل تريد…؟", "I'll look for them first"):
       // push once to really do it with the tool.
@@ -528,8 +598,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         || (YES.test(text) && /(العملاء|عملاء|الزبائن|customers|clients)/i.test(lastBot) && /(ارسل|أرسل|ابعث|send|ابحث|أبحث|look|find)/i.test(`${text} ${lastBot}`));
       const has = (...n: string[]) => calls_made.some((c) => n.includes(c.name));
       // "Change the Basic package price" is about the packages; a question back (which period?) is a fine answer there.
-      const planPrice = PLAN_TALK.test(text) && !/AQ-\d/i.test(text);
-      const need = wantsPrice && planPrice ? (has(...PLAN_WRITES) || (/[؟?]/.test(reply) && !fullPriceOrder(text)) ? null : "plan") : wantsPrice && !has("set_listing_price") ? "price" : wantsSend && !has("matching_customers", "send_listing") ? "send" : null;
+      const planPrice = PLAN_TALK.test(request) && !/AQ-\d/i.test(request);
+      const need = wantsPrice && planPrice ? (has(...PLAN_WRITES) || (/[؟?]/.test(reply) && !fullPriceOrder(request)) ? null : "plan") : wantsPrice && !has("set_listing_price") ? "price" : wantsSend && !has("matching_customers", "send_listing") ? "send" : null;
       if (need && !pushed && !failedTool && !fakeFixed && !dealRefused) {
         pushed = true;
         messages.push({ role: "assistant", content: reply }, { role: "user", content: need === "plan"
@@ -544,20 +614,21 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) Your reply names listings, prices, sizes, rooms or links that no tool returned, so they are not real. Call our_listings (or the right tool) and answer only from its result, or say you do not have that information." });
         continue;
       }
-      if (dealRefused && !calls_made.some((c) => c.name === "add_instruction")) reply = "ما أقدر أحفظ هالقاعدة: الوكيل ما يقول عن خصم أو عرض مو موجود في الإعلانات، لأنه بيكون كلام غير صحيح. إذا في خصم فعلًا، غيّر سعر العقار نفسه (مثلًا: «غير سعر AQ-1001 إلى 180») ويطلع للعملاء بالسعر الجديد. ما انحفظ شي.";
-      if (invented) reply = "ما عندي معلومة مؤكدة عن هذا من النظام. اكتب لي طلبك بشكل أوضح، أو جرّب: «اعرض العقارات المتاحة».";
+      if (dealRefused && !calls_made.some((c) => c.name === "add_instruction")) reply = say("ما أقدر أحفظ هالقاعدة: الوكيل ما يقول عن خصم أو عرض مو موجود في الإعلانات، لأنه بيكون كلام غير صحيح. إذا في خصم فعلًا، غيّر سعر العقار نفسه (مثلًا: «غير سعر AQ-1001 إلى 180») ويطلع للعملاء بالسعر الجديد. ما انحفظ شي.",
+        "I can't save that rule: the agent never mentions a discount the listings don't have. If there really is one, change the listing's own price (e.g. \"change the price of AQ-1001 to 180\") and customers get the new price. Nothing was saved.");
+      if (invented) reply = say("ما عندي معلومة مؤكدة عن هذا من النظام. اكتب لي طلبك بشكل أوضح، أو جرّب: «اعرض العقارات المتاحة».", "I have nothing confirmed about that in the system. Tell me a bit more, or try \"show the available listings\".");
       // Keep the listing code in the reply so the next message ("yes, send it") still knows which listing it was.
       const codes = [...new Set(calls_made.map((c) => c.input.code).filter((c): c is string => typeof c === "string" && /^AQ-\d+$/i.test(c)).map((c) => c.toUpperCase()))]
         .filter((c) => !reply.toUpperCase().includes(c));
       if (reply && codes.length) reply = `${reply.trim()}\n(${codes.join("، ")})`;
       // "Which customer questions are waiting?": the open questions from the database, never "none" from the model's head.
       if (/(سؤال|اسئل|أسئل|question)/i.test(text) && /(ما رد|ما ترد|بانتظار|منتظر|معلق|ينتظر|باقي|waiting|pending|unanswered|open)/i.test(text)) {
-        const ar = /[\u0600-\u06FF]/.test(text);
+        const ar = lang === "ar";
         reply = open.length
           ? `${ar ? (open.length === 1 ? "عندك سؤال واحد ينتظر ردك:" : `عندك ${open.length} أسئلة تنتظر ردك:`) : `${open.length} customer question${open.length === 1 ? "" : "s"} waiting for you:`}\n${open.map((q) => `#${q.id}: ${q.question.slice(0, 160)}${q.code ? ` (${q.code})` : ""}`).join("\n")}\n\n${ar ? "رد علي بالجواب وأوصله للعميل." : "Reply with the answer and I'll pass it on."}`
           : ar ? "ما في أسئلة عملاء تنتظر ردك الحين." : "No customer questions are waiting for you right now.";
       }
-      return { reply: forWhatsApp(plainWords(reply)) || (done.length ? "✅ تم." : "ما فهمت عليك، وضّح لي أكثر."), done, calls: calls_made };
+      return { reply: forWhatsApp(plainWords(reply)) || (calls_made.some((c) => WRITES.includes(c.name)) ? say("✅ تم.", "✅ Done.") : say("ما فهمت عليك، وضّح لي أكثر.", "I didn't get that, could you say it another way?")), done, calls: calls_made };
     }
     messages.push({ role: "assistant", content: msg?.content ?? null, tool_calls: calls });
     for (const call of calls) {
@@ -577,10 +648,10 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // A write the admin's message didn't ask for ("ايه ارسل" → also created a listing, removed a rule…) is refused.
       const asked = WRITE_INTENT[call.function.name];
       const planWrite = PLAN_WRITES.includes(call.function.name);
-      const unasked = planWrite ? !planWriteAsked(call.function.name, text, lastBotText) : !!asked && !asked.test(text) && !(call.function.name === "send_listing" && YES.test(text));
+      const unasked = planWrite ? !planWriteAsked(call.function.name, request, lastBotText) : !!asked && !asked.test(request) && !(call.function.name === "send_listing" && YES.test(text));
       const tooMany = planWrite ? calls_made.filter((c) => PLAN_WRITES.includes(c.name)).length >= 12 : !!asked && !unasked && calls_made.filter((c) => WRITE_INTENT[c.name]).length >= 3;
       // "Change the Basic package price": never a listing's price; and package numbers are the admin's own, never worked out by the model.
-      const wrongKind = call.function.name === "set_listing_price" && PLAN_TALK.test(text) && !/AQ-\d/i.test(text);
+      const wrongKind = call.function.name === "set_listing_price" && PLAN_TALK.test(request) && !/AQ-\d/i.test(request);
       const notSaid = planWrite || call.function.name === "edit_listing" ? numbersNotSaid(input, [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? ""))].join(" ")) : [];
       const out = unasked || tooMany
         ? { error: "Not done: the admin did not ask for this change in this message. Do only what the admin asked; never change rules, listings, viewings or the agent on your own." }
@@ -602,6 +673,6 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(out).slice(0, 6000) });
     }
   }
-  return { reply: done.length ? "✅ تم." : "ما قدرت أكمل الطلب، جرب مرة ثانية.", done, calls: calls_made };
+  return { reply: calls_made.some((c) => WRITES.includes(c.name)) ? say("✅ تم.", "✅ Done.") : say("ما قدرت أكمل الطلب، جرب مرة ثانية.", "I couldn't finish that, please try again."), done, calls: calls_made };
 }
 

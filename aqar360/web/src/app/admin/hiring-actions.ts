@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { db } from "@/db";
 import { applications, JOB_STAGES, jobs, SUPPLIER_STAGES } from "@/db/schema";
-import { audit, requireUser } from "@/lib/auth";
+import { audit, auditChange, requireUser } from "@/lib/auth";
 import { slugify, textToHtml } from "@/lib/text";
 
 const STAFF = ["admin", "manager"] as const;
@@ -19,8 +19,9 @@ export async function updateApplication(form: FormData) {
     notes: z.string().max(4000).optional() }).safeParse(Object.fromEntries(form));
   if (!parsed.success) return;
   const { id: appId, ...changes } = parsed.data;
+  const [had] = await db.select().from(applications).where(eq(applications.id, appId));
   await db.update(applications).set(changes as Partial<typeof applications.$inferInsert>).where(eq(applications.id, appId));
-  await audit("application_updated", "application", appId, changes.status ? { status: changes.status } : {}, user.id);
+  await auditChange("application_updated", "application", appId, had, changes, user.id);
   revalidatePath(`/admin/hiring/${appId}`);
 }
 
@@ -37,13 +38,15 @@ export async function saveJob(form: FormData) {
   const values = { ...v, descriptionEn: textToHtml(v.descriptionEn), descriptionAr: textToHtml(v.descriptionAr),
     closesOn: v.closesOn ?? null, published: form.get("published") === "on" };
   let jobId = Number(target);
+  const [had] = target === "new" ? [] : await db.select().from(jobs).where(eq(jobs.id, jobId));
   if (target === "new") {
     const base = slugify(v.titleEn) || "job";
     [{ id: jobId }] = await db.insert(jobs).values({ ...values, slug: `${base}-${Date.now().toString(36)}` }).returning({ id: jobs.id });
   } else {
     await db.update(jobs).set(values).where(eq(jobs.id, jobId));
   }
-  await audit(target === "new" ? "job_created" : "job_updated", "job", jobId, { published: values.published }, user.id);
+  if (target === "new") await audit("opening_created", "opening", jobId, { title: values.titleEn }, user.id);
+  else await auditChange("opening_updated", "opening", jobId, had, values, user.id, { title: values.titleEn });
   revalidateTag("aqar-content");
   redirect(`/admin/hiring/jobs/${jobId}?saved=1`);
 }

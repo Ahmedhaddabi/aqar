@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { db } from "@/db";
 import { settings } from "@/db/schema";
-import { audit, requireUser } from "@/lib/auth";
+import { auditChange, requireUser, settingsNow } from "@/lib/auth";
 
 const textKeys = ["companyNameAr", "companyNameEn", "companyAddress", "companyPhone", "companyEmail", "companyCr", "companyVat",
   "contactPhone", "contactWhatsapp", "contactEmail", "googleReviewUrl", "instagramUrl", "facebookUrl", "threadsUrl"] as const;
@@ -25,8 +25,9 @@ export async function saveSettings(form: FormData) {
   const days = [...new Set(form.getAll("viewingDays").map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))];
   rows.push({ key: "viewingDays", value: days.join(",") }, { key: "viewingSelfBooking", value: form.get("viewingSelfBooking") === "on" },
     { key: "assignAuto", value: form.get("assignAuto") === "on" }, { key: "chatEnabled", value: form.get("chatEnabled") === "on" });
+  const had = await settingsNow(rows);
   await db.insert(settings).values(rows).onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });
-  await audit("settings_saved", "settings", null, {}, user.id);
+  await auditChange("settings_saved", "settings", null, had.before, had.after, user.id);
   revalidateTag("aqar-content");
   revalidatePath("/admin/settings");
   redirect("/admin/settings?saved=1");

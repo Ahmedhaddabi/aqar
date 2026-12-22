@@ -57,7 +57,7 @@ export default async function AdminAppLayout({ children }: { children: ReactNode
   ] }] });
   const personal: NavItem[] = [
     { href: "/admin/account", label: n.account, icon: "user" },
-    ...(user.role === "admin" ? [{ href: "/admin/settings", label: n.settings, icon: "gear" }, { href: "/admin/integrations", label: n.integrations, icon: "plug" },
+    ...(user.role === "admin" ? [{ href: "/admin/settings", label: n.settings, icon: "gear" }, { href: "/admin/log", label: adminDict(lang).log.title, icon: "refresh" }, { href: "/admin/integrations", label: n.integrations, icon: "plug" },
       { href: "/admin/users", label: n.users, icon: "team" }] satisfies NavItem[] : []),
   ];
   const newHref = canOpen(user, "crm") ? "/admin/requests/new" : canOpen(user, "erp") ? "/admin/invoices/new?kind=invoice" : null;

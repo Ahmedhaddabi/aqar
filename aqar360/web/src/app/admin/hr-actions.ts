@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { db } from "@/db";
 import { employees, expenses, LEAVE_TYPES, leaves, payrollRuns, payslips, renewals } from "@/db/schema";
-import { audit, requireUser } from "@/lib/auth";
+import { audit, auditChange, requireUser } from "@/lib/auth";
 
 const STAFF = ["admin", "manager"] as const;
 const id = z.coerce.number().int().positive();
@@ -34,10 +34,12 @@ export async function saveEmployee(form: FormData) {
   let employeeId = Number(target);
   if (target === "new") {
     [{ id: employeeId }] = await db.insert(employees).values(values).returning({ id: employees.id });
+    await audit("employee_created", "employee", employeeId, {}, user.id);
   } else {
+    const [had] = await db.select().from(employees).where(eq(employees.id, employeeId));
     await db.update(employees).set(values).where(eq(employees.id, employeeId));
+    await auditChange("employee_updated", "employee", employeeId, had, values, user.id);
   }
-  await audit(target === "new" ? "employee_created" : "employee_updated", "employee", employeeId, {}, user.id);
   revalidatePath("/admin/hr");
   redirect(`/admin/hr/employees/${employeeId}?saved=1`);
 }
@@ -80,7 +82,7 @@ export async function prepareRun(form: FormData) {
 }
 
 export async function updatePayslip(form: FormData) {
-  await requireUser([...STAFF]);
+  const user = await requireUser([...STAFF]);
   const parsed = z.object({ id, allowances: amount, deductions: amount, notes: text(300) }).safeParse(fields(form));
   if (!parsed.success) return;
   const [row] = await db.select({ slip: payslips, status: payrollRuns.status }).from(payslips)
@@ -89,6 +91,7 @@ export async function updatePayslip(form: FormData) {
   const { allowances, deductions, notes } = parsed.data;
   await db.update(payslips).set({ allowances, deductions, notes, net: Math.max(0, row.slip.basic + allowances - deductions) })
     .where(eq(payslips.id, row.slip.id));
+  await auditChange("payslip_changed", "employee", row.slip.employeeId, row.slip, { allowances, deductions, notes }, user.id);
   revalidatePath(`/admin/hr/payroll/${row.slip.runId}`);
 }
 

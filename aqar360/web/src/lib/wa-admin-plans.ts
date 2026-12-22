@@ -1,8 +1,12 @@
 // The admin's WhatsApp tools for the marketing packages: see and change what customers see (names, contents, platforms,
 // prices), the internal costs behind them, undo, and follow the orders. Same functions as the admin page (lib/plans.ts),
 // so a change here shows on the website and in the customer agent at once.
-import type { ChannelMode, OrderStage, PlanKey, PlanPurpose } from "@/db/schema";
+import { and, desc, eq, inArray, isNull, like, or } from "drizzle-orm";
 
+import { db } from "@/db";
+import { auditLog, type ChannelMode, type OrderStage, planChanges, type PlanKey, type PlanPurpose, properties } from "@/db/schema";
+
+import { actor } from "./actor";
 import { siteUrl } from "./config";
 import { listOrders, moveOrder, orderByNumber, setOrderPrice, STAGE_NAMES } from "./plan-orders";
 import { addChannel, belowCost, calcPrice, type ChangeResult, editChannel, editFeature, editPlan, internalPlans, PLAN_KEYS, PLAN_PURPOSES, priceTable, publicPlans,
@@ -73,6 +77,44 @@ export function numbersNotSaid(input: Record<string, unknown>, said: string) {
     .filter((k) => typeof input[k] === "number" && !mine.some((n) => Math.abs(n - Math.abs(input[k] as number)) < 0.0005));
 }
 
+/** An order to change something, whatever it is about: the message starts with the verb ("غير…", "شيل…", "change…"), and is no question. */
+const ORDER = /^\s*((لو سمحت|من فضلك|ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|بس|و|please|can you|i want( you)? to)\s+)*(غي[ّ]?ر|تغي[ّ]?ر|عد[ّ]?ل|تعد[ّ]?ل|حط|شيل|احذف|امسح|ضيف|أضف|اضف|بد[ّ]?ل|ارفع|نز[ّ]?ل|زيد|نق[ّ]?ص|سكر|اقفل|افتح|انقل|الغ|ألغ|وق[ّ]?ف|أوقف|اوقف|شغ[ّ]?ل|اخف|أخف|انشر|سم[ّ]?[يه]?(?![\p{L}])|change|set|make|update|add|remove|delete|rename|raise|lower|move|cancel|close|hide|publish|turn|stop)(?<![A-Za-z](?=[A-Za-z]))/iu;
+export const orderGiven = (text: string) => ORDER.test(text) && !QUESTION.test(text);
+/** "Undo the last change" with nothing else named. */
+export const undoAsked = (text: string) => UNDO.test(text) && /(آخر|اخر|الأخير|الاخير|\blast\b|\bthat\b|\bit\b|^\s*(تراجع|undo|revert)\s*[.!]?\s*$)/iu.test(text) && /(تراجع|رج[ّ]?ع|undo|revert)/i.test(text) && !/AQ-\d/i.test(text);
+/** The admin asks what customers see: answered with the very text of the public view. */
+export const asksCustomerView = (text: string) => /((العميل|العملاء|الزبون|الزباين|الزبائن|المالك|الملاك|الناس|customers?|clients?|owners?|people|public)[^\n]{0,30}(يشوف|يطلع|يظهر|\bsees?\b|shown|get)|(يشوف|يظهر|يطلع|\bsee\b|shows?|shown)[^\n]{0,30}(العميل|العملاء|للعميل|للعملاء|الزبون|الزباين|الموقع|customers?|clients?|owners?|website|public))/i.test(text);
+export async function customerViewText(text: string, lang: "ar" | "en") {
+  const ar = lang === "ar", all = await publicPlans(lang);
+  const named = all.filter((p) => ({ basic: /(أساسي|اساسي|بيسك|\bbasic\b)/i, advanced: /(متقدم|[اأ]دفانس|\badvanced\b)/i, premium: /(احترافي|بريميوم|\bpremium\b)/i })[p.key].test(text));
+  const names = (list: typeof all[number]["paid"]) => list.map((c) => (c.only ? `${c.name} (${ar ? (c.only === "sale" ? "للبيع بس" : "للإيجار بس") : `${c.only} only`})` : c.name)).join(ar ? "، " : ", ");
+  if (!all.length) return ar ? "العملاء ما يشوفون أي باقة الحين، كلها مخفية." : "Customers see no package right now: all are hidden.";
+  return [ar ? "هذا اللي يشوفه العميل الحين:" : "This is what customers see now:",
+    ...(named.length ? named : all).map((p) => [ar ? `باقة ${p.name}` : `${p.name} package`, ...p.features,
+      p.paid.length ? `${ar ? "إعلانات مدفوعة على" : "Paid ads on"} ${names(p.paid)}` : "", p.published_on.length ? `${ar ? "ونشر على" : "Also published on"} ${names(p.published_on)}` : "",
+      p.prices.length ? p.prices.map((x) => (ar ? `السعر ${x.purpose === "sale" ? "للبيع" : "للإيجار"} ${x.days} يوم: ${x.total} ريال` : `Price for ${x.purpose}, ${x.days} days: ${x.total} OMR`)).join("\n") : ar ? "السعر ما يظهر لهم للحين" : "No price is shown to them yet"].filter(Boolean).join("\n")),
+    `${siteUrl}/${lang}/market-my-property`].join("\n\n");
+}
+
+/** What is wrong with a price order before anything is read or written (the agent lab checks it too, where changes are only simulated). */
+export function priceMistake(input: Record<string, unknown>): string | null {
+  const given = (k: string) => typeof input[k] === "number";
+  if ([given("change_pct"), given("total"), input.use_calculated === true].filter(Boolean).length > 1) return "Give one of: a new price, a percentage, or the calculated price.";
+  if (given("total") && (input.plan === "all" || input.days === "all")) return "One price for several packages or periods looks wrong: ask the admin in one question which package, sale or rent, and how many days (30, 60 or 90) this price is for (only the parts they did not say).";
+  return null;
+}
+
+/** The last thing changed from WhatsApp when it was not a package: undo only knows the packages, so the admin is told what it was and how to put it back. */
+async function lastOther() {
+  const [row] = await db.select().from(auditLog).where(and(eq(auditLog.via, "whatsapp"), or(like(auditLog.action, "wa_admin_%"), like(auditLog.action, "plan_%")))).orderBy(desc(auditLog.id)).limit(1);
+  if (!row || row.action.startsWith("plan_")) return null;
+  const [change] = await db.select({ at: planChanges.createdAt }).from(planChanges).where(isNull(planChanges.undoneAt)).orderBy(desc(planChanges.id)).limit(1);
+  if (change && change.at >= row.at) return null;
+  const id = Number(row.entityId);
+  const [p] = row.entity === "property" && id ? await db.select({ code: properties.code }).from(properties).where(inArray(properties.id, [id])) : [];
+  return { what: row.action.replace(/^wa_admin_/, "").replace(/_/g, " "), listing: p?.code, asked_with: row.said, was: row.data.before ?? null, became: row.data.after ?? null, text: row.data.text ?? null };
+}
+
 const out = (r: ChangeResult) => (r.ok ? { ok: true, changed: r.summary } : { error: `Nothing was changed: ${r.error}` });
 async function customerView(keys: PlanKey[]) {
   const plans = await publicPlans("ar");
@@ -99,12 +141,12 @@ export async function runPlanTool(name: string, input: Record<string, unknown>, 
         full_cost_to_us_omr: (await priceTable()).map((r) => `${r.plan} ${r.purpose} ${r.days} days: ${r.calculated ?? "not possible yet"}`), full_cost_note: "This is what a package costs us (shoot + platforms + management). It is the answer to 'what does it cost us'; the shoot alone is only one part.",
         shoot_only_once_omr: Object.fromEntries(plans.map((p) => [p.key, p.productionPrice])), usd_rate: money.usdRate, usd_markup_pct: money.usdMarkupPct, management_pct: money.managementPct,
         card_payment_fee: money.payPct == null && money.payFixed == null ? "not entered" : `${money.payPct ?? 0}% + ${money.payFixed ?? 0} OMR, VAT on the fee ${money.payVatPct ?? 0}%`,
-        platforms_per_30_days: channels.filter((c) => c.active).map((c) => `${c.nameEn}: ${[c.listingFee != null && `listing ${c.listingFee}`, c.saleFee != null && `sale ${c.saleFee}`, c.rentFee != null && `rent ${c.rentFee}`].filter(Boolean).join(", ") || "no fee entered"} ${c.currency}${c.vatRate ? `, VAT ${c.vatRate}% ${c.vatIncluded ? "included" : "added"}` : ""}`), missing };
+        platforms_per_30_days: channels.filter((c) => c.active).map((c) => `${c.nameAr} / ${c.nameEn}: ${[c.listingFee != null && `listing ${c.listingFee}`, c.saleFee != null && `sale ${c.saleFee}`, c.rentFee != null && `rent ${c.rentFee}`].filter(Boolean).join(", ") || "no fee entered"} ${c.currency}${c.vatRate ? `, VAT ${c.vatRate}% ${c.vatIncluded ? "included" : "added"}` : ""}`), missing };
     }
     const terms = await termsList();
     return { packages: plans.map((p) => ({ key: p.key, name: `${p.nameAr} / ${p.nameEn}`, customers_see_it: p.public, tagline: p.taglineAr,
       includes: p.features.map((f, i) => `${i + 1}. ${f.ar} / ${f.en}${f.public ? "" : " (internal, hidden)"}`),
-      platforms: channels.filter((c) => c.active && c.modes[p.key]).map((c) => `${c.nameEn}: ${c.modes[p.key]}${c.purpose === "both" ? "" : ` (${c.purpose} only)`}${c.public ? "" : " (hidden)"}`) })),
+      platforms: channels.filter((c) => c.active && c.modes[p.key]).map((c) => `${c.nameAr} / ${c.nameEn}: ${c.modes[p.key]}${c.purpose === "both" ? "" : ` (${c.purpose} only)`}${c.public ? "" : " (hidden)"}`) })),
       agreements: (["sale", "rent"] as const).map((x) => `${x}: ${terms.some((t) => t.purpose === x && t.status === "approved") ? "in force" : "still a draft, owners cannot pay online yet"}`), page };
   }
   if (name === "set_plan_price") {
@@ -112,8 +154,8 @@ export async function runPlanTool(name: string, input: Record<string, unknown>, 
     const purpose = String(input.purpose) as PlanPurpose | "both";
     const days = input.days === "all" ? "all" as const : Number(input.days);
     const pct = num("change_pct"), total = num("total"), calculated = bool("use_calculated");
-    if ([pct, total, calculated || undefined].filter((x) => x !== undefined).length > 1) return { error: "Give one of: a new price, a percentage, or the calculated price." };
-    if (total !== undefined && (keys.length > 1 || days === "all")) return { error: "One price for several packages or periods looks wrong: ask the admin which package and how many days (30, 60 or 90) this price is for." };
+    const mistake = priceMistake(input);
+    if (mistake) return { error: mistake };
     const batch = who.batch ?? `p${Date.now()}`;
     const changes: string[] = [], warnings: string[] = [], problems: string[] = [];
     const rows = pct !== undefined ? await priceTable() : [];
@@ -158,6 +200,8 @@ export async function runPlanTool(name: string, input: Record<string, unknown>, 
     return { ...out(r), ...(r.ok ? await moved(before) : {}) };
   }
   if (name === "undo_plan_change") {
+    const other = PLAN_TALK.test(actor()?.said ?? "") ? null : await lastOther();
+    if (other) return { error: "Nothing was undone: the last change made from this chat was not about the packages. Tell the admin in one or two lines what it was (old and new value) and the short message to write to put the old value back.", last_change: other };
     const r = await undoLast(who);
     return r.ok ? { ok: true, undone: r.undone } : { error: `Nothing was changed: ${r.error}` };
   }

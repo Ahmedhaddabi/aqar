@@ -5,6 +5,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { contacts, invoices, jobEvents, type JobStatus, serviceJobs, services } from "@/db/schema";
 
+import { audit } from "./auth";
 import { jobLink } from "./doc-link";
 import { sendMessage } from "./messages";
 import { notify } from "./notify";
@@ -33,6 +34,8 @@ export function slaOf(job: { status: JobStatus; dueAt: Date | null; scheduledAt:
 
 export async function addEvent(jobId: number, kind: (typeof jobEvents.$inferInsert)["kind"], body = "", userId: number | null = null) {
   await db.insert(jobEvents).values({ jobId, kind, body, userId });
+  // What the customer did from their link; staff changes write their own line.
+  if (!userId && (kind === "brief" || kind === "approved" || kind === "changes")) await audit(`job_${kind}`, "job", jobId, { text: body.slice(0, 300) });
 }
 
 /**

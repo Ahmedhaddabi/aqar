@@ -426,7 +426,7 @@ try {
     () => ({ text: "غيرت سعر إيجار شقة الموالح إلى ٢٢٠ ريال." }), () => ({ text: "غيرت سعر إيجار شقة الموالح إلى ٢٢٠ ريال." })]);
   check("control: a change claimed without the tool is never reported as done", fake1.status === "assistant" && /ما تم التغيير/.test(sent[sent.length - 1].text ?? "") && !/غيرت/.test(sent[sent.length - 1].text ?? ""), sent[sent.length - 1].text);
   const fake2 = await say("غير ايجار الشقة الى 334", [() => ({ text: "غيرت السعر إلى 334." }),
-    (req) => ({ tools: JSON.stringify(req.messages).includes("no tool made the change") ? [{ name: "set_listing_price", input: { code: `${tag}-A1`, rent_price: 334 } }] : [] }),
+    (req) => ({ tools: JSON.stringify(req.messages).match(/no tool made the change|nothing has been changed yet/) ? [{ name: "set_listing_price", input: { code: `${tag}-A1`, rent_price: 334 } }] : [] }),
     () => ({ text: "غيرت السعر إلى 334 ✅" })]);
   check("control: after the nudge the real tool runs and the price changes", fake2.status === "assistant" && Number((await db.select().from(properties).where(eq(properties.id, vprop.id)))[0].rentPrice) === 334 && /334/.test(sent[sent.length - 1].text ?? ""), sent[sent.length - 1].text);
   await db.update(properties).set({ rentPrice: vprop.rentPrice, salePrice: vprop.salePrice }).where(eq(properties.id, vprop.id));

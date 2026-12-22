@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { db } from "@/db";
 import { activities, agentKnowledge, agentQuestions, contacts, OPEN_STATUSES, requests, settings, waMessages, waTemplates } from "@/db/schema";
-import { audit, requireApp } from "@/lib/auth";
+import { audit, auditChange, requireApp, settingsNow } from "@/lib/auth";
 import { TEMPLATE_KEYS } from "@/lib/messages";
 import { botSettings, DEFAULT_INSTRUCTIONS, deliver, relayAnswer, saveKnowledge, setPaused } from "@/lib/wa-agent";
 import { recordOut, sendText, waReady, windowOpen } from "@/lib/whatsapp";
@@ -60,6 +60,7 @@ export async function discardDraft(form: FormData) {
   if (!parsed.success || !parsed.data.id) return;
   await db.update(waMessages).set({ status: "discarded", userId: user.id }).where(and(eq(waMessages.id, parsed.data.id),
     eq(waMessages.contactId, parsed.data.contactId), eq(waMessages.status, "draft")));
+  await audit("whatsapp_draft_discarded", "contact", parsed.data.contactId, {}, user.id);
   revalidatePath(`/admin/whatsapp/${parsed.data.contactId}`);
 }
 
@@ -91,8 +92,9 @@ export async function saveAgentSettings(form: FormData) {
     { key: "waBotInstructions", value: own }, { key: "waBotAvoid", value: clean(parsed.data.avoid) }, { key: "waBotAdminRules", value: clean(parsed.data.adminRules) },
     { key: "waAdminPhone", value: parsed.data.adminPhone.replace(/[^\d+]/g, "") }, { key: "waBotVoiceModel", value: parsed.data.voiceModel },
     { key: "waReportTime", value: parsed.data.reportTime === "off" ? "" : parsed.data.reportTime }];
+  const had = await settingsNow(rows, { waBotEnabled: false, waBotMode: "approve", waBotHours: "always", waBotDailyCap: 200, waBotDelay: 2, waReportTime: "23:00" });
   await db.insert(settings).values(rows).onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });
-  await audit("whatsapp_agent_settings", "settings", null, { enabled: rows[0].value, mode: parsed.data.mode, model: parsed.data.model, customInstructions: !!own }, user.id);
+  await auditChange("whatsapp_agent_settings", "settings", null, had.before, had.after, user.id);
   revalidatePath("/admin/whatsapp");
   redirect("/admin/whatsapp?saved=1");
 }
@@ -105,9 +107,10 @@ export async function saveWaTemplate(form: FormData) {
   if (!parsed.success) redirect("/admin/messages?tab=whatsapp&error=1");
   const params = parsed.data.params.split(",").map((p) => p.trim().replace(/[{}\s]/g, "")).filter(Boolean).slice(0, 10);
   const enabled = form.get("enabled") === "on" && !!parsed.data.name;
+  const [had] = await db.select().from(waTemplates).where(eq(waTemplates.key, parsed.data.key));
   await db.insert(waTemplates).values({ key: parsed.data.key, name: parsed.data.name, params, enabled })
     .onConflictDoUpdate({ target: waTemplates.key, set: { name: parsed.data.name, params, enabled, updatedAt: sql`now()` } });
-  await audit("wa_template_saved", "wa_template", parsed.data.key, { enabled }, user.id);
+  await auditChange("wa_template_saved", "wa_template", parsed.data.key, had, { name: parsed.data.name, params, enabled }, user.id);
   revalidatePath("/admin/messages");
 }
 
@@ -119,7 +122,7 @@ export async function answerQuestion(form: FormData) {
   if (!parsed.success) redirect("/admin/whatsapp/questions?error=1");
   const sent = await relayAnswer(parsed.data.id, parsed.data.answer, user.id);
   await saveKnowledge(parsed.data.id, parsed.data.scope, user.id);
-  await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", parsed.data.id, { scope: parsed.data.scope }, user.id);
+  await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", parsed.data.id, { scope: parsed.data.scope, text: parsed.data.answer.slice(0, 300) }, user.id);
   revalidatePath("/admin/whatsapp/questions");
   redirect(`/admin/whatsapp/questions?${sent.ok ? "sent=1" : "failed=1"}`);
 }

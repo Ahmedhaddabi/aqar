@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { db } from "@/db";
 import { settings } from "@/db/schema";
-import { audit, requireUser } from "@/lib/auth";
+import { auditChange, requireUser, settingsNow } from "@/lib/auth";
 import { TEMPLATES } from "@/lib/invoice-design";
 import { uploadImage } from "@/lib/storage";
 
@@ -35,8 +35,9 @@ export async function saveInvoiceDesign(form: FormData) {
       rows.push({ key, value: up.url });
     } else if (form.get(`${field}Remove`) === "on") rows.push({ key, value: "" });
   }
+  const had = await settingsNow(rows);
   await db.insert(settings).values(rows).onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });
-  await audit("invoice_design_saved", "settings", null, { keys: rows.map((r) => r.key) }, user.id);
+  await auditChange("invoice_design_saved", "settings", null, had.before, had.after, user.id);
   revalidatePath(PAGE);
   redirect(`${PAGE}?saved=1`);
 }

@@ -547,8 +547,11 @@ export const auditLog = pgTable("audit_log", {
   action: text("action").notNull(),
   entity: text("entity").notNull(),
   entityId: text("entity_id"),
-  data: jsonb("data").notNull().default(sql`'{}'::jsonb`),
-});
+  data: jsonb("data").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  via: text("via").$type<"admin" | "whatsapp" | "website" | "system">().notNull().default("system"), // where the change was made
+  byName: text("by_name").notNull().default(""), // who made it when it is not a signed-in staff member (the admin's WhatsApp)
+  said: text("said"), // the WhatsApp message that asked for it
+}, (t) => [index("audit_log_at_idx").on(t.at)]);
 
 // ---- Service jobs (content production and other services sold): one job per service line --------------------
 export const JOB_STATUSES = ["new", "scheduled", "in_progress", "waiting_client", "review", "completed", "cancelled"] as const;

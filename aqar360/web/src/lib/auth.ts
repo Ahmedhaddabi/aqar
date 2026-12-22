@@ -3,13 +3,15 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
 import bcrypt from "bcryptjs";
-import { and, count, eq, gt, sql } from "drizzle-orm";
+import { and, count, eq, gt, inArray, sql } from "drizzle-orm";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 
 import { db } from "@/db";
-import { type AppKey, auditLog, type Role, sessions, users } from "@/db/schema";
+import { type AppKey, auditLog, type Role, sessions, settings, users } from "@/db/schema";
+
+import { actor, changes } from "./actor";
 
 const COOKIE = "aqar_admin_session";
 const SESSION_HOURS = 12;
@@ -23,7 +25,28 @@ export const hashPassword = (password: string) => bcrypt.hash(password, 12);
 
 export async function audit(action: string, entity: string, entityId: string | number | null, data: object = {},
   userId: number | null = null) {
-  await db.insert(auditLog).values({ action, entity, entityId: entityId == null ? null : String(entityId), data, userId });
+  const wa = actor();
+  const by = (data as { by?: unknown }).by; // some actions pass the staff member's name instead of the id
+  if (wa) wa.logged++;
+  await db.insert(auditLog).values({ action, entity, entityId: entityId == null ? null : String(entityId), data: data as Record<string, unknown>, userId,
+    via: wa ? "whatsapp" : userId || by ? "admin" : FROM_WEBSITE.test(action) ? "website" : "system", byName: (wa?.name ?? (by ? String(by) : "")).slice(0, 120), said: wa?.said.slice(0, 1000) ?? null });
+}
+/** Done by the customer or visitor themself. */
+const FROM_WEBSITE = /^(form_submitted|application_received|customer_|portal_|online_payment|viewing_(booked|cancelled)_online|viewing_booked_whatsapp|agreement_(signed|declined)|document_opened_by_customer|plan_order_(created|details|file|owner_price|price_choice|available|not_available)$|job_(brief|approved|changes)$)/;
+
+/** An edit: logs the old and the new value of each field that really changed; nothing when nothing did. */
+export async function auditChange(action: string, entity: string, entityId: string | number | null, before: object | null | undefined, after: object,
+  userId: number | null = null, extra: object = {}) {
+  const d = changes(before as Record<string, unknown> | null, after as Record<string, unknown>);
+  if (d) return audit(action, entity, entityId, { ...extra, ...d }, userId);
+  const wa = actor();
+  if (wa) wa.logged++; // looked at, nothing to log
+}
+/** The saved values of these settings, to compare before they are overwritten. */
+/** `defaults`: what counted while a setting had never been saved, so the first save does not list them as changes. */
+export async function settingsNow(rows: { key: string; value: unknown }[], defaults: Record<string, unknown> = {}) {
+  const had = await db.select().from(settings).where(inArray(settings.key, rows.map((r) => r.key)));
+  return { before: { ...defaults, ...Object.fromEntries(had.map((r) => [r.key, r.value])) }, after: Object.fromEntries(rows.map((r) => [r.key, r.value])) };
 }
 
 export async function isLockedOut(email: string) {

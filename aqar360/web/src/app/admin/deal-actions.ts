@@ -79,6 +79,7 @@ export async function bookViewing(form: FormData) {
   if (Number.isNaN(due.getTime())) return;
   await db.insert(activities).values({ requestId: r.id, contactId: r.contactId, userId: user.id, type: "viewing", dueAt: due,
     propertyId: parsed.data.propertyId ?? null, body: parsed.data.body });
+  await audit("viewing_booked_by_staff", "request", r.id, { due: due.toISOString(), propertyId: parsed.data.propertyId ?? null }, user.id);
   if (["new", "contacted", "working"].includes(r.status)) {
     await db.update(requests).set({ status: "viewing", assignedTo: r.assignedTo ?? user.id, firstResponseAt: r.firstResponseAt ?? new Date(),
       updatedAt: new Date() }).where(eq(requests.id, r.id));
@@ -93,6 +94,7 @@ export async function setViewingResult(form: FormData) {
   const [a] = await db.select().from(activities).where(and(eq(activities.id, parsed.data.id), eq(activities.type, "viewing")));
   if (!a?.requestId || !(await requestFor(user, a.requestId))) return;
   await db.update(activities).set({ result: parsed.data.result, done: true }).where(eq(activities.id, a.id));
+  await audit("viewing_result", "request", a.requestId, { result: parsed.data.result }, user.id);
   if (parsed.data.result === "interested") {
     await db.update(requests).set({ status: "offer", updatedAt: new Date() }).where(and(eq(requests.id, a.requestId), eq(requests.status, "viewing")));
   }

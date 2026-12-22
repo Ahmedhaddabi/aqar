@@ -7,7 +7,7 @@ import { z } from "zod";
 import { canSeeRequest } from "@/admin/crm";
 import { db } from "@/db";
 import { ACTIVITY_TYPES, activities, contacts, customerAccounts, REQUEST_STATUSES, requests, users } from "@/db/schema";
-import { audit, requireUser } from "@/lib/auth";
+import { audit, auditChange, requireUser } from "@/lib/auth";
 import { linkAccount } from "@/lib/customer-auth";
 import { normalizePhone } from "@/lib/intake";
 import { matchRequest } from "@/lib/matching";
@@ -61,7 +61,7 @@ export async function assignRequest(form: FormData) {
   if (!staff) return;
   const [r] = await db.select().from(requests).where(eq(requests.id, parsed.data.id));
   await db.update(requests).set({ assignedTo: target, updatedAt: new Date() }).where(eq(requests.id, r.id));
-  await audit("request_assigned", "request", r.id, { to: target }, user.id);
+  await audit("request_assigned", "request", r.id, { from: r.assignedTo, to: target }, user.id);
   if (target !== user.id) await notify({ userIds: [target] }, { kind: "request_assigned", title: r.number, href: `/admin/requests/${r.id}` });
   refresh(r.id, r.contactId);
 }
@@ -80,6 +80,7 @@ export async function addActivity(form: FormData) {
   if (!body && !due) return;
   await db.insert(activities).values({ requestId: requestId ?? null, contactId, userId: user.id, type, body,
     dueAt: due && !Number.isNaN(due.getTime()) ? due : null });
+  await audit("activity_added", requestId ? "request" : "contact", requestId ?? contactId, { type, text: body.slice(0, 300), due: due && !Number.isNaN(due.getTime()) ? due.toISOString() : null }, user.id);
   if (requestId && ["call", "whatsapp", "email"].includes(type)) await markFirstResponse(requestId);
   if (requestId) {
     if (type === "viewing") {
@@ -98,6 +99,7 @@ export async function completeActivity(form: FormData) {
   const [a] = await db.select().from(activities).where(eq(activities.id, parsed.data.id));
   if (!a || (a.requestId && !(await canSeeRequest(user, a.requestId)))) return;
   await db.update(activities).set({ done: true }).where(eq(activities.id, a.id));
+  await audit("activity_done", a.requestId ? "request" : a.contactId ? "contact" : "activity", a.requestId ?? a.contactId ?? a.id, { type: a.type, text: a.body.slice(0, 300) }, user.id);
   refresh(a.requestId ?? undefined, a.contactId);
 }
 
@@ -113,9 +115,11 @@ export async function updateCustomer(form: FormData) {
   const { name, phone, email, notes, idNumber, nationality, idExpiry, address, vatNumber } = parsed.data;
   const [visible] = await db.select({ id: requests.id }).from(requests).where(eq(requests.contactId, parsed.data.id)).limit(1);
   if (user.role === "agent" && (!visible || !(await canSeeRequest(user, visible.id)))) return;
-  await db.update(contacts).set({ name, phone: normalizePhone(phone) ?? (phone || null), email: email || null, notes,
-    idNumber: idNumber || null, nationality: nationality || null, idExpiry: idExpiry || null, address, vatNumber, updatedAt: new Date() }).where(eq(contacts.id, parsed.data.id));
-  await audit("customer_updated", "contact", parsed.data.id, {}, user.id);
+  const [had] = await db.select().from(contacts).where(eq(contacts.id, parsed.data.id));
+  const values = { name, phone: normalizePhone(phone) ?? (phone || null), email: email || null, notes,
+    idNumber: idNumber || null, nationality: nationality || null, idExpiry: idExpiry || null, address, vatNumber };
+  await db.update(contacts).set({ ...values, updatedAt: new Date() }).where(eq(contacts.id, parsed.data.id));
+  await auditChange("customer_updated", "contact", parsed.data.id, had, values, user.id);
   refresh(undefined, parsed.data.id);
 }
 
@@ -129,9 +133,9 @@ export async function linkWebAccount(form: FormData) {
   if (form.get("unlink")) {
     await db.update(customerAccounts).set({ contactId: null, linkedVia: null, updatedAt: new Date() })
       .where(and(eq(customerAccounts.id, accountId), eq(customerAccounts.contactId, contactId)));
-    await audit("customer_account_unlinked", "contact", contactId, { account: accountId });
+    await audit("account_unlinked", "contact", contactId, { account: accountId }, user.id);
   } else if (await linkAccount(accountId, contactId, "staff")) {
-    await audit("customer_account_linked_by_staff", "contact", contactId, { account: accountId });
+    await audit("account_linked_by_staff", "contact", contactId, { account: accountId }, user.id);
   }
   revalidatePath(`/admin/customers/${contactId}`);
 }

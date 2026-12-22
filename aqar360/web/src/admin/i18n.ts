@@ -267,9 +267,14 @@ const en = {
     exports: { requests: "Requests", customers: "Customers", properties: "Properties", invoices: "Invoices", payments: "Payments",
       expenses: "Expenses", employees: "Employees", applications: "Applications" } as Record<string, string>, none: "No data for this period.", direct: "Direct",
   },
+  log: {
+    title: "Change log", intro: "Every change in the CRM and by WhatsApp: who made it, when, and what it was before. Newest first. The list cannot be edited or deleted here.",
+    who: "Who", what: "What", where: "From where", everyone: "Everyone", allChanges: "All changes", anywhere: "From anywhere", from: "From", to: "To", show: "Show", older: "Older", newest: "Back to the newest", none: "No changes here.", said: "Message:", became: "changed to",
+    vias: { admin: "CRM", whatsapp: "WhatsApp", website: "Website", system: "Automatic" } as Record<string, string>, nobody: { admin: "Staff", whatsapp: "Admin's WhatsApp", website: "Customer", system: "System" } as Record<string, string>,
+    kinds: { prices: "Prices", listings: "Properties", packages: "Marketing packages", agent: "WhatsApp agent", calendar: "Calendar", customers: "Customers & requests", money: "Money", team: "Team", settings: "Settings & website", access: "Sign-ins and opened files" } as Record<string, string>,
+  },
   settings: {
     title: "Settings", intro: "Company details used on invoices, emails and the website.",
-    tabs: { general: "Settings", audit: "Activity log" } as Record<string, string>,
     company: "Company (shown on invoices)", nameAr: "Company name (Arabic)", nameEn: "Company name (English)", address: "Address",
     phone: "Phone", email: "Email", cr: "CR number", vat: "VAT number",
     website: "Contact buttons on the website", contactPhone: "Phone for customers", whatsapp: "WhatsApp number (with 968)",
@@ -286,14 +291,12 @@ const en = {
       weekdays: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"], start: "First viewing at (hour, 0-23)", end: "Last viewing ends at (hour)",
       slot: "Length of a viewing (minutes)", notice: "Book at least (hours ahead)", ahead: "Book up to (days ahead)" },
     save: "Save", saved: "Saved.",
-    auditIntro: "Who did what, newest first. Kept for checking and security.", when: "When", who: "Who", action: "What",
-    item: "Item", system: "Website / system", filter: "Show", all: "Everything",
   },
   apps: {
     title: "Apps", intro: "Choose where to work. You can switch at any time from the top of the menu.",
     crm: "Customers and sales: website requests, customers, matching, viewings and offers, properties and projects, website content, messages and reports.",
     erp: "Company operations: quotes and invoices, online payments, expenses, finance, team (HR), payroll, hiring and suppliers.",
-    setup: "Company details, connected services (email, payments, WhatsApp, AI), staff accounts and the activity log.",
+    setup: "Company details, connected services (email, payments, WhatsApp, AI), staff accounts and the change log.",
   },
   erp: {
     title: "ERP overview", intro: "Money and team at a glance. Red needs action.",
@@ -314,7 +317,7 @@ const en = {
     crmText: "Website requests, customers, matching, viewings, offers, properties, website content, messages and reports.",
     erpText: "Quotes and invoices, payments and payment methods, service jobs, expenses and claims, finance.",
     hrText: "Staff files, leave, payroll and payslips, renewals, hiring and suppliers.",
-    setupText: "Company details, connected services, staff accounts and their apps, activity log.", unread: "{n} new notifications", noApps: "No apps are enabled for your account yet. Ask an admin.",
+    setupText: "Company details, connected services, staff accounts and their apps, change log.", unread: "{n} new notifications", noApps: "No apps are enabled for your account yet. Ask an admin.",
   },
   account: {
     title: "My account", password: "Change password", current: "Current password", newPassword: "New password", save: "Save",
@@ -585,7 +588,7 @@ const en = {
   integ: {
     title: "Integrations", open: "Open Integrations",
     intro: "Connect the company's own accounts: paste the keys from each service, press “Save and test”, and the feature switches on. No technical setup needed.",
-    security: "Keys are stored encrypted and are never shown again after saving (only their last 4 characters). Only admins see this page; every change is recorded in the activity log.",
+    security: "Keys are stored encrypted and are never shown again after saving (only their last 4 characters). Only admins see this page; every change is recorded in the change log.",
     status: { connected: "Connected", off: "Off", notSet: "Not set up", failed: "Test failed", untested: "Saved, not tested", server: "Connected (server keys)" } as Record<string, string>,
     enabled: "Switch on", enabledHelp: "When off, the keys stay saved but the feature is hidden.",
     save: "Save", saveTest: "Save and test", remove: "Remove keys", removeConfirm: "Yes, remove the keys for this service",
@@ -911,9 +914,14 @@ const ar: typeof en = {
     exports: { requests: "الطلبات", customers: "العملاء", properties: "العقارات", invoices: "الفواتير", payments: "المدفوعات",
       expenses: "المصروفات", employees: "الموظفون", applications: "طلبات التوظيف والموردين" }, none: "لا توجد بيانات لهذه الفترة.", direct: "مباشر",
   },
+  log: {
+    title: "سجل التغييرات", intro: "كل تغيير في النظام أو من واتساب: من غيّره، ومتى، وماذا كان قبل. الأحدث أولا. لا يمكن تعديل السجل أو حذفه من هنا.",
+    who: "من", what: "ماذا", where: "من أين", everyone: "الجميع", allChanges: "كل التغييرات", anywhere: "من أي مكان", from: "من", to: "إلى", show: "عرض", older: "الأقدم", newest: "العودة للأحدث", none: "لا توجد تغييرات هنا.", said: "الرسالة:", became: "تغيّر إلى",
+    vias: { admin: "النظام", whatsapp: "واتساب", website: "الموقع", system: "تلقائي" }, nobody: { admin: "موظف", whatsapp: "واتساب الأدمن", website: "العميل", system: "تلقائي" },
+    kinds: { prices: "الأسعار", listings: "العقارات", packages: "باقات التسويق", agent: "وكيل الواتساب", calendar: "التقويم", customers: "العملاء والطلبات", money: "المال", team: "الفريق", settings: "الإعدادات والموقع", access: "الدخول والملفات المفتوحة" },
+  },
   settings: {
     title: "الإعدادات", intro: "بيانات الشركة المستخدمة في الفواتير والرسائل والموقع.",
-    tabs: { general: "الإعدادات", audit: "سجل النشاط" },
     company: "الشركة (تظهر في الفواتير)", nameAr: "اسم الشركة (عربي)", nameEn: "اسم الشركة (إنجليزي)", address: "العنوان",
     phone: "الهاتف", email: "البريد الإلكتروني", cr: "رقم السجل التجاري", vat: "الرقم الضريبي",
     website: "أزرار التواصل في الموقع", contactPhone: "هاتف العملاء", whatsapp: "رقم واتساب (مع 968)",
@@ -930,14 +938,12 @@ const ar: typeof en = {
       weekdays: ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"], start: "أول معاينة الساعة (0-23)", end: "آخر معاينة تنتهي الساعة",
       slot: "مدة المعاينة (دقائق)", notice: "الحجز قبل الموعد بـ (ساعات على الأقل)", ahead: "الحجز حتى (أيام قادمة)" },
     save: "حفظ", saved: "تم الحفظ.",
-    auditIntro: "من فعل ماذا، الأحدث أولا. للمراجعة والأمان.", when: "متى", who: "من", action: "ماذا",
-    item: "العنصر", system: "الموقع / النظام", filter: "عرض", all: "الكل",
   },
   apps: {
     title: "التطبيقات", intro: "اختر مكان العمل. يمكنك التبديل في أي وقت من أعلى القائمة.",
     crm: "العملاء والمبيعات: طلبات الموقع، العملاء، المطابقة، المعاينات والعروض، العقارات والمشاريع، محتوى الموقع، الرسائل والتقارير.",
     erp: "عمليات الشركة: عروض الأسعار والفواتير، الدفع الإلكتروني، المصروفات، المالية، الفريق والرواتب، التوظيف والموردون.",
-    setup: "بيانات الشركة، الخدمات المرتبطة (البريد، الدفع، واتساب، الذكاء الاصطناعي)، حسابات الموظفين وسجل النشاط.",
+    setup: "بيانات الشركة، الخدمات المرتبطة (البريد، الدفع، واتساب، الذكاء الاصطناعي)، حسابات الموظفين وسجل التغييرات.",
   },
   erp: {
     title: "نظرة عامة على العمليات", intro: "المال والفريق في لمحة. الأحمر يحتاج إجراء.",
@@ -958,7 +964,7 @@ const ar: typeof en = {
     crmText: "طلبات الموقع، العملاء، المطابقة، المعاينات، العروض، العقارات، محتوى الموقع، الرسائل والتقارير.",
     erpText: "عروض الأسعار والفواتير، الدفعات وطرق الدفع، أعمال الخدمات، المصروفات والمطالبات، المالية.",
     hrText: "ملفات الموظفين، الإجازات، الرواتب والقسائم، التجديدات، التوظيف والموردون.",
-    setupText: "بيانات الشركة، الخدمات المرتبطة، حسابات الموظفين وتطبيقاتهم، سجل النشاط.", unread: "{n} إشعارات جديدة", noApps: "لا توجد تطبيقات مفعلة لحسابك بعد. اطلب من المدير.",
+    setupText: "بيانات الشركة، الخدمات المرتبطة، حسابات الموظفين وتطبيقاتهم، سجل التغييرات.", unread: "{n} إشعارات جديدة", noApps: "لا توجد تطبيقات مفعلة لحسابك بعد. اطلب من المدير.",
   },
   account: {
     title: "حسابي", password: "تغيير كلمة المرور", current: "كلمة المرور الحالية", newPassword: "كلمة المرور الجديدة", save: "حفظ",
@@ -1227,7 +1233,7 @@ const ar: typeof en = {
   integ: {
     title: "الربط بالخدمات", open: "فتح صفحة الربط",
     intro: "اربط حسابات الشركة: الصق المفاتيح من كل خدمة واضغط «حفظ واختبار» فتعمل الميزة مباشرة. لا حاجة لأي إعداد تقني.",
-    security: "تُحفظ المفاتيح مشفرة ولا تظهر مرة أخرى بعد الحفظ (آخر 4 أحرف فقط). هذه الصفحة للمدير فقط، وكل تغيير يُسجل في سجل النشاط.",
+    security: "تُحفظ المفاتيح مشفرة ولا تظهر مرة أخرى بعد الحفظ (آخر 4 أحرف فقط). هذه الصفحة للمدير فقط، وكل تغيير يُسجل في سجل التغييرات.",
     status: { connected: "متصل", off: "متوقف", notSet: "غير مُعد", failed: "فشل الاختبار", untested: "محفوظ، لم يُختبر", server: "متصل (مفاتيح الخادم)" } as Record<string, string>,
     enabled: "تشغيل", enabledHelp: "عند الإيقاف تبقى المفاتيح محفوظة لكن الميزة تختفي.",
     save: "حفظ", saveTest: "حفظ واختبار", remove: "حذف المفاتيح", removeConfirm: "نعم، احذف مفاتيح هذه الخدمة",

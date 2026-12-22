@@ -1,11 +1,9 @@
-import { desc, eq } from "drizzle-orm";
-import Link from "next/link";
+import { redirect } from "next/navigation";
 
-import { dateTime } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { Field, Section, Toggle } from "@/admin/ListingParts";
 import { db } from "@/db";
-import { auditLog, settings, users } from "@/db/schema";
+import { settings } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { contact } from "@/lib/config";
 import { assignRules } from "@/lib/assign";
@@ -14,21 +12,18 @@ import { viewingRules } from "@/lib/viewings";
 
 import { saveSettings } from "../../settings-actions";
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string; saved?: string; error?: string; who?: string }> }) {
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ tab?: string; saved?: string; error?: string }> }) {
   const user = await requireUser(["admin"]);
   const lang = await adminLang(user.language);
   const t = adminDict(lang).settings;
   const q = await searchParams;
-  const tab = q.tab === "audit" ? "audit" : "general";
+  if (q.tab === "audit") redirect("/admin/log"); // the old activity log
   return (
     <>
-      <header className="a-head"><h1>{t.title}</h1><p className="a-muted">{tab === "audit" ? t.auditIntro : t.intro}</p></header>
-      <nav className="a-tabs a-toolbar">
-        {(["general", "audit"] as const).map((k) => <Link key={k} href={`/admin/settings?tab=${k}`} aria-current={k === tab ? "page" : undefined}>{t.tabs[k]}</Link>)}
-      </nav>
+      <header className="a-head"><h1>{t.title}</h1><p className="a-muted">{t.intro}</p></header>
       {q.saved && <p className="a-ok">{t.saved}</p>}
       {q.error && <p className="a-alert">{adminDict(lang).site.invalid}</p>}
-      {tab === "general" ? <General t={t} p={adminDict(lang).pay} /> : <Audit t={t} lang={lang} who={q.who} />}
+      <General t={t} p={adminDict(lang).pay} />
     </>
   );
 }
@@ -110,37 +105,5 @@ async function General({ t, p }: { t: T; p: ReturnType<typeof adminDict>["pay"] 
       <p className="a-muted">💳 <a href="/admin/payment-methods">{p.title}</a></p>
       <div className="a-savebar"><button className="a-btn primary">{t.save}</button></div>
     </form>
-  );
-}
-
-async function Audit({ t, lang, who }: { t: T; lang: "ar" | "en"; who?: string }) {
-  const staff = await db.select({ id: users.id, name: users.name }).from(users);
-  const userId = Number(who);
-  const rows = await db.select({ entry: auditLog, name: users.name }).from(auditLog).leftJoin(users, eq(auditLog.userId, users.id))
-    .where(Number.isInteger(userId) && userId > 0 ? eq(auditLog.userId, userId) : undefined).orderBy(desc(auditLog.at)).limit(300);
-  return (
-    <section className="a-panel">
-      <form className="a-inline" action="/admin/settings" style={{ marginBottom: 12 }}>
-        <input type="hidden" name="tab" value="audit" />
-        <select name="who" defaultValue={who ?? ""} aria-label={t.who}>
-          <option value="">{t.all}</option>
-          {staff.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
-        <button className="a-btn small">{t.filter}</button>
-      </form>
-      <table className="a-table">
-        <thead><tr><th>{t.when}</th><th>{t.who}</th><th>{t.action}</th><th>{t.item}</th></tr></thead>
-        <tbody>
-          {rows.map(({ entry: e, name }) => (
-            <tr key={e.id}>
-              <td data-label={t.when}>{dateTime(e.at, lang)}</td>
-              <td data-label={t.who}>{name ?? <span className="a-muted">{t.system}</span>}</td>
-              <td data-label={t.action} dir="ltr"><code>{e.action}</code></td>
-              <td data-label={t.item} dir="ltr">{e.entity}{e.entityId ? ` #${e.entityId}` : ""}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
   );
 }
