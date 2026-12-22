@@ -10,7 +10,7 @@ import { db } from "@/db";
 import { activities, agentKnowledge, agentQuestions, areas, requests as requestsT, chatUsage, contacts, images, marketProjects, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { adminMessage, agentReply, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
+import { adminMessage, agentReply, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
 import { handleWebhook } from "@/lib/whatsapp";
 
 let failures = 0;
@@ -654,7 +654,9 @@ try {
   }
   const bc = await waIn(phone2, { type: "text", text: { body: "Sunday 15:00 please" } });
   const rbc = await agentReply(voiceIn.contactId, bc.inbound[0].messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "Got it! One moment, please...\n(Booking confirmed!)\nYour viewing is now scheduled!" })]) });
-  check("'(Booking confirmed!)' without booking: never sent; a team request or a person instead", (rbc.status === "handover" || /viewing request/.test(rbc.text ?? "")) && !rbc.text?.includes("confirmed"), JSON.stringify(rbc));
+  // (The hour they named after our list is free: the system may really book it, and then says so itself.)
+  const really = (await db.select().from(activities).where(and(eq(activities.contactId, voiceIn.contactId), eq(activities.type, "viewing")))).some((x) => x.dueAt && new Date(x.dueAt.getTime() + 4 * 3_600_000).getUTCHours() === 15);
+  check("'(Booking confirmed!)' without booking: never sent; really booked, a team request or a person instead", ((really && /is booked for Sunday/.test(rbc.text ?? "")) || rbc.status === "handover" || /viewing request/.test(rbc.text ?? "")) && !rbc.text?.includes("confirmed"), JSON.stringify(rbc));
   await setPaused(voiceIn.contactId, false, null);
   const tc = toolCallInText('```json\n{"function": "search_properties", "parameters": {"purpose": "rent", "area_ids": [7]}}\n```', 0);
   check("tool call written as text: read as a real call", tc?.function.name === "search_properties" && JSON.parse(tc.function.arguments).area_ids[0] === 7);
@@ -1242,6 +1244,18 @@ try {
     const p2b = await customerSays("+96890000115", "٣");
     const o2 = await agentReply(p2.contactId, p2b.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `تم حجز موعد المعاينة ${t2[3]?.say}` })]) });
     check("'٣' after our list: line 3 is booked (not the model's pick)", (o2.text ?? "").includes(String(t2[2]?.say)) && /حجزت لك معاينة/.test(o2.text ?? ""), JSON.stringify({ want: t2[2]?.say, got: o2.text }));
+    // The newest DeepSeek heads and writes the times its own way ("أوقات متاحة", no "في"; or all in one sentence).
+    for (const [n, ask, idx, build] of [["+96890000118", "اول خيار", 0, (x: string[]) => `شقة ${tag}-A1 هذي أوقات متاحة للمعاينة:\n\n${x.map((t, i) => `${i + 1}. ${t}`).join("\n")}\n\nأي وقت يناسبك؟`],
+      ["+96890000119", "٣", 2, (x: string[]) => `هذي ${tag}-A1. تبا ترتب معاينة؟ عندنا أوقات فاضية، مثل ${x.join("، أو ")}.`]] as [string, string, number, (x: string[]) => string][]) {
+      const all = ((await runTool("viewing_times", { code: `${tag}-A1`, all: true }, vctx)) as { times?: { time: string; say: string }[] }).times ?? [];
+      const days = [...new Set(all.map((t) => t.time.slice(0, 10)))].slice(1, 4).map((d) => all.filter((t) => t.time.startsWith(d))[1]);
+      const p4 = await customerSays(n, `ابا اشوف ${tag}-A1 متى اقدر امر؟`);
+      made.contacts.push(p4.contactId);
+      await agentReply(p4.contactId, p4.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A1` } }] }), () => ({ text: build(days.map((t) => t.say.replace("، ", " ").replace(" في ", "، "))) })]) });
+      const p4b = await customerSays(n, ask);
+      const o4 = await agentReply(p4.contactId, p4b.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "تقصد هالوقت؟ أكد لي." })]) });
+      check(`'${ask}' picks from the times however they were written`, (o4.text ?? "").includes(String(days[idx]?.say)) && /حجزت لك معاينة/.test(o4.text ?? ""), JSON.stringify({ want: days[idx]?.say, got: o4.text }));
+    }
     const t3 = await listOf();
     const muscatDay = (iso: string) => new Date(new Date(iso).getTime() + 4 * 3_600_000).getUTCDay();
     const dayCount = new Map<number, number>();
@@ -1257,6 +1271,22 @@ try {
       const lines = (o3.text ?? "").split("\n").filter((x) => x.startsWith("- "));
       check("a weekday alone after our list: only that day's times are shown", lines.length === dayCount.get(multi) && !/حجزت/.test(o3.text ?? ""), JSON.stringify({ dayAr, got: o3.text }));
     }
+  }
+  {
+    // The listing written next to a save_preferences call is part of the answer.
+    const as = await customerSays("+96890000120", "ابا شقة للإيجار في الخوض");
+    made.contacts.push(as.contactId);
+    let turn = 0;
+    const asOut = await agentReply(as.contactId, as.messageId, { waitMs: 0, chat: (async () => { turn++; const call = (name: string, input: unknown) => ({ id: `c${turn}`, type: "function", function: { name, arguments: JSON.stringify(input) } });
+      return { choices: [{ message: turn === 1 ? { content: null, tool_calls: [call("search_properties", { purpose: "rent", property_type: "Apartment" })] }
+        : turn === 2 ? { content: `عندنا شقة للإيجار:\nhttp://localhost:3000/ar/properties/${tag}-A1`, tool_calls: [call("save_preferences", { purpose: "rent" })] } : { content: "قول لي إذا تبا صورها." } }] }; }) as never });
+    check("a listing written beside a tool call is not lost", (asOut.text ?? "").includes(`${tag}-A1`), JSON.stringify(asOut.text));
+    // Out of AI credit: the admin is told, once.
+    const before402 = await db.select().from(notifications).where(like(notifications.key, "ai_credit:%"));
+    const a402 = await creditAlert("ai_402 This request would exceed your available credits"), again = await creditAlert("ai_402 again"), other = await creditAlert("ai_429 busy");
+    const rows402 = await db.select().from(notifications).where(like(notifications.key, "ai_credit:%"));
+    check("no AI credit left: the admin is told once", (a402 || before402.length > 0) && !again && !other && rows402.length > 0, { a402, again, other, n: rows402.length });
+    if (!before402.length) await db.delete(notifications).where(like(notifications.key, "ai_credit:%"));
   }
   {
     const fz = await customerSays("+96890000117", `is ${tag}-A1 furnished? and are electricity and water included?`);

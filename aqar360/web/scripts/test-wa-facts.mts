@@ -1,7 +1,7 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
 import { fixWeekdays, omaniWords } from "@/lib/text";
 import { listingDescription } from "@/lib/wa-admin";
-import { audienceOf, excludes, viewingWish, openRouterChat, typeIs, madeUpFact, shopForHome, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
+import { audienceOf, excludes, viewingWish, openRouterChat, typeIs, madeUpFact, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -265,6 +265,22 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   check("a new text the admin wrote does", /البحر/.test(full.descriptionAr) && !/التأمين/.test(full.descriptionAr), JSON.stringify(full));
   const cut = listingDescription(D, { remove_line: "التأمين 200" }, "شيل التأمين من الوصف") as any;
   check("one line can be taken out", !/التأمين/.test(cut.descriptionAr) && /سنة كاملة/.test(cut.descriptionAr), JSON.stringify(cut));
+}
+{
+  // Right answers from the newest DeepSeek that our checks stopped (22 Dec 2026): what the listing's own text says is never made up.
+  const V5 = { code: "AQ-1005", type: "Villa", purpose: "rent (OMR per month)", priceOMR: 1500, bedrooms: 4, bathrooms: 6, sizeSqm: 550, area: "بوشر (البيضاء)", areaNames: ["بوشر (البيضاء)", "Bawshar"], about: "مساحة الأرض: 300 م² | مساحة البناء: 550 م²\n• 3+1 غرف نوم\n• 6 دورات مياه\n• بركة خاصة" };
+  const V6 = { code: "AQ-1006", type: "Villa", purpose: "sale (OMR)", priceOMR: 220000, bedrooms: 5, bathrooms: 6, sizeSqm: 300, area: "مدينة السلطان قابوس", areaNames: ["مدينة السلطان قابوس", "MSQ"], about: "مؤجرة بدخل ثابت. سعر البيع: 220,000 ر.ع (غير قابل للتفاوض).\nالدخل السنوي من الإيجار: 17,400 ر.ع\nالدخل الشهري: 1,450 ر.ع\nالعائد الإجمالي السنوي: حوالي 8%\nمساحة أرض الفيلا: 150 م²" };
+  const src = (customer: string) => ({ tools: JSON.stringify([V5, V6].map((v) => ({ ...v, link: `https://aqar360-demo.vercel.app/ar/properties/${v.code}` }))), said: "", customer, rules: "", places: ["بوشر", "مدينة السلطان قابوس"], listings: [V5, V6] as any });
+  const L = "https://aqar360-demo.vercel.app/ar/properties/";
+  const ok = (name: string, reply: string, ask: string) => { const r = madeUpFact(reply, { ...src(ask), rules: L }); check(name, r === null, String(r)); };
+  ok("'3+1 bedrooms' is what the listing says", `الفيلا في بوشر، الإيجار 1,500 ر.ع شهريًا، 3+1 غرف نوم و6 دورات مياه.\n${L}AQ-1005`, "الفيلا فيها مسبح كم سعرها");
+  ok("the villa's own yearly income and 'non-negotiable'", `الدخل السنوي من الإيجار 17,400 ر.ع، يعني 1,450 ر.ع في الشهر، والعائد حوالي 8%.\n\nالفيلا مؤجرة بدخل ثابت، وسعر البيع 220,000 ر.ع (غير قابل للتفاوض).\n${L}AQ-1006`, "كم العائد السنوي");
+  ok("the villa's own plot size", `The villa plot is 150 m² and the registered built-up area is 300 m².\n${L}AQ-1006`, "land size of the MSQ villa?");
+  const bad = madeUpFact(`الفيلا في بوشر، 7 غرف نوم.\n${L}AQ-1005`, { ...src("كم غرفة"), rules: L });
+  check("rooms the listing doesn't have are still caught", !!bad, String(bad));
+  const bad2 = madeUpFact(`الإيجار 1,500 ر.ع، والسعر غير قابل للتفاوض.\n${L}AQ-1005`, { ...src("كم السعر"), rules: L });
+  check("'non-negotiable' on a listing that doesn't say so is still caught", bad2 === "price policy", String(bad2));
+  check("times are found however written", timesIn("أوقات فاضية، مثل الخميس ٢٤ ديسمبر ٩:٠٠ ص، أو السبت ٢٦ ديسمبر ١٠:٠٠ ص").length === 2 && timesIn("Thursday, 24 December at 9:00 am\nSaturday 26 December, 10:00 am").length === 2, JSON.stringify(timesIn("أوقات فاضية، مثل الخميس ٢٤ ديسمبر ٩:٠٠ ص، أو السبت ٢٦ ديسمبر ١٠:٠٠ ص")));
 }
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

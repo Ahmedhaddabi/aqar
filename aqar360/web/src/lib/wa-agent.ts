@@ -12,7 +12,7 @@ import { and, asc, desc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
-  activities, agentKnowledge, agentQuestions, areas, chatUsage, contacts, images, OPEN_STATUSES, projects, properties, requests, settings, waBot,
+  activities, agentKnowledge, agentQuestions, areas, chatUsage, contacts, images, notifications, OPEN_STATUSES, projects, properties, requests, settings, waBot,
   waMessages, type WaPreferences, wilayats,
 } from "@/db/schema";
 
@@ -152,7 +152,9 @@ export async function catalogFor(lang: "ar" | "en", cap = 30) {
         return !t ? null : t.length <= 420 ? t : `${t.slice(0, 420)}… (more in property_details)`;
       })() };
   });
-  return { list, more: rows.length > cap };
+  // Each listing's whole text in both languages, for the checks: what it says itself is never "made up".
+  const texts: Record<string, string> = Object.fromEntries(rows.slice(0, cap).map(({ p }) => [p.code, `${htmlToText(p.descriptionAr ?? "")}\n${htmlToText(p.descriptionEn ?? "")}`]));
+  return { list, texts, more: rows.length > cap };
 }
 
 /** Median price per m² of comparable listings (same area, type and purpose). */
@@ -306,6 +308,12 @@ function offersNearest(text: string, nearest: NonNullable<Ctx["nearest"]>) {
   const t = text.toLowerCase().replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/(\d)[,٬](?=\d{3})/g, "$1");
   return nearest.some((n) => t.includes(n.code.toLowerCase())
     || (n.price != null && n.names.some((w) => t.includes(w.toLowerCase())) && t.includes(String(Math.round(n.price)))));
+}
+
+/** Each day-with-an-hour written in a message, in order ("الخميس ٢٤ ديسمبر، ٩:٠٠ ص", "Saturday 26 December at 10:00 am"). */
+export function timesIn(text: string) {
+  const day = "(?:ال[أا]حد|ال[إا]ثنين|الثلاثاء|ال[أا]ربعاء|الخميس|الجمع[ةه]|السبت|sunday|monday|tuesday|wednesday|thursday|friday|saturday)";
+  return [...LATIN(text).matchAll(new RegExp(`${day}(?:(?!${day})[^\\n]){0,30}?\\d{1,2}:\\d{2}(?:\\s*(?:ص|م|am|pm)(?![\\p{L}]))?`, "giu"))].map((m) => m[0]);
 }
 
 /** The day, part of day or hour the customer asked to see a place ("السبت الساعة 4", "tomorrow afternoon"), and whether a free time fits it. */
@@ -1058,7 +1066,7 @@ const VIEWING_TALK = /(معاين|زيار|موعد|مواعيد|حجز|viewing|
 const NAMES_TIMES = /(\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s?(am|pm)\b|صباحًا|صباحا|مساءً|مساء|الساعة\s*\d)/i;
 
 const LATIN = (t: string) => t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
-const ROOMS = /(?<![\d\w-])(\d{1,2})\s*(?:-\s*)?(?:غرف|غرفة|غرفه|حمام|حمامات|دورات?\s*مياه|bed(?:room)?s?|BR\b|BHK|rooms?|bath(?:room)?s?)/gi;
+const ROOMS = /(?<![\d\w+-])(\d{1,2})\s*(?:-\s*)?(?:غرف|غرفة|غرفه|حمام|حمامات|دورات?\s*مياه|bed(?:room)?s?|BR\b|BHK|rooms?|bath(?:room)?s?)/gi;
 const SIZE = /(\d[\d,٬.]*)\s*(?:م²|م2|متر\s*مربع|مترمربع|m²|m2|sqm|sq\.?\s*m|square\s*met)/gi;
 
 /**
@@ -1199,7 +1207,8 @@ function crossCheck(reply: string, listings: ListingFacts[], places: string[], t
     const prices = [l.priceOMR, l.alsoForRentOMR, (l as { pricePerSqm?: number | null }).pricePerSqm].filter((x): x is number => typeof x === "number").map((x) => String(Math.round(x * 1000) / 1000));
     for (const x of b.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial|RO\b)/gi)) {
       const n = x[1].replace(/[,٬]/g, "").replace(/\.0+$/, "");
-      if (prices.length && !prices.includes(n)) return `${l.code} price ${x[1]}`;
+      // (Its own text may give more: "yearly rent OMR 17,400" on a villa for sale.)
+      if (prices.length && !prices.includes(n) && !new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}(?![\\d])`).test(LATIN(l.about ?? "").replace(/[,٬](?=\d{3})/g, ""))) return `${l.code} price ${x[1]}`;
     }
     for (const x of b.matchAll(SIZE)) {
       const n = Number(x[1].replace(/[,٬]/g, ""));
@@ -1210,7 +1219,7 @@ function crossCheck(reply: string, listings: ListingFacts[], places: string[], t
     }
     for (const x of b.matchAll(ROOMS)) {
       const n = Number(x[1]);
-      if (![l.bedrooms, l.bathrooms].includes(n)) return `${l.code} rooms ${x[1]}`;
+      if (![l.bedrooms, l.bathrooms].includes(n) && ![...LATIN(l.about ?? "").matchAll(ROOMS)].some((y) => Number(y[1]) === n)) return `${l.code} rooms ${x[1]}`;
     }
   }
   return null;
@@ -1262,6 +1271,9 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     // Repeating what was already said in this chat (the admin's own rule text, or our earlier line) is not new.
     if (/(قابل للتفاوض|negotia|ثابت|نهائي|fixed|final)/i.exec(para)?.[0] && new RegExp(/(قابل للتفاوض|negotia|ثابت|نهائي|fixed|final)/i.exec(para)![0], "i").test(src.said)) continue;
     const about = (src.listings ?? []).filter((l) => para.includes(l.code) || [l.area, ...(l.areaNames ?? [])].some((n) => !!n && para.includes(n.replace(/\s*\(.*\)/, ""))));
+    // (Not named in that paragraph: the one listing the reply is about, or the one with that price.)
+    if (!about.length) about.push(...(src.listings ?? []).filter((l) => text.includes(l.code)));
+    if (about.length > 1) { const byPrice = about.filter((l) => l.priceOMR && para.replace(/[,٬]/g, "").includes(String(l.priceOMR))); if (byPrice.length === 1) about.splice(0, about.length, ...byPrice); }
     if (!about.length || about.some((l) => !POLICY.test(l.about ?? ""))) return "price policy";
   }
   // Distances and travel times ("10 كم من العذيبة", "5 minutes from the mall") only come from property_details' nearby.
@@ -1669,7 +1681,9 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const pickOrd = (() => {
     const ask = LATIN(lastIn.body);
     const ours = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
-    const listed = /(المواعيد|مواعيد|viewing times|free times|available viewing)/i.test(ours);
+    // A list of times however it was headed ("أوقات متاحة للمعاينة", "free slots"): at least two clock times beside a day.
+    const listed = /(المواعيد|مواعيد|viewing times|free times|available viewing)/i.test(ours)
+      || (/(معاين|أوقات|اوقات|viewing|slot|times)/i.test(ours) && timesIn(ours).length >= 2);
     if (!listed || /(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|reschedule|postpone)/i.test(ask)) return null;
     const ORD: [RegExp, number][] = [[/(اول|أول|الأول|الاول|first|1st|earliest|أقرب|اقرب)/i, 0], [/(ثاني|الثاني|second|2nd)/i, 1], [/(ثالث|الثالث|third|3rd)/i, 2], [/(رابع|الرابع|fourth|4th)/i, 3], [/(خامس|الخامس|fifth|5th)/i, 4], [/(سادس|السادس|sixth|6th)/i, 5]];
     const words = ask.trim().split(/\s+/).filter(Boolean).length;
@@ -1711,6 +1725,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
         (ctx.guard ??= []).push(...r.guard);
       } catch (error) {
         console.error("whatsapp agent failed (packages):", (error as Error).message);
+        await creditAlert((error as Error).message, deps.dryRun).catch(() => null);
         await tellStaff(ctx, "wa_bot_failed", `${contact.name}: the WhatsApp agent could not answer, please reply`, `wa_fail:${lastIn.id}`);
         return { status: "failed", reason: (error as Error).message.slice(0, 200) };
       }
@@ -1728,7 +1743,7 @@ Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 
   const v2 = deps.v2 ?? v2row?.value === true;
   ctx.v2 = v2;
   ctx.pickInCode = v2 && !!pickOrd && (pickOrd.idx != null || pickOrd.hour != null);
-  const catalog = v2 ? await catalogFor(lang) : { list: [] as Awaited<ReturnType<typeof catalogFor>>["list"], more: false };
+  const catalog = v2 ? await catalogFor(lang) : { list: [] as Awaited<ReturnType<typeof catalogFor>>["list"], texts: {} as Record<string, string>, more: false };
   // Names of areas (Arabic and English, without "Al " / "ال" variants) for the place check.
   const placeNames = !v2 ? [] : (await db.select({ ar: areas.nameAr, en: areas.nameEn }).from(areas))
     .map((a) => [a.ar, a.en].filter((x): x is string => !!x).map((x) => x.replace(/\s*\(.*\)\s*/g, "").trim()).filter((x) => x.length >= 3))
@@ -1764,6 +1779,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     let dialectAsk = false, langAsk = false, savedAsk = false, projectAsk = false, purposeAsk = false;
     let photoAsk = false;
     let nearAsk = false;
+    let aside = ""; // listings written next to a tool call ("here is a flat…" + save_preferences): part of the answer
     for (let step = 0; step < 7; step++) {
       // Some models (e.g. DeepSeek) answer property questions from imagination: when the customer asks about property,
       // prices, availability or a viewing, the first step must use a tool.
@@ -1781,6 +1797,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       if (textCall && choice?.message) choice.message.content = null;
       if (!calls.length) {
         text = (choice?.message?.content ?? "").trim();
+        if (aside && text && !/\/properties\//.test(text)) text = `${aside}\n\n${text}`;
+        aside = "";
         // Said it would send photos but did not call the tool: one more turn to actually send them (or not mention them).
         if (!ctx.photos.length && PROMISES_PHOTOS.test(text) && !nudged && step < 5) {
           nudged = true;
@@ -1869,7 +1887,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
           tools: [catalogText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join(" "),
           said: turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join(" "),
           customer: turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" "),
-          rules: String(messages[0]?.content ?? "").replace(catalogText, ""), places, placeNames, listings: catalog.list,
+          rules: String(messages[0]?.content ?? "").replace(catalogText, ""), places, placeNames,
+          listings: catalog.list.map((l) => ({ ...l, about: `${l.about ?? ""}\n${catalog.texts[String(l.code)] ?? ""}` })),
         }) ?? (v2 ? shopForHome(text, turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")), catalog.list) : null);
         const madeUp = !!madeUpWhat;
         // A property question ("ويش عندكم", "شوفلي بوشر") answered without looking anything up counts too.
@@ -1938,6 +1957,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         if (!text && choice?.finish_reason === "content_filter") ctx.handedOver ??= "the assistant could not answer";
         break;
       }
+      if (/\/properties\//.test(choice?.message?.content ?? "") && calls.every((c) => /^(save_preferences|send_photos)$/.test(c.function.name))) aside = (choice?.message?.content ?? "").trim();
       messages.push({ role: "assistant", content: choice?.message?.content ?? null, tool_calls: calls });
       for (const call of calls) {
         let content: string;
@@ -1952,6 +1972,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     }
   } catch (error) {
     console.error("whatsapp agent failed:", (error as Error).message);
+    await creditAlert((error as Error).message, deps.dryRun).catch(() => null);
     await db.update(waMessages).set({ error: `agent: ${(error as Error).message}`.slice(0, 600) }).where(eq(waMessages.id, lastIn.id));
     await tellStaff(ctx, "wa_bot_failed", `${contact.name}: the WhatsApp agent could not answer, please reply`, `wa_fail:${lastIn.id}`);
     return { status: "failed", reason: (error as Error).message.slice(0, 200) };
@@ -2037,11 +2058,16 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const code = catalog.list.filter((x) => lastOurs.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code).at(-1)
         ?? catalog.list.filter((x) => userRecent.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code).at(-1)
         ?? byPlace(lastOurs) ?? byPlace(userRecent);
-      const r = code ? await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { time: string; say: string }[] } | null : null;
+      const near = code ? await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { time: string; say: string }[] } | null : null;
+      // Every free time, not a sample: the line they picked may be any of them.
+      const r = code ? await runTool("viewing_times", { code, all: true }, ctx).catch(() => null) as typeof near : null;
       const muscat = (iso: string) => new Date(new Date(iso).getTime() + 4 * 3_600_000);
       // The times exactly as we listed them (the model may have written its own list): match each line to a real free time.
-      const listed = lastOurs.split("\n").map((x) => x.trim()).filter((x) => /^(?:-|•|\d+[.)-])\s*\S/.test(LATIN(x)) && /\d/.test(LATIN(x).replace(/^\d+[.)-]/, "")))
+      const byLine = lastOurs.split("\n").map((x) => x.trim()).filter((x) => /^(?:-|•|\d+[.)-])\s*\S/.test(LATIN(x)) && /\d/.test(LATIN(x).replace(/^\d+[.)-]/, "")))
         .map((x) => LATIN(x).replace(/^(?:-|•|\d+[.)-])\s*/, ""));
+      // Times written in one sentence ("Thursday 24 at 9:00, or Saturday 26 at 10:00") are a list too.
+      const inline = timesIn(lastOurs);
+      const listed = byLine.filter((x) => timesIn(x).length).length ? byLine : inline.length >= 2 ? inline : byLine;
       const norm = (x: string) => LATIN(x).replace(/[\s،,.]/g, "");
       const lineTime = (line: string) => {
         const exact = r?.times?.find((t) => norm(t.say) === norm(line));
@@ -2053,7 +2079,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const lh = Number(line.match(/(\d{1,2})(?::\d\d)?\s*(?:ص|م|am|pm|الصباح|الصبح|العصر|المغرب|مساء)/i)?.[1] ?? line.match(/(?:الساعة|الساعه|at)\s*(\d{1,2})/i)?.[1]);
         const byWd = lwd != null && lh ? r?.times?.filter((t) => muscat(t.time).getUTCDay() === lwd && muscat(t.time).getUTCHours() === (lpm && lh < 12 ? lh + 12 : lh)) : [];
         const dom = Number(line.match(/(\d{1,2})\s*(?:ديسمبر|يناير|فبراير|مارس|أبريل|ابريل|مايو|يونيو|يوليو|أغسطس|اغسطس|سبتمبر|أكتوبر|اكتوبر|نوفمبر|dec|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov)/i)?.[1]);
-        const hm = line.match(/(?:في|الساعة|الساعه|at)\s*(\d{1,2})/i);
+        const hm = line.match(/(?:في|الساعة|الساعه|at)\s*(\d{1,2})/i) ?? line.match(/(\d{1,2}):\d\d/);
         if (!dom || !hm) return byWd?.length === 1 ? byWd[0] : undefined;
         let hr = Number(hm[1]);
         if (/(\bpm\b|(?<![\p{L}])م(?![\p{L}])|العصر|المغرب|مساء)/iu.test(line) && hr < 12) hr += 12;
@@ -2061,10 +2087,10 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       };
       let pick: { time: string; say: string } | undefined;
       let several: { time: string; say: string }[] = [];
-      if (ord.idx != null) pick = listed.length ? (listed[ord.idx] ? lineTime(listed[ord.idx]) : undefined) : r?.times?.[ord.idx];
+      if (ord.idx != null) pick = listed.length ? (listed[ord.idx] ? lineTime(listed[ord.idx]) : undefined) : near?.times?.[ord.idx];
       else if (ord.hour != null) pick = r?.times?.find((t) => muscat(t.time).getUTCDay() === ord.day && muscat(t.time).getUTCHours() === ord.hour);
       else {
-        const pool = (listed.length ? listed.map(lineTime).filter((t): t is { time: string; say: string } => !!t) : r?.times ?? []);
+        const pool = (listed.length ? listed.map(lineTime).filter((t): t is { time: string; say: string } => !!t) : near?.times ?? []);
         several = pool.filter((t) => muscat(t.time).getUTCDay() === ord.day);
         if (several.length === 1) { pick = several[0]; several = []; }
       }
@@ -2169,7 +2195,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
           : `I've sent your viewing request for ${when} at the time you want to the team; they'll confirm it with you here.`;
         else if (q?.ok) text = lang === "ar" ? `${when} ما عندي وقت فاضي في التقويم، فأرسلت طلب معاينة بهالوقت للفريق، وبيأكدون لك الموعد هني إن شاء الله.`
           : `There's no free calendar time ${when}, so I've sent a viewing request for that time to the team; they'll confirm with you here.`;
-        else if (!/(ما (عندنا|عندي|في|فيه) (مواعيد|موعد|وقت)|لا يوجد موعد|مو متاح|غير متاح|مافي وقت|not available|no (free )?(slots?|times?)|isn'?t free|fully booked)/i.test(text))
+        else if (!/((ما (عندنا|عندي|في|فيه|شي)|ماشي|مافي) (أي |اي )?(مواعيد|موعد|وقت|أوقات|اوقات)|لا يوجد موعد|مو متاح|غير متاح|مافي وقت|not available|no (free )?(slots?|times?)|isn'?t free|fully booked)/i.test(text))
           text = lang === "ar" ? `${when} ما عندي وقت فاضي للمعاينة. هذي أقرب المواعيد، وإذا تبا ${when} بالذات قول لي الساعة وأرسلها للفريق يأكدونها.\n\n${text}`
             : `There's no free viewing time ${when}. These are the nearest ones; if you want ${when} specifically, tell me the hour and I'll send it to the team to confirm.\n\n${text}`;
         (ctx.guard ??= []).push(`asked ${when}, listed times don't fit${q?.ok ? " → team request" : ""}`);
@@ -2870,6 +2896,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const at = lines.findIndex((ln) => ln.toUpperCase().includes(String(l.code).toUpperCase()));
       if (at < 0) continue;
       const near = lines.slice(Math.max(0, at - 4), at + 2).join(" ");
+      // A code only mentioned ("our codes are AQ-1001 to AQ-1006") offers nothing.
+      if (!text.includes(`/properties/${l.code}`) && !(l.priceOMR && LATIN(near).replace(/[,٬]/g, "").includes(String(l.priceOMR)))) continue;
       if (forWomen ? /(طالبات|موظفات|بنات|نساء|حريم|women|female|ladies|girls)/i.test(near) : /(عوائل|عائلات|عائل[ةه]|عايل[ةه]|famil)/i.test(near)) continue;
       const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `The ${l.type}${l.area ? ` in ${l.area}` : ""}`;
       const say = lang === "ar" ? `${what} ${forWomen ? "للطالبات والموظفات بس" : "للعوائل بس"}.` : `${what} is ${forWomen ? "for women only (students and employees)" : "for families only"}.`;
@@ -3115,6 +3143,18 @@ async function tellAdmin(dryRun: boolean | undefined, text: string) {
   const result = await sendText(chat.phone, text);
   await recordOut(chat.contactId, chat.phone, text, result, null, { bot: true });
   return result.ok ? result.id : null;
+}
+
+/** OpenRouter refused for lack of credit: customers are getting no replies, so the admin hears it at once (every 6 hours at most). */
+export async function creditAlert(error: string, dryRun?: boolean) {
+  if (dryRun || !/^ai_402\b/.test(error)) return false;
+  const key = `ai_credit:${Math.floor(Date.now() / (6 * 3_600_000))}`;
+  const [seen] = await db.select({ id: notifications.id }).from(notifications).where(sql`${notifications.key} like ${`${key}:%`}`).limit(1);
+  if (seen) return false;
+  await notify({ roles: ["admin"], app: "crm" }, { kind: "wa_bot_failed", key, href: "/admin/whatsapp",
+    title: "رصيد الذكاء الاصطناعي (OpenRouter) خلص أو قريب يخلص: الوكيل ما يقدر يرد على العملاء. اشحن الرصيد من openrouter.ai/settings/credits" });
+  await tellAdmin(false, "⚠️ رصيد OpenRouter خلص أو قريب يخلص، والوكيل ما يقدر يرد على العملاء. اشحنه من هني: https://openrouter.ai/settings/credits").catch(() => null);
+  return true;
 }
 
 /** For other parts of the system (the listings agent): a plain message to the admin's WhatsApp, if the 24-hour window is open. */
