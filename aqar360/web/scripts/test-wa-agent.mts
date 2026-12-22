@@ -1010,6 +1010,24 @@ try {
       /بالشيكات/.test(cdOut.text ?? "") && /البطاقة مو مذكور/.test(cdOut.text ?? "") && !/نعتذر/.test(cdOut.text ?? "") && cdQ.length === 1, cdOut.text);
   }
   {
+    const b5 = await customerSays("+96890000184", "ابا شقة 5 غرف ايجار الخوض تجربة");
+    made.contacts.push(b5.contactId);
+    const b5Out = await agentReply(b5.contactId, b5.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `شقة للإيجار في الخوض تجربة\nالسعر: 450 ر.ع شهريًا\n3 غرف نوم\nhttp://localhost:3000/ar/properties/${tag}-A2\n\nتبا تشوف صورها؟` })]) });
+    check("'5 rooms' answered with a 3-bedroom one that states its rooms: the difference is said first", /ما عندنا شي بـ 5 غرف نوم/.test(b5Out.text ?? ""), b5Out.text);
+  }
+  {
+    const b6 = await customerSays("+96890000185", "ابا شقة 5 غرف ايجار الخوض تجربة");
+    made.contacts.push(b6.contactId);
+    const b6Out = await agentReply(b6.contactId, b6.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent", min_bedrooms: 5 } }] }), () => ({ text: `ما عندنا شقق بـ 5 غرف في الخوض تجربة الحين.\n\nلكن عندنا شقة في الخوض تجربة:\n- 3 غرف نوم\nhttp://localhost:3000/ar/properties/${tag}-A2` })]) });
+    check("'no 5-room flats in Khoudh' + a 3-room one there: the true opening stays, nothing opens with 'لكن'", /^ما عندنا شقق بـ 5 غرف/.test(b6Out.text ?? "") && !/^\s*لكن/.test(b6Out.text ?? ""), b6Out.text);
+  }
+  for (const [ph, said] of [["+96890000186", "ابا اسوق عقاري عندكم، كيف خدمة التصوير؟"], ["+96890000187", "تقدرون تصورون بدرون باجر؟"]] as const) {
+    const sh = await customerSays(ph, said);
+    made.contacts.push(sh.contactId);
+    const shOut = await agentReply(sh.contactId, sh.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: `هذي صور الشقة 👇 http://localhost:3000/ar/properties/${tag}-A1` })]) });
+    check(`'${said}': a photography service, not listing photos — the marketing form, no photos`, !(shOut.photos ?? 0) && /market-my-property/.test(shOut.text ?? "") && !/هذي صور/.test(shOut.text ?? ""), `${shOut.photos} ${shOut.text}`);
+  }
+  {
     const br = await customerSays("+96890000107", "ابا شقة 4 غرف نوم للايجار");
     made.contacts.push(br.contactId);
     const brOut = await agentReply(br.contactId, br.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `السعر 380 ر.ع بالشهر. http://localhost:3000/ar/properties/${tag}-A1` })]) });

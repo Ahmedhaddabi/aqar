@@ -446,7 +446,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     if (why) return { error: `Not sent: this listing is for ${why} and the customer told you who they are, so it does not suit them. Tell them that plainly; offer only listings that suit them, or to register their request.` };
     // Photos only when the customer asked for them (or for a look at a listing): not to fill a reply.
     // Asking to BOOK photography (drone, a shoot) is a service request, not a request for listing photos.
-    if (ctx.v2 && /((?<![\p{L}])(بال)?درون|\bdrone|\bphotograph|احجز[^\n]{0,20}تصوير|تصوير\s*(فيديو|احترافي|عقار|لفيلتي|لبيتي|لشقتي))/iu.test(ctx.lastAsk ?? "")) {
+    if (ctx.v2 && SHOOT.test(ctx.lastAsk ?? "")) {
       return { error: "Not sent: the customer wants to BOOK a photography/drone service, not to see listing photos. Reply in the customer's language: say it can't be booked in this chat and give the marketing form link from your rules now (or save_request / ask_team). Do not mention photos or anything 'shared earlier'." };
     }
     // Unasked, one listing's photos at most per reply (a recommendation may show its cover), never a burst.
@@ -957,6 +957,8 @@ export function toolCallInText(text: string, step: number, names: string[] = TOO
 }
 
 /** A customer asking for photos (Arabic, English, or Arabic written in Latin letters). */
+/** A photography / drone SERVICE (marketing an owner's property), not a request to see listing photos. */
+const SHOOT = /((?<![\p{L}])(بال|ب|ال)?درون|\bdrone|\bphotograph(er|y)|\bphoto ?shoot|احجز[^\n]{0,20}تصوير|تصوير\s*(فيديو|احترافي|عقار|لعقار|لفيلتي|لبيتي|لشقتي|لمحلي)|خدم[ةه]\s*(ال)?تصوير|خدمات\s*(ال)?تصوير|(ال)?تسويق\s*و\s*(ال)?تصوير|(?<![\p{L}])(تصورون|يصورون|تصورلي|تصور لي|تصوروا|تصورو)(?![\p{L}]))/iu;
 const ASKS_PHOTOS = /(صور|صوره|صورة|تصوير|\b(photos?|pictures?|pics?|images?|sura|sowar|suwar)\b)/i;
 
 /** WhatsApp formatting: markdown links become "text: link", **bold** becomes *bold*, headings lose their #. */
@@ -978,7 +980,7 @@ const ACTS_OUT = /(\((جاري|بعد\s|لحظة|تم\s|searching|checking|after
 /** A day or time of day: in a chat about viewings, this picks a viewing time. */
 const TIME_WORDS = /(باكر|بكرة|بكره|اليوم|الحين|العصر|عصر|الصبح|صباح|الظهر|المغرب|الليل|مساء|الساعة|السبت|الأحد|الاحد|الاثنين|الإثنين|الثلاثاء|الاربعاء|الأربعاء|الخميس|الجمعة|tomorrow|today|morning|afternoon|evening|\b\d{1,2}\s?(am|pm)\b|\b\d{1,2}[:.]\d{2}\b|(saturday|sunday|monday|tuesday|wednesday|thursday|friday))/i;
 /** An owner who wants us to rent out / sell / market their own property. */
-const SELLER = /(عندي|لدي|عندنا)\s+(شق[ةه]|فيل[اه]|بيت|محل|ارض|أرض|عمار[ةه]|غرف[ةه])[^\n]{0,40}(ا?أجر|اأجر|أؤجر|اوجر|أوجر|اجر|أبيع|ابيع|للايجار|للإيجار|للبيع|اعرض|أعرض|أسوق|اسوق)|(ابي|أبي|ابغى|أبغى|اريد|أريد|ودي)\s+(أبيع|ابيع|أأجر|اأجر|اؤجر|أؤجر|اسوق|أسوق|اعرض|أعرض)\s+(شقتي|فيلتي|بيتي|محلي|ارضي|أرضي|عقاري)|\b(sell|rent out|list|market)\s+my\s+(flat|apartment|villa|house|shop|land|property)\b|i (want|would like) to (sell|rent out|list) (my|our)\b/i;
+const SELLER = /(عندي|لدي|عندنا)\s+(شق[ةه]|فيل[اه]|بيت|محل|ارض|أرض|عمار[ةه]|غرف[ةه])[^\n]{0,40}(ا?أجر|اأجر|أؤجر|اوجر|أوجر|اجر|أبيع|ابيع|للايجار|للإيجار|للبيع|اعرض|أعرض|أسوق|اسوق)|(ابي|أبي|ابا|أبا|ابغى|أبغى|ابغي|بغيت|اريد|أريد|ودي)\s+(أبيع|ابيع|أأجر|اأجر|اؤجر|أؤجر|اسوق|أسوق|اعرض|أعرض)\s+(شقتي|فيلتي|بيتي|محلي|ارضي|أرضي|عقاري)|\b(sell|rent out|list|market)\s+my\s+(flat|apartment|villa|house|shop|land|property)\b|i (want|would like) to (sell|rent out|list) (my|our)\b/i;
 /** The customer asks to view a place. */
 const VIEWING_ASK = /(معاين|زيار|موعد|(ابا|ابي|أبي|أبا|ابغى|أبغى|اريد|أريد|ودي)\s+(اشوف|أشوف|اطالع|أطالع)|\b(viewing|visit|see it|see the|view the|appointment)\b)/i;
 const VIEWING_TALK = /(معاين|زيار|موعد|مواعيد|حجز|viewing|visit|appointment|book|slot)/i;
@@ -2035,7 +2037,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       : `Great 👍 we can market your property and find a tenant or buyer. Fill in its details at this link (area, type, your price, photos) and the team will contact you:\n${form}`;
   }
   // Booking a drone / photo shoot is a marketing service: always point to the real form, never "the link above".
-  if (v2 && text && !ctx.handedOver && /((?<![\p{L}])(بال)?درون|\bdrone|\bphotograph|احجز[^\n]{0,20}تصوير|تصوير\s*(فيديو|احترافي|عقار|لفيلتي|لبيتي|لشقتي))/iu.test(ctx.lastAsk ?? "")
+  if (v2 && text && !ctx.handedOver && SHOOT.test(ctx.lastAsk ?? "")
     && !/market-my-property/.test(text)) {
     const form = `${siteUrl}/${lang}/market-my-property`;
     text = lang === "ar" ? `تصوير الدرون والتصوير الاحترافي من خدمات التسويق عندنا 👍 ما أقدر أثبت موعد التصوير هني، بس عبّي طلبك من هالرابط والفريق يتواصل معك ويرتب الموعد:\n${form}`
@@ -2170,7 +2172,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     }
   }
   // Asked for photos of one listing and none were sent: send them in code.
-  if (v2 && text && !ctx.handedOver && ASKS_PHOTOS.test(ctx.lastAsk ?? "") && !ctx.photos.length && !/((?<![\p{L}])(بال)?درون|\bdrone|احجز[^\n]{0,20}تصوير)/iu.test(ctx.lastAsk ?? "")) {
+  if (v2 && text && !ctx.handedOver && ASKS_PHOTOS.test(ctx.lastAsk ?? "") && !ctx.photos.length && !SHOOT.test(ctx.lastAsk ?? "")) {
     const ask = ctx.lastAsk ?? "";
     const byCode = catalog.list.filter((l) => ask.toUpperCase().includes(String(l.code).toUpperCase()));
     const kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => ask.toLowerCase().includes(w))).map(([k]) => k);
@@ -2606,7 +2608,9 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const paras = text.split(/\n\s*\n/);
     const i = paras.findIndex((p) => /(لا يوجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|we don't have|we do not have|nothing|no (listings|properties))/i.test(p) && !/\/properties\//.test(p));
     const NOTHING = "(لا يوجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|we don't have|we do not have|nothing|no listings|no properties)";
-    if (i >= 0 && listed.some((l) => [l.area, ...(l.areaNames ?? [])].some((n) => !!n
+    // ("No 5-room villas in Bawshar" / "nothing under 300 in Khoudh" is true even when we list a smaller or dearer one there.)
+    const qualified = i >= 0 && /(\d|غرف|غرفة|bedroom|مفروش|مؤثث|furnished|ميزاني|budget|بسعر|أقل من|اقل من|تحت|under|below|less than|مسبح|بركة|pool)/i.test(LATIN(paras[i]));
+    if (i >= 0 && !qualified && listed.some((l) => [l.area, ...(l.areaNames ?? [])].some((n) => !!n
       && new RegExp(`${NOTHING}[^.\\n،,]{0,40}${String(n).replace(/\s*\(.*\)/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(paras[i])))) {
       paras.splice(i, 1);
       text = paras.join("\n\n").trim();
@@ -2718,6 +2722,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       .flatMap((x) => String(x.content ?? "").match(/https?:\/\/[^\s"]+\/properties\/[A-Za-z0-9-]+/g) ?? []))];
     if (links.length === 1) text = `${text.trimEnd()}\n${links[0]}`;
   }
+  // A reply never opens with "But …" (its first half was removed somewhere above).
+  text = text.replace(/^\s*(لكن|ولكن|but|however)[،,]?\s+/i, "");
   text = greetingFirst(forWhatsApp(text));
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
