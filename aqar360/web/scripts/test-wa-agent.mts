@@ -839,7 +839,9 @@ try {
     const ph = "+96890000095";
     const a = await customerSays(ph, `ابا اشوف ${tag}-A3`);
     made.contacts.push(a.contactId);
-    const t1 = await agentReply(a.contactId, a.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A3` } }] }), () => ({ text: `أقرب المواعيد الفاضية للمعاينة لـ ${tag}-A3:\n- الأربعاء ٩ ص\n- الأربعاء ١٠ ص` })]) });
+    // The listed times are the real free ones (a fixed "Wednesday 9am" is not always among them).
+    const t1 = await agentReply(a.contactId, a.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A3` } }] }),
+      (req) => ({ text: `أقرب المواعيد الفاضية للمعاينة لـ ${tag}-A3:\n${((lastToolResults(req)[0]?.times ?? []) as { say: string }[]).slice(0, 2).map((t) => `- ${t.say}`).join("\n")}` })]) });
     const b = await customerSays(ph, "اول موعد يناسبني احجزه");
     const t2 = await agentReply(a.contactId, b.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "تم حجز موعد المعاينة! رابط: [رابط]" })]) });
     check("'book the first one' after real times: booked in code", t1.status === "sent" && /حجزت لك معاينة/.test(t2.text ?? ""), JSON.stringify({ t1: t1.text?.slice(0, 80), t2: t2.text }));
@@ -947,6 +949,16 @@ try {
     const ofQ = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, of.contactId));
     check("'lower the villa to 150000?' (by code, 'لـ' offer): listed price, offer to the team, no 'not negotiable'",
       /180000/.test(ofOut.text ?? "") && !/يقبل التفاوض/.test(ofOut.text ?? "") && ofQ.length === 1, ofOut.text);
+  }
+  {
+    const sis = await customerSays("+96890000178", "ابا غرفة لأختي، هي موظفة");
+    made.contacts.push(sis.contactId);
+    const sisOut = await agentReply(sis.contactId, sis.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `عندنا شقة للإيجار في الخوض بـ 380 ريال. http://localhost:3000/ar/properties/${tag}-A1` })]) });
+    check("'a room for my sister, she's an employee' is not a request for a staff member", sisOut.status !== "handover" && /properties\//.test(sisOut.text ?? ""), `${sisOut.status} ${sisOut.text}`);
+    const fl = await customerSays("+96890000179", "عندكم شقق للايجار؟");
+    made.contacts.push(fl.contactId);
+    const flOut = await agentReply(fl.contactId, fl.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `هلا والله، ايش تبا؟ عندنا شقة للإيجار في الخوض بـ 380 ريال. http://localhost:3000/ar/properties/${tag}-A1` })]) });
+    check("'هلا والله، ايش تبا؟' in front of the answer: the bare 'what do you want?' goes", !/ايش تبا/.test(flOut.text ?? "") && /380/.test(flOut.text ?? ""), flOut.text);
   }
   {
     const cd = await customerSays("+96890000175", "تقبلون دفع بالبطاقة؟");

@@ -885,7 +885,8 @@ const ASKS_TEAM = (t: string) => (PROMISES_TEAM.test(t) && /(الفريق|فري
 /** "I'm passing you to a colleague" — a handover in words. */
 const HANDS_OVER = /(أحولك|احولك|بحولك|نحولك|حولتك|حوّلتك|حولنا المحادثة|حوّلنا المحادثة|بيتواصل معك (موظف|زميل)|يكلمك (موظف|زميل)|(transfer|connect|pass)(ring)? you to|a colleague will (reply|contact|call))/i;
 /** The customer asks for a person. */
-const WANTS_HUMAN = /(ابي|أبي|ابغى|أبغى|اريد|أريد|ودي|ممكن)\s*(اكلم|أكلم|احاكي|أحاكي|اتكلم مع|أتكلم مع|اتواصل مع|أتواصل مع)?\s*(موظف|شخص|انسان|إنسان|بشر|احد من الفريق|أحد من الفريق|مسؤول|المدير)|\b(talk|speak|chat) (to|with) (a |an )?(human|person|agent|someone|staff|real)|\bhuman (agent|please)\b|(?<![\p{L}])(موظف|موظفة|المسؤول|المدير|شخص حقيقي|real person)(?![\p{L}])/iu;
+// ("هي موظفة" / "انا موظف" describes who will live there: a bare "موظف" asks for a person only as the whole message.)
+const WANTS_HUMAN = /(ابي|أبي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|ودي|ممكن|خلني|كلمني|بغيت)\s*(اكلم|أكلم|احاكي|أحاكي|اتكلم مع|أتكلم مع|اتواصل مع|أتواصل مع)?\s*(مع\s+)?(موظف|شخص|انسان|إنسان|بشر|احد من الفريق|أحد من الفريق|مسؤول|المسؤول|المدير)(?![ةاه\p{L}])|\b(talk|speak|chat) (to|with) (a |an )?(human|person|agent|someone|staff|real)|\bhuman (agent|please)\b|^\s*(موظف|موظفة|المسؤول|المدير|شخص حقيقي|real person|human)\s*[؟?!.]*\s*$|(?<![\p{L}])(شخص حقيقي|real person)(?![\p{L}])/iu;
 /** An offer to register ("if you like, we can register your request"), not a claim that it is done. */
 const OFFERS_SAVE = /((إذا|اذا|لو)\s*(تبا|تبي|تبغى|تبغي|حاب|تريد)|تبا\s*(أ|ا|ن)سجل|تبي\s*(أ|ا|ن)سجل|would you like|if you('d)? like|want me to|shall I)/i;
 /** The customer asks us to register their search / tell them later. */
@@ -1823,7 +1824,17 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       // An offer to ask ("If you'd like, I can ask the team") is not the answer: the team was asked, so the note says what.
       const OFFER_ASK = /(if you(\'d| would)? like,? i can (ask|check)|want me to ask|shall i ask|should i ask|i can ask the team|إذا تبا|اذا تبا|إذا تبي|اذا تبي|تبا أسأل|تبا اسأل|تبي أسأل|أقدر أسأل|اقدر اسأل)/i;
       const kept2 = kept.split("\n").map((ln) => ln.split(/(?<=[.!؟?])\s+/).filter((x) => !(OFFER_ASK.test(x) && /(team|الفريق|اسأل|أسأل|ask)/i.test(x))).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
-      text = kept2 && ASKS_TEAM(kept2) && !OFFER_ASK.test(kept2) ? kept2 : kept2 ? `${kept2}\n\n${line}` : line;
+      if (kept2 && ASKS_TEAM(kept2) && !OFFER_ASK.test(kept2)) text = kept2;
+      else if (!kept2) text = line;
+      else {
+        // The note goes before a closing question ("Want photos?"), and leads when only links and labels are left.
+        const paras = kept2.split(/\n\s*\n/);
+        const tail = paras.length > 1 && /[؟?]\s*$/.test(paras.at(-1)!) && !/https?:/.test(paras.at(-1)!) ? paras.pop()! : "";
+        const body = paras.join("\n\n").trim();
+        const bare = body.replace(/https?:\S+/g, "").replace(/(تفاصيل أكثر( هنا)?|التفاصيل|more details( here)?|details|الرابط|link)\s*[:：]?/gi, "").trim();
+        const links = body.match(/https?:\S+/g) ?? [];
+        text = (bare.length < 5 ? `${line}\n${links.join("\n")}` : `${body}\n\n${line}`) + (tail ? `\n\n${tail}` : "");
+      }
     } else if (fc) (ctx.guard ??= []).push(`fact-check ok (${Date.now() - t0} ms)`);
   }
 
@@ -2522,6 +2533,12 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   if (turns.some((x) => x.role === "assistant") && !GREETING_IN.test(lastIn.body.replace(/^🎤\s*/, ""))) {
     for (let n = 0; n < 3 && GREETING_OUT.test(text); n++) text = text.replace(GREETING_OUT, "");
     text = text.replace(/^\s+/, "");
+  }
+  // A bare "what do you want?" / "how can I help?" left in front of a real answer (often after a greeting was cut) reads rude: drop it.
+  {
+    const FILLER = /^\s*((?:(?:هلا(?: والله)?|أهلا|اهلا|مرحبا|حيّاك(?: الله)?|حياك(?: الله)?)[،,!.]?\s*)?)((ايش|إيش|شو|وش|ويش)\s+(اللي\s+)?(تبا|تبي|تبغى|تبغي)|كيف\s+(أقدر|اقدر|نقدر)\s+(أ|ا|ن)ساعدك(\s+اليوم)?|how can i help( you)?( today)?|what (do|would) you (want|like))\s*[؟?]\s*/iu;
+    const rest = text.replace(FILLER, (_m, greet: string) => greet ? `${greet.trim().replace(/[،,!.]$/, "")}، ` : "");
+    if (rest !== text && rest.replace(/https?:\S+/g, "").trim().length > 20) text = rest;
   }
   // The customer gave a top budget and everything we offer costs more: say so plainly first, never imply it fits.
   if (v2 && text.trim()) {
