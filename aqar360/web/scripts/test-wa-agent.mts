@@ -408,6 +408,8 @@ try {
   const wpr = await runAdminTool("set_listing_price", { code: `${tag}-A1`, rent_price: 333 }, actx) as { ok?: boolean };
   check("listing: price changed", wpr.ok === true && Number((await db.select().from(properties).where(eq(properties.id, vprop.id)))[0].rentPrice) === 333);
   await db.update(properties).set({ rentPrice: vprop.rentPrice, salePrice: vprop.salePrice }).where(eq(properties.id, vprop.id));
+  const lr = await runAdminTool("add_instruction", { kind: "instruction", text: "Respond in English only." }, actx) as { error?: string };
+  check("admin rule forcing one language: refused (customers get their own language)", /refused/.test(lr.error ?? ""), JSON.stringify(lr));
   const unsent = await runAdminTool("send_listing", { code: `${tag}-A1`, admin_confirmed: false }, actx) as { error?: string };
   check("send to customers: refused without the admin's yes", !!unsent.error);
   await waIn(adminNumber, { type: "image", image: { id: `img-${tag}` } });

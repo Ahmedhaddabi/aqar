@@ -130,6 +130,9 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
     if (!text) return { error: "empty" };
     if (text.length > MAX_RULE) return { error: `too long: one short rule (under ${MAX_RULE} characters) per line` };
     // A small rule may shape tone and wording; it may not loosen the facts or safety rules.
+    // The agent always answers in the customer's own language: a rule can't force one language on everyone.
+    if (/((بال)?(انجليزي|إنجليزي|انقليزي|عربي)[^.\n]{0,6}(بس|فقط))|(only|just) (in )?(english|arabic)|(english|arabic) only|(reply|respond|answer|talk)[^.\n]{0,20}in (english|arabic)\b/i.test(text))
+      return { error: "refused: the agent always replies in the customer's own language (a fixed rule), so a rule can't force one language. Tell the admin that in their language; nothing was saved." };
     if (UNSAFE.test(text)) return { error: "refused: this would break the fixed rules (no invented listings, prices, bookings or promises; privacy). Tell the admin it cannot be changed from here." };
     const avoid = input.kind === "avoid";
     const key = avoid ? "waBotAvoid" : "waBotAdminRules";
@@ -409,6 +412,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - Times are Muscat time. Now in Muscat: ${new Date(now.getTime() + OFFSET).toISOString().slice(0, 16).replace("T", " ")} (${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(now.getTime() + OFFSET).getUTCDay()]}). Turn "tomorrow 5pm", "Thursday" etc. into exact times.
 - If the message looks like an answer to a waiting customer question, use answer_question. Waiting questions: ${open.length ? open.map((q) => `#${q.id}: ${q.question.slice(0, 120)}${q.code ? ` (${q.code})` : ""}`).join(" | ") : "none"}.
 - The agent's fixed safety rules (no invented listings or prices, privacy, language) cannot be changed from here; say so if asked.
+- If a tool doesn't give exactly what was asked (e.g. how many customers asked about one listing), say first that you don't have that figure, then give what you do have, labelled as what it is.
 - Sending a listing to customers: if the admin names it by type or area, find its code yourself with our_listings (never ask the admin for the code), then call matching_customers straight away in the same turn (never ask whether to look for them), show the names, and only call send_listing with admin_confirmed true after the admin answers yes. Never send without that yes. The listing code is in your earlier messages: a "yes" refers to it (call matching_customers again if needed). If nobody fits, say plainly that no waiting customer matches, so nothing is sent.
 - Listings are changed by their code (AQ-1001…): if the admin names one by type or area, find its code with our_listings first.
 - New listing: use only what the admin wrote (never invent rooms, size, price or features); write a short Arabic and English description from their words. Tell them the code and that it is a draft until they publish it.
@@ -491,6 +495,13 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       const codes = [...new Set(calls_made.map((c) => c.input.code).filter((c): c is string => typeof c === "string" && /^AQ-\d+$/i.test(c)).map((c) => c.toUpperCase()))]
         .filter((c) => !reply.toUpperCase().includes(c));
       if (reply && codes.length) reply = `${reply.trim()}\n(${codes.join("، ")})`;
+      // "Which customer questions are waiting?": the open questions from the database, never "none" from the model's head.
+      if (/(سؤال|اسئل|أسئل|question)/i.test(text) && /(ما رد|ما ترد|بانتظار|منتظر|معلق|ينتظر|باقي|waiting|pending|unanswered|open)/i.test(text)) {
+        const ar = /[\u0600-\u06FF]/.test(text);
+        reply = open.length
+          ? `${ar ? `عندك ${open.length} ${open.length === 1 ? "سؤال ينتظر ردك" : "أسئلة تنتظر ردك"}:` : `${open.length} customer question${open.length === 1 ? "" : "s"} waiting for you:`}\n${open.map((q) => `#${q.id}: ${q.question.slice(0, 160)}${q.code ? ` (${q.code})` : ""}`).join("\n")}\n\n${ar ? "رد علي بالجواب وأوصله للعميل." : "Reply with the answer and I'll pass it on."}`
+          : ar ? "ما في أسئلة عملاء تنتظر ردك الحين." : "No customer questions are waiting for you right now.";
+      }
       return { reply: forWhatsApp(plainWords(reply)) || (done.length ? "✅ تم." : "ما فهمت عليك، وضّح لي أكثر."), done, calls: calls_made };
     }
     messages.push({ role: "assistant", content: msg?.content ?? null, tool_calls: calls });
@@ -505,12 +516,17 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // changes the listing price for that). "Don't mention discounts" is fine.
       const NEG = /(لا |ما |مب |لاتقول|ممنوع|تجنب|don'?t|do not|never|avoid|stop)/i;
       const fakeDeal = call.function.name === "add_instruction" && /(خصم|تخفيض|عرض خاص|مجان|discount|% ?off|\d+\s*%|free)/i.test(text) && !NEG.test(text);
+      // A rule forcing one language on every customer ("يرد بالانجليزي بس"): the agent always answers in the customer's language.
+      const LANG_RULE = /((بال)?(انجليزي|إنجليزي|انقليزي|عربي)[^.\n]{0,6}(بس|فقط))|(only|just) (in )?(english|arabic)|(english|arabic) only|(reply|respond|answer|talk)[^.\n]{0,20}in (english|arabic)\b/i;
+      const langRule = call.function.name === "add_instruction" && (LANG_RULE.test(text) || LANG_RULE.test(String(input.text ?? "")));
       // A write the admin's message didn't ask for ("ايه ارسل" → also created a listing, removed a rule…) is refused.
       const asked = WRITE_INTENT[call.function.name];
       const unasked = !!asked && !asked.test(text) && !(call.function.name === "send_listing" && YES.test(text));
       const tooMany = !!asked && !unasked && calls_made.filter((c) => WRITE_INTENT[c.name]).length >= 3;
       const out = unasked || tooMany
         ? { error: "Not done: the admin did not ask for this change in this message. Do only what the admin asked; never change rules, listings, viewings or the agent on your own." }
+        : langRule
+        ? { error: "Not saved: the agent always replies in each customer's own language (a fixed rule), so a rule can't force one language. Tell the admin that in their language (Omani style), and that nothing was saved." }
         : fakeDeal
         ? { error: "Not saved: a rule can't make the agent tell customers about a discount or offer, because the listings don't show it and it would be untrue. Tell the admin (in Arabic) to change the listing's price instead (e.g. 'غير سعر AQ-1001 إلى 180'), and that nothing was saved." }
         : call.function.name === "answer_question" && fromAdmin < 0.3

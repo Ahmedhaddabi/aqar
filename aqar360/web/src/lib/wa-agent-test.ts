@@ -119,7 +119,7 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
     : name === "send_listing" && input.admin_confirmed !== true ? { error: "ask the admin to confirm the list first" }
     : typeof input.code === "string" && !(await db.select({ id: properties.id }).from(properties).where(sql`upper(${properties.code}) = upper(${input.code})`)).length
       ? { error: `No listing with code "${input.code}". Find the code with our_listings first.` }
-      : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: 1 } : {}) };
+      : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: 1 } : {}), ...(name === "create_listing" ? { code: "AQ-90001", public: false, photos_attached: 0 } : {}) };
   try {
     for (const text of messages) {
       const t0 = Date.now();
