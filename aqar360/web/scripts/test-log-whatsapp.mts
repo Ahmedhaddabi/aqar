@@ -1,0 +1,156 @@
+// Every kind of change the admin can make from WhatsApp, sent as a real message on the TEST database: each must appear in
+// the change log with the sender's name, their words and what changed. npm run test:log-whatsapp
+import "./test-guard.mts";
+
+import { and, desc, eq, gt, inArray, like, notInArray, or, sql } from "drizzle-orm";
+
+import { db } from "@/db";
+import { activities, agentKnowledge, agentQuestions, auditLog, consents, contacts, marketingPlans, marketProjects, matches, outbox, planChanges, planChannels, planOrderEvents, planOrders, planOrderTasks, planPrices, properties, requests, settings, waBot, waMessages } from "@/db/schema";
+import { changeLog, type LogRow } from "@/lib/change-log";
+import { createOrder } from "@/lib/plan-orders";
+import { internalPlans } from "@/lib/plans";
+import { adminMessage, type ChatResponse } from "@/lib/wa-agent";
+import { WRITES } from "@/lib/wa-admin";
+import { handleWebhook } from "@/lib/whatsapp";
+
+let failures = 0;
+const check = (name: string, ok: boolean, detail: unknown = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${!ok && detail ? ` — ${JSON.stringify(detail).slice(0, 900)}` : ""}`); if (!ok) failures++; };
+const realFetch = globalThis.fetch;
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith("https://graph.facebook.com/")
+  ? new Response(JSON.stringify({ messages: [{ id: `wamid.${Math.random()}` }] }), { status: 200 }) : realFetch(input, init))) as typeof fetch;
+
+const tag = `lw${Date.now().toString(36)}`, NAME = `Said ${tag}`;
+const phone = `+9689${String(Date.now()).slice(-7)}`, other = `+9687${String(Date.now()).slice(-7)}`;
+const KEYS = (await db.select({ k: settings.key }).from(settings)).map((r) => r.k);
+const had = await db.select().from(settings);
+const plansHad = await db.select().from(marketingPlans), channelsHad = await db.select().from(planChannels), pricesHad = await db.select().from(planPrices);
+const start = (await db.select({ id: auditLog.id }).from(auditLog).orderBy(desc(auditLog.id)).limit(1))[0]?.id ?? 0;
+const set = (key: string, value: unknown) => db.insert(settings).values({ key, value }).onConflictDoUpdate({ target: settings.key, set: { value } });
+let n = 0;
+type Tool = { name: string; input: Record<string, unknown> };
+async function arrive(from: string, message: Record<string, unknown>, name = NAME) {
+  const id = `wamid.${tag}.${++n}`;
+  const { admin } = await handleWebhook({ entry: [{ changes: [{ field: "messages", value: { contacts: [{ wa_id: from.slice(1), profile: { name } }],
+    messages: [{ from: from.slice(1), id, timestamp: String(Math.floor(Date.now() / 1000)), ...message }] } }] }] });
+  return { admin, row: (await db.select().from(waMessages).where(eq(waMessages.waId, id)))[0] };
+}
+const done = new Set<string>();
+let expected = 0;
+let mark = start;
+/** One admin message, the tool the AI picks for it, and the lines it left in the log. */
+async function says(text: string, tool: Tool | null, deps: Record<string, unknown> = {}, message?: Record<string, unknown>) {
+  const { admin } = await arrive(phone, message ?? { type: "text", text: { body: text } });
+  let i = 0;
+  const chat = async (): Promise<ChatResponse> => ({ choices: [{ finish_reason: "stop", message: i++ === 0 && tool
+    ? { content: null, tool_calls: [{ id: "c1", type: "function", function: { name: tool.name, arguments: JSON.stringify(tool.input) } }] } : { content: "تمام." } }] }) as ChatResponse;
+  const result = await adminMessage(admin[0].contactId, admin[0].messageId, null, { chat, ...deps });
+  const rows = (await changeLog({ limit: 60 }, "ar")).rows.filter((r) => r.id > mark);
+  mark = rows[0]?.id ?? mark;
+  expected += rows.length;
+  if (tool) done.add(tool.name);
+  return { rows, result };
+}
+const line = (r: LogRow) => `${r.who} | ${r.label} | ${r.item} | ${r.lines.map((l) => `${l.field}: ${l.from || "—"} ← ${l.to}`).join("; ")}${r.note ? ` | ${r.note}` : ""}`;
+async function change(text: string, tool: Tool, want: (r: LogRow[]) => boolean) {
+  const { rows, result } = await says(text, tool);
+  const ok = rows.length > 0 && rows.every((r) => r.who === NAME && r.via === "whatsapp" && r.said === text) && want(rows);
+  check(`«${text}»`, ok, { result, rows });
+  for (const r of rows) console.log(`        ${line(r)}`);
+  return rows;
+}
+const has = (rows: LogRow[], from: string, to: string) => rows.some((r) => r.lines.some((l) => l.from.includes(from) && l.to.includes(to)));
+const text = (rows: LogRow[], t: string) => rows.some((r) => `${r.note} ${r.item} ${r.lines.map((l) => l.to).join(" ")}`.includes(t));
+
+const [prop] = await db.insert(properties).values({ code: `T-${tag}`.toUpperCase(), kind: "Villa", purpose: "rent", rentPrice: 850, bedrooms: 3, descriptionAr: "وصف قديم", status: "available", public: true, verified: true }).returning();
+try {
+  await set("waAdminPhone", phone); await set("waBotModel", "test/model"); await set("waBotAdminRules", ""); await set("waBotAvoid", ""); await set("viewingBlocks", []); await set("waBotEnabled", true);
+  await db.insert(planPrices).values({ planKey: "basic", purpose: "sale", days: 30, total: 300, published: true }).onConflictDoUpdate({ target: [planPrices.planKey, planPrices.purpose, planPrices.days], set: { total: 300, published: true } });
+  const C = prop.code;
+
+  // The agent: tone, never-say, removing a rule, on and off
+  await change("خل الوكيل يتكلم بأسلوب مختصر", { name: "add_instruction", input: { kind: "instruction", text: "تكلم بأسلوب مختصر" } }, (r) => text(r, "تكلم بأسلوب مختصر"));
+  await change("لا تذكر المسبح للعملاء", { name: "add_instruction", input: { kind: "avoid", text: "لا تذكر المسبح" } }, (r) => text(r, "لا تذكر المسبح"));
+  await change("شيل القاعدة رقم 1", { name: "remove_instruction", input: { kind: "instruction", line: 1 } }, (r) => text(r, "تكلم بأسلوب مختصر"));
+  await change("وقف الوكيل", { name: "set_agent", input: { on: false } }, (r) => has(r, "نعم", "لا"));
+  await change("شغل الوكيل", { name: "set_agent", input: { on: true } }, (r) => has(r, "لا", "نعم"));
+
+  // Listings
+  await change(`غير سعر ${C} إلى 900`, { name: "set_listing_price", input: { code: C, rent_price: 900 } }, (r) => has(r, "850", "900"));
+  await change(`غير وصف ${C}: فيلا قريبة من البحر`, { name: "edit_listing", input: { code: C, description_ar: "فيلا قريبة من البحر" } }, (r) => has(r, "وصف قديم", "فيلا قريبة من البحر"));
+  await change(`عدل ${C} خليها 4 غرف`, { name: "edit_listing", input: { code: C, bedrooms: 4 } }, (r) => has(r, "3", "4"));
+  await change(`اخفي ${C} من الموقع`, { name: "edit_listing", input: { code: C, publish: false } }, (r) => has(r, "نعم", "لا"));
+  await change(`انشر ${C} في الموقع`, { name: "edit_listing", input: { code: C, publish: true } }, (r) => has(r, "لا", "نعم"));
+  await change(`${C} انأجرت`, { name: "set_listing_status", input: { code: C, status: "rented" } }, (r) => has(r, "متاح", "مؤجر"));
+  await change(`رجع ${C} متاح`, { name: "set_listing_status", input: { code: C, status: "available" } }, (r) => has(r, "مؤجر", "متاح"));
+  await change("ضيف عقار جديد شقة غرفتين للإيجار 320 ريال", { name: "create_listing", input: { kind: "Apartment", purpose: "rent", price: 320, bedrooms: 2, description_ar: "شقة غرفتين" } }, (r) => text(r, "320"));
+
+  // A customer, their viewing and their question
+  const cust = (await arrive(other, { type: "text", text: { body: "مرحبا" } }, `Salim ${tag}`)).row.contactId!;
+  const at = (d: number, h: number) => new Date(`${new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10)}T${String(h - 4).padStart(2, "0")}:00:00Z`);
+  const day = at(3, 10).toISOString().slice(0, 10);
+  const [visit] = await db.insert(activities).values({ contactId: cust, propertyId: prop.id, type: "viewing", dueAt: at(3, 10), source: "online", body: "test" }).returning();
+  await change("انقل معاينة سالم إلى الساعة 5 العصر", { name: "move_viewing", input: { viewing_id: visit.id, new_time: `${day} 17:00` } }, (r) => r.some((x) => x.lines.length === 1 && x.lines[0].from !== x.lines[0].to) && text(r, "Salim"));
+  await change("الغ معاينة سالم", { name: "cancel_viewing", input: { viewing_id: visit.id } }, (r) => text(r, "Salim"));
+  await change("سكر المواعيد من 2 إلى 4", { name: "close_times", input: { from: `${day} 14:00`, to: `${day} 16:00`, note: "اجتماع" } }, (r) => text(r, "اجتماع"));
+  await change("افتح الوقت اللي سكرته", { name: "reopen_times", input: { number: 1 } }, (r) => r.length === 1 && !!r[0].note);
+  await change("خل ساعات المعاينة من 11 إلى 16", { name: "set_viewing_hours", input: { start: 11, end: 16 } }, (r) => text(r, "11") && text(r, "16"));
+  const [q] = await db.insert(agentQuestions).values({ contactId: cust, propertyCode: C, question: "هل يسمح بالقطط؟" }).returning();
+  await change("نعم مسموح بالقطط", { name: "answer_question", input: { question_id: q.id, answer: "نعم مسموح بالقطط" } }, (r) => text(r, "مسموح بالقطط"));
+  const kept = await says("2", null);
+  check("«2» (keep that answer for all listings)", kept.rows.length === 1 && kept.rows[0].who === NAME && text(kept.rows, "مسموح بالقطط"), kept);
+  for (const r of kept.rows) console.log(`        ${line(r)}`);
+  const [req] = await db.insert(requests).values({ number: `TEST-${tag}`, kind: "search", subtype: "Rent", contactId: cust, status: "working" }).returning();
+  await db.insert(matches).values({ requestId: req.id, propertyId: prop.id, key: `${req.id}:${tag}`, score: 90, matchType: "exact", status: "suggested" } as typeof matches.$inferInsert);
+  await says(`ارسل ${C} للعملاء`, { name: "matching_customers", input: { code: C } });
+  await change(`ايوه ارسل ${C} للعملاء`, { name: "send_listing", input: { code: C, admin_confirmed: true } }, (r) => r.some((x) => x.item.startsWith(C)));
+
+  // Packages: price, name, contents, platform, costs, undo, an order
+  await change("غير سعر الباقة الأساسية للبيع 30 يوم إلى 345", { name: "set_plan_price", input: { plan: "basic", purpose: "sale", days: "30", total: 345 } }, (r) => has(r, "300", "345"));
+  await change("سم الباقة الأساسية باقة البداية", { name: "edit_plan", input: { plan: "basic", name_ar: "البداية" } }, (r) => has(r, "", "البداية"));
+  await change("ضيف للباقة الأساسية جولة 360", { name: "edit_plan_feature", input: { plan: "basic", action: "add", text_ar: "جولة 360", text_en: "360 tour" } }, (r) => text(r, "جولة 360"));
+  await change("شيل سناب من الباقة المتقدمة", { name: "edit_plan_platform", input: { platform: "Snapchat", in_advanced: "none" } }, (r) => r.length === 1 && r[0].lines.length > 0);
+  await change("خل الدولار 0.391 في تكاليف الباقات", { name: "set_plan_costs", input: { usd_rate: 0.391 } }, (r) => text(r, "0.391"));
+  await change("تراجع عن آخر تغيير في الباقات", { name: "undo_plan_change", input: {} }, (r) => r.length === 1);
+  const slug = (await import("@/lib/plan-locations")).PLAN_LOCATIONS[0][0];
+  const o = await createOrder({ plan: "basic", purpose: "rent", days: 30, property_type: "Villa", location: slug, asking_price: 900, email: `${tag}@example.com`, full_name: `Owner ${tag}`, phone: other,
+    ownership_declaration: true, privacy_accepted: true, language: "ar", accuracy_declaration: true, idempotency_key: tag } as Parameters<typeof createOrder>[0]);
+  if (!o.ok) throw new Error(`order: ${JSON.stringify(o)}`);
+  mark = (await db.select({ id: auditLog.id }).from(auditLog).orderBy(desc(auditLog.id)).limit(1))[0].id;
+  await change(`خل سعر الطلب ${o.data.order_number} 410 ريال`, { name: "update_plan_order", input: { number: o.data.order_number, price: 410 } }, (r) => text(r, "410") && r.some((x) => x.item.includes(o.data.order_number)));
+
+  const pdf = await says("", null, { download: async () => ({ data: Buffer.from("%PDF"), mime: "application/pdf" }), readBrochure: async () => [{ name: `Project ${tag}`, url: null, developer: null, location: null, stage: "", delivery: null, priceFrom: null, units: null, foreignOwnership: null, facts: "", missing: "", confidence: "" }] },
+    { type: "document", document: { id: "d1", filename: `${tag}.pdf`, mime_type: "application/pdf" } });
+  check("a brochure sent on WhatsApp", pdf.rows.some((r) => r.who === NAME && r.note.includes(`${tag}.pdf`)), pdf);
+  for (const r of pdf.rows) console.log(`        ${line(r)}`);
+
+  // Refused or unanswered: nothing changed, nothing in the log.
+  const no = await says("كم سعر الباقة الأساسية؟", { name: "set_plan_price", input: { plan: "basic", purpose: "sale", days: "30", total: 1 } });
+  check("a question never changes a price, and leaves no line", no.rows.length === 0 && (await internalPlans()).prices.find((p) => p.planKey === "basic" && p.purpose === "sale" && p.days === 30)?.total === 345, no);
+  check("every kind of WhatsApp change was tried", WRITES.every((w) => done.has(w)), WRITES.filter((w) => !done.has(w)));
+  const mine = (await changeLog({ limit: 100, who: NAME }, "en")).rows.filter((r) => r.id > start);
+  check(`filter by the name shows all ${mine.length} of them, in English too`, mine.length === expected && expected >= 28 && mine.every((r) => r.who === NAME && !!r.label && !/^[a-z]+_[a-z_]+$/.test(r.label)), mine.length);
+} catch (error) { console.error(error); failures++; } finally {
+  const ids = (await db.select({ id: contacts.id }).from(contacts).where(or(inArray(contacts.phone, [phone, other]), eq(contacts.email, `${tag}@example.com`)))).map((c) => c.id);
+  const made = (await db.select().from(auditLog).where(and(gt(auditLog.id, start), eq(auditLog.action, "wa_admin_listing_created")))).map((r) => Number(r.entityId)).filter(Boolean);
+  const orders = ids.length ? (await db.select({ id: planOrders.id }).from(planOrders).where(inArray(planOrders.contactId, ids))).map((x) => x.id) : [];
+  if (orders.length) { await db.delete(planOrderTasks).where(inArray(planOrderTasks.orderId, orders)); await db.delete(planOrderEvents).where(inArray(planOrderEvents.orderId, orders)); await db.delete(planOrders).where(inArray(planOrders.id, orders)); }
+  await db.delete(auditLog).where(gt(auditLog.id, start));
+  await db.delete(planChanges).where(sql`${planChanges.byName} like ${`%${tag}%`}`);
+  await db.delete(planPrices); if (pricesHad.length) await db.insert(planPrices).values(pricesHad);
+  for (const p of plansHad) await db.update(marketingPlans).set(p).where(eq(marketingPlans.key, p.key));
+  for (const c of channelsHad) await db.update(planChannels).set(c).where(eq(planChannels.id, c.id));
+  if (KEYS.length) await db.delete(settings).where(notInArray(settings.key, KEYS)); else await db.delete(settings);
+  for (const s of had) await set(s.key, s.value);
+  await db.delete(marketProjects).where(like(marketProjects.name, `%${tag}%`));
+  if (ids.length) {
+    await db.delete(matches).where(inArray(matches.requestId, db.select({ id: requests.id }).from(requests).where(inArray(requests.contactId, ids))));
+    await db.delete(agentKnowledge).where(sql`${agentKnowledge.questionId} in (select id from agent_questions where contact_id in ${ids})`);
+    await db.delete(agentQuestions).where(inArray(agentQuestions.contactId, ids)); await db.delete(activities).where(inArray(activities.contactId, ids));
+    await db.delete(consents).where(inArray(consents.contactId, ids)); await db.delete(outbox).where(inArray(outbox.contactId, ids)).catch(() => null);
+    await db.delete(requests).where(inArray(requests.contactId, ids)); await db.delete(waBot).where(inArray(waBot.contactId, ids)); await db.delete(waMessages).where(inArray(waMessages.contactId, ids));
+    await db.delete(contacts).where(inArray(contacts.id, ids)).catch((e) => console.error("cleanup:", (e as Error).message));
+  }
+  await db.delete(properties).where(inArray(properties.id, [prop.id, ...made]));
+}
+console.log(failures ? `\n${failures} failed` : "\nEvery WhatsApp change is in the log");
+process.exit(failures ? 1 : 0);

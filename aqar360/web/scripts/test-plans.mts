@@ -3,11 +3,11 @@
 // npm run test:plans
 import "./test-guard.mts";
 
-import { eq, inArray, like, or, sql } from "drizzle-orm";
+import { and, eq, inArray, like, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { activities, agentQuestions, chatUsage, consents, contacts, expenses, invoices, marketingPlans, notifications, outbox, payments, planChanges, planChannels, planOrderEvents, planOrders, planOrderTasks,
-  planPrices, planReports, planTerms, properties, requests, settings, users, waBot, waMessages } from "@/db/schema";
+  auditLog, planPrices, planReports, planTerms, properties, requests, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { recalcInvoice } from "@/lib/invoices";
 import { acceptOffer, addOrderCost, changeAskingPrice, confirmAvailable, countsFor, createOrder, filesOpenUntil, moveOrder, orderById, orderCalc, orderMoney, ordersOverview, renewOrder, runPlanOrders, saveDetails, sendFiles, setOrderPrice, tickTask } from "@/lib/plan-orders";
@@ -178,6 +178,8 @@ try {
   check("order: accepting an old price is refused", !(await acceptOffer(first.id, draft.id, 310)).ok);
   await setOrderPrice(first.id, 280, "Tester");
   check("order: an agreed price can be accepted", (await acceptOffer(first.id, draft.id, 280)).ok && (await orderById(first.id))!.stage === "awaiting_payment");
+  const [agreed] = await db.select().from(auditLog).where(and(eq(auditLog.action, "plan_order_accepted"), eq(auditLog.entityId, String(first.id))));
+  check("order: the owner's acceptance is in the change log, from the website", agreed?.via === "website" && /280 OMR/.test(String((agreed.data as { text?: string }).text)), agreed);
   check("order: it cannot jump ahead of the payment", !(await moveOrder(order.id, "live", "Tester")).ok);
   await db.insert(payments).values({ invoiceId: order.invoiceId!, amount: 100, method: "bank_transfer", paidOn: "2026-01-01" } as never);
   await recalcInvoice(order.invoiceId!);

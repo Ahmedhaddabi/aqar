@@ -11,7 +11,7 @@ import {
 } from "@/db/schema";
 
 import { guessArea } from "./agent-web";
-import { audit } from "./auth";
+import { audit, auditChange } from "./auth";
 import { planLink } from "./doc-link";
 import { FORM_OPTIONS, type IntakeError, submitForm } from "./intake";
 import { defaultVatRate, invoiceDesign } from "./invoice-design";
@@ -212,6 +212,7 @@ export async function acceptOffer(orderId: number, termsId: number, seenTotal: n
   const now = new Date().toISOString();
   await db.update(planOrders).set({ termsId: terms.id, consents: { ...order.consents, terms: now, terms_version: terms.version } }).where(eq(planOrders.id, order.id));
   await lockPrice(order, total);
+  await audit("plan_order_accepted", "plan_order", order.id, { text: `${total} OMR · agreement version ${terms.version}` });
   return { ok: true as const };
 }
 
@@ -564,6 +565,7 @@ export async function saveReport(orderId: number, from: string, to: string, chan
   const [old] = await db.select().from(planReports).where(and(eq(planReports.orderId, orderId), eq(planReports.fromDate, from)));
   await db.insert(planReports).values({ orderId, fromDate: from, toDate: to, channels, note: note.slice(0, 2000), published: publish })
     .onConflictDoUpdate({ target: [planReports.orderId, planReports.fromDate], set: { toDate: to, channels, note: note.slice(0, 2000), published: publish } });
+  await auditChange("plan_order_report_saved", "plan_order", orderId, old, { toDate: to, channels, note: note.slice(0, 2000), published: publish }, null, { by, text: `${from} → ${to}` });
   if (publish && !old?.published) {
     await addOrderEvent(orderId, "report", `${from} → ${to}`, { public: true, by });
     await tellOwner(order, order.language === "ar" ? `تقرير تسويق عقارك في الطلب ${order.number} جاهز.` : `The marketing report for your order ${order.number} is ready.`, "plan_update", `plan_report:${from}`);

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { adminDict, adminLang, fill } from "@/admin/i18n";
 import { db } from "@/db";
 import { activities, contacts, properties, requests, serviceJobs, users } from "@/db/schema";
+import { asActor } from "@/lib/actor";
 import { audit, canOpen, requireApp } from "@/lib/auth";
 import { calendarKey, calendarUrl } from "@/lib/ics";
 import { muscatDay, muscatTime } from "@/lib/viewings";
@@ -26,8 +27,8 @@ async function changeViewing(form: FormData) {
   }
   const { runAdminTool } = await import("@/lib/wa-admin");
   const cancel = form.get("cancel") === "1";
-  const out = await runAdminTool(cancel ? "cancel_viewing" : "move_viewing", { viewing_id: id, new_time: String(form.get("at") ?? "").replace("T", " ") }) as { ok?: boolean; error?: string; customer_note?: string };
-  await audit(cancel ? "viewing_cancelled_calendar" : "viewing_moved_calendar", "activity", id, { ok: !!out.ok, error: out.error ?? null }, user.id);
+  // Logged once, under the staff member who did it (the tool writes the old and the new time).
+  const out = await asActor({ via: "admin", name: user.name, said: "", userId: user.id }, () => runAdminTool(cancel ? "cancel_viewing" : "move_viewing", { viewing_id: id, new_time: String(form.get("at") ?? "").replace("T", " ") })) as { ok?: boolean; error?: string; customer_note?: string };
   revalidatePath("/admin/calendar");
   const n = out.customer_note ?? "";
   const note = n.startsWith("customer told") ? "told" : n.includes("24 hours") ? "window" : n.startsWith("no phone") ? "nophone" : n ? "failed" : "";

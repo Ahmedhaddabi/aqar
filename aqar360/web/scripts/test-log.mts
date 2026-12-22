@@ -33,6 +33,26 @@ const silent = all.filter(([, s]) => /["']use server["']/.test(s)).flatMap(([f, 
   return name && !EXEMPT.has(name) && /\b(db|tx)\s*\.\s*(insert|update|delete)\(/.test(part) && !/\baudit(Change)?\(/.test(part) ? [`${f}:${name}`] : [];
 }));
 check("every action that changes something writes to the log", silent.length === 0, silent);
+// An admin action with no log call of its own must be on this list: what it calls writes the line, or it changes nothing. (Found job notes and campaign reports missing.)
+const REVIEWED = new Set([...EXEMPT, "changeViewing", "markAll", "login", "createAgreementForm", "resendAgreement", "aiExtractRequest", "aiDescribeProperty", "aiAsk", "aiDraftReply", "aiCustomerSummary",
+  "aiReadId", "aiSocial", "approveRefund", "rejectRefund", "uploadClaimReceipt", "approveClaim", "rejectClaim", "rematch", "listingLabel", "saveIntegrationForm", "saveAndTestIntegrationForm", "restoreTemplate",
+  "uploadReceipt", "savePlan", "savePrices", "saveMoney", "saveChannel", "saveTerms", "putTermsInForce", "undoPlanChange", "moveOrderAction", "closeOrderAction", "filesAction", "costAction", "orderPriceAction",
+  "taskAction", "adviceAction", "reportAction"]);
+const unseen = all.filter(([f, s]) => f.includes("app/admin/") && /["']use server["']/.test(s)).flatMap(([f, s]) => {
+  const whole = /^\s*["']use server["']/.test(s);
+  return s.split(/(?=^(?:export )?(?:async )?function )/m).flatMap((part) => {
+    const m = part.match(/^(export )?async function (\w+)/);
+    return m && (whole ? m[1] : /["']use server["']/.test(part)) && !/\baudit(Change)?\(/.test(part) && !REVIEWED.has(m[2]) ? [`${f}:${m[2]}`] : [];
+  });
+});
+check("every admin action logs, or is on the reviewed list", unseen.length === 0, unseen);
+// The package functions those actions call: each writes a line itself, except helpers whose caller does.
+const HELPERS = new Set(["lockPrice", "ensureProperty", "addTasks", "cancelGoneViewings", "setTermsInForce"]);
+const quiet = all.filter(([f]) => /lib\/(plans|plan-orders)\.ts$/.test(f)).flatMap(([, s]) => s.split(/(?=^(?:export )?async function )/m).flatMap((part) => {
+  const name = part.match(/^(?:export )?async function (\w+)/)?.[1];
+  return name && !HELPERS.has(name) && /\b(db|tx)\s*\.\s*(insert|update|delete)\(/.test(part) && !/\b(audit|auditChange|log|addOrderEvent)\(/.test(part) ? [name] : [];
+}));
+check("every package change writes a line", quiet.length === 0, quiet);
 const used = new Set(all.flatMap(([, s]) => [...s.matchAll(/\baudit(?:Change)?\(([^,]+),/g)].flatMap((m) => [...m[1].matchAll(/"([a-z_]+)"/g)].map((x) => x[1]))));
 check("every logged action has a label in both languages", used.size > 100 && [...used].every((a) => LOG_ACTIONS[a]), [...used].filter((a) => !LOG_ACTIONS[a]));
 check("labels are complete", Object.values(LOG_ACTIONS).every(([, en, ar]) => en && /[\u0600-\u06FF]/.test(ar)));
@@ -40,6 +60,7 @@ check("labels are complete", Object.values(LOG_ACTIONS).every(([, en, ar]) => en
 // ---- 2. Old and new values ---------------------------------------------------------------------------------------------------
 check("only what changed is kept", JSON.stringify(changes({ a: 1, b: "x", c: null }, { a: 1, b: "y", c: "" })) === JSON.stringify({ before: { b: "x" }, after: { b: "y" } }));
 check("400 and \"400.000\" are the same price", changes({ rentPrice: "400.000" }, { rentPrice: 400 }) === null);
+check("the same list with its keys in another order is no change", changes({ features: [{ ar: "x", id: "1" }] }, { features: [{ id: "1", ar: "x" }] }) === null);
 check("private values are hidden", !JSON.stringify(changes({ idNumber: "111222", basicSalary: 500 }, { idNumber: "333444", basicSalary: 650 })).match(/111222|333444|500|650/));
 const long = "ا".repeat(900);
 check("a change at the end of a long text is still visible", String(changes({ body: `${long} قديم` }, { body: `${long} جديد` })?.after.body).endsWith("جديد"));

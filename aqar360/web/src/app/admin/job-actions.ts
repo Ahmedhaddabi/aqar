@@ -113,6 +113,7 @@ export async function addJobNote(form: FormData) {
   const parsed = z.object({ id, body: z.string().trim().min(1).max(2000) }).safeParse(fields(form));
   if (!parsed.success) return;
   await addEvent(parsed.data.id, "note", parsed.data.body, user.id);
+  await audit("job_note", "job", parsed.data.id, { text: parsed.data.body.slice(0, 300) }, user.id);
   refresh(parsed.data.id);
 }
 

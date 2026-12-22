@@ -28,11 +28,11 @@ export async function audit(action: string, entity: string, entityId: string | n
   const wa = actor();
   const by = (data as { by?: unknown }).by; // some actions pass the staff member's name instead of the id
   if (wa) wa.logged++;
-  await db.insert(auditLog).values({ action, entity, entityId: entityId == null ? null : String(entityId), data: data as Record<string, unknown>, userId,
-    via: wa ? "whatsapp" : userId || by ? "admin" : FROM_WEBSITE.test(action) ? "website" : "system", byName: (wa?.name ?? (by ? String(by) : "")).slice(0, 120), said: wa?.said.slice(0, 1000) ?? null });
+  await db.insert(auditLog).values({ action, entity, entityId: entityId == null ? null : String(entityId), data: data as Record<string, unknown>, userId: userId ?? wa?.userId ?? null,
+    via: wa ? wa.via : userId || by ? "admin" : FROM_WEBSITE.test(action) ? "website" : "system", byName: (wa?.name ?? (by ? String(by) : "")).slice(0, 120), said: wa?.said.slice(0, 1000) || null });
 }
 /** Done by the customer or visitor themself. */
-const FROM_WEBSITE = /^(form_submitted|application_received|customer_|portal_|online_payment|viewing_(booked|cancelled)_online|viewing_booked_whatsapp|agreement_(signed|declined)|document_opened_by_customer|plan_order_(created|details|file|owner_price|price_choice|available|not_available)$|job_(brief|approved|changes)$)/;
+const FROM_WEBSITE = /^(form_submitted|application_received|customer_|portal_|online_payment|viewing_(booked|cancelled)_online|viewing_booked_whatsapp|agreement_(signed|declined)|document_opened_by_customer|plan_order_(created|accepted|details|file|owner_price|price_choice|available|not_available)$|job_(brief|approved|changes)$)/;
 
 /** An edit: logs the old and the new value of each field that really changed; nothing when nothing did. */
 export async function auditChange(action: string, entity: string, entityId: string | number | null, before: object | null | undefined, after: object,

@@ -12,7 +12,7 @@ import {
   type PlanKey, planPrices, type PlanPurpose, planTerms, settings,
 } from "@/db/schema";
 
-import { changes } from "./actor";
+import { changes, stable } from "./actor";
 import { audit } from "./auth";
 
 export { PLAN_DAYS, PLAN_KEYS, PLAN_PURPOSES };
@@ -173,7 +173,7 @@ async function log(entity: typeof planChanges.$inferInsert["entity"], key: strin
 }
 const clean = (v: unknown, max: number) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 const amount = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v < 1_000_000 ? r3(v) : undefined);
-const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+const same = (a: unknown, b: unknown) => stable(a ?? null) === stable(b ?? null);
 /** Keeps only the fields that really change. */
 function diff(row: Json, patch: Json) {
   const before: Json = {}, after: Json = {};

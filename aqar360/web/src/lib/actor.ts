@@ -1,8 +1,8 @@
-// Who is acting when nobody is signed in: the person writing from the admin's WhatsApp. Set around the whole message, so every
+// Who is acting when it is not passed along: the person writing from the admin's WhatsApp, or a staff member using the same tools in the CRM. Set around the whole message, so every
 // change made inside it (whatever the tool) is logged under that person's name with the words that asked for it.
 import { AsyncLocalStorage } from "node:async_hooks";
 
-export type Actor = { via: "whatsapp"; name: string; said: string; /** changes looked at by the log while this person was acting */ logged: number };
+export type Actor = { via: "whatsapp" | "admin"; name: string; said: string; /** the staff member, when it is done in the CRM */ userId?: number; /** changes looked at by the log while this person was acting */ logged: number };
 const store = new AsyncLocalStorage<Actor>();
 export const actor = () => store.getStore();
 export const asActor = <T>(who: Omit<Actor, "logged">, run: () => Promise<T>) => store.run({ ...who, logged: 0 }, run);
@@ -18,7 +18,9 @@ const plain = (v: unknown): unknown => {
   const t = v.replace(/<br\s*\/?>|<\/p>/gi, "\n").replace(/<[^>]+>/g, "").trim();
   return t || null;
 };
-const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b)
+/** The same content whatever the order of the keys (Postgres keeps jsonb keys in its own order). */
+export const stable = (v: unknown): string => JSON.stringify(v, (_, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).filter(([, y]) => y !== undefined).sort(([p], [q]) => (p < q ? -1 : 1))) : x)) ?? "null";
+const same = (a: unknown, b: unknown) => a === b || stable(a) === stable(b)
   || (a != null && b != null && typeof a !== "object" && typeof b !== "object" && typeof a !== "boolean" && String(a).trim() !== "" && Number(a) === Number(b));
 const cut = (v: unknown) => (typeof v === "string" && v.length > 400 ? `${v.slice(0, 400)}…` : v && typeof v === "object" && JSON.stringify(v).length > 1500 ? "…" : v);
 

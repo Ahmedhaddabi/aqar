@@ -23,7 +23,7 @@ function where(f: LogFilter): SQL | undefined {
     : f.kind === "access" ? or(inArray(auditLog.action, NOT_CHANGES), ilike(auditLog.action, "ai\\_%")) : f.kind ? inArray(auditLog.action, actionsOf(f.kind))
     : and(notInArray(auditLog.action, NOT_CHANGES), sql`${auditLog.action} not like 'ai\\_%'`);
   const id = Number(f.who);
-  const who = !f.who ? undefined : Number.isInteger(id) && id > 0 ? eq(auditLog.userId, id) : and(sql`${auditLog.userId} is null`, eq(auditLog.byName, f.who));
+  const who = !f.who ? undefined : Number.isInteger(id) && id > 0 ? or(eq(auditLog.userId, id), and(sql`${auditLog.userId} is null`, eq(auditLog.via, "admin"), sql`${auditLog.byName} = (select name from users where id = ${id})`)) : and(sql`${auditLog.userId} is null`, eq(auditLog.byName, f.who));
   return and(kind, who, f.via ? eq(auditLog.via, f.via) : undefined, f.from ? gte(auditLog.at, f.from) : undefined, f.to ? lt(auditLog.at, f.to) : undefined, f.before ? lt(auditLog.id, f.before) : undefined);
 }
 
@@ -80,7 +80,8 @@ export async function changeLog(filter: LogFilter, lang: AdminLang): Promise<{ r
     const due = d.due ? dateTime(String(d.due), lang) : "";
     const extra = [d.type && word(String(d.type), lang), d.result && word(String(d.result), lang), d.scope && word(String(d.scope), lang), d.customer, d.name].filter((x) => typeof x === "string" && x);
     // A package change already shows old → new; its English summary is only for changes without fields.
-    const note = [...extra, due, amount, e.entity === "plan" || e.entity === "channel" || e.entity === "price" || e.entity === "money" ? (lines.length ? "" : d.text) : d.text ?? d.title, d.input ? JSON.stringify(d.input) : ""].filter(Boolean).join(" · ");
+    const note = [...extra, due, amount, e.entity === "plan" || e.entity === "channel" || e.entity === "price" || e.entity === "money" ? (/^Undone:/.test(String(d.text ?? "")) ? (ar ? "تراجع عن تغيير سابق" : "Undid an earlier change") : lines.length ? "" : d.text) : d.text ?? d.title,
+      typeof d.customers === "number" ? (ar ? `أُرسل إلى ${d.customers} من العملاء` : `Sent to ${d.customers} customer${d.customers === 1 ? "" : "s"}`) : "", d.input ? JSON.stringify(d.input) : ""].filter(Boolean).join(" · ");
     return { id: e.id, at: e.at, who: name ?? (e.byName || ""), via: e.via, label: actionLabel(e.action, lang), ...(item.get(`${e.entity}:${e.entityId}`) ?? { item: "", href: null }), lines, note, said: e.said ?? "" };
   });
   return { rows, next: raw.length > limit ? list[list.length - 1].e.id : null };
