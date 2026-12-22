@@ -1276,7 +1276,7 @@ const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|با�
 /** Named landmarks (a street, a mall, a hypermarket): never fine without property_details, even next to "nearest listings". */
 const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|next to|walking distance|opposite|\bmall\b|supermarket|hypermarket)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
-const FORMAL_AR = /(يمكنني|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض|تريد|لم تذكر|لم يتم|عذرًا،|المتوفرة لدينا|هذه الشقق|أي منهم تريد)/;
+const FORMAL_AR = /(يمكنني|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض|تريد|لم تذكر|لم يتم|عذرًا،|المتوفرة لدينا|هذه الشقق|أي منهم تريد|هل يناسبك|هذه المواعيد)/;
 const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة|pool/i, /مسبح|حمام سباحة|بركة|pool/i], [/حديق|garden/i, /حديق|garden/i], [/موقف|مواقف|باركنق|parking/i, /موقف|مواقف|parking/i],
   [/تكييف|مكيف|(?<![a-z\d])a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
   [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/مطبخ|kitchen/i, /مطبخ|kitchen/i], [/مشترك|\bshared\b|\bsharing\b/i, /مشترك|shared|sharing|private (room|bath)|غرف[ةه] خاص|حمام خاص|دورة مياه خاص/i], [/بلكون|شرف[ةه]|balcony/i, /بلكون|شرف[ةه]|balcony/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i],
@@ -1987,15 +1987,16 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // ("tomorrow afternoon", "only Friday morning"): say so plainly first; when only that day suits, the team gets a request.
   if (v2 && text && !ctx.handedOver && !ctx.booked && ctx.used?.includes("viewing_times") && !ctx.used?.includes("request_viewing") && !ctx.used?.includes("book_viewing")) {
     const ask = ctx.lastAsk ?? "";
-    const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ask) ? 1 : /(اليوم|today)/i.test(ask) ? 0 : -1;
+    const night = /(الليل[ةه]|هالليل[ةه]|tonight)/i.test(ask);
+    const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ask) ? 1 : night || /(اليوم|today)/i.test(ask) ? 0 : -1;
     const WD: [RegExp, number, string, string][] = [[/(الأحد|الاحد|sunday)/i, 0, "الأحد", "Sunday"], [/(الإثنين|الاثنين|monday)/i, 1, "الاثنين", "Monday"], [/(الثلاثاء|tuesday)/i, 2, "الثلاثاء", "Tuesday"],
       [/(الأربعاء|الاربعاء|wednesday)/i, 3, "الأربعاء", "Wednesday"], [/(الخميس|thursday)/i, 4, "الخميس", "Thursday"], [/(الجمع[ةه]|friday)/i, 5, "الجمعة", "Friday"], [/(السبت|saturday)/i, 6, "السبت", "Saturday"]];
     const wd = rel < 0 ? WD.find(([re]) => re.test(ask)) : undefined;
-    const pm = /(العصر|عصر|المغرب|المسا|مساء|بالليل|بعد الظهر|afternoon|evening|\bpm\b)/i.test(ask);
+    const pm = night || /(العصر|عصر|المغرب|المسا|مساء|بالليل|بعد الظهر|afternoon|evening|\bpm\b)/i.test(ask);
     const am = !pm && /(الصبح|الصباح|صباح|morning|\bam\b)/i.test(ask);
     // "الساعه ٣ مناسب" / "at 3": an hour with no day. 1–7 means the afternoon (viewings run in the day).
     const hm = LATIN(ask).match(/(?:الساع[ةه]|\bat)\s*(\d{1,2})(?![\d:.])/i);
-    const hr = hm ? (Number(hm[1]) <= 7 && !am ? Number(hm[1]) + 12 : Number(hm[1])) : -1;
+    const hr = hm ? ((Number(hm[1]) <= 7 || pm) && !am && Number(hm[1]) < 12 ? Number(hm[1]) + 12 : Number(hm[1])) : -1;
     const codes = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()) || ask.toUpperCase().includes(String(l.code).toUpperCase())).map((l) => l.code);
     const fromWords = codes.length ? undefined : (await findListing(ask, ctx).catch(() => null))?.p.code;
     const code = codes.length === 1 ? codes[0] : fromWords;
@@ -2007,8 +2008,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       const fits = (t: { time?: string }) => { const d = muscat(t); if (!d) return false; const h = d.getUTCHours();
         return (rel < 0 || d.toISOString().slice(0, 10) === day0) && (!wd || d.getUTCDay() === wd[1]) && (!pm || h >= 12) && (!am || h < 12) && (hr < 0 || h === hr); };
       if (r?.times?.length && !r.times.some(fits)) {
-        const when = lang === "ar" ? `${rel === 1 ? "باكر" : rel === 0 ? "اليوم" : wd ? `يوم ${wd[2]}` : ""}${pm ? " العصر" : am ? " الصبح" : ""}${hr >= 0 ? ` الساعة ${hr > 12 ? hr - 12 : hr}` : ""}`.trim()
-          : `${rel === 1 ? "tomorrow" : rel === 0 ? "today" : wd ? `on ${wd[3]}` : ""}${pm ? " afternoon" : am ? " morning" : ""}${hr >= 0 ? ` at ${hr > 12 ? hr - 12 : hr}${hr >= 12 ? "pm" : "am"}` : ""}`.trim();
+        const when = lang === "ar" ? `${night ? "الليلة" : rel === 1 ? "باكر" : rel === 0 ? "اليوم" : wd ? `يوم ${wd[2]}` : ""}${night ? "" : pm ? " العصر" : am ? " الصبح" : ""}${hr >= 0 ? ` الساعة ${hr > 12 ? hr - 12 : hr}` : ""}`.trim()
+          : `${night ? "tonight" : rel === 1 ? "tomorrow" : rel === 0 ? "today" : wd ? `on ${wd[3]}` : ""}${night ? "" : pm ? " afternoon" : am ? " morning" : ""}${hr >= 0 ? ` at ${hr > 12 ? hr - 12 : hr}${hr >= 12 ? "pm" : "am"}` : ""}`.trim();
         // A weekday past the calendar window ("Monday" when the free times reach Thursday): we can't say it is full.
         const lastDay = r.times.map(muscat).filter((d): d is Date => !!d).map((d) => d.toISOString().slice(0, 10)).sort().at(-1) ?? "";
         const todayM = new Date(Date.now() + 4 * 3_600_000);
@@ -2716,7 +2717,9 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       const say = lang === "ar" ? `${what} ${forWomen ? "للطالبات والموظفات بس" : "للعوائل بس"}.` : `${what} is ${forWomen ? "for women only (students and employees)" : "for families only"}.`;
       // Said once in this chat is enough: not again under every later reply that links it.
       if (before.includes(say.slice(0, 30))) continue;
-      lines.splice(at, 0, say);
+      // Not between "هذا رابط الإعلان:" and its link.
+      const into = at > 0 && /[:：]\s*$/.test(lines[at - 1]) && !lines[at].toUpperCase().replace(/HTTPS?:\S+/g, "").includes(String(l.code).toUpperCase()) ? at - 1 : at;
+      lines.splice(into, 0, say);
       text = lines.join("\n");
       (ctx.guard ??= []).push(`who it's for added (${l.code})`);
     }

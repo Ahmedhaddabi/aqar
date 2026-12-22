@@ -1005,9 +1005,9 @@ try {
     // Someone we know nothing about asks for a room: the women-only condition goes with it.
     const rm = await customerSays("+96890000194", "ابا غرفة نوم بالعلا تجربة");
     made.contacts.push(rm.contactId);
-    const rmOut = await agentReply(rm.contactId, rm.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `عندنا غرفة مؤثثة في العلا تجربة، الإيجار 175 ر.ع شهريًا. تبا تشوف الصور؟\n\nhttp://localhost:3000/ar/properties/${tag}-R1` })]) });
+    const rmOut = await agentReply(rm.contactId, rm.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `عندنا غرفة مؤثثة في العلا تجربة، الإيجار 175 ر.ع شهريًا.\n\nهذا رابط الإعلان:\nhttp://localhost:3000/ar/properties/${tag}-R1\n\nتبا تشوف الصور؟` })]) });
     await db.update(properties).set({ public: false }).where(eq(properties.id, r1.id));
-    check("room offered to someone unknown: 'for women students and employees only' goes with it", /للطالبات والموظفات بس/.test(rmOut.text ?? "") && new RegExp(`${tag}-R1`).test(rmOut.text ?? ""), rmOut.text);
+    check("room offered to someone unknown: 'for women students and employees only' goes with it", /للطالبات والموظفات بس/.test(rmOut.text ?? "") && new RegExp(`رابط الإعلان:\\n\\S*${tag}-R1`).test(rmOut.text ?? ""), rmOut.text);
     const ft = fmOut.text ?? "";
     check("family asks for the women-only room: why it doesn't suit, then the flat, no opening 'لكن'",
       /للطالبات والموظفات بس، فما تناسب العائلة/.test(ft) && !/^\s*لكن/m.test(ft) && new RegExp(`${tag}-A1`).test(ft) && !new RegExp(`${tag}-R1`).test(ft), ft);
@@ -1079,6 +1079,14 @@ try {
     made.contacts.push(tn.contactId);
     const tnOut = await agentReply(tn.contactId, tn.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `أي شقة تبا تشوف؟\nhttp://localhost:3000/ar/properties/${tag}-A1` })]) });
     check("'can I see the flat tonight at 10?' is a viewing ask, not a same-day move-in", !/السكن بنفس اليوم/.test(tnOut.text ?? ""), tnOut.text);
+  }
+  {
+    await customerSays("+96890000199", `ابا اشوف ${tag}-A3`);
+    const tn10 = await customerSays("+96890000199", "ممكن اشوفها الليلة الساعة 10؟");
+    made.contacts.push(tn10.contactId);
+    const tnOut = await agentReply(tn10.contactId, tn10.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A3` } }] }),
+      (req) => ({ text: `المواعيد المتاحة لـ ${tag}-A3:\n${((lastToolResults(req)[0]?.times ?? []) as { say: string }[]).slice(0, 3).map((t, i) => `${i + 1}. ${t.say}`).join("\n")}\n\nأي وقت يناسبك؟` })]) });
+    check("'tonight at 10' with no free time then: said plainly and sent to the team", /الليلة الساعة 10/.test(tnOut.text ?? "") && /طلب/.test(tnOut.text ?? ""), tnOut.text);
   }
   {
     const fb = await customerSays("+96890000190", "طيب فيسبوك او تيك توك؟");

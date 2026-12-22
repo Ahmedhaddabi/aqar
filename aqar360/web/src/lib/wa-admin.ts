@@ -499,7 +499,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       if (/(سؤال|اسئل|أسئل|question)/i.test(text) && /(ما رد|ما ترد|بانتظار|منتظر|معلق|ينتظر|باقي|waiting|pending|unanswered|open)/i.test(text)) {
         const ar = /[\u0600-\u06FF]/.test(text);
         reply = open.length
-          ? `${ar ? `عندك ${open.length} ${open.length === 1 ? "سؤال ينتظر ردك" : "أسئلة تنتظر ردك"}:` : `${open.length} customer question${open.length === 1 ? "" : "s"} waiting for you:`}\n${open.map((q) => `#${q.id}: ${q.question.slice(0, 160)}${q.code ? ` (${q.code})` : ""}`).join("\n")}\n\n${ar ? "رد علي بالجواب وأوصله للعميل." : "Reply with the answer and I'll pass it on."}`
+          ? `${ar ? (open.length === 1 ? "عندك سؤال واحد ينتظر ردك:" : `عندك ${open.length} أسئلة تنتظر ردك:`) : `${open.length} customer question${open.length === 1 ? "" : "s"} waiting for you:`}\n${open.map((q) => `#${q.id}: ${q.question.slice(0, 160)}${q.code ? ` (${q.code})` : ""}`).join("\n")}\n\n${ar ? "رد علي بالجواب وأوصله للعميل." : "Reply with the answer and I'll pass it on."}`
           : ar ? "ما في أسئلة عملاء تنتظر ردك الحين." : "No customer questions are waiting for you right now.";
       }
       return { reply: forWhatsApp(plainWords(reply)) || (done.length ? "✅ تم." : "ما فهمت عليك، وضّح لي أكثر."), done, calls: calls_made };
