@@ -996,7 +996,12 @@ try {
     const fm = await customerSays("+96890000183", "عندي عائلة ابا اسكن في الغرفة اللي في العلا تجربة انا وزوجتي");
     made.contacts.push(fm.contactId);
     const fmOut = await agentReply(fm.contactId, fm.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `الغرفة في العلا تجربة بـ 175 ريال.\nhttp://localhost:3000/ar/properties/${tag}-R1\n\nلكن عندنا شقة في الخوض تجربة بـ 380 ريال:\nhttp://localhost:3000/ar/properties/${tag}-A1` })]) });
+    // Someone we know nothing about asks for a room: the women-only condition goes with it.
+    const rm = await customerSays("+96890000194", "ابا غرفة نوم بالعلا تجربة");
+    made.contacts.push(rm.contactId);
+    const rmOut = await agentReply(rm.contactId, rm.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `عندنا غرفة مؤثثة في العلا تجربة، الإيجار 175 ر.ع شهريًا. تبا تشوف الصور؟\n\nhttp://localhost:3000/ar/properties/${tag}-R1` })]) });
     await db.update(properties).set({ public: false }).where(eq(properties.id, r1.id));
+    check("room offered to someone unknown: 'for women students and employees only' goes with it", /للطالبات والموظفات بس/.test(rmOut.text ?? "") && new RegExp(`${tag}-R1`).test(rmOut.text ?? ""), rmOut.text);
     const ft = fmOut.text ?? "";
     check("family asks for the women-only room: why it doesn't suit, then the flat, no opening 'لكن'",
       /للطالبات والموظفات بس، فما تناسب العائلة/.test(ft) && !/^\s*لكن/m.test(ft) && new RegExp(`${tag}-A1`).test(ft) && !new RegExp(`${tag}-R1`).test(ft), ft);

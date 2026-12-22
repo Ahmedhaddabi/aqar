@@ -2692,6 +2692,24 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     if (notes.length) text = text.replace(/^\s*(لكن|ولكن|بس|but|however)[،,]?\s+/i, "");
     const fresh = notes.filter((n) => !text.includes(n.slice(0, 20)) && !before.includes(n.slice(0, 20)) && !/ما تناسبك|won't suit|doesn't suit|not suitable|ما تصلح/i.test(text));
     if (fresh.length) text = `${[...new Set(fresh)].map((n) => n.charAt(0).toUpperCase() + n.slice(1)).join("\n")}\n\n${text}`;
+    // We don't know who they are, and a listing we offer is only for some people (a women-only room, a families-only flat):
+    // the condition goes with it, so nobody is sent a home they can't rent.
+    for (const l of catalog.list.filter((x) => text.toUpperCase().includes(String(x.code).toUpperCase()))) {
+      const about = String(l.about ?? "");
+      const forWomen = /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about);
+      const forFamilies = !forWomen && /(عوائل|عائلات|للعائلات|للعوائل|families only|family only)/i.test(about);
+      if (!forWomen && !forFamilies) continue;
+      const lines = text.split("\n");
+      const at = lines.findIndex((ln) => ln.toUpperCase().includes(String(l.code).toUpperCase()));
+      if (at < 0) continue;
+      const near = lines.slice(Math.max(0, at - 4), at + 2).join(" ");
+      if (forWomen ? /(طالبات|موظفات|بنات|نساء|حريم|women|female|ladies|girls)/i.test(near) : /(عوائل|عائلات|عائل[ةه]|عايل[ةه]|famil)/i.test(near)) continue;
+      const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `The ${l.type}${l.area ? ` in ${l.area}` : ""}`;
+      const say = lang === "ar" ? `${what} ${forWomen ? "للطالبات والموظفات بس" : "للعوائل بس"}.` : `${what} is ${forWomen ? "for women only (students and employees)" : "for families only"}.`;
+      lines.splice(at, 0, say);
+      text = lines.join("\n");
+      (ctx.guard ??= []).push(`who it's for added (${l.code})`);
+    }
   }
   // The team was already asked (ask_team ran), but the reply only offers to ask ("تبا أسألهم؟"): say it was asked.
   if (text && ctx.used?.includes("ask_team") && !ctx.handedOver) {
