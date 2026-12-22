@@ -1028,6 +1028,13 @@ try {
     check(`'${said}': a photography service, not listing photos — the marketing form, no photos`, !(shOut.photos ?? 0) && /market-my-property/.test(shOut.text ?? "") && !/هذي صور/.test(shOut.text ?? ""), `${shOut.photos} ${shOut.text}`);
   }
   {
+    const po = await customerSays("+96890000188", `ابا ${tag}-A1`);
+    made.contacts.push(po.contactId);
+    const poOut = await agentReply(po.contactId, po.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: `الشقة بـ 380 ريال بالشهر.\nhttp://localhost:3000/ar/properties/${tag}-A1\n\nتبا تشوف صورها؟ أو تبا تحدد موعد معاينة؟` })]) });
+    const pt = poOut.text ?? "";
+    check("photos sent with the reply: no 'want to see its photos?' in it, the viewing question stays", (poOut.photos ?? 0) > 0 && !/صور/.test(pt) && /تبا تحدد موعد معاينة؟/.test(pt) && !/^\s*أو/m.test(pt), `${poOut.photos} ${pt}`);
+  }
+  {
     const br = await customerSays("+96890000107", "ابا شقة 4 غرف نوم للايجار");
     made.contacts.push(br.contactId);
     const brOut = await agentReply(br.contactId, br.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `السعر 380 ر.ع بالشهر. http://localhost:3000/ar/properties/${tag}-A1` })]) });

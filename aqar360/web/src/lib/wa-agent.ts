@@ -2722,6 +2722,26 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       .flatMap((x) => String(x.content ?? "").match(/https?:\/\/[^\s"]+\/properties\/[A-Za-z0-9-]+/g) ?? []))];
     if (links.length === 1) text = `${text.trimEnd()}\n${links[0]}`;
   }
+  // Photos are going with this reply: "want to see its photos?" in the same reply makes the customer say yes and get them twice.
+  if (ctx.photos.length && text) {
+    const OFFER_PH = /((تبا|تبي|تبغى|ودك|تحب|حاب)\s*(ني)?\s*(تشوف|أرسل|ارسل|نرسل|اطرش)?\s*(لك)?\s*(ال)?صور|(want|like) (me to send |to see )?(the |some |its |their )?(photos|pictures))/i;
+    const kept = text.split("\n").map((ln) => {
+      let dropped = false;
+      return ln.split(/(?<=[؟?])\s*/).map((x) => {
+        if (OFFER_PH.test(x) && /[؟?]\s*$/.test(x)) {
+          // "تبا تشوف صوره أو تحجز معاينة؟" keeps the viewing half.
+          const rest = x.replace(/^[^؟?]*?\s(أو|او|or)\s+/i, "");
+          if (rest !== x && !OFFER_PH.test(rest)) return /^(تحجز|تحدد|ترتب)/.test(rest) ? `تبا ${rest}` : rest;
+          dropped = true;
+          return "";
+        }
+        // ("… صوره؟ أو تبا تحدد موعد؟": the second question loses its "أو".)
+        if (dropped) { dropped = false; return x.replace(/^\s*(أو|او|or)\s+/i, ""); }
+        return x;
+      }).filter((x) => x.trim()).join(" ");
+    }).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    if (kept.replace(/https?:\S+/g, "").trim().length >= 5) text = kept;
+  }
   // A reply never opens with "But …" (its first half was removed somewhere above).
   text = text.replace(/^\s*(لكن|ولكن|but|however)[،,]?\s+/i, "");
   text = greetingFirst(forWhatsApp(text));
