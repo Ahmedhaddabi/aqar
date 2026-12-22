@@ -988,6 +988,20 @@ try {
     check("a 'near' line copied from the listing's own text is not treated as made-up surroundings (no retry)", calls === 1 && /قريبة من الجامعة/.test(nrOut.text ?? ""), `${calls} ${nrOut.text}`);
   }
   {
+    // A family asks for the women-only room by name: told why it doesn't suit, then the flat; no reply opening with "لكن".
+    const [ula] = await db.insert(areas).values({ slug: `${tag}-ula`, nameEn: "Ula Test", nameAr: "العلا تجربة" }).returning();
+    made.areas.push(ula.id);
+    const [r1] = await db.insert(properties).values({ public: true, verified: true, status: "available", code: `${tag}-R1`, kind: "Room", purpose: "rent", rentPrice: 175, areaId: ula.id, descriptionAr: "غرف للإيجار (للطالبات والموظفات فقط)." }).returning();
+    made.properties.push(r1.id);
+    const fm = await customerSays("+96890000183", "عندي عائلة ابا اسكن في الغرفة اللي في العلا تجربة انا وزوجتي");
+    made.contacts.push(fm.contactId);
+    const fmOut = await agentReply(fm.contactId, fm.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `الغرفة في العلا تجربة بـ 175 ريال.\nhttp://localhost:3000/ar/properties/${tag}-R1\n\nلكن عندنا شقة في الخوض تجربة بـ 380 ريال:\nhttp://localhost:3000/ar/properties/${tag}-A1` })]) });
+    await db.update(properties).set({ public: false }).where(eq(properties.id, r1.id));
+    const ft = fmOut.text ?? "";
+    check("family asks for the women-only room: why it doesn't suit, then the flat, no opening 'لكن'",
+      /للطالبات والموظفات بس، فما تناسب العائلة/.test(ft) && !/^\s*لكن/m.test(ft) && new RegExp(`${tag}-A1`).test(ft) && !new RegExp(`${tag}-R1`).test(ft), ft);
+  }
+  {
     const cd = await customerSays("+96890000175", "تقبلون دفع بالبطاقة؟");
     made.contacts.push(cd.contactId);
     const cdOut = await agentReply(cd.contactId, cd.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "نعتذر منك، هذي سياسة الإيجار المعتمدة عندنا." })]) });

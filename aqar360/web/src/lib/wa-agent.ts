@@ -2635,7 +2635,14 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         exclude(l, lang === "ar" ? `${what} للعوائل بس، فللأسف ما تناسبك.` : `${what} is for families only, so it won't suit you.`, dropIt);
       }
       if (/(عايل[ةه]|عائل[ةه]|عيلت|عائلتي|عايلتي|\bfamily\b|زوجتي|عيالي|my wife|kids)/i.test(who) && /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about)) {
-        // A family asking: a women-only room is not an option at all.
+        // A family asking: a women-only room is not an option at all. If they asked about it by name, say why.
+        const ask1 = (ctx.lastAsk ?? "").toLowerCase();
+        const askedIt = ask1.includes(String(l.code).toLowerCase()) || ((KIND_ASK[String(l.type ?? "").toLowerCase()] ?? []).some((w) => ask1.includes(w))
+          && [l.area, ...(l.areaNames ?? [])].some((n) => !!n && ask1.includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase().replace(/^(al[- ]|ال)/, ""))));
+        if (askedIt) {
+          exclude(l, lang === "ar" ? `${what} للطالبات والموظفات بس، فما تناسب العائلة.` : `${what} is for women only (students and employees), so it won't suit a family.`, dropIt);
+          continue;
+        }
         const paras = text.split(/\n\s*\n/);
         const kept = paras.filter((p) => !p.toUpperCase().includes(String(l.code)));
         if (kept.some((p) => /\/properties\//.test(p))) text = kept.join("\n\n");
@@ -2651,6 +2658,8 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
         : "Right now we don't have anything that suits you. Shall I register your request so we tell you as soon as something suitable comes up?";
     }
     if (reminders.length) text = `${text.trim()}\n\n${[...new Set(reminders)].join("\n")}`;
+    // What is left may open with "But we have…" whose first half was the line just removed.
+    if (notes.length) text = text.replace(/^\s*(لكن|ولكن|بس|but|however)[،,]?\s+/i, "");
     const fresh = notes.filter((n) => !text.includes(n.slice(0, 20)) && !before.includes(n.slice(0, 20)) && !/ما تناسبك|won't suit|doesn't suit|not suitable|ما تصلح/i.test(text));
     if (fresh.length) text = `${[...new Set(fresh)].map((n) => n.charAt(0).toUpperCase() + n.slice(1)).join("\n")}\n\n${text}`;
   }
