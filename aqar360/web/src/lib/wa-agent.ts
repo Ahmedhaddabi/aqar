@@ -2364,11 +2364,15 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // "3-bedroom flat" but what we show has another number of bedrooms: say so plainly, so the customer isn't misled.
   {
     const WORDN: Record<string, number> = { "غرفتين": 2, "غرفتين نوم": 2, "ثلاث": 3, "ثلاثة": 3, "ثلاثه": 3, "اربع": 4, "أربع": 4, "اربعة": 4, "أربعة": 4, "خمس": 5, "خمسة": 5, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5 };
-    const ask = ctx.lastAsk ?? "";
+    // The rooms may have been said a message or two earlier ("ابا شقة ٣ غرف" … "ميزانيتي ٤٠٠").
+    const ROOMS = /(\d|ثلاث|[اأ]ربع|خمس|one|two|three|four|five|غرفتين)\s*[ةه]?\s*(غرف|غرفة|غرفه|bed|br\b|bhk|bedroom)|غرفتين/i;
+    const recentAsks = [ctx.lastAsk ?? "", ...turns.filter((x) => x.role === "user").slice(-3).reverse().map((x) => String(x.content ?? ""))].map((x) => LATIN(x));
+    const ask = recentAsks.find((x) => ROOMS.test(x)) ?? LATIN(ctx.lastAsk ?? "");
     const m = ask.match(/(\d)\s*(?:غرف|غرفة|غرفه|bed|br\b|bhk|bedroom)/i) ?? ask.match(/(ثلاث[ةه]?|[اأ]ربع[ةه]?|خمس[ةه]?|one|two|three|four|five)\s*(?:غرف|bed|bedroom)/i) ?? ask.match(/(غرفتين)/);
     const want = m ? (/^\d$/.test(m[1]) ? Number(m[1]) : WORDN[m[1].toLowerCase()]) : undefined;
     const shown = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()) && l.bedrooms != null);
-    if (v2 && text && !ctx.handedOver && want && shown.length && shown.every((l) => Number(l.bedrooms) !== want)
+    const saidBefore = !!want && (new RegExp(`(بـ ?${want} غرف|${want} bedrooms)`).test(lastOurs) || (ask !== LATIN(ctx.lastAsk ?? "") && /(غرف|bedroom)/i.test(lastOurs)));
+    if (v2 && text && !ctx.handedOver && want && !saidBefore && shown.length && shown.every((l) => Number(l.bedrooms) !== want)
       && !/(ما عندنا|ما في|ما شي|ماشي|مافي|لا يوجد|مو متوفر|we don't have|no .{0,20}bedroom|not .{0,10}available)/i.test(text.slice(0, 160))) {
       const has = [...new Set(shown.map((l) => Number(l.bedrooms)))].sort().join(lang === "ar" ? " و" : " and ");
       text = lang === "ar" ? `ما عندنا شي بـ ${want} غرف نوم الحين. أقرب شي عندنا (${has} غرف نوم):\n\n${text}`

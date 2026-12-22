@@ -971,6 +971,15 @@ try {
       /^مبلغ التأمين مو مذكور/.test(dOut.text ?? "") && new RegExp(`properties/${tag}-A1`).test(dOut.text ?? "") && !/google/.test(dOut.text ?? ""), dOut.text);
   }
   {
+    const ph = "+96890000181";
+    const r1 = await customerSays(ph, "ابا شقة ٣ غرف");
+    made.contacts.push(r1.contactId);
+    await agentReply(r1.contactId, r1.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "كم ميزانيتك تقريبًا؟" })]) });
+    const r2 = await customerSays(ph, "ميزانيتي ٤٠٠");
+    const rOut = await agentReply(r1.contactId, r2.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent", max_price: 400 } }] }), () => ({ text: `هذي في ميزانيتك:\n1. شقة في الخوض بـ 380 ريال: http://localhost:3000/ar/properties/${tag}-A1` })]) });
+    check("3 rooms said one message earlier, a 2-bedroom shown after the budget: the difference is said", /بـ 3 غرف نوم/.test(rOut.text ?? ""), rOut.text);
+  }
+  {
     const cd = await customerSays("+96890000175", "تقبلون دفع بالبطاقة؟");
     made.contacts.push(cd.contactId);
     const cdOut = await agentReply(cd.contactId, cd.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "نعتذر منك، هذي سياسة الإيجار المعتمدة عندنا." })]) });
