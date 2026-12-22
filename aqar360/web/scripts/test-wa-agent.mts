@@ -1049,6 +1049,16 @@ try {
     check("'Facebook or TikTok?': those platforms named (not Instagram), team asked", /الفيسبوك والتيك توك/.test(fbOut.text ?? "") && !/الانستقرام/.test(fbOut.text ?? ""), fbOut.text);
   }
   {
+    const ap = await customerSays("+96890000191", "ابل باي ينفع؟");
+    made.contacts.push(ap.contactId);
+    const apOut = await agentReply(ap.contactId, ap.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "للأسف ما نستلم مدفوعات مباشرة." })]) });
+    check("'Apple Pay ok?': the policy (cheques) and 'Apple Pay isn't covered, asked the team'", /Apple Pay مو مذكور/.test(apOut.text ?? "") && /بالشيكات/.test(apOut.text ?? ""), apOut.text);
+    const md = await customerSays("+96890000192", "الرابط ما يفتح");
+    made.contacts.push(md.contactId);
+    const mdOut = await agentReply(md.contactId, md.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "عذرًا على هذا. ايش تبا؟ قول لي رمز العقار عشان أرسل لك الرابط الصحيح." })]) });
+    check("'ايش تبا؟' in the middle of a reply is dropped", !/ايش تبا/.test(mdOut.text ?? "") && /رمز العقار/.test(mdOut.text ?? ""), mdOut.text);
+  }
+  {
     const br = await customerSays("+96890000107", "ابا شقة 4 غرف نوم للايجار");
     made.contacts.push(br.contactId);
     const brOut = await agentReply(br.contactId, br.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `السعر 380 ر.ع بالشهر. http://localhost:3000/ar/properties/${tag}-A1` })]) });

@@ -2451,7 +2451,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   }
   // "Can I pay cash monthly instead of cheques?": an exception only the owner can allow. We say what the listing says and ask the team;
   // never a refusal ("we can't") or an approval from the model.
-  const PAY_Q = /(كاش|(?<![\p{L}])نقد[اًا]?(?![\p{L}])|\bcash\b|تحويل بنكي|تحويل|bank transfer|transfer|بطاق[ةه]|\bcard\b|بدل الشيكات|بدون شيكات|بدون شيك|without (a )?cheques?|instead of (the )?cheques?|ادفع كل شهر|أدفع كل شهر|pay (every|each) month|pay monthly|ادفع كل|أدفع كل|ادفع سن|أدفع سن|pay (the )?(whole )?year)/iu;
+  const PAY_Q = /(ابل ?باي|أبل ?باي|apple ?pay|جوجل ?باي|google ?pay|سامسونج ?باي|samsung ?pay|كاش|(?<![\p{L}])نقد[اًا]?(?![\p{L}])|\bcash\b|تحويل بنكي|تحويل|bank transfer|transfer|بطاق[ةه]|\bcard\b|بدل الشيكات|بدون شيكات|بدون شيك|without (a )?cheques?|instead of (the )?cheques?|ادفع كل شهر|أدفع كل شهر|pay (every|each) month|pay monthly|ادفع كل|أدفع كل|ادفع سن|أدفع سن|pay (the )?(whole )?year)/iu;
   const TERM_Q = /(\d+\s*(شهور|شهر|اشهر|أشهر|months?)|نص سن[ةه]|نصف سن[ةه]|half a year|short.?term|(اقل|أقل) من سن[ةه]|less than a year|مد[ةه] العقد|كم مد[ةه]|lease (term|length)|contract (length|period)|شهري بدون عقد)/i;
   // "6 months upfront / مقدم" is about paying ahead (often with an offer), not a shorter lease.
   const termAsk = TERM_Q.test(ctx.lastAsk ?? "") && !/(upfront|up front|in advance|advance payment|مقدم|مقدّم|مقدما|مقدمًا|سلف)/i.test(ctx.lastAsk ?? "");
@@ -2470,19 +2470,22 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       const transfer = !termAsk && /يمكن تحويل الإيجار قبل إيداع الشيك/.test(rulesTxt);
       const keepList = !l && /\/properties\//.test(text) ? `\n\n${text.split(/\n\s*\n/).filter((p) => /\/properties\//.test(p) || /^\s*(\d+[.)]|-)/.test(p)).join("\n\n")}` : "";
       // Paying by card isn't in the policy at all: say what the policy does say, and the team answers the card part.
-      const cardAsk = !termAsk && /(بطاق[ةه]|(?<![\p{L}])(فيزا|مدى)(?![\p{L}])|\bcard\b|\bvisa\b|debit|credit)/iu.test(ctx.lastAsk ?? "")
+      const cardAsk = !termAsk && /(بطاق[ةه]|(?<![\p{L}])(فيزا|مدى)(?![\p{L}])|\bcard\b|\bvisa\b|debit|credit|ابل ?باي|أبل ?باي|apple ?pay|جوجل ?باي|google ?pay|سامسونج ?باي|samsung ?pay)/iu.test(ctx.lastAsk ?? "")
         && !/(بدل الشيكات|بدون شيكات|بدون شيك|without (a )?cheques?|instead of (the )?cheques?)/i.test(ctx.lastAsk ?? "");
       if (cardAsk && !ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l?.code,
         summary: "العميل يسأل إذا يقدر يدفع بالبطاقة؛ السياسة تذكر الشيكات والتحويل فقط (أُرسل تلقائيًا)." }, ctx).catch(() => null);
+      const payName = /(ابل ?باي|أبل ?باي|apple ?pay)/i.test(ctx.lastAsk ?? "") ? { ar: "بـ Apple Pay", en: "with Apple Pay" }
+        : /(جوجل ?باي|google ?pay)/i.test(ctx.lastAsk ?? "") ? { ar: "بـ Google Pay", en: "with Google Pay" }
+        : /(سامسونج ?باي|samsung ?pay)/i.test(ctx.lastAsk ?? "") ? { ar: "بـ Samsung Pay", en: "with Samsung Pay" } : { ar: "بالبطاقة", en: "by card" };
       // The reason comes from the fixed rules (a full year minimum; cheques required), so the apology is never bare.
       const whyAr = termAsk ? "أقل مدة للعقد سنة كاملة، " : "الشيكات إلزامية، ";
       const whyEn = termAsk ? "the minimum lease is one full year, and " : "cheques are required, and ";
       text = lang === "ar"
         ? cardAsk
-          ? `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}الإيجار عندنا بالشيكات، والشيكات إلزامية.${transfer ? " تقدر تحوّل الإيجار قبل إيداع الشيك، ويرجع لك الشيك بعد ما يتأكد الاستلام عند فريق المالك." : ""} الدفع بالبطاقة مو مذكور في سياستنا، فسألت الفريق وبيردون عليك هني إن شاء الله.${l ? `\n${l.link}` : keepList}`
+          ? `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}الإيجار عندنا بالشيكات، والشيكات إلزامية.${transfer ? " تقدر تحوّل الإيجار قبل إيداع الشيك، ويرجع لك الشيك بعد ما يتأكد الاستلام عند فريق المالك." : ""} الدفع ${payName.ar} مو مذكور في سياستنا، فسألت الفريق وبيردون عليك هني إن شاء الله.${l ? `\n${l.link}` : keepList}`
           : `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}نعتذر منك، ${whyAr}وهذي سياسة الإيجار المعتمدة عندنا.${transfer ? " بس تقدر تحوّل الإيجار قبل إيداع الشيك، ويرجع لك الشيك بعد ما يتأكد الاستلام عند فريق المالك." : ""}${l ? `\n${l.link}` : keepList}`
         : cardAsk
-          ? `${payLine ? `The listing says: ${payLine}\n\n` : ""}Rent is paid by cheques, and cheques are required.${transfer ? " You can transfer the rent before the cheque is deposited, and the cheque is returned once the owner's team confirms receipt." : ""} Paying by card isn't covered in our policy, so I've asked the team and they'll reply here.${l ? `\n${l.link}` : keepList}`
+          ? `${payLine ? `The listing says: ${payLine}\n\n` : ""}Rent is paid by cheques, and cheques are required.${transfer ? " You can transfer the rent before the cheque is deposited, and the cheque is returned once the owner's team confirms receipt." : ""} Paying ${payName.en} isn't covered in our policy, so I've asked the team and they'll reply here.${l ? `\n${l.link}` : keepList}`
           : `${payLine ? `The listing says: ${payLine}\n\n` : ""}Sorry, ${whyEn}this is our approved rental policy.${transfer ? " You can transfer the rent before the cheque is deposited, and the cheque is returned once the owner's team confirms receipt." : ""}${l ? `\n${l.link}` : keepList}`;
     } else {
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l?.code,
@@ -2582,6 +2585,10 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const FILLER = /^\s*((?:(?:هلا(?: والله)?|أهلا|اهلا|مرحبا|حيّاك(?: الله)?|حياك(?: الله)?)[،,!.]?\s*)?)((ايش|إيش|شو|وش|ويش)\s+(اللي\s+)?(تبا|تبي|تبغى|تبغي)|كيف\s+(أقدر|اقدر|نقدر)\s+(أ|ا|ن)ساعدك(\s+اليوم)?|how can i help( you)?( today)?|what (do|would) you (want|like))\s*[؟?]\s*/iu;
     const rest = text.replace(FILLER, (_m, greet: string) => greet ? `${greet.trim().replace(/[،,!.]$/, "")}، ` : "");
     if (rest !== text && rest.replace(/https?:\S+/g, "").trim().length > 20) text = rest;
+    // Also in the middle or at the end ("…الفيلا. ايش تبا؟ قول لي…").
+    const MID = /(^|[.!؟?\n]\s*)(ايش|إيش|شو|وش|ويش)\s+(اللي\s+)?(تبا|تبي|تبغى|تبغي)\s*[؟?]\s*/gu;
+    const rest2 = text.replace(MID, (_m, lead: string) => lead);
+    if (rest2 !== text && rest2.replace(/https?:\S+/g, "").trim().length > 20) text = rest2.replace(/[ \t]+\n/g, "\n").trim();
   }
   // The customer gave a top budget and everything we offer costs more: say so plainly first, never imply it fits.
   if (v2 && text.trim()) {
