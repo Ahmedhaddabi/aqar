@@ -18,6 +18,7 @@ import { uploadImage } from "./storage";
 import { integrationConfig } from "./integrations";
 import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBlock, viewingRules } from "./viewings";
 import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, madeUpFact, openRouterChat, relayAnswer, toolCallInText } from "./wa-agent";
+import { isPlanTool, numbersNotSaid, PLAN_TALK, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool } from "./wa-admin-plans";
 import { downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
 const OFFSET = 4 * 3_600_000;
@@ -78,6 +79,7 @@ const TOOLS: Tool[] = [
     parameters: obj({ area: { type: "string" }, purpose: { type: "string", enum: ["rent", "sale"] }, kind: { type: "string" }, bedrooms: { type: "integer" } }, ["area", "purpose"]) },
   { name: "answer_question", description: "Send the admin's answer to a customer's waiting question (ids in the context).",
     parameters: obj({ question_id: { type: "integer" }, answer: { type: "string" } }, ["question_id", "answer"]) },
+  ...PLAN_TOOLS,
 ];
 const FUNCTIONS = TOOLS.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.parameters } }));
 
@@ -99,7 +101,7 @@ async function tellCustomer(row: NonNullable<Awaited<ReturnType<typeof viewingRo
   return result.ok ? "customer told on WhatsApp" : `could not message the customer (${result.error})`;
 }
 
-type AdminCtx = { contactId: number; download?: (mediaId: string) => Promise<{ data: Buffer; mime: string } | null> };
+type AdminCtx = { contactId: number; /** package changes made in one message are undone together */ batch?: string; download?: (mediaId: string) => Promise<{ data: Buffer; mime: string } | null> };
 
 /** Open requests that fit a listing (the matcher's suggestions), with the customer, for the admin's yes/no. */
 async function fitting(propertyId: number) {
@@ -120,6 +122,7 @@ function kindKey(v: unknown) {
 const kindMatches = (text: string, kind: string) => text.toLowerCase().includes(kind) || kindKey(text) === kind;
 
 export async function runAdminTool(name: string, input: Record<string, unknown>, ctx: AdminCtx = { contactId: 0 }): Promise<unknown> {
+  if (isPlanTool(name)) return runPlanTool(name, input, { via: "whatsapp", name: "Admin (WhatsApp)", batch: ctx.batch });
   const s = await botSettings();
   if (name === "show_instructions") {
     return { added_from_whatsapp: lines(s.adminRules).map((l, i) => `${i + 1}. ${l}`), never_say: lines(s.avoid).map((l, i) => `${i + 1}. ${l}`),
@@ -404,7 +407,7 @@ export async function adminAssistant(contactId: number, text: string, deps: { ch
   const history: ChatMessage[] = recent.reverse().slice(0, -1).filter((m) => m.body.trim())
     .map((m) => ({ role: m.direction === "in" ? "user" as const : "assistant" as const, content: m.body.slice(0, 1500) }));
   const messages: ChatMessage[] = [{ role: "system", content: `You are AQAR's control assistant on the admin's own WhatsApp. The admin manages the company's customer WhatsApp agent and its viewing calendar through you, in plain words (Arabic or English, voice notes arrive as 🎤 text).
-What you can do, with your tools: mark listings rented/sold/available, change prices, create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question.
+What you can do, with your tools: mark listings rented/sold/available, change prices, create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
 - Do what the admin asks with the tools, then confirm in one or two short lines what changed (in the admin's language), with line numbers or ids so they can undo it ("شيل القاعدة رقم 4").
 - Arabic replies in Omani (Muscat) style, short and friendly like a colleague ("تم، غيرت السعر", "ما عندك مواعيد باكر"), not formal Arabic. Never name tools, settings or fields (remove_instruction, kind avoid, waBotAvoid…): say it in plain words.
 - "Don't say / don't mention X" → add_instruction kind avoid. "Talk like / always / tell customers" → kind instruction. One rule per line: a clear short sentence keeping the admin's exact meaning and words (quote the word or phrase they named); never add anything they did not say, never merge or rewrite other lines. Then tell the admin the exact line you saved (saved_exactly) and its number.
@@ -417,12 +420,15 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - Listings are changed by their code (AQ-1001…): if the admin names one by type or area, find its code with our_listings first.
 - New listing: use only what the admin wrote (never invent rooms, size, price or features); write a short Arabic and English description from their words. Tell them the code and that it is a draft until they publish it.
 - Numbers and prices: give exactly what the tools return; never estimate.
-- Never name a listing, price, size, service, package or appointment that a tool did not return in this chat. To list properties use our_listings (and give their links). AQAR's services (photography, drone, marketing packages) cannot be booked from here: say so plainly.
+- Never name a listing, price, size, service, package or appointment that a tool did not return in this chat. To list properties use our_listings (and give their links). Photography, drone shoots and packages are ordered by owners on the website, not from this chat: say so plainly.
+- Marketing packages (الباقة الأساسية / المتقدمة / الاحترافية): answer and change them only with the package tools, never the listing tools. A change shows on the website and to customers' agent at once. Use only the admin's own numbers; never work out a price yourself (for "raise by 10%" use change_pct). If the admin did not say sale or rent, or how many days, and it matters, ask one short question. If a price is saved but customers don't see it yet, say so and ask if you should publish it. Say clearly what is shown to customers and what is internal. The agreements can only be changed on the website (Admin → Marketing packages).
 - This chat is for managing AQAR. If the admin writes like a customer to test the agent, answer briefly from the tools and remind them that customer testing needs another phone number (this number is the admin's).
 - Write like a person texting: short natural lines, no bold, no stars, no headings, no tables. When you list listings, give each one's link.
 - If unclear, ask one short question. Plain text, no markdown tables.` }, ...history, { role: "user", content: text }];
   const done: string[] = [];
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
+  const batch = `wa${Date.now()}`;
+  const lastBotText = String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
   let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false;
   for (let step = 0; step < 6; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
@@ -457,16 +463,17 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         continue;
       }
       // Said it changed something although no write tool went through: ask once to really do it, then say it wasn't done.
-      const WRITES = ["set_listing_price", "set_listing_status", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question"];
-      const claimsChange = /(تم إبلاغ|تم ابلاغ|بلغت|أبلغت|ابلغت|غيرت|غيّرت|تم تغيير|تم تعديل|عدلت|عدّلت|حدثت|حدّثت|تم تحديث|نقلت|تم نقل|ألغيت|الغيت|تم إلغاء|تم الغاء|سكرت|قفلت|أغلقت|اغلقت|تم إغلاق|تم اغلاق|فتحت|أوقفت|اوقفت|تم إيقاف|شغلت|شغّلت|تم تشغيل|أضفت|اضفت|تمت إضافة|تمت اضافة|حذفت|تم حذف|أرسلت|ارسلت|تم إرسال|تم ارسال|صار السعر|السعر الحين|\b(changed|updated|moved|cancelled|canceled|closed|reopened|added|removed|deleted|sent|set to|turned (on|off))\b)/i.test(reply);
+      const WRITES = ["set_listing_price", "set_listing_status", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", ...PLAN_WRITES];
+      const claimsChange = /(تم إبلاغ|تم ابلاغ|بلغت|أبلغت|ابلغت|غيرت|غيّرت|تم تغيير|تم تعديل|عدلت|عدّلت|حدثت|حدّثت|تم تحديث|نقلت|تم نقل|ألغيت|الغيت|تم إلغاء|تم الغاء|سكرت|قفلت|أغلقت|اغلقت|تم إغلاق|تم اغلاق|فتحت|أوقفت|اوقفت|تم إيقاف|شغلت|شغّلت|تم تشغيل|أضفت|اضفت|تمت إضافة|تمت اضافة|حذفت|تم حذف|أرسلت|ارسلت|تم إرسال|تم ارسال|صار السعر|السعر الحين|نشرت|تم نشر|أخفيت|اخفيت|تم إخفاء|تم اخفاء|رجعت|رجّعت|تراجعت|تم التراجع|\b(published|unpublished|hidden now|undone|renamed|changed|updated|moved|cancelled|canceled|closed|reopened|added|removed|deleted|sent|set to|turned (on|off))\b)/i.test(reply);
       const wrote = calls_made.some((c) => WRITES.includes(c.name));
       if (claimsChange && !wrote && !dealRefused && !failedTool && !/(مشكلة|خطأ|ما تم|لم يتم|ما قدرت|لم أستطع|not done|couldn'?t|could not|\?|؟)/i.test(reply)) {
         if (!fakeFixed) {
           fakeFixed = true;
-          messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) You said it was changed, but no tool made the change: nothing has changed yet. Call the right tool now (e.g. set_listing_price with the code from our_listings), or tell the admin plainly it was not done and why." });
+          messages.push({ role: "assistant", content: reply }, { role: "user", content: `(system) You said it was changed, but no tool made the change: nothing has changed yet. Call the right tool now (${PLAN_TALK.test(text) ? "e.g. set_plan_price or edit_plan" : "e.g. set_listing_price with the code from our_listings"}), or tell the admin plainly it was not done and why.` });
           continue;
         }
-        reply = "ما تم التغيير، ما قدرت أنفذه من هنا. جرب تكتب الطلب مع رمز العقار، مثلًا: «غير سعر AQ-1001 إلى 220».";
+        reply = PLAN_TALK.test(text) ? "ما تم التغيير، ما قدرت أنفذه. اكتب لي الباقة والغرض والمدة، مثلًا: «غير سعر الباقة الأساسية للبيع 30 يوم إلى 300»."
+          : "ما تم التغيير، ما قدرت أنفذه من هنا. جرب تكتب الطلب مع رمز العقار، مثلًا: «غير سعر AQ-1001 إلى 220».";
       }
       // Asked for a clear action and answered without doing it ("سيتم تغيير…، هل تريد…؟", "I'll look for them first"):
       // push once to really do it with the tool.
@@ -476,10 +483,14 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       const wantsSend = /(ارسل|أرسل|ابعث|send)[^\n]{0,40}(للعملاء|العملاء|عملاء|الزبائن|customers|clients)/i.test(text)
         || (YES.test(text) && /(العملاء|عملاء|الزبائن|customers|clients)/i.test(lastBot) && /(ارسل|أرسل|ابعث|send|ابحث|أبحث|look|find)/i.test(`${text} ${lastBot}`));
       const has = (...n: string[]) => calls_made.some((c) => n.includes(c.name));
-      const need = wantsPrice && !has("set_listing_price") ? "price" : wantsSend && !has("matching_customers", "send_listing") ? "send" : null;
+      // "Change the Basic package price" is about the packages; a question back (which period?) is a fine answer there.
+      const planPrice = PLAN_TALK.test(text) && !/AQ-\d/i.test(text);
+      const need = wantsPrice && planPrice ? (has(...PLAN_WRITES) || /[؟?]/.test(reply) ? null : "plan") : wantsPrice && !has("set_listing_price") ? "price" : wantsSend && !has("matching_customers", "send_listing") ? "send" : null;
       if (need && !pushed && !failedTool && !fakeFixed && !dealRefused) {
         pushed = true;
-        messages.push({ role: "assistant", content: reply }, { role: "user", content: need === "price"
+        messages.push({ role: "assistant", content: reply }, { role: "user", content: need === "plan"
+          ? "(system) The admin asked you to change a marketing package price. Do it now with set_plan_price (the package, sale or rent, the days, and the admin's own number), then confirm in one line. If the message does not say sale or rent, or the days, ask that one question."
+          : need === "price"
           ? "(system) The admin asked you to change that price, and has not been asked anything else. Do it now: find the listing's code with our_listings if you don't have it, call set_listing_price with the new price, then confirm in one line. Only ask a question if several listings match."
           : "(system) The admin wants this listing sent to matching customers. Do it now: find its code with our_listings if needed, call matching_customers, and show the names. If the admin already saw those names and said yes, call send_listing with admin_confirmed true. Never say nobody matches without calling matching_customers." });
         continue;
@@ -521,17 +532,25 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       const langRule = call.function.name === "add_instruction" && (LANG_RULE.test(text) || LANG_RULE.test(String(input.text ?? "")));
       // A write the admin's message didn't ask for ("ايه ارسل" → also created a listing, removed a rule…) is refused.
       const asked = WRITE_INTENT[call.function.name];
-      const unasked = !!asked && !asked.test(text) && !(call.function.name === "send_listing" && YES.test(text));
-      const tooMany = !!asked && !unasked && calls_made.filter((c) => WRITE_INTENT[c.name]).length >= 3;
+      const planWrite = PLAN_WRITES.includes(call.function.name);
+      const unasked = planWrite ? !planWriteAsked(call.function.name, text, lastBotText) : !!asked && !asked.test(text) && !(call.function.name === "send_listing" && YES.test(text));
+      const tooMany = planWrite ? calls_made.filter((c) => PLAN_WRITES.includes(c.name)).length >= 12 : !!asked && !unasked && calls_made.filter((c) => WRITE_INTENT[c.name]).length >= 3;
+      // "Change the Basic package price": never a listing's price; and package numbers are the admin's own, never worked out by the model.
+      const wrongKind = call.function.name === "set_listing_price" && PLAN_TALK.test(text) && !/AQ-\d/i.test(text);
+      const notSaid = planWrite ? numbersNotSaid(input, [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? ""))].join(" ")) : [];
       const out = unasked || tooMany
         ? { error: "Not done: the admin did not ask for this change in this message. Do only what the admin asked; never change rules, listings, viewings or the agent on your own." }
+        : wrongKind
+        ? { error: "Not done: the admin is talking about a marketing package, not a listing. Use set_plan_price." }
+        : notSaid.length
+        ? { error: `Not done: the admin did not write this number (${notSaid.join(", ")}). Use only the numbers in the admin's message, change_pct for a percentage, or use_calculated; or ask.` }
         : langRule
         ? { error: "Not saved: the agent always replies in each customer's own language (a fixed rule), so a rule can't force one language. Tell the admin that in their language (Omani style), and that nothing was saved." }
         : fakeDeal
         ? { error: "Not saved: a rule can't make the agent tell customers about a discount or offer, because the listings don't show it and it would be untrue. Tell the admin (in Arabic) to change the listing's price instead (e.g. 'غير سعر AQ-1001 إلى 180'), and that nothing was saved." }
         : call.function.name === "answer_question" && fromAdmin < 0.3
         ? { error: "Not sent: the admin did not write this answer. Never answer a customer by yourself; only pass on the admin's own words when the admin is answering that question." }
-        : await (deps.tool ? deps.tool(call.function.name, input) : runAdminTool(call.function.name, input, { contactId, download: deps.download })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
+        : await (deps.tool ? deps.tool(call.function.name, input) : runAdminTool(call.function.name, input, { contactId, download: deps.download, batch })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
       done.push(call.function.name);
       // Only what really went through counts as done (a refused rule was not saved).
       if (!(out && typeof out === "object" && "error" in out)) calls_made.push({ name: call.function.name, input });

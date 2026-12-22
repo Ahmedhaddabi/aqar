@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { reassignOverdue } from "@/lib/assign";
 import { notifyLateJobs, notifyLateReplies } from "@/lib/jobs";
 import { runDailyReminders } from "@/lib/messages";
+import { runPlanOrders } from "@/lib/plan-orders";
 import { warmNearby } from "@/lib/nearby";
 import { sendWeeklyReport } from "@/lib/weekly";
 
@@ -14,5 +15,6 @@ export async function GET(request: Request) {
   }
   return NextResponse.json({ ok: true, sent: await runDailyReminders(), lateJobs: await notifyLateJobs(), lateReplies: await notifyLateReplies(),
     reassigned: await reassignOverdue(), weeklyReport: await sendWeeklyReport(),
+    planOrders: await runPlanOrders().catch((e) => { console.error("plan orders:", (e as Error).message); return null; }),
     nearby: await warmNearby().catch(() => null) });
 }

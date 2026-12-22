@@ -33,6 +33,7 @@ export default async function AdminAppLayout({ children }: { children: ReactNode
     ...(office ? [
       { label: n.propsSite, items: [
         { href: "/admin/listings", label: n.listings, icon: "building" },
+        { href: "/admin/plans", label: n.plans, icon: "cash" },
         { href: "/admin/site", label: n.site, icon: "globe" },
       ] },
       { label: n.insights, items: [

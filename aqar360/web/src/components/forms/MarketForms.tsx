@@ -139,7 +139,8 @@ function MarketingForm({ lang, dict, config }: Props) {
   );
 }
 
-function ContentForm({ lang, dict, config }: Props) {
+/** `plain`: photos and video only, without the older content packages (used next to the marketing packages). */
+export function ContentForm({ lang, dict, config, plain }: Props & { plain?: boolean }) {
   const f = dict.form;
   const t = dict.site.mk;
   const m = dict.site.market;
@@ -147,13 +148,13 @@ function ContentForm({ lang, dict, config }: Props) {
   const [pkg, setPkg] = useState(m.packages[1]?.name ?? "");
   const { state, errors, onSubmit, onStart } = useIntakeForm("property", SPEC, f, { request_type: "content" }, (p, form) => ({
     ...p, request_type: "Content Only", accuracy_declaration: true, location_details: wilayatOf(form) || undefined,
-    description: [fill(m.packageNote, { name: pkg }), p.description].filter(Boolean).join("\n"),
+    description: [plain ? "Photos and video only" : fill(m.packageNote, { name: pkg }), p.description].filter(Boolean).join("\n"),
   }));
   if (state.status === "done") return <FormSuccess lang={lang} dict={dict} result={state.result} />;
   return (
     <form className="intake mk" onFocus={onStart} onSubmit={onSubmit}>
       {state.status === "error" && <div className="form-error" role="alert">{state.message}</div>}
-      <Step n={1} title={t.choosePackage} />
+      {!plain && <><Step n={1} title={t.choosePackage} />
       <div className="pkgs2" role="radiogroup">
         {m.packages.map((p) => (
           <button key={p.id} type="button" role="radio" aria-checked={pkg === p.name} className={pkg === p.name ? "pk2 on" : "pk2"} onClick={() => setPkg(p.name)}>
@@ -162,16 +163,16 @@ function ContentForm({ lang, dict, config }: Props) {
           </button>
         ))}
       </div>
-      <p className="fine" style={{ margin: "12px 0 0" }}>{m.note}</p>
+      <p className="fine" style={{ margin: "12px 0 0" }}>{m.note}</p></>}
 
-      <Step n={2} title={t.property} />
+      <Step n={plain ? 1 : 2} title={t.property} />
       <div className="fields three">
         <SelectInput name="property_type" label={f.propertyType} errors={errors} required placeholder={f.select} options={types} labelOf={(v) => optionLabel(dict, v)} />
         <Place lang={lang} dict={dict} config={config} errors={errors} />
       </div>
       <Field name="description" label={t.describe} errors={errors}><input id="description" name="description" maxLength={2000} placeholder={t.describeHint} /></Field>
 
-      <ContactAndConsent lang={lang} dict={dict} config={config} errors={errors} noEmail legend={<Step n={3} title={t.details} />} />
+      <ContactAndConsent lang={lang} dict={dict} config={config} errors={errors} noEmail legend={<Step n={plain ? 2 : 3} title={t.details} />} />
       <button className="btn primary" type="submit" disabled={state.status === "submitting"}>{state.status === "submitting" ? f.submitting : t.book}</button>
     </form>
   );

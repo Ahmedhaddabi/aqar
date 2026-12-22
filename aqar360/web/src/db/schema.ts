@@ -991,3 +991,168 @@ export const agentRuns = pgTable("agent_runs", {
   finishedAt: timestamp("finished_at", { withTimezone: true }),
   stats: jsonb("stats").$type<Record<string, number>>().notNull().default({}),
 });
+
+// ---- Marketing plans for property owners (client brief V5) --------------------------------------------------------
+// Customers only ever see what lib/plans.ts → publicPlans() returns. Production prices, supplier fees and notes are internal.
+export const PLAN_KEYS = ["basic", "advanced", "premium"] as const;
+export type PlanKey = (typeof PLAN_KEYS)[number];
+export const PLAN_PURPOSES = ["sale", "rent"] as const;
+export type PlanPurpose = (typeof PLAN_PURPOSES)[number];
+export const PLAN_DAYS = [30, 60, 90] as const;
+/** paid = we pay for ads there; listing = a listing that may carry a fee; organic = free post; custom = quoted separately, never public. */
+export const CHANNEL_MODES = ["paid", "listing", "organic", "custom", "none"] as const;
+export type ChannelMode = (typeof CHANNEL_MODES)[number];
+export type PlanFeature = { id: string; ar: string; en: string; public: boolean };
+
+export const marketingPlans = pgTable("marketing_plans", {
+  id: serial("id").primaryKey(),
+  key: text("key").$type<PlanKey>().notNull().unique(),
+  nameAr: text("name_ar").notNull(),
+  nameEn: text("name_en").notNull(),
+  taglineAr: text("tagline_ar").notNull().default(""),
+  taglineEn: text("tagline_en").notNull().default(""),
+  public: boolean("public").notNull().default(false),
+  sort: integer("sort").notNull().default(0),
+  features: jsonb("features").$type<PlanFeature[]>().notNull().default([]),
+  productionPrice: money("production_price"), // internal, one time
+  internalNote: text("internal_note").notNull().default(""),
+  updatedAt: updated(),
+});
+
+export const planChannels = pgTable("plan_channels", {
+  id: serial("id").primaryKey(),
+  key: text("key").notNull().unique(),
+  nameAr: text("name_ar").notNull(),
+  nameEn: text("name_en").notNull(),
+  public: boolean("public").notNull().default(true),
+  active: boolean("active").notNull().default(true),
+  purpose: text("purpose").$type<"both" | PlanPurpose>().notNull().default("both"),
+  modes: jsonb("modes").$type<Partial<Record<PlanKey, ChannelMode>>>().notNull().default({}),
+  // Internal supplier fees per 30 days (listing fee + promotion fee for the purpose).
+  currency: text("currency").$type<"OMR" | "USD">().notNull().default("OMR"),
+  listingFee: money("listing_fee"),
+  saleFee: money("sale_fee"),
+  rentFee: money("rent_fee"),
+  vatRate: numeric("vat_rate", { precision: 5, scale: 2, mode: "number" }).notNull().default(0),
+  vatIncluded: boolean("vat_included").notNull().default(true),
+  internalNote: text("internal_note").notNull().default(""),
+  sort: integer("sort").notNull().default(0),
+  updatedAt: updated(),
+});
+
+/** The final price of a package for one purpose and period. Customers see it only when `published`. */
+export const planPrices = pgTable("plan_prices", {
+  id: serial("id").primaryKey(),
+  planKey: text("plan_key").$type<PlanKey>().notNull().references(() => marketingPlans.key, { onDelete: "cascade", onUpdate: "cascade" }),
+  purpose: text("purpose").$type<PlanPurpose>().notNull(),
+  days: integer("days").notNull(),
+  total: money("total").notNull(),
+  published: boolean("published").notNull().default(false),
+  approvedBy: text("approved_by"),
+  approvedAt: timestamp("approved_at", { withTimezone: true }),
+  updatedAt: updated(),
+}, (t) => [uniqueIndex("plan_prices_unique").on(t.planKey, t.purpose, t.days)]);
+
+/** The marketing agreement (sale or rent). A draft is never shown to customers; approving one retires the version before it. */
+export const planTerms = pgTable("plan_terms", {
+  id: serial("id").primaryKey(),
+  purpose: text("purpose").$type<PlanPurpose>().notNull(),
+  version: integer("version").notNull(),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  status: text("status").$type<"draft" | "approved" | "retired">().notNull().default("draft"),
+  approvedBy: text("approved_by"),
+  approvedAt: timestamp("approved_at", { withTimezone: true }),
+  createdAt: created(),
+}, (t) => [uniqueIndex("plan_terms_unique").on(t.purpose, t.version)]);
+
+/** Every change to plans, prices, platforms and money settings, with the row before and after, so it can be undone. */
+export const planChanges = pgTable("plan_changes", {
+  id: serial("id").primaryKey(),
+  entity: text("entity").$type<"plan" | "channel" | "price" | "money" | "terms">().notNull(),
+  entityKey: text("entity_key").notNull(),
+  summary: text("summary").notNull(),
+  before: jsonb("before").$type<Record<string, unknown> | null>(),
+  after: jsonb("after").$type<Record<string, unknown> | null>(),
+  via: text("via").$type<"admin" | "whatsapp">().notNull().default("admin"),
+  byName: text("by_name").notNull().default(""),
+  batch: text("batch"), // changes made together (one save, one WhatsApp message) are undone together
+  undoneAt: timestamp("undone_at", { withTimezone: true }),
+  createdAt: created(),
+});
+
+export const ORDER_STAGES = ["new", "awaiting_payment", "details", "review", "matching", "production", "live", "paused", "done", "cancelled"] as const;
+export type OrderStage = (typeof ORDER_STAGES)[number];
+export const planOrderNumbers = pgSequence("plan_order_number_seq", { startWith: 1 });
+
+export const planOrders = pgTable("plan_orders", {
+  id: serial("id").primaryKey(),
+  number: text("number").notNull().unique(), // AQ-O-0001
+  contactId: integer("contact_id").notNull().references(() => contacts.id),
+  requestId: integer("request_id").references(() => requests.id, { onDelete: "set null" }),
+  propertyId: integer("property_id").references(() => properties.id, { onDelete: "set null" }),
+  invoiceId: integer("invoice_id").references(() => invoices.id, { onDelete: "set null" }),
+  renewalOf: integer("renewal_of").references((): AnyPgColumn => planOrders.id, { onDelete: "set null" }),
+  planKey: text("plan_key").$type<PlanKey>().notNull(),
+  purpose: text("purpose").$type<PlanPurpose>().notNull(),
+  days: integer("days").notNull(),
+  language: text("language").$type<"ar" | "en">().notNull().default("ar"),
+  total: money("total"), // the agreed final price; later price changes never touch it
+  snapshot: jsonb("snapshot").$type<Record<string, unknown>>().notNull().default({}), // what the customer was shown when ordering
+  stage: text("stage").$type<OrderStage>().notNull().default("new"),
+  stageAt: timestamp("stage_at", { withTimezone: true }).notNull().defaultNow(),
+  termsId: integer("terms_id").references(() => planTerms.id, { onDelete: "set null" }),
+  consents: jsonb("consents").$type<Record<string, unknown>>().notNull().default({}),
+  brief: jsonb("brief").$type<Record<string, unknown>>().notNull().default({}), // the short form
+  details: jsonb("details").$type<Record<string, unknown> | null>(), // the full form after payment
+  detailsAt: timestamp("details_at", { withTimezone: true }),
+  priceAdvice: jsonb("price_advice").$type<{ low: number; high: number; note?: string; sentAt?: string; choice?: "suggested" | "keep"; chosen?: number; chosenAt?: string } | null>(),
+  paidAt: timestamp("paid_at", { withTimezone: true }),
+  matchUntil: timestamp("match_until", { withTimezone: true }), // end of the 24-hour check with our own customers
+  liveAt: timestamp("live_at", { withTimezone: true }),
+  endsAt: timestamp("ends_at", { withTimezone: true }),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  closeReason: text("close_reason"),
+  availableConfirmedAt: timestamp("available_confirmed_at", { withTimezone: true }),
+  availableAskedAt: timestamp("available_asked_at", { withTimezone: true }),
+  internalNote: text("internal_note").notNull().default(""),
+  idempotencyKey: text("idempotency_key").unique(),
+  createdAt: created(),
+  updatedAt: updated(),
+}, (t) => [index("plan_orders_stage_idx").on(t.stage), index("plan_orders_contact_idx").on(t.contactId)]);
+
+export const planOrderEvents = pgTable("plan_order_events", {
+  id: serial("id").primaryKey(),
+  orderId: integer("order_id").notNull().references(() => planOrders.id, { onDelete: "cascade" }),
+  kind: text("kind").notNull(),
+  body: text("body").notNull().default(""),
+  public: boolean("public").notNull().default(false), // the owner sees it on their order page
+  byName: text("by_name").notNull().default(""),
+  data: jsonb("data").$type<Record<string, unknown>>().notNull().default({}),
+  createdAt: created(),
+}, (t) => [index("plan_order_events_order_idx").on(t.orderId)]);
+
+/** Things a person ticks off: start or stop each platform, shoot, edit, quality check. */
+export const planOrderTasks = pgTable("plan_order_tasks", {
+  id: serial("id").primaryKey(),
+  orderId: integer("order_id").notNull().references(() => planOrders.id, { onDelete: "cascade" }),
+  kind: text("kind").$type<"produce" | "start" | "stop">().notNull(),
+  channelKey: text("channel_key"),
+  titleAr: text("title_ar").notNull(),
+  titleEn: text("title_en").notNull(),
+  doneAt: timestamp("done_at", { withTimezone: true }),
+  doneBy: text("done_by"),
+  createdAt: created(),
+}, (t) => [uniqueIndex("plan_order_tasks_unique").on(t.orderId, t.kind, t.channelKey)]);
+
+export type ReportChannel = { key: string; reach?: number; views?: number; clicks?: number; messages?: number };
+export const planReports = pgTable("plan_reports", {
+  id: serial("id").primaryKey(),
+  orderId: integer("order_id").notNull().references(() => planOrders.id, { onDelete: "cascade" }),
+  fromDate: date("from_date").notNull(),
+  toDate: date("to_date").notNull(),
+  channels: jsonb("channels").$type<ReportChannel[]>().notNull().default([]), // numbers copied from each platform by staff
+  note: text("note").notNull().default(""),
+  published: boolean("published").notNull().default(false),
+  createdAt: created(),
+}, (t) => [uniqueIndex("plan_reports_unique").on(t.orderId, t.fromDate)]);

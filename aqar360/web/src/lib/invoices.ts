@@ -17,6 +17,10 @@ export async function recalcInvoice(invoiceId: number) {
   const status = paid >= inv.total - 0.0005 ? "paid" : paid > 0 ? "partly_paid" : inv.status === "draft" ? "draft" : "sent";
   await db.update(invoices).set({ status, updatedAt: new Date() }).where(eq(invoices.id, invoiceId));
   // Strategy §6: work is scheduled once the order is paid. Jobs are created once per invoice (no-op afterwards).
+  if (status === "paid") {
+    const { orderPaid } = await import("./plan-orders");
+    await orderPaid(invoiceId).catch((e) => console.error("plan order after payment failed:", (e as Error).message));
+  }
   if (status === "paid" || status === "partly_paid") {
     const { createJobsFromInvoice } = await import("./jobs");
     await createJobsFromInvoice(invoiceId).catch((e) => console.error("jobs from invoice failed:", (e as Error).message));

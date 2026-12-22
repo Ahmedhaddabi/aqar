@@ -4,7 +4,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 import { siteUrl } from "./config";
 
-type Kind = "invoice" | "receipt" | "job" | "portal" | "review" | "agreement";
+type Kind = "invoice" | "receipt" | "job" | "portal" | "review" | "agreement" | "plan";
 const sign = (kind: Kind, value: string) =>
   createHmac("sha256", process.env.AUTH_SECRET!).update(`${kind}:${value}`).digest("base64url").slice(0, 32);
 
@@ -51,3 +51,7 @@ export const validReviewLink = (contactId: number, ref: string, signature: strin
 /** An agreement to read and sign online. */
 export const agreementLink = (id: number) => link(`/doc/agreement/${id}?`, "agreement", String(id));
 export const validAgreementLink = (id: number, signature: string | undefined) => valid("agreement", String(id), signature);
+
+/** An owner's marketing order: status, agreement, payment, property details, price choice, reports and renewal. */
+export const planLink = (orderId: number) => link(`/portal/plan/${orderId}?`, "plan", String(orderId));
+export const validPlanLink = (orderId: number, signature: string | undefined) => valid("plan", String(orderId), signature);

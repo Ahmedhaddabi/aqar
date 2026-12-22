@@ -13,7 +13,7 @@ import { integrationConfig } from "./integrations";
 
 export const TEMPLATE_KEYS = ["received", "match_sent", "viewing_reminder", "still_searching", "request_expiring",
   "invoice_sent", "payment_reminder", "job_brief", "job_review", "not_selected", "portal_link", "viewing_booked",
-  "review_request", "agreement_sent"] as const;
+  "review_request", "agreement_sent", "plan_paid", "plan_update", "plan_available"] as const;
 export type TemplateKey = (typeof TEMPLATE_KEYS)[number];
 
 /** Draft wording (the customer edits it in Admin → Messages). Variables: {{name}}, {{number}}, {{link}}, … */
@@ -33,6 +33,18 @@ export const DEFAULT_TEMPLATES: Record<TemplateKey, Record<"ar" | "en", { subjec
   agreement_sent: {
     ar: { subject: "{{company}}: {{title}} للتوقيع", body: "مرحبا {{name}}،\nأرسلنا لك «{{title}}» ({{number}}). يمكنك قراءته وتوقيعه من هنا:\n{{link}}" },
     en: { subject: "{{company}}: {{title}} to sign", body: "Hello {{name}},\nWe have sent you \"{{title}}\" ({{number}}). You can read and sign it here:\n{{link}}" },
+  },
+  plan_paid: {
+    ar: { subject: "{{company}}: تم استلام دفعتك للطلب {{number}}", body: "شكراً لاختيارك عقار! تم استلام دفعتك للطلب رقم {{number}}. أكمل مواصفات عقارك وشروطه في الرابط الآمن حتى نبدأ تجهيز وتسويق عقارك.\n{{link}}" },
+    en: { subject: "{{company}}: payment received for order {{number}}", body: "Thank you for choosing AQAR! We received your payment for order {{number}}. Please complete your property details and terms at this secure link so we can start preparing and marketing it.\n{{link}}" },
+  },
+  plan_update: {
+    ar: { subject: "{{company}}: تحديث على طلبك {{number}}", body: "مرحبا {{name}}،\n{{update}}\nتابع طلبك من هنا: {{link}}" },
+    en: { subject: "{{company}}: an update on your order {{number}}", body: "Hello {{name}},\n{{update}}\nFollow your order here: {{link}}" },
+  },
+  plan_available: {
+    ar: { subject: "{{company}}: هل عقارك ما زال متاحا؟ ({{number}})", body: "مرحبا {{name}}،\nهل عقارك في الطلب {{number}} ما زال متاحا؟ أكّد لنا من هنا حتى نستمر في عرضه:\n{{link}}" },
+    en: { subject: "{{company}}: is your property still available? ({{number}})", body: "Hello {{name}},\nIs the property in your order {{number}} still available? Please confirm here so we keep offering it:\n{{link}}" },
   },
   viewing_booked: {
     ar: { subject: "{{company}}: تم حجز موعد المعاينة", body: "مرحبا {{name}}،\nتم تأكيد موعد معاينة {{property}} يوم {{when}}.\nيمكنك تغيير الموعد أو إلغاؤه من حسابك: {{portal}}" },
@@ -115,11 +127,11 @@ export async function sendStaffEmail(to: string, subject: string, body: string) 
 
 /** Queue-and-send one message. The same key never sends twice; missing consent or address is recorded, not an error. */
 type SendOpts = { key: string; template: TemplateKey; contactId: number; requestId?: number | null;
-  purpose: "request_updates" | "match_alerts" | "transactional"; vars: Record<string, string> };
+  purpose: "request_updates" | "match_alerts" | "transactional"; vars: Record<string, string>; noWhatsApp?: boolean };
 
 /** One customer message on every channel the customer agreed to: email always, WhatsApp when set up (strategy §8.2). */
 export async function sendMessage(opts: SendOpts) {
-  await Promise.all([sendEmail(opts), sendWhatsApp(opts).catch((e) => console.error("whatsapp send failed:", (e as Error).message))]);
+  await Promise.all([sendEmail(opts), opts.noWhatsApp ? undefined : sendWhatsApp(opts).catch((e) => console.error("whatsapp send failed:", (e as Error).message))]);
 }
 
 async function sendEmail(opts: SendOpts) {

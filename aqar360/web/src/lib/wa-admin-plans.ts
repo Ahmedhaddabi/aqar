@@ -1,0 +1,184 @@
+// The admin's WhatsApp tools for the marketing packages: see and change what customers see (names, contents, platforms,
+// prices), the internal costs behind them, undo, and follow the orders. Same functions as the admin page (lib/plans.ts),
+// so a change here shows on the website and in the customer agent at once.
+import type { ChannelMode, OrderStage, PlanKey, PlanPurpose } from "@/db/schema";
+
+import { siteUrl } from "./config";
+import { listOrders, moveOrder, orderByNumber, setOrderPrice, STAGE_NAMES } from "./plan-orders";
+import { addChannel, belowCost, calcPrice, type ChangeResult, editChannel, editFeature, editPlan, internalPlans, PLAN_KEYS, PLAN_PURPOSES, priceTable, publicPlans,
+  setMoney, setPrice, termsList, undoLast, type Who } from "./plans";
+
+const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required });
+const plan = { type: "string", enum: [...PLAN_KEYS], description: "basic = الأساسية, advanced = المتقدمة, premium = الاحترافية" };
+const mode = { type: "string", enum: ["paid", "listing", "organic", "none"], description: "paid ads, listing, free (organic) post, or not included" };
+export const PLAN_TOOLS = [
+  { name: "show_plans", description: "The marketing packages property owners buy: what customers see now (names, contents, platforms, published prices) and, separately, what is internal (costs, calculated prices, hidden items). The only source for anything about packages.",
+    parameters: obj({ detail: { type: "string", enum: ["customer_view", "prices", "costs"], description: "customer_view = contents and platforms; prices = all 18 prices; costs = production, platform fees, percentages" } }) },
+  { name: "set_plan_price", description: "Change, publish or hide the final price of a package. Give the new total in OMR, or change_pct (e.g. 10 or -5), or use_calculated. publish true = customers see it, false = hide it; leave publish out unless the admin said it.",
+    parameters: obj({ plan: { type: "string", enum: [...PLAN_KEYS, "all"] }, purpose: { type: "string", enum: ["sale", "rent", "both"] }, days: { type: "string", enum: ["30", "60", "90", "all"] },
+      total: { type: "number" }, change_pct: { type: "number" }, use_calculated: { type: "boolean" }, publish: { type: "boolean" } }, ["plan", "purpose", "days"]) },
+  { name: "edit_plan", description: "Change a package's name or short line, show or hide the whole package, or change its internal production price. Give only what changes.",
+    parameters: obj({ plan, name_ar: { type: "string" }, name_en: { type: "string" }, tagline_ar: { type: "string" }, tagline_en: { type: "string" }, visible: { type: "boolean" }, production_price: { type: "number" } }, ["plan"]) },
+  { name: "edit_plan_feature", description: "One line of what a package includes: add (give both languages, translating the admin's exact words), remove, edit, show or hide. feature = its number or text from show_plans.",
+    parameters: obj({ plan, action: { type: "string", enum: ["add", "remove", "edit", "show", "hide"] }, feature: { type: "string" }, text_ar: { type: "string" }, text_en: { type: "string" }, visible: { type: "boolean" } }, ["plan", "action"]) },
+  { name: "edit_plan_platform", description: "An ad platform of the packages (Snapchat, OpenSooq, Google…): in which package and how, sale or rent only, show or hide it, stop using it, or its internal fee per 30 days. add true for a new platform. Give only what changes.",
+    parameters: obj({ platform: { type: "string" }, add: { type: "boolean" }, name_ar: { type: "string" }, name_en: { type: "string" }, visible: { type: "boolean" }, in_use: { type: "boolean" }, for: { type: "string", enum: ["both", "sale", "rent"] },
+      in_basic: mode, in_advanced: mode, in_premium: mode, currency: { type: "string", enum: ["OMR", "USD"] }, listing_fee: { type: "number" }, sale_fee: { type: "number" }, rent_fee: { type: "number" }, vat_rate: { type: "number" }, vat_included: { type: "boolean" } }, ["platform"]) },
+  { name: "set_plan_costs", description: "Internal percentages behind the calculated prices: USD rate, percent added to USD costs, our management percent.",
+    parameters: obj({ usd_rate: { type: "number" }, usd_markup_pct: { type: "number" }, management_pct: { type: "number" } }) },
+  { name: "undo_plan_change", description: "Undo the last change to packages, prices, platforms or costs (everything from that one message).", parameters: obj({}) },
+  { name: "plan_orders", description: "Owners' package orders: open ones, one stage, or one order by its number (AQ-O-0001).",
+    parameters: obj({ number: { type: "string" }, stage: { type: "string", enum: Object.keys(STAGE_NAMES) } }) },
+  { name: "update_plan_order", description: "Set the agreed price of one new order, or move an order to its next stage (review, matching, production, live, paused, done, cancelled).",
+    parameters: obj({ number: { type: "string" }, price: { type: "number" }, stage: { type: "string", enum: Object.keys(STAGE_NAMES) }, reason: { type: "string" } }, ["number"]) },
+];
+export const PLAN_WRITES = ["set_plan_price", "edit_plan", "edit_plan_feature", "edit_plan_platform", "set_plan_costs", "undo_plan_change", "update_plan_order"];
+export const PLAN_READS = ["show_plans", "plan_orders"];
+export const isPlanTool = (name: string) => PLAN_WRITES.includes(name) || PLAN_READS.includes(name);
+
+/** The admin is talking about the packages (not about a listing). */
+export const PLAN_TALK = /(باق[ةه]|الباقات|باقات|(ال)?(أساسي|اساسي)[ةه]|(ال)?متقدم[ةه]|(ال)?احترافي[ةه]|بريميوم|بيسك|ادفانس|أدفانس|\b(plans?|packages?|basic|advanced|premium)\b|AQ-O-?\d)/i;
+const PLAN_AREA = new RegExp(`${PLAN_TALK.source}|(منص[ةه]|منصات|سناب|يوتيوب|جوجل|قوقل|السوق المفتوح|عمان ريل|تيك توك|دوبيزل|لينكد|انستا|إنستا|فيسبوك|تكلف|تكاليف|رسوم|دولار|نسبة الإدارة|نسبة الادارة|سعر الإنتاج|سعر الانتاج|طلب)|\\b(platforms?|snap(chat)?|youtube|google|opensooq|oman ?real|tiktok|dubizzle|linkedin|instagram|facebook|costs?|fees?|usd|dollar|management|production|orders?)\\b`, "i");
+const PLAN_VERB = /(غي[ّ]?ر|عد[ّ]?ل|خل|حط|نز[ّ]?ل|ارفع|رفع|زيد|زو[ّ]?د|نق[ّ]?ص|قل[ّ]?ل|خف[ّ]?ض|انشر|نشر|ينشر|تنشر|اعرض|يظهر|تظهر|اظهر|أظهر|بي[ّ]?ن|اخف|أخف|خف[يِ]|شيل|احذف|امسح|ضيف|أضف|اضف|بد[ّ]?ل|سم[ّ]?|رج[ّ]?ع|تراجع|الغ|ألغ|شغ[ّ]?ل|وق[ّ]?ف|أوقف|اوقف|انقل|ابدأ|ابدا|ابدي|كن?سل|سو[ّ]?|اعتمد|استخدم|صار|يصير|\b(change|set|make|update|raise|lower|increase|decrease|publish|unpublish|show|hide|add|remove|delete|rename|call|undo|revert|cancel|start|stop|move|use|put)\b)/i;
+/** "سعر الأساسية 300": a bare statement with the new number is a change; a question never is. */
+const STATES = /(سعر|السعر|price|رسوم|نسب[ةه]|دولار|dollar|rate|fee|cost)[^\n]*[\d٠-٩]/i;
+const QUESTION = /([؟?]|(?<![\p{L}])(كم|بكم|ايش|شو|ويش|هل|متى)(?![\p{L}])|\b(what|how much|which|when)\b)/iu;
+const YES = /^\s*(اي|إي|ايه|إيه|ايوه|أيوه|نعم|اوكي|أوكي|تمام|يلا|اوك|زين|ok|okay|yes|yep|sure|go ahead|publish)(?![\p{L}])/iu;
+const UNDO = /(تراجع|رج[ّ]?ع|الغ|ألغ|ارجع|undo|revert|back|cancel)/i;
+/** Did the admin's own message ask for a package change? A short "yes" or "make it 330" counts after a message about packages. */
+export function planWriteAsked(name: string, text: string, lastBot: string) {
+  if (name === "undo_plan_change") return UNDO.test(text) || (YES.test(text) && UNDO.test(lastBot));
+  const about = PLAN_AREA.test(text) || PLAN_AREA.test(lastBot);
+  return about && (PLAN_VERB.test(text) || YES.test(text) || (STATES.test(text) && !QUESTION.test(text)) || (/^\s*[\d٠-٩.,٬]+\s*(ريال|omr|%|٪)?\s*$/i.test(text) && /[؟?]/.test(lastBot)));
+}
+const latin = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/٫/g, ".").replace(/(\d)[,٬](?=\d{3})/g, "$1");
+/** Money and percentages must be the admin's own numbers, never the model's: returns the ones they did not write. */
+export function numbersNotSaid(input: Record<string, unknown>, said: string) {
+  const mine = (latin(said).match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+  return ["total", "change_pct", "production_price", "listing_fee", "sale_fee", "rent_fee", "vat_rate", "usd_rate", "usd_markup_pct", "management_pct", "price"]
+    .filter((k) => typeof input[k] === "number" && !mine.some((n) => Math.abs(n - Math.abs(input[k] as number)) < 0.0005));
+}
+
+const out = (r: ChangeResult) => (r.ok ? { ok: true, changed: r.summary } : { error: `Nothing was changed: ${r.error}` });
+async function customerView(keys: PlanKey[]) {
+  const plans = await publicPlans("ar");
+  return keys.map((k) => plans.find((p) => p.key === k)).map((p, i) => (p ? { package: p.name, includes: p.features, prices: p.prices.length ? p.prices.map((x) => `${x.purpose} ${x.days} days: ${x.total} OMR`) : "no price shown: 'the price depends on your property'" }
+    : { package: keys[i], note: "hidden: customers do not see this package" }));
+}
+
+export async function runPlanTool(name: string, input: Record<string, unknown>, who: Who): Promise<unknown> {
+  const str = (k: string) => (typeof input[k] === "string" ? (input[k] as string).trim() : undefined) || undefined;
+  const num = (k: string) => (typeof input[k] === "number" && Number.isFinite(input[k]) ? (input[k] as number) : undefined);
+  const bool = (k: string) => (typeof input[k] === "boolean" ? (input[k] as boolean) : undefined);
+  if (name === "show_plans") {
+    const detail = str("detail") ?? "customer_view";
+    const { plans, channels, money } = await internalPlans();
+    const page = `${siteUrl}/ar/market-my-property`;
+    if (detail === "prices") {
+      const rows = await priceTable();
+      return { prices_omr: rows.map((r) => `${r.plan} ${r.purpose} ${r.days} days: ${r.total == null ? "no price set" : `${r.total} (${r.published && plans.find((p) => p.key === r.plan)?.public ? "customers see it" : "hidden from customers"})`}; calculated cost ${r.calculated ?? "not possible yet"} (internal)`),
+        published_below_cost: belowCost(rows).map((r) => `${r.plan} ${r.purpose} ${r.days}`), page };
+    }
+    if (detail === "costs") {
+      const missing = [...new Set(plans.flatMap((p) => PLAN_PURPOSES.flatMap((x) => { const c = calcPrice(p, channels, money, x, 30); return [...c.missing, ...c.notIncluded.map((n) => `${n} fee (not in the calculated price)`)]; })))];
+      return { internal_never_shown_to_customers: true, production_once_omr: Object.fromEntries(plans.map((p) => [p.key, p.productionPrice])), usd_rate: money.usdRate, usd_markup_pct: money.usdMarkupPct, management_pct: money.managementPct,
+        platforms_per_30_days: channels.filter((c) => c.active).map((c) => `${c.nameEn}: ${[c.listingFee != null && `listing ${c.listingFee}`, c.saleFee != null && `sale ${c.saleFee}`, c.rentFee != null && `rent ${c.rentFee}`].filter(Boolean).join(", ") || "no fee entered"} ${c.currency}${c.vatRate ? `, VAT ${c.vatRate}% ${c.vatIncluded ? "included" : "added"}` : ""}`), missing };
+    }
+    const terms = await termsList();
+    return { packages: plans.map((p) => ({ key: p.key, name: `${p.nameAr} / ${p.nameEn}`, customers_see_it: p.public, tagline: p.taglineAr,
+      includes: p.features.map((f, i) => `${i + 1}. ${f.ar} / ${f.en}${f.public ? "" : " (internal, hidden)"}`),
+      platforms: channels.filter((c) => c.active && c.modes[p.key]).map((c) => `${c.nameEn}: ${c.modes[p.key]}${c.purpose === "both" ? "" : ` (${c.purpose} only)`}${c.public ? "" : " (hidden)"}`) })),
+      agreements: (["sale", "rent"] as const).map((x) => `${x}: ${terms.some((t) => t.purpose === x && t.status === "approved") ? "in force" : "still a draft, owners cannot pay online yet"}`), page };
+  }
+  if (name === "set_plan_price") {
+    const keys = (input.plan === "all" ? [...PLAN_KEYS] : [input.plan]) as PlanKey[];
+    const purpose = String(input.purpose) as PlanPurpose | "both";
+    const days = input.days === "all" ? "all" as const : Number(input.days);
+    const pct = num("change_pct"), total = num("total"), calculated = bool("use_calculated");
+    if ([pct, total, calculated || undefined].filter((x) => x !== undefined).length > 1) return { error: "Give one of: a new price, a percentage, or the calculated price." };
+    if (total !== undefined && (keys.length > 1 || days === "all")) return { error: "One price for several packages or periods looks wrong: ask the admin which package and how many days (30, 60 or 90) this price is for." };
+    const batch = who.batch ?? `p${Date.now()}`;
+    const changes: string[] = [], warnings: string[] = [], problems: string[] = [];
+    const rows = pct !== undefined ? await priceTable() : [];
+    if (pct !== undefined && (pct < -90 || pct > 200 || pct === 0)) return { error: "that percentage is not possible" };
+    for (const k of keys) {
+      const jobs = pct === undefined ? [{ purpose, days, total }] : rows.filter((r) => r.plan === k && r.total != null && (purpose === "both" || r.purpose === purpose) && (days === "all" || r.days === days))
+        .map((r) => ({ purpose: r.purpose as PlanPurpose | "both", days: r.days as number | "all", total: Math.round(r.total! * (1 + pct / 100) * 1000) / 1000 }));
+      if (!jobs.length) problems.push(`${k}: no price is set yet, so there is nothing to change by a percentage`);
+      for (const j of jobs) {
+        const r = await setPrice({ plan: k, purpose: j.purpose, days: j.days, total: j.total, useCalculated: calculated, publish: bool("publish") }, { ...who, batch });
+        if (!r.ok) problems.push(r.error); else { changes.push(...r.changes.map((c) => (c.ok ? c.summary : c.error))); warnings.push(...r.warnings); }
+      }
+    }
+    if (!changes.length) return { error: `Nothing was changed: ${[...new Set(problems)].join("; ")}` };
+    const now = (await priceTable()).filter((r) => keys.includes(r.plan) && (purpose === "both" || r.purpose === purpose) && (days === "all" || r.days === days));
+    const hidden = now.filter((r) => r.total != null && !r.published);
+    return { ok: true, changed: changes, ...(problems.length ? { not_changed: problems } : {}), ...(warnings.length ? { warn_the_admin: warnings } : {}),
+      ...(hidden.length ? { customers_do_not_see_it_yet: `${hidden.length} price(s) are saved but hidden. Tell the admin, and ask if they should be published for customers now.` } : { customers_see: await customerView(keys) }), old_orders: "keep the price they were made with" };
+  }
+  if (name === "edit_plan") {
+    const r = await editPlan(String(input.plan), { nameAr: str("name_ar"), nameEn: str("name_en"), taglineAr: str("tagline_ar"), taglineEn: str("tagline_en"), public: bool("visible"), productionPrice: num("production_price") }, who);
+    return { ...out(r), ...(r.ok ? { customers_see: await customerView([input.plan as PlanKey]), ...(num("production_price") !== undefined ? { note: "The production price is internal. Published prices did not change." } : {}) } : {}) };
+  }
+  if (name === "edit_plan_feature") {
+    const r = await editFeature(String(input.plan), { action: input.action as "add", feature: str("feature"), ar: str("text_ar"), en: str("text_en"), public: bool("visible") }, who);
+    return { ...out(r), ...(r.ok ? { customers_see: await customerView([input.plan as PlanKey]) } : {}) };
+  }
+  if (name === "edit_plan_platform") {
+    const modes = Object.fromEntries(PLAN_KEYS.filter((k) => str(`in_${k}`)).map((k) => [k, str(`in_${k}`) as ChannelMode]));
+    const patch = { nameAr: str("name_ar"), nameEn: str("name_en"), public: bool("visible"), active: bool("in_use"), purpose: str("for") as "both" | undefined, currency: str("currency") as "OMR" | undefined,
+      listingFee: num("listing_fee"), saleFee: num("sale_fee"), rentFee: num("rent_fee"), vatRate: num("vat_rate"), vatIncluded: bool("vat_included"), ...(Object.keys(modes).length ? { modes } : {}) };
+    const before = await priceTable();
+    const r = input.add === true ? await addChannel(str("name_ar") ?? str("platform") ?? "", str("name_en") ?? str("platform") ?? "", patch, who) : await editChannel(String(input.platform ?? ""), patch, who);
+    return { ...out(r), ...(r.ok ? await moved(before) : {}) };
+  }
+  if (name === "set_plan_costs") {
+    const patch = Object.fromEntries(([["usdRate", num("usd_rate")], ["usdMarkupPct", num("usd_markup_pct")], ["managementPct", num("management_pct")]] as const).filter(([, v]) => v !== undefined));
+    if (!Object.keys(patch).length) return { error: "nothing to change" };
+    const before = await priceTable();
+    const r = await setMoney(patch, who);
+    return { ...out(r), ...(r.ok ? await moved(before) : {}) };
+  }
+  if (name === "undo_plan_change") {
+    const r = await undoLast(who);
+    return r.ok ? { ok: true, undone: r.undone } : { error: `Nothing was changed: ${r.error}` };
+  }
+  if (name === "plan_orders") {
+    const line = (o: Awaited<ReturnType<typeof listOrders>>[number]) => ({ number: o.o.number, owner: o.name, package: o.o.planKey, purpose: o.o.purpose, days: o.o.days, stage: STAGE_NAMES[o.o.stage].ar, total_omr: o.o.total, listing: o.code, page: `${siteUrl}/admin/plans/orders/${o.o.id}` });
+    if (str("number")) {
+      const one = await orderByNumber(str("number")!);
+      const row = one && (await listOrders({ limit: 1000 })).find((r) => r.o.id === one.id);
+      return row ? line(row) : { error: `no order with number ${str("number")}` };
+    }
+    const rows = await listOrders(str("stage") ? { stage: str("stage") as OrderStage } : { open: true });
+    return { count: rows.length, orders: rows.slice(0, 12).map(line), ...(rows.length > 12 ? { more: rows.length - 12 } : {}) };
+  }
+  if (name === "update_plan_order") {
+    const order = await orderByNumber(str("number") ?? "");
+    if (!order) return { error: `Nothing was changed: no order with number ${str("number") ?? ""} (see plan_orders)` };
+    const price = num("price"), stage = str("stage") as OrderStage | undefined;
+    if (price === undefined && !stage) return { error: "say the price or the new stage" };
+    const result: Record<string, unknown> = { ok: true, number: order.number };
+    if (price !== undefined) {
+      const r = await setOrderPrice(order.id, price, who.name || "Admin (WhatsApp)");
+      if (!r.ok) return { error: `Nothing was changed: ${r.error}` };
+      result.price_omr = price;
+      result.owner = r.terms_ready ? "can now accept it and pay on their order page" : "sees the price once the agreement is in force (Admin → Marketing packages → Agreements)";
+    }
+    if (stage) {
+      const r = await moveOrder(order.id, stage, who.name || "Admin (WhatsApp)", str("reason") ?? "");
+      if (!r.ok) return price !== undefined ? { ...result, stage_not_changed: r.error } : { error: `Nothing was changed: ${r.error}` };
+      Object.assign(result, { was: STAGE_NAMES[order.stage].ar, now: STAGE_NAMES[stage].ar }, r.note ? { note: r.note } : {});
+    }
+    return result;
+  }
+  return { error: "unknown tool" };
+}
+
+/** After a cost change: published prices never move by themselves; say which calculated ones did. */
+async function moved(before: Awaited<ReturnType<typeof priceTable>>) {
+  const after = await priceTable();
+  const n = after.filter((r, i) => r.calculated !== before[i]?.calculated).length;
+  const low = belowCost(after);
+  return { ...(n ? { calculated_prices_changed: n, published_prices: "unchanged; the admin decides if they change" } : {}), ...(low.length ? { warn_the_admin: `published below cost: ${low.map((r) => `${r.plan} ${r.purpose} ${r.days} days (${r.total} < ${r.calculated})`).slice(0, 6).join(", ")}` } : {}) };
+}

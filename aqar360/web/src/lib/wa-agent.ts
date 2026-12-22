@@ -24,6 +24,8 @@ import { nearbyPlaces } from "./nearby";
 import { notify } from "./notify";
 import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
+import { aboutPlans, availabilityReply, ownOrders, planAnswer } from "./wa-agent-plans";
+import { plansText, publicPlans } from "./plans";
 import { bookForChat, freeSlots, muscatDay, viewingRules } from "./viewings";
 import { adminPhone, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, waReady, windowOpen } from "./whatsapp";
 
@@ -1519,6 +1521,20 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const lang = languageOf((latest.match(/\p{L}/gu) ?? []).length >= 6 ? latest : withWords.slice(-2).join(" ") || " ");
   if (state.language !== lang) await savePrefs(contactId, {}, lang);
   const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [], lastAsk: lastIn.body.replace(/^🎤\s*/, "") };
+  /** Sends the finished reply, keeps it as a draft for staff, or (dry run) only returns it. */
+  const phone = contact.phone;
+  const finish = async (text: string): Promise<AgentResult> => {
+    if (ctx.guard?.length && !deps.dryRun) console.warn(`wa agent guard (contact ${contactId}):`, ctx.guard.join(" | ").slice(0, 900));
+    if (deps.dryRun) return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, tools: ctx.used, reason: ctx.handedOver ?? undefined, guard: ctx.guard };
+    await markAnswered(contactId, lastIn.id);
+    if (s.mode === "approve") {
+      await db.insert(waMessages).values({ contactId, direction: "out", phone: phone, body: text, status: "draft", bot: true, media: ctx.photos });
+      await tellStaff(ctx, "wa_draft", `${contact.name}: the WhatsApp agent drafted a reply`, `wa_draft:${lastIn.id}`);
+      return { status: ctx.handedOver ? "handover" : "draft", text, photos: ctx.photos.length, guard: ctx.guard };
+    }
+    await deliver(contactId, phone, text, ctx.photos, null);
+    return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, guard: ctx.guard };
+  };
   // Registers the customer's search from what they wrote (when the model said or was asked to, but never called the tool).
   // Rent and sale are never mixed: listings of the other kind in a reply to a rent-only (or buy-only) customer.
   const wrongPurpose = (text: string) => {
@@ -1568,6 +1584,34 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   })();
   if (!turns.length || turns[turns.length - 1].role !== "user") return skip("nothing_to_answer");
 
+  // The marketing packages owners buy, and an owner's own order: answered on their own path, from the public view only
+  // (lib/wa-agent-plans.ts). Everything below is about listings.
+  const [plans, orders] = await Promise.all([publicPlans(lang).catch(() => []), ownOrders(contactId).catch(() => [])]);
+  const ourLast = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
+  if ((plans.length || orders.length) && !WANTS_HUMAN.test(ctx.lastAsk ?? "")) {
+    const askPlans = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
+    let reply = await availabilityReply(ctx.lastAsk ?? "", ourLast, orders, lang, !!deps.dryRun);
+    if (!reply && aboutPlans(ctx.lastAsk ?? "", ourLast, plans, orders)) {
+      const vRow = deps.verify === undefined ? (await db.select().from(settings).where(inArray(settings.key, ["waAgentVerify", "waAgentVerifyModel"]))) : [];
+      const verify = deps.verify ?? (!deps.chat && vRow.find((r) => r.key === "waAgentVerify")?.value !== false);
+      const vModel = String(vRow.find((r) => r.key === "waAgentVerifyModel")?.value ?? "").trim() || model;
+      try {
+        const r = await planAnswer({ ask: ctx.lastAsk ?? "", turns, lang, plans, orders, rules: s, approved: await knowledge("all") }, {
+          ask: async (messages) => (await askPlans({ model, messages, max_tokens: 900, temperature: 0.3, provider: { require_parameters: true } })).choices?.[0]?.message?.content ?? "",
+          team: (question, summary) => runTool("ask_team", { question: question.slice(0, 500), summary }, ctx).catch(() => null),
+          verify: verify ? (text, data, rules, chat) => factCheck(text, { data, rules, chat }, askPlans, vModel) : undefined,
+        });
+        reply = r.text;
+        (ctx.guard ??= []).push(...r.guard);
+      } catch (error) {
+        console.error("whatsapp agent failed (packages):", (error as Error).message);
+        await tellStaff(ctx, "wa_bot_failed", `${contact.name}: the WhatsApp agent could not answer, please reply`, `wa_fail:${lastIn.id}`);
+        return { status: "failed", reason: (error as Error).message.slice(0, 200) };
+      }
+    }
+    if (reply) return finish(greetingFirst(forWhatsApp(reply)));
+  }
+
   const now = deps.now ?? new Date();
   const context = `This chat: customer "${contact.name}". Reply in the language of their latest message (Arabic, English or any other language they use). Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
 Saved preferences: ${JSON.stringify(state.preferences)}.
@@ -1597,7 +1641,10 @@ Conditions in a listing's "about" (who it is for, e.g. women only; what the rent
 Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
 Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool gave the distance.
 Address the customer in the masculine/neutral form (تبا، قول لي) unless they say they are a woman; never switch to feminine forms on your own.
-Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby". Give a map link only where exactLocation is a link.`;
+Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby". Give a map link only where exactLocation is a link.${plans.length ? `
+
+MARKETING PACKAGES for owners who want AQAR to market their property (mention only if they ask; use only this; never discuss our costs or how a price is made up):
+${plansText(plans, lang, siteUrl)}` : ""}`;
   const notForText = ctx.notFor && Object.keys(ctx.notFor).length ? `NOT FOR THIS CUSTOMER (from what they said about themselves): ${Object.entries(ctx.notFor).map(([c, w]) => `${c} (${w})`).join(", ")}. Never offer these as fitting or send their photos; if you name one, say plainly it doesn't suit them and why.` : "";
   const messages: ChatMessage[] = [{ role: "system", content: `${await systemPrompt(s)}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}${notForText ? `\n\n${notForText}` : ""}` }, ...turns];
   const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
@@ -2053,8 +2100,9 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // An owner wanting us to rent out / sell their property: the marketing form (and the team), never listing talk.
   if (v2 && text && !ctx.handedOver && SELLER.test(ctx.lastAsk ?? "") && !/market-my-property/.test(text)) {
     const form = `${siteUrl}/${lang}/market-my-property`;
-    text = lang === "ar" ? `هلا والله 👍 نقدر نسوق لك عقارك ونلقى له مستأجر أو مشتري. عبّي بياناته من هالرابط (المنطقة، النوع، السعر اللي تباه والصور) والفريق يتواصل معك:\n${form}`
-      : `Great 👍 we can market your property and find a tenant or buyer. Fill in its details at this link (area, type, your price, photos) and the team will contact you:\n${form}`;
+    const names = plans.map((p) => p.name).join(lang === "ar" ? "، " : ", ");
+    text = lang === "ar" ? `هلا والله 👍 نقدر نسوق لك عقارك.${names ? ` عندنا باقات تسويق: ${names}، لمدة 30 أو 60 أو 90 يوم.` : ""} ${names ? "شوف التفاصيل واطلب اللي تناسبك" : "عبّي بياناته (المنطقة، النوع، السعر اللي تباه والصور)"} من هالرابط والفريق يتواصل معك:\n${form}`
+      : `Great 👍 we can market your property.${names ? ` Our marketing packages: ${names}, for 30, 60 or 90 days.` : ""} ${names ? "See the details and order the one that suits you" : "Fill in its details (area, type, your price, photos)"} at this link and the team will contact you:\n${form}`;
   }
   // Booking a drone / photo shoot is a marketing service: always point to the real form, never "the link above".
   if (v2 && text && !ctx.handedOver && SHOOT.test(ctx.lastAsk ?? "")
@@ -2815,16 +2863,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   text = greetingFirst(forWhatsApp(text));
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
-  if (ctx.guard?.length && !deps.dryRun) console.warn(`wa agent guard (contact ${contactId}):`, ctx.guard.join(" | ").slice(0, 900));
-  if (deps.dryRun) return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, tools: ctx.used, reason: ctx.handedOver ?? undefined, guard: ctx.guard };
-  await markAnswered(contactId, lastIn.id);
-  if (s.mode === "approve") {
-    await db.insert(waMessages).values({ contactId, direction: "out", phone: contact.phone, body: text, status: "draft", bot: true, media: ctx.photos });
-    await tellStaff(ctx, "wa_draft", `${contact.name}: the WhatsApp agent drafted a reply`, `wa_draft:${lastIn.id}`);
-    return { status: ctx.handedOver ? "handover" : "draft", text, photos: ctx.photos.length, guard: ctx.guard };
-  }
-  await deliver(contactId, contact.phone, text, ctx.photos, null);
-  return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, guard: ctx.guard };
+  return finish(text);
 }
 
 /** Sends a reply (text, then photos) and records each WhatsApp message; used by auto mode and when staff approve a draft. */

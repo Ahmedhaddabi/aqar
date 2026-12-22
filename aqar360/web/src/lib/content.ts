@@ -3,6 +3,7 @@ import { unstable_cache } from "next/cache";
 
 import { contact, type Locale } from "./config";
 import { formConfig } from "./intake";
+import { approvedTerms, publicPlans } from "./plans";
 import * as data from "./public-data";
 
 export type PageCard = { slug: string; page_type: string; title: string; summary: string; area: string | null; last_reviewed: string | null };
@@ -67,6 +68,16 @@ export const getContact = () => safe(contactCached(), contact);
 /** Legal texts are not approved yet: the legal pages say they are being prepared. */
 export const getPolicy = async (_lang: Locale, _slug: string): Promise<Policy | null> => null;
 export const getSitemapEntries = () => safe(sitemapCached(), []);
+const plansCached = cached("plans", publicPlans);
+/** Marketing packages as customers may see them; empty when none is public (the page then keeps the older forms). */
+export const getPlans = (lang: Locale) => safe(plansCached(lang), []);
+export type Agreement = { id: number; version: number; title: string; body: string };
+const agreementCached = cached("plan-terms", async (purpose: "sale" | "rent"): Promise<Agreement | null> => {
+  const t = await approvedTerms(purpose);
+  return t && { id: t.id, version: t.version, title: t.title, body: t.body };
+});
+/** The marketing agreement in force; null while it is a draft. */
+export const getAgreement = (purpose: "sale" | "rent") => safe(agreementCached(purpose), null);
 const formConfigCached = cached("form-config", formConfig);
 /** Areas and option lists for the website forms; null only when the database is unavailable. */
 export const getFormConfig = (lang: Locale) => safe<FormConfig | null>(formConfigCached(lang), null);

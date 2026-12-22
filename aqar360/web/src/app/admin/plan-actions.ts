@@ -1,0 +1,132 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { eq } from "drizzle-orm";
+import { redirect } from "next/navigation";
+
+import { db } from "@/db";
+import { CHANNEL_MODES, type ChannelMode, type OrderStage, planChannels, PLAN_DAYS, PLAN_KEYS, PLAN_PURPOSES, planOrders, type PlanPurpose, type ReportChannel } from "@/db/schema";
+import { requireApp } from "@/lib/auth";
+import { moveOrder, saveReport, sendPriceAdvice, setOrderPrice, tickTask } from "@/lib/plan-orders";
+import { addChannel, addTerms, approveTerms, type ChangeResult, editChannel, editPlan, priceTable, setFeatures, setMoney, setPrice, undoChange, type Who } from "@/lib/plans";
+
+const EDITORS = ["admin", "manager"] as const;
+async function who(): Promise<Who & { name: string; userId: number }> {
+  const user = await requireApp("crm", [...EDITORS]);
+  return { via: "admin", name: user.name, userId: user.id };
+}
+const text = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
+const on = (f: FormData, k: string) => f.get(k) === "on";
+/** "" → null (cleared); a number → the number; anything else → NaN, which the library refuses. */
+const num = (f: FormData, k: string) => (text(f, k) === "" ? null : Number(text(f, k).replace(/,/g, "")));
+const NOTHING = /^nothing changes/;
+function finish(tab: string, results: ({ ok: boolean; error?: string } | null)[]): never {
+  const bad = results.find((r): r is { ok: false; error: string } => !!r && !r.ok && !NOTHING.test(r.error ?? ""));
+  revalidatePath("/admin/plans");
+  redirect(`/admin/plans?tab=${tab}&${bad ? `error=${encodeURIComponent(bad.error.slice(0, 300))}` : "saved=1"}`);
+}
+
+export async function savePlan(f: FormData) {
+  const w = await who();
+  const key = text(f, "key");
+  const n = Math.min(Number(f.get("count")) || 0, 25);
+  const a = await editPlan(key, { nameAr: text(f, "nameAr"), nameEn: text(f, "nameEn"), taglineAr: text(f, "taglineAr"), taglineEn: text(f, "taglineEn"),
+    public: on(f, "public"), internalNote: text(f, "internalNote"), productionPrice: num(f, "productionPrice") }, w);
+  const b = await setFeatures(key, Array.from({ length: n }, (_, i) => ({ id: text(f, `f${i}_id`) || undefined, ar: text(f, `f${i}_ar`), en: text(f, `f${i}_en`), public: on(f, `f${i}_public`) })), w);
+  finish("plans", [a, b]);
+}
+
+export async function savePrices(f: FormData) {
+  const w = await who();
+  const fill = f.get("fill") === "1";
+  const results: { ok: boolean; error?: string }[] = [];
+  const had = await priceTable();
+  for (const plan of PLAN_KEYS) for (const purpose of PLAN_PURPOSES) for (const days of PLAN_DAYS) {
+    const k = `${plan}_${purpose}_${days}`;
+    const total = num(f, k);
+    if (total === null) {
+      // Calculated prices are filled in unpublished: publishing stays a separate, deliberate tick.
+      const old = had.find((r) => r.plan === plan && r.purpose === purpose && r.days === days);
+      if (fill) results.push(await setPrice({ plan, purpose, days, useCalculated: true, publish: false }, w));
+      else if (on(f, `${k}_pub`)) results.push({ ok: false, error: `${plan} ${purpose} ${days}: a price is needed before it can be published` });
+      else if (old?.published) results.push(await setPrice({ plan, purpose, days, publish: false }, w)); // emptied: customers no longer see it
+      continue;
+    }
+    results.push(await setPrice({ plan, purpose, days, total, publish: on(f, `${k}_pub`) }, w));
+  }
+  finish("prices", results);
+}
+export async function saveMoney(f: FormData) {
+  finish("prices", [await setMoney({ usdRate: num(f, "usdRate"), usdMarkupPct: num(f, "usdMarkupPct"), managementPct: num(f, "managementPct") }, await who())]);
+}
+
+const channelPatch = (f: FormData) => ({
+  nameAr: text(f, "nameAr"), nameEn: text(f, "nameEn"), public: on(f, "public"), active: on(f, "active"),
+  purpose: (["both", "sale", "rent"].includes(text(f, "purpose")) ? text(f, "purpose") : "both") as "both" | PlanPurpose,
+  currency: text(f, "currency") === "USD" ? "USD" as const : "OMR" as const, listingFee: num(f, "listingFee"), saleFee: num(f, "saleFee"), rentFee: num(f, "rentFee"),
+  vatRate: num(f, "vatRate") ?? 0, vatIncluded: on(f, "vatIncluded"), internalNote: text(f, "internalNote"),
+  modes: Object.fromEntries(PLAN_KEYS.map((k) => [k, (CHANNEL_MODES as readonly string[]).includes(text(f, `mode_${k}`)) ? text(f, `mode_${k}`) as ChannelMode : "none"])),
+});
+export async function saveChannel(f: FormData) {
+  const w = await who();
+  const key = text(f, "key");
+  finish("channels", [key ? await editChannel(key, channelPatch(f), w) : await addChannel(text(f, "nameAr"), text(f, "nameEn"), channelPatch(f), w)]);
+}
+
+export async function saveTerms(f: FormData) {
+  const w = await who();
+  const purpose = text(f, "purpose") === "rent" ? "rent" : "sale";
+  finish("terms", [await addTerms(purpose, text(f, "title"), String(f.get("body") ?? ""), w)]);
+}
+export async function putTermsInForce(f: FormData) {
+  const w = await who();
+  if (!on(f, "checked")) finish("terms", [{ ok: false, error: "tick the box first" }]);
+  finish("terms", [await approveTerms(Number(f.get("id")), w)]);
+}
+export async function undoPlanChange(f: FormData) {
+  const result: ChangeResult = await undoChange(Number(f.get("id")), await who());
+  finish("history", [result]);
+}
+
+// ---- Orders -----------------------------------------------------------------------------------------------------------
+function backToOrder(id: number, r: { ok: boolean; error?: string; note?: string }): never {
+  revalidatePath(`/admin/plans/orders/${id}`);
+  redirect(`/admin/plans/orders/${id}?${r.ok ? `saved=1${r.note ? `&note=${encodeURIComponent(r.note.slice(0, 300))}` : ""}` : `error=${encodeURIComponent((r.error ?? "").slice(0, 300))}`}`);
+}
+export async function moveOrderAction(f: FormData) {
+  const w = await who();
+  const id = Number(f.get("id"));
+  backToOrder(id, await moveOrder(id, text(f, "to") as OrderStage, w.name, text(f, "reason")));
+}
+export async function orderPriceAction(f: FormData) {
+  const w = await who();
+  const id = Number(f.get("id"));
+  backToOrder(id, await setOrderPrice(id, num(f, "total") ?? NaN, w.name));
+}
+export async function orderNoteAction(f: FormData) {
+  await who();
+  const id = Number(f.get("id"));
+  await db.update(planOrders).set({ internalNote: text(f, "internalNote").slice(0, 4000), updatedAt: new Date() }).where(eq(planOrders.id, id));
+  backToOrder(id, { ok: true });
+}
+export async function taskAction(f: FormData) {
+  const w = await who();
+  const t = await tickTask(Number(f.get("task")), f.get("done") === "1", w.name);
+  backToOrder(t?.orderId ?? Number(f.get("id")), { ok: !!t, error: "no such task" });
+}
+export async function adviceAction(f: FormData) {
+  const w = await who();
+  const id = Number(f.get("id"));
+  backToOrder(id, await sendPriceAdvice(id, num(f, "low") ?? NaN, num(f, "high") ?? NaN, text(f, "note"), w.name));
+}
+export async function reportAction(f: FormData) {
+  const w = await who();
+  const id = Number(f.get("id"));
+  const keys = (await db.select({ key: planChannels.key }).from(planChannels)).map((c) => c.key);
+  const channels: ReportChannel[] = keys.flatMap((key) => {
+    const row: ReportChannel = { key };
+    for (const m of ["reach", "views", "clicks", "messages"] as const) { const v = num(f, `${key}_${m}`); if (v !== null && Number.isInteger(v) && v >= 0) row[m] = v; }
+    return Object.keys(row).length > 1 ? [row] : [];
+  });
+  backToOrder(id, await saveReport(id, text(f, "from"), text(f, "to"), channels, text(f, "note"), on(f, "publish"), w.name));
+}

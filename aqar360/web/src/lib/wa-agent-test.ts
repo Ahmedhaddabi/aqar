@@ -107,7 +107,7 @@ export async function runConversation(messages: string[], opts: { model?: string
 }
 
 /** Admin tools that only read: these run for real in the lab; every other admin tool is simulated. */
-const ADMIN_READS = new Set(["show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices"]);
+const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices"]);
 
 /** The admin's control chat with the real model; changes (rules, prices, calendar, sending) are simulated, never made. */
 export async function runAdminConversation(messages: string[], opts: { name?: string } = {}) {
