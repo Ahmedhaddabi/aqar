@@ -352,6 +352,20 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
  * One message from the admin, answered by the control assistant. null when no AI is connected (the caller then keeps
  * the old behaviour: the text answers the waiting customer question).
  */
+/** Internal names (remove_instruction, kind avoid…) never reach the admin: such a sentence goes, and "how to undo a rule" is said in plain words. */
+export function plainWords(reply: string): string {
+  const ar = /[\u0600-\u06FF]/.test(reply);
+  let undo = "";
+  const out = reply.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((sen) => {
+    const bare = sen.replace(/https?:\S+/g, "");
+    if (!/\b[a-z]+(?:_[a-z]+)+\b|\bkind (avoid|instruction)\b|\bwaBot\w+/.test(bare)) return true;
+    const n = bare.match(/line\s*(\d+)|السطر\s*(\d+)|رقم\s*(\d+)/i);
+    if (/remove_instruction/.test(bare) && n) undo = ar ? `تقدر تشيلها بعدين بقول: شيل القاعدة رقم ${n[1] ?? n[2] ?? n[3]}.` : `To undo it, say: remove rule ${n[1] ?? n[2] ?? n[3]}.`;
+    return false;
+  }).join(" ")).join("\n").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  return out === reply ? reply : [out, undo].filter(Boolean).join("\n");
+}
+
 /** What the admin's own message must say before each write tool may run (Arabic/Gulf and English). */
 const WRITE_INTENT: Record<string, RegExp> = {
   set_listing_price: /(سعر|ايجار|إيجار|بيع|ريال|خصم|نزل|ارفع|price|rent|\d)/i,
@@ -388,7 +402,8 @@ export async function adminAssistant(contactId: number, text: string, deps: { ch
     .map((m) => ({ role: m.direction === "in" ? "user" as const : "assistant" as const, content: m.body.slice(0, 1500) }));
   const messages: ChatMessage[] = [{ role: "system", content: `You are AQAR's control assistant on the admin's own WhatsApp. The admin manages the company's customer WhatsApp agent and its viewing calendar through you, in plain words (Arabic or English, voice notes arrive as 🎤 text).
 What you can do, with your tools: mark listings rented/sold/available, change prices, create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question.
-- Do what the admin asks with the tools, then confirm in one or two short lines what changed (in the admin's language), with line numbers or ids so they can undo it ("remove line 4").
+- Do what the admin asks with the tools, then confirm in one or two short lines what changed (in the admin's language), with line numbers or ids so they can undo it ("شيل القاعدة رقم 4").
+- Arabic replies in Omani (Muscat) style, short and friendly like a colleague ("تم، غيرت السعر", "ما عندك مواعيد باكر"), not formal Arabic. Never name tools, settings or fields (remove_instruction, kind avoid, waBotAvoid…): say it in plain words.
 - "Don't say / don't mention X" → add_instruction kind avoid. "Talk like / always / tell customers" → kind instruction. One rule per line: a clear short sentence keeping the admin's exact meaning and words (quote the word or phrase they named); never add anything they did not say, never merge or rewrite other lines. Then tell the admin the exact line you saved (saved_exactly) and its number.
 - To move or cancel a viewing, find it with list_viewings first unless the id is given; if several match, ask which.
 - Times are Muscat time. Now in Muscat: ${new Date(now.getTime() + OFFSET).toISOString().slice(0, 16).replace("T", " ")} (${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(now.getTime() + OFFSET).getUTCDay()]}). Turn "tomorrow 5pm", "Thursday" etc. into exact times.
@@ -476,7 +491,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       const codes = [...new Set(calls_made.map((c) => c.input.code).filter((c): c is string => typeof c === "string" && /^AQ-\d+$/i.test(c)).map((c) => c.toUpperCase()))]
         .filter((c) => !reply.toUpperCase().includes(c));
       if (reply && codes.length) reply = `${reply.trim()}\n(${codes.join("، ")})`;
-      return { reply: forWhatsApp(reply) || (done.length ? "✅ تم." : "لم أفهم الطلب، وضّح أكثر من فضلك."), done, calls: calls_made };
+      return { reply: forWhatsApp(plainWords(reply)) || (done.length ? "✅ تم." : "ما فهمت عليك، وضّح لي أكثر."), done, calls: calls_made };
     }
     messages.push({ role: "assistant", content: msg?.content ?? null, tool_calls: calls });
     for (const call of calls) {
@@ -508,6 +523,6 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(out).slice(0, 6000) });
     }
   }
-  return { reply: done.length ? "✅ تم." : "تعذر إكمال الطلب، حاول مرة أخرى.", done, calls: calls_made };
+  return { reply: done.length ? "✅ تم." : "ما قدرت أكمل الطلب، جرب مرة ثانية.", done, calls: calls_made };
 }
 

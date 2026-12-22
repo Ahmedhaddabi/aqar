@@ -396,7 +396,11 @@ try {
   const freeThatDay = free.find((d) => d.day === day(2))?.slots.map((x) => x.toISOString().slice(11, 16)) ?? [];
   check("control: closed times cannot be booked, the rest of the day can", !freeThatDay.some((t) => t >= "05:00" && t < "09:00") && freeThatDay.includes("09:00") && freeThatDay.includes("04:00"), freeThatDay.join(","));
   // Listings from WhatsApp: rented, price, a new draft from photos, numbers and market prices.
-  const { runAdminTool } = await import("@/lib/wa-admin");
+  const { runAdminTool, plainWords } = await import("@/lib/wa-admin");
+  {
+    const pw = plainWords('تم حفظ القاعدة: "لا تقول للعملاء ان السعر قابل للتفاوض" (السطر 1). يمكنك إزالته لاحقًا بـ "remove_instruction kind avoid line 1".');
+    check("admin reply: tool names never shown; undo said in plain words", !/remove_instruction|kind avoid/.test(pw) && /شيل القاعدة رقم 1/.test(pw) && /قابل للتفاوض/.test(pw), pw);
+  }
   const actx = { contactId: hi.admin[0].contactId, download: async () => ({ data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), mime: "image/jpeg" }) };
   const st = await runAdminTool("set_listing_status", { code: `${tag}-A1`, status: "rented" }, actx) as { ok?: boolean; now?: string };
   check("listing: marked rented from WhatsApp", st.ok === true && (await db.select().from(properties).where(eq(properties.id, vprop.id)))[0].status === "rented");
