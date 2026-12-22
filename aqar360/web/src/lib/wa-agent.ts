@@ -453,7 +453,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     // Unasked: never when the customer only picked a time or line ("٣", "the first one") or asked about price, a booking
     // or terms; otherwise one listing's photos at most per reply (a recommendation may show its cover), never a burst.
     const pickOnly = /^\s*([0-9٠-٩]{1,2}|(ال)?(اول|أول|ثاني|ثالث|رابع)[^\n]{0,12}|(the )?(first|second|third|fourth|1st|2nd|3rd)\b[^\n]{0,12})\s*$/i.test(ctx.lastAsk ?? "");
-    const otherAsk = /((?<![\p{L}])كم(?![\p{L}])|سعر|price|how much|موعد|معاين|احجز|book|viewing|عقد|شيك|كاش|contract|cash|cheque)/iu.test(ctx.lastAsk ?? "");
+    const otherAsk = /((?<![\p{L}])كم(?![\p{L}])|سعر|price|how much|موعد|معاين|احجز|book|viewing|عقد|شيك|كاش|contract|cash|cheque|ضمن|شامل|يشمل|included|include|انترنت|إنترنت|كهرب|مياه|الماء|فواتير|utilities|internet|electric|water)/iu.test(ctx.lastAsk ?? "");
     if (ctx.v2 && !ASKS_PHOTOS.test(ctx.lastAsk ?? "") && (pickOnly || otherAsk || (ctx.used?.filter((u) => u === "send_photos").length ?? 0) > 1)) {
       return { error: "Not sent: the customer did not ask for photos. Answer what they asked; offer photos in one short line only if it helps." };
     }
@@ -1276,7 +1276,7 @@ const NEAR_TALK = /(قريب[ةه]?\s+(من|ع|على)|بجانب|جنب\s|با�
 /** Named landmarks (a street, a mall, a hypermarket): never fine without property_details, even next to "nearest listings". */
 const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|next to|walking distance|opposite|\bmall\b|supermarket|hypermarket)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
-const FORMAL_AR = /(يمكنني|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض)/;
+const FORMAL_AR = /(يمكنني|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض|تريد|لم تذكر|لم يتم|عذرًا،|المتوفرة لدينا|هذه الشقق|أي منهم تريد)/;
 const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة|pool/i, /مسبح|حمام سباحة|بركة|pool/i], [/حديق|garden/i, /حديق|garden/i], [/موقف|مواقف|باركنق|parking/i, /موقف|مواقف|parking/i],
   [/تكييف|مكيف|(?<![a-z\d])a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
   [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/مطبخ|kitchen/i, /مطبخ|kitchen/i], [/مشترك|\bshared\b|\bsharing\b/i, /مشترك|shared|sharing|private (room|bath)|غرف[ةه] خاص|حمام خاص|دورة مياه خاص/i], [/بلكون|شرف[ةه]|balcony/i, /بلكون|شرف[ةه]|balcony/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i],
@@ -2087,7 +2087,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     text = lang === "ar" ? "حاضر، وصلت طلبك للفريق وبيتواصلون معك هني بخصوص الموعد قريب إن شاء الله." : "Sure, I've passed this to the team; they'll contact you here about the viewing shortly.";
   }
   // A price offer ("can I get it for 1000?", "تنزل لي؟"): give the listed price, pass the offer to the team; nothing else.
-  const offerAt = Number(LATIN(ctx.lastAsk ?? "").match(/(?:\bfor|\bat|(?:^|\s)بـ?|بس|اعطيك|أعطيك|اعطيكم|أعطيكم|بعطيك|ادفع|أدفع|بدفع|ندفع|i'?ll pay|i can pay|i will pay|i offer|my offer is|give you)\s*(\d{2,7})/i)?.[1]);
+  const offerAt = Number(LATIN(ctx.lastAsk ?? "").match(/(?:\bfor|\bat|(?:^|\s)بـ?|بس|يقبل|تقبلون|يرضى|يوافق على|يوافق|accept|اعطيك|أعطيك|اعطيكم|أعطيكم|بعطيك|ادفع|أدفع|بدفع|ندفع|i'?ll pay|i can pay|i will pay|i offer|my offer is|give you)\s*(\d{2,7})/i)?.[1]);
   // "تنزلونها لـ 150؟": a number after لـ/إلى is an offer only next to a "lower it" word.
   const offerTo = Number(LATIN(ctx.lastAsk ?? "").match(/(?:^|\s)(?:لـ?|الى|إلى|to)\s*(\d{2,7})/i)?.[1]);
   const offerNum = offerAt || (/(تنزل|ينزل|نزّل|نزل|تخلي|تخليه|تخليها|خصم|discount|lower|reduce|drop)/i.test(ctx.lastAsk ?? "") ? offerTo : 0);
@@ -2267,8 +2267,13 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
     const kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])${w}`, "iu").test(ask0))).map(([k]) => k);
     const byAsk = catalog.list.filter((x) => [x.area, ...(x.areaNames ?? [])].filter(Boolean).flatMap((n) => forms(String(n))).some((f) => hasPlace(ask0, f))
       && (!kinds.length || kinds.some((k) => typeIs(x.type, k)))).map((x) => x.code);
+    // Looked up by the model this turn (property_details / photos) though the reply never names it.
+    // (The customer's own last message, not a "(system)" nudge added after it.)
+    const lastU = messages.map((x) => x.role === "user" && !String(x.content ?? "").startsWith("(system)")).lastIndexOf(true);
+    const looked = [...new Set([...messages.slice(lastU + 1).filter((x) => x.role === "tool").flatMap((x) => [...String(x.content ?? "").matchAll(/\/properties\/([A-Za-z0-9-]+)/g)].map((m) => m[1].toUpperCase())),
+      ...ctx.photos.map((ph) => (ph.caption ?? "").split(/[ ·\n]/)[0].toUpperCase())])].filter((c) => catalog.list.some((x) => String(x.code).toUpperCase() === c));
     const code = asked.length === 1 ? asked[0] : !asked.length && inText.length === 1 ? inText[0] : !asked.length && byAsk.length === 1 ? byAsk[0]
-      : !asked.length && !inText.length && prev.length === 1 ? prev[0] : undefined;
+      : !asked.length && !inText.length && prev.length === 1 ? prev[0] : !asked.length && !inText.length && looked.length === 1 ? catalog.list.find((x) => String(x.code).toUpperCase() === looked[0])?.code : undefined;
     const l = catalog.list.find((x) => x.code === code);
     const amAbout = l ? await aboutOf(l) : "";
     const line = l ? amAbout.split(/[•\n.|]/).map((x) => x.trim()).find((x) => amenity[1].test(x)) : undefined;
@@ -2280,9 +2285,11 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
       ctx.photos = [];
       const maybe = /(يمكن|ممكن|بالإمكان|مقابل|عند الطلب|غير|بدون|لا يوجد|can be|optional|on request|not|without)/i.test(line);
       text = lang === "ar" ? `${maybe ? "" : "إيه، "}مذكور في إعلان ${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `${maybe ? "The" : "Yes, the"} listing for ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
-    } else if (l && !line && amenity[1].test(bare)
+    } else if (l && !line && !saysMissing && (amenity[1].test(bare) || !ASKS_TEAM(bare))
       && !/(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t mention|isn'?t (mentioned|listed))/i.test(bare)) {
       // Said it has (or hasn't) a pool, garden, lift... though its listing says nothing: either way that is made up.
+      // (Or left the question unanswered: the customer still gets "not mentioned, asked the team".)
+      ctx.photos = [];
       (ctx.guard ??= []).push(`invented amenity on ${l.code} ← ${text.slice(0, 120)}`);
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
         summary: `سؤال العميل عن ${l.code} (المعلومة مو موجودة في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch(() => null);
@@ -2355,6 +2362,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   }
   // "I need a place today / tonight": we can't promise same-day move-in; the team confirms. No "I'm arranging it now" promises.
   if (v2 && text && !ctx.handedOver && /(اليوم|الليل[ةه]|هالليل[ةه]|tonight|today|ضروري|مستعجل|urgent|asap)/i.test(ctx.lastAsk ?? "")
+    && !/(اشوف|أشوف|نشوف|معاين|زيار|اعاين|أعاين|view|visit|see (it|the))/i.test(ctx.lastAsk ?? "")
     && /(سكن|اسكن|أسكن|شق[ةه]|غرف[ةه]|بيت|مكان|فيلا|place|room|flat|apartment|stay|move)/i.test(ctx.lastAsk ?? "")) {
     text = text.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => !/(أرتب لك|ارتب لك|بنرتب|الحين أحجز|نسكنك|تسكن الليل|تسكن اليوم|arrange it now|move in tonight|move in today)/i.test(x)).join(" ")).join("\n").trim();
     if (!/(الفريق|team)/i.test(text)) {
@@ -2454,7 +2462,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   }
   // "Can I pay cash monthly instead of cheques?": an exception only the owner can allow. We say what the listing says and ask the team;
   // never a refusal ("we can't") or an approval from the model.
-  const PAY_Q = /(ابل ?باي|أبل ?باي|apple ?pay|جوجل ?باي|google ?pay|سامسونج ?باي|samsung ?pay|كاش|(?<![\p{L}])نقد[اًا]?(?![\p{L}])|\bcash\b|تحويل بنكي|تحويل|bank transfer|transfer|بطاق[ةه]|\bcard\b|بدل الشيكات|بدون شيكات|بدون شيك|without (a )?cheques?|instead of (the )?cheques?|ادفع كل شهر|أدفع كل شهر|pay (every|each) month|pay monthly|ادفع كل|أدفع كل|ادفع سن|أدفع سن|pay (the )?(whole )?year)/iu;
+  const PAY_Q = /((?<![\p{L}])(فيزا|مدى|ماستر ?كارد)(?![\p{L}])|\bvisa\b|master ?card|ابل ?باي|أبل ?باي|apple ?pay|جوجل ?باي|google ?pay|سامسونج ?باي|samsung ?pay|كاش|(?<![\p{L}])نقد[اًا]?(?![\p{L}])|\bcash\b|تحويل بنكي|تحويل|bank transfer|transfer|بطاق[ةه]|\bcard\b|بدل الشيكات|بدون شيكات|بدون شيك|without (a )?cheques?|instead of (the )?cheques?|ادفع كل شهر|أدفع كل شهر|pay (every|each) month|pay monthly|ادفع كل|أدفع كل|ادفع سن|أدفع سن|pay (the )?(whole )?year)/iu;
   const TERM_Q = /(\d+\s*(شهور|شهر|اشهر|أشهر|months?)|نص سن[ةه]|نصف سن[ةه]|half a year|short.?term|(اقل|أقل) من سن[ةه]|less than a year|مد[ةه] العقد|كم مد[ةه]|lease (term|length)|contract (length|period)|شهري بدون عقد)/i;
   // "6 months upfront / مقدم" is about paying ahead (often with an offer), not a shorter lease.
   const termAsk = TERM_Q.test(ctx.lastAsk ?? "") && !/(upfront|up front|in advance|advance payment|مقدم|مقدّم|مقدما|مقدمًا|سلف)/i.test(ctx.lastAsk ?? "");
@@ -2763,7 +2771,7 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   // One listing looked up this turn and talked about with no link to it ("send me the location"): the customer
   // always gets the listing's own page as well.
   if (v2 && text && !ctx.handedOver && !/\/properties\//.test(text) && ctx.used?.includes("property_details")) {
-    const lastUser = messages.map((x) => x.role).lastIndexOf("user");
+    const lastUser = messages.map((x) => x.role === "user" && !String(x.content ?? "").startsWith("(system)")).lastIndexOf(true);
     const links = [...new Set(messages.slice(lastUser + 1).filter((x) => x.role === "tool")
       .flatMap((x) => String(x.content ?? "").match(/https?:\/\/[^\s"]+\/properties\/[A-Za-z0-9-]+/g) ?? []))];
     if (links.length === 1) text = `${text.trimEnd()}\n${links[0]}`;
@@ -2790,6 +2798,17 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
   }
   // A reply never opens with "But …" (its first half was removed somewhere above).
   text = text.replace(/^\s*(لكن|ولكن|but|however)[،,]?\s+/i, "");
+  // Two "I asked the team, they'll reply here" sentences in one reply (the model's and one added in code): keep the first.
+  {
+    let seen = false;
+    const kept = text.split("\n").map((ln) => ln.split(/(?<=[.!؟?])\s+/).filter((x) => {
+      if (!ASKS_TEAM(x) || /https?:/.test(x)) return true;
+      // Only a bare one ("أشوف لك مع الفريق وأرد عليك هنا") goes; a second line about another question stays.
+      if (seen && /^\s*(و?(أشوف|اشوف|بشوف|سألت|بسأل|أسأل|اسأل|بلغت|راح أسأل)|i'?ll check|i'?ve asked|let me check|i'?ll ask)/i.test(x) && x.trim().split(/\s+/).length < 12) return false;
+      seen = true; return true;
+    }).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    if (kept && kept !== text) { text = kept; (ctx.guard ??= []).push("second team line dropped"); }
+  }
   text = greetingFirst(forWhatsApp(text));
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 

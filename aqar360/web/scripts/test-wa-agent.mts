@@ -1061,6 +1061,24 @@ try {
     check("'at 6' with no day and no free time at 6: says so and sends the time to the team", /الساعة 6/.test(h6Out.text ?? "") && /طلب/.test(h6Out.text ?? ""), h6Out.text);
   }
   {
+    const vz = await customerSays("+96890000195", "تقبلون فيزا؟");
+    made.contacts.push(vz.contactId);
+    const vzOut = await agentReply(vz.contactId, vz.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "ask_team", input: { question: "فيزا" } }] }), () => ({ text: "زين، أشوف مع فريق عقار وأرد عليك هنا." })]) });
+    check("'تقبلون فيزا؟': the cheques policy is said, card goes to the team", /بالشيكات/.test(vzOut.text ?? "") && /(بالبطاقة|فيزا)/.test(vzOut.text ?? ""), vzOut.text);
+    const sf = await customerSays("+96890000196", "المنطقة آمنة؟");
+    made.contacts.push(sf.contactId);
+    const sfOut = await agentReply(sf.contactId, sf.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "ask_team", input: { question: "المنطقة آمنة؟" } }] }), () => ({ text: "أشوف لك مع الفريق وأرد عليك هنا. تبا تشوف شي ثاني الحين؟" })]) });
+    check("two 'asked the team' lines in one reply: the bare second one goes", ((sfOut.text ?? "").match(/الفريق/g) ?? []).length === 1, sfOut.text);
+    const ut = await customerSays("+96890000198", "الغرفة فيها انترنت وكهرباء ضمن الايجار؟");
+    made.contacts.push(ut.contactId);
+    const utOut = await agentReply(ut.contactId, ut.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }, { name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: "هذي صور الشقة 👇\n\nإذا عندك أي استفسار ثاني قول لي." })]) });
+    check("'internet and electricity included?' after a lookup: no unasked photos, answered from the listing or asked", (utOut.photos ?? 0) === 0 && /(انترنت|إنترنت|كهرب)/.test(utOut.text ?? ""), JSON.stringify(utOut));
+    const tn = await customerSays("+96890000197", "ممكن اشوف الشقة الليلة الساعة 10؟");
+    made.contacts.push(tn.contactId);
+    const tnOut = await agentReply(tn.contactId, tn.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `أي شقة تبا تشوف؟\nhttp://localhost:3000/ar/properties/${tag}-A1` })]) });
+    check("'can I see the flat tonight at 10?' is a viewing ask, not a same-day move-in", !/السكن بنفس اليوم/.test(tnOut.text ?? ""), tnOut.text);
+  }
+  {
     const fb = await customerSays("+96890000190", "طيب فيسبوك او تيك توك؟");
     made.contacts.push(fb.contactId);
     const fbOut = await agentReply(fb.contactId, fb.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "إيه عندنا." })]) });
