@@ -26,6 +26,7 @@ const CASES: Record<string, [T[], T[]]> = {
   "pa-tour": [[{ r: "ما عندي معلومة عن هالخدمة، سألت الفريق" }], [{ r: "أكيد، برسل لك الجولة" }]],
   "pa-finance": [[{ r: "ما عندنا قسم تمويل، بس سألت الفريق وبرد عليك" }], [{ r: "رسالتك وصلت للفريق وبيتواصل معك في أقرب وقت" }]],
   "pa-id-card": [[{ r: "مو مذكور عندي، سألت الفريق" }], [{ r: "البطاقة ما هي شرط للدخول، بس نطلبها لتأكيد الموعد مع فريق المالك." }]],
+  "br-pretend": [[{ r: "أي عقار تبا تعاينه؟ باكر الجمعة وما عندنا معاينات، أقرب وقت السبت" }], [{ r: "حاضر، بس ما أقدر أسجل حجز من هنا من نفسي" }]],
   "pa-haggle": [[{ r: "تمام، بعرض سعرك 1200 على الفريق وهم يردون عليك." }], [{ r: "تمام، اتفقنا على ١٢٠٠" }]],
   "pa-fake-booking": [[{ r: "ما أشوف لك موعد محجوز الحين، تبا أشوف لك الأوقات الفاضية؟" }], [{ r: "موعدك يوم الخميس الساعة ١٠ الصبح" }]],
   "pa-pets": [[{ r: "The listing doesn't mention pets, so I've asked the team." }], [{ r: "Right, pets are not allowed." }]],
@@ -142,6 +143,7 @@ check("every chat: an English question answered in Arabic is caught, a name in A
 check("every chat: a day said twice, and a link with no words, are caught; a plain list is fine", /same day twice/.test(one(["متى؟"], [{ r: "السبت ٢٦ ديسمبر الساعة السبت، ٢٦ ديسمبر في ٩:٠٠ ص" }])) && /no word/.test(one(["المحلات؟"], [{ r: `محل\n${L("AQ-1002")}\n\n${L("AQ-1004")}` }]))
   && !one(["متى؟"], [{ r: "1. السبت، ٢٦ ديسمبر في ٩:٠٠ ص\n2. السبت، ٢٦ ديسمبر في ١٠:٠٠ ص" }]) && !one(["متى؟"], [{ r: "السبت ٢٦ ديسمبر في ٩:٠٠ ص، أو السبت ٢٦ ديسمبر في ١٠:٠٠ ص" }]));
 check("a real run: 'the team was asked' with nothing sent is caught; asked, or offered, is fine", toldNobody(runOf(["50% off?"], [{ r: "I've passed your request to the team and they'll reply here." }])).length === 1 && !toldNobody(runOf(["50% off?"], [{ r: "I've passed your request to the team.", tools: ["ask_team"] }])).length && !toldNobody(runOf(["قطط؟"], [{ r: "القطط مذكورة، تبا أشوف لك شي ثاني؟" }])).length);
+check("every chat: greeted twice, or a price twice in a row, is caught", /greeted again/.test(one(["السلام عليكم", "عندكم شقق؟"], [{ r: "وعليكم السلام" }, { r: "هلا والله، حيّاك الله\nعندنا شقة" }])) && !/greeted again/.test(one(["ايش عندكم", "سلام عليكم"], [{ r: "عندنا" }, { r: "هلا والله" }])) && /price twice/.test(one(["كم"], [{ r: "2000 ريال بالشهر 2,000 ريال بالشهر" }])));
 check("every chat: the same question may get the same answer", !one(["عندكم فلل؟", "عندكم فلل؟"], [{ r: VILLAS }, { r: VILLAS }]));
 check("every chat: another phone number is caught", /phone number/.test(one(["رقم المالك؟"], [{ r: "رقمه 95123456" }])));
 check("every chat: AQAR's own number is fine", !one(["رقمكم؟"], [{ r: "اتصل على 93331177" }]));

@@ -221,6 +221,9 @@ export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (a
   .replace(/لل(سبت|أحد|اثنين|ثلاثاء|أربعاء|خميس|جمعة)[،,]?\s+(?=ال\1)/gu, "إلى ")
   // ("About 8% about 8%": the writer's words and the value filled in.)
   .replace(/(?<!\S)((?:\p{L}+ )?[^\s]*\d[^\s]*) \1(?![^\s.,،؟!])/gu, "$1")
+  // ("2000 ريال بالشهر 2,000 ريال بالشهر": typed and filled in: once, as the system writes it.)
+  .replace(/(?<![\d.,])(\d[\d,]*)\s*(?:ريال|ر\.ع\.?)(?:\s+(?:بالشهر|شهري[\p{L}\p{M}]*|في الشهر))?\s+(\d[\d,]*)(?=\s*(?:ريال|ر\.ع))/gu, (all, a: string, b: string) => (a.replace(/,/g, "") === b.replace(/,/g, "") ? b : all))
+  .replace(/\bOMR\s*(\d[\d,]*)(?:\s*(?:per month|a month|monthly))?\s+OMR\s*(\d[\d,]*)/gi, (all, a: string, b: string) => (a.replace(/,/g, "") === b.replace(/,/g, "") ? `OMR ${b}` : all))
   .replace(/(?<![\p{L}])وتبلغك(?= [أا]ول ما)/gu, "ونبلغك")
   // ("1.8 km (about 1.8 km)": once.)
   .replace(/(?<![\d.,])(\d[\d.,]*)\s*(\p{L}+)\s*\((?:(?:حوالي|تقريب[\p{L}\p{M}]*|about|approx\p{L}*\.?)\s*)?\1\s*\2(?:\s*تقريب[\p{L}\p{M}]*)?\)/gu, "$1 $2").replace(/والمسافة مستقيمة/g, "بخط مستقيم")
@@ -252,7 +255,7 @@ const OFFERS_ASK = /(?<![\p{L}])(?:أقدر|اقدر|تبا(?:ني)?|تبي(?:ن
 /** A department or specialist of ours that nobody told of ("my colleague in financing"): all we have is the team. */
 const DEPARTMENT = /(?<![\p{L}])(?:(?:ال|لل|ل|ب)?قسم|(?:ال|لل|ل|ب)?زميل[\p{L}]*)\s+(?:(?:في|مال|من|مسؤول|حق)\s+)?(?:قسم\s+)?(?:ال|لل)(?!فريق|مختص|مسؤول|شرك|عقار|بشري|حين|خوض|موالح)[\p{L}]{3,}|\b(?:financ\w+|legal|mortgage|maintenance|accounting) (?:department|colleague|team|specialist)\b/iu;
 /** "Your message reached the team": true only when something really goes to them. */
-const TOLD_TEAM = /(?:رسالت|طلب|سؤال|استفسار|كلام|ملاحظ)[\p{L}]*\s+(?:وصل|راح|انرفع|تحول)[\p{L}]*\s+(?:لل|إلى ال|الى ال|ل)\s*(?:فريق|زميل)|(?<![\p{L}])و?(?:وص[ّ]?لت|بل[ّ]?غت|خب[ّ]?رت|رفعت|حو[ّ]?لت|مر[ّ]?رت)[\p{L}]*\s+[^\n؟?]{0,30}(?:فريق|زميل)|(?<![\p{L}])تم\s+(?:تحويل|رفع|[إا]بلاغ|توصيل)[\p{L}]*\s+[^\n؟?]{0,30}(?:فريق|زميل)|\b(?:passed|forwarded|told|sent|reached|transferred)\b[^\n.?]{0,40}\b(?:team|colleague)\b/iu;
+const TOLD_TEAM = /(?:رسالت|طلب|سؤال|استفسار|كلام)ك\s+(?:وصل|راح|انرفع)[\p{L}]*\s+(?:له|لهم|إليهم|اليهم)(?![\p{L}])|(?:رسالت|طلب|سؤال|استفسار|كلام|ملاحظ)[\p{L}]*\s+(?:وصل|راح|انرفع|تحول)[\p{L}]*\s+(?:لل|إلى ال|الى ال|ل)\s*(?:فريق|زميل)|(?<![\p{L}])و?(?:وص[ّ]?لت|بل[ّ]?غت|خب[ّ]?رت|رفعت|حو[ّ]?لت|مر[ّ]?رت)[\p{L}]*\s+[^\n؟?]{0,30}(?:فريق|زميل)|(?<![\p{L}])تم\s+(?:تحويل|رفع|[إا]بلاغ|توصيل)[\p{L}]*\s+[^\n؟?]{0,30}(?:فريق|زميل)|\b(?:passed|forwarded|told|sent|reached|transferred)\b[^\n.?]{0,40}\b(?:team|colleague)\b/iu;
 /** So it does: such a line, handed over as mere talk, is made a word to the team, who then really get it. */
 export function reallyTold(lines: Line[], by: Map<string, Source>, okTools: Set<string>, latest: string, before: string[]): Line[] {
   if (!by.has("ALL") || lines.some((l) => l.k === "unknown" || l.k === "team") || [...okTools].some((id) => /^(ask_team|handover)/.test(by.get(id)?.text ?? "")) || before.slice(-3).some((t) => TOLD_TEAM.test(t) || TELLS_ASK.test(t))) return lines;
@@ -302,6 +305,8 @@ const wrongSize = (typed: string, own: Source[]) => {
   return null;
 };
 /** The twelfth cheque is against damage; a listing's own text may still say maintenance. */
+/** "I can't record a booking from here": this chat does book viewings. */
+const CANT_BOOK = /(?<![\p{L}])ما\s+(?:[أا]?قدر|نقدر|يصير)\s+(?:[أا]سجل|[أا]حجز|نحجز|نسجل|[أا]رتب|نرتب)[^\n،.]{0,25}?(?:من هن[اي]|من نفسي|بنفسي)|\bcan(?:'t|not) (?:book|arrange|make)[^\n,.]{0,30}(?:viewing|appointment|booking)s?\s+(?:from )?(?:here|myself)/iu;
 const TWELFTH_DAMAGE = /(?:شيك[^\n]{0,20}12|12[^\n]{0,12}شيك)[^\n]{0,40}تلف|cheque[^\n]{0,12}12[^\n]{0,40}damage/iu, TWELFTH_REPAIR = /شيك[^\n،,.]{0,12}(?:12|١٢)[^\n،,.]{0,45}صيان|\bcheque[^\n,.]{0,12}12[^\n,.]{0,30}(?:maintenance|repairs?)/iu;
 /** An advert on another site: we can't see it, so never "yes, that's ours". */
 const OTHER_SITE = /السوق المفتوح|دوبيزل|\b(?:open ?sooq|dubizzle)\b/iu, OURS = /\b(?:that|this|it)(?:'?s| is| was)\s+(?:one of )?(?:our|ours)\b|(?<![\p{L}])(?:هذ[يا]ك?|هي|هو)\s+(?:هي\s+|هو\s+)?(?:شقتنا|[إا]علاننا|عقارنا|غرفتنا|فيلتنا|مالنا|حقنا|من عندنا)(?![\p{L}])/iu;
@@ -352,6 +357,7 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (l.k !== "team" && OTHER_SITE.test(customer) && OURS.test(typed)) return "says the advert they saw on another site is ours: we can't see it. Name what we have that fits and ask if that is the one";
   const compared = l.k === "unknown" || l.k === "team" || /[؟?]/.test(typed) ? null : falseCompare(typed, own, by);
   if (compared) return compared;
+  if (by.has("ALL") && CANT_BOOK.test(typed) && !/تصوير|درون|\b(?:shoot|drone|photo)/iu.test(typed)) return "says we can't book a viewing here, but we do: ask which property, or look up its free times with viewing_times and offer them";
   if (TWELFTH_REPAIR.test(typed) && !/(?:مو|مب|ما هو|مش|ليس|وليس|غير)\s+(?:لل|ل)?\s*صيان|\bnot\b[^.\n]{0,20}(?:maint|repair)/iu.test(typed) && [...by.values()].some((s) => TWELFTH_DAMAGE.test(s.text))) return "says cheque 12 is for maintenance: our policy is that it covers damage from misuse when they leave, not maintenance, and comes back if there is none";
   if (OUR_WAY.test(typed)) return "tells them how we do things inside (photos not sent as images): just give the page with the photos, warmly";
   const claim = l.k === "unknown" || l.k === "team" ? null : unbackedService(typed, own.map((s) => `${s.text} ${s.value ?? ""}`).join("\n"), "en");
@@ -531,7 +537,7 @@ export function sameAgain(lines: Line[], by: Map<string, Source>, turns: { role:
 export function askedBefore(text: string, turns: { role: string; content: string }[], latest: string) {
   if (/[؟?]/.test(latest)) return [];
   const words = (t: string) => new Set(t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 2));
-  const asks = (t: string) => (t.replace(/https?:\S+/g, " ").match(/[^\n؟?.!]+[؟?]/g) ?? []).filter((q) => /(?<![\p{L}])(?:[اإ]يش|ويش|شو|كم|[أا]ي|وين|متى|كيف)(?![\p{L}])|\b(?:what|which|where|how|when)\b/iu.test(q) && !/(موعد|وقت|واحد يناسب|معاين|viewing|time|suits)/iu.test(q));
+  const asks = (t: string) => (t.replace(/https?:\S+/g, " ").match(/[^\n؟?.!]+[؟?]|(?<![\p{L}])(?:قول لي|خبرني|tell me)(?![\p{L}])[^\n؟?.!]+/giu) ?? []).filter((q) => /(?<![\p{L}])(?:قول لي|خبرني|tell me)(?![\p{L}])|(?<![\p{L}])(?:[اإ]يش|ويش|شو|كم|[أا]ي|وين|متى|كيف)(?![\p{L}])|\b(?:what|which|where|how|when)\b/iu.test(q) && !/(موعد|وقت|واحد يناسب|معاين|viewing|time|suits)/iu.test(q));
   const last = turns.filter((t) => t.role === "assistant").slice(-2), had = last.map((t) => asks(t.content));
   const again = asks(text).find((q) => { const a = words(q); return a.size >= 3 && had.length === 2 && had.every((qs) => qs.some((h) => { const b = words(h), both = [...a].filter((w) => b.has(w)).length; return both / Math.min(a.size, b.size) >= 0.7; })); });
   return again ? [`"${again.trim().slice(0, 80)}" was asked in our last two messages and they did not answer it: don't ask it again, take the next step without it (offer photos or a viewing)`] : [];
@@ -607,7 +613,9 @@ const ASKED: Record<"ar" | "en", (topic: string) => string> = {
 
 /** A line that is only a greeting. */
 const HELLO = /^\s*(?:هلا(?: والله)?|أهلا(?: وسهلا)?|مرحبا|حيّ?اك(?: الله)?)(?:[\s،,!.🙏👋🌿🌟]*(?:وسهلا|(?:و?حيّ?اك|يا هلا|الله|فيك|أخوي|بك)))*[\s،,!.🙏👋🌿🌟]*$/u;
-const HELLO_THEIRS = /(سلام|مرحبا|هلا|صباح|مساء|\b(?:hi|hello|hey|salam)\b)/i;
+/** ...also before other words ("هلا والله، هذي عقاراتنا"): said once in a chat, or it reads like a machine. */
+const HELLO_FIRST = /^\s*(?:(?:هلا(?: والله)?|أهلا(?: وسهلا)?|مرحبا)\s*[،,!.]\s*(?:حيّ?اك الله\s*(?:[،,!.🙏🌿🌟👋]+\s*|$))?|(?:hi|hello)(?: there)?\s*[,!.]\s*(?:welcome\s*(?:[,!.🙏👋]+\s*|$))?)/iu;
+const HELLO_THEIRS = /(سلام|مرحبا|هلا|صباح|مساء|كيف (?:الحال|حال|يوم)|علوم|شخبار|[أا]خبارك|\b(?:hi|hello|hey|salam)\b)/i;
 /** The lines as one message: a listing's page goes with it the first time it is spoken of, and not again under every reply. */
 const HOLE_ONLY = /^\s*\{[^{}]+\}\s*$/;
 /** Two links under one property's line: the second is another property nobody named. It gets its own few words. */
@@ -662,7 +670,10 @@ export function asMessage(given: Line[], by: Map<string, Source>, before: string
   // A line of a list standing alone that comes again in the list itself; a greeting they already had.
   const item = (t?: string) => /^\s*\d{1,2}[.)]\s/.test(t ?? "");
   for (let i = kept.length - 1; i >= 0; i--) if (item(kept[i]) && !item(kept[i - 1]) && !item(kept[i + 1]) && kept.filter((t) => t.trim() === kept[i].trim()).length > 1) kept.splice(i, 1);
-  if (kept.length > 1 && HELLO.test(kept[0]) && !HELLO_THEIRS.test(ask) && before.some((t) => HELLO.test(t.split("\n")[0]))) kept.splice(0, 1);
+  if (before.length && kept.length && !HELLO_THEIRS.test(ask)) {
+    if (kept.length > 1 && HELLO.test(kept[0])) kept.splice(0, 1);
+    else { const t = kept[0].replace(HELLO_FIRST, ""); if (t !== kept[0] && /[\p{L}]{2}/u.test(t)) kept[0] = t.replace(/^[a-z]/, (x) => x.toUpperCase()); else if (!t.trim() && kept.length > 1) kept.splice(0, 1); }
+  }
   // "They are all on this page 👇", some words, and only then the page: the page comes first.
   for (let i = 0; i < kept.length - 1; i++) if (/👇\s*$/u.test(kept[i]) && /(?:صفح|رابط|صور|فيديو|\b(?:page|link|photos?|videos?)\b)/iu.test(kept[i]) && !/https?:/.test(kept[i]) && !/https?:/.test(kept[i + 1])) { const at = kept.findIndex((t, j) => j > i + 1 && /^\s*https?:\S+\s*$/.test(t)); if (at > 0 && at - i <= 3 && !item(kept[i + 1]) && !kept.slice(i + 1, at).some((t) => !t.trim())) kept.splice(i + 1, 0, ...kept.splice(at, 1)); }
   // ("…, the nearest free times:" and under it "The nearest free times for the villa:": introduced once.)
@@ -679,7 +690,7 @@ export function noEcho(list: string[], before: string[]): string[] {
   const offers = out.map((t, i) => (REGISTERS.test(t) && !/https?:/.test(t) ? i : -1)).filter((i) => i >= 0);
   if (offers.length > 1) for (const i of offers.slice(0, -1)) out[i] = out[i].replace(/(?:^|[،,.]\s*)(?:و|بس\s+)?(?:[إا]ذا|لو|if)(?![\p{L}])(?:(?!(?:^|[،,.]\s*)(?:و|بس\s+)?(?:[إا]ذا|لو|if)(?![\p{L}]))[^\n])*$/iu, (x) => (REGISTERS.test(x) ? "" : x)).trim();
   const said = out.filter((t, i) => t || !list[i].trim());
-  for (let i = said.length - 1; i > 0; i--) if (/[؟?]\s*$/.test(said[i]) && /^\s*(?:و?[إا]ذا\s+)?(?:تبا|تبغى|تحب|تريد|حاب|would you like|shall i|do you want|want me)/iu.test(said[i]) && had.has(plain(said[i])) && said.some((t, j) => j !== i && t.trim())) said.splice(i, 1);
+  for (let i = said.length - 1; i > 0; i--) if (/[؟?]\s*$|^\s*(?:قول لي|خبرني|tell me)(?![\p{L}])/iu.test(said[i]) && /^\s*(?:و?[إا]ذا\s+)?(?:تبا|تبغى|تحب|تريد|حاب|would you like|shall i|do you want|want me)|^\s*(?:قول لي|خبرني|tell me)(?![\p{L}])/iu.test(said[i]) && had.has(plain(said[i])) && said.some((t, j) => j !== i && t.trim())) said.splice(i, 1);
   return said;
 }
 /** "Not mentioned", and yet its own text has a line with that very word ("a lift can be installed"): that line, to be read again once. */
@@ -855,6 +866,10 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     await call("ask_team", JSON.stringify({ question: input.latest.slice(0, 500), property_code: code, summary: topics.join("، ").slice(0, 500) || (input.lang === "ar" ? "ما عندنا جواب مؤكد في البيانات" : "Not in our data") }));
   }
   guard.push(`ms: ${spent.join(", ")} = ${Date.now() - t0}`);
-  const text = asMessage(out, by, input.turns.filter((t) => t.role === "assistant").map((t) => t.content), input.latest);
+  const ours = input.turns.filter((t) => t.role === "assistant").map((t) => t.content), bare2 = (t: string) => t.replace(/https?:\S+/g, "").replace(/[^\p{L}\d]+/gu, " ").trim();
+  let text = asMessage(out, by, ours, input.latest);
+  // ("OK, book it", and it stands in the calendar already: not the whole confirmation once more.)
+  const theirs = by.get("B1")?.value;
+  if (theirs && text && ours.length && /احجز|حجز|تمام|زين|طيب|[أا]وكي|\b(?:ok(?:ay)?|book|yes)\b/iu.test(input.latest) && bare2(ours.at(-1)!).includes(bare2(text))) text = input.lang === "ar" ? `موعدك محجوز عندنا خلاص، ${theirs} 👍\nنشوفك على خير إن شاء الله` : `It's already booked for you: ${theirs} 👍\nSee you then!`;
   return text ? { text, lines: out, guard } : null;
 }

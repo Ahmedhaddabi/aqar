@@ -2012,7 +2012,7 @@ const NEAR_TALK = /(قريب[ةه]?\s+(?:من|على|ع)(?![\p{L}])(?!\s*(?:ال
 const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|next to|walking distance|opposite|\bmall\b|supermarket|hypermarket)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
 // "If you need 3 rooms", "do you want 2 rooms or 3?": what they may want, not a listing's rooms.
-const NEEDED = /(?<![\p{L}])(إذا|اذا|لو|تحتاج\S*|محتاج\S*|تبون|تباها|تدور\S*)(?![\p{L}])|\b(if|need|looking for|would you)\b|\d\s*(أو|او|ولا|or)\s*\d[^\n]*[؟?]/iu;
+const NEEDED = /(?<![\p{L}])و?(إذا|اذا|لو|تحتاج\S*|محتاج\S*|تبون|تباها|تدور\S*)(?![\p{L}])|\b(if|need|looking for|would you)\b|\d\s*(أو|او|ولا|or)\s*\d[^\n]*[؟?]/iu;
 const FORMAL_AR = /(يمكنني|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض|تريد|لم تذكر|لم يتم|عذرًا،|المتوفرة لدينا|هذه الشقق|أي منهم تريد|هل يناسبك|هذه المواعيد)/;
 /** "We have no flat at 150 with bills included": about what we don't have, not about a listing we name. */
 const NONE_SUCH = /(?<![\p{L}])(?:ما شي|ماشي|ما عندنا|ماعندنا|ما في|مافي|ما لقيت|ما يتوفر|ما متوفر|لا يوجد|ما موجود)\s+(?:(?:عندنا|عندي|حاليًا|حالياً|حاليا|الحين|للأسف|أي|اي|شي)\s+){0,3}(?:شق|فيل|فل[ةه]|محل|غرف[ةه]? (?:لل|ب)|بيت|مكتب|[أا]رض|عقار|خيار|عرض)|(?:don'?t have|do not have|have no|there(?:'s| is) no)\s+(?:(?:a|an|any)\s+)?(?:[\w-]+\s+)?(?:flat|apartment|villa|shop|room for|house|office|land|propert|option|listing)|\bnothing\s+(?:available|at|within|under|for)\b/iu;
