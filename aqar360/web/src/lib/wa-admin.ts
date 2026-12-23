@@ -525,11 +525,14 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
   if (name === "customer_chats") {
     const who = String(input.customer ?? "").trim(), digits = who.replace(/\D/g, ""), many = Math.min(5, Math.max(1, Number(input.chats) || (who ? 3 : 1)));
     const admins = (await adminPhones()).map((a) => `+${a.phone}`);
-    const last = await db.select({ id: contacts.id, name: contacts.name, phone: contacts.phone, at: sql<number>`max(${waMessages.id})` }).from(waMessages).innerJoin(contacts, eq(contacts.id, waMessages.contactId))
+    const found = await db.select({ id: contacts.id, name: contacts.name, phone: contacts.phone, at: sql<number>`max(${waMessages.id})` }).from(waMessages).innerJoin(contacts, eq(contacts.id, waMessages.contactId))
       .where(and(eq(waMessages.direction, "in"), admins.length ? notInArray(contacts.phone, admins) : undefined, sql`${contacts.phone} not like '+96800%'`,
         who ? or(ilike(contacts.name, `%${who.replace(/[%_\\]/g, "")}%`), digits.length >= 4 ? like(contacts.phone, `%${digits}%`) : undefined) : undefined))
-      .groupBy(contacts.id).orderBy(desc(sql`max(${waMessages.id})`)).limit(many);
-    const chats = await Promise.all(last.map(async (c) => ({ customer: c.name, phone: c.phone, messages: (await db.select().from(waMessages).where(and(eq(waMessages.contactId, c.id), notInArray(waMessages.status, ["draft", "discarded"])))
+      .groupBy(contacts.id).orderBy(desc(sql`max(${waMessages.id})`)).limit(many * 2);
+    // (One person saved twice under the same number is one customer.)
+    const last = found.filter((c, k) => found.findIndex((x) => x.phone === c.phone) === k).slice(0, many);
+    const idsOf = (phone: string | null) => found.filter((x) => x.phone === phone).map((x) => x.id);
+    const chats = await Promise.all(last.map(async (c) => ({ customer: c.name, phone: c.phone, messages: (await db.select().from(waMessages).where(and(inArray(waMessages.contactId, idsOf(c.phone)), notInArray(waMessages.status, ["draft", "discarded"])))
       .orderBy(desc(waMessages.id)).limit(many > 2 ? 4 : 8)).reverse().map((m) => ({ time: showDay(m.createdAt), from: m.direction === "in" ? "customer" : m.bot ? "agent" : "colleague", text: m.body.slice(0, 500), ...(m.status === "failed" ? { not_delivered: true } : {}) })) })));
     // "احمد" is saved as "~Ahmed": the names of the latest chats, so the right one can be asked for again.
     if (who && !chats.length && digits.length < 4) {
@@ -538,8 +541,8 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       return { chats: [], latest_customers: names.map((x) => ({ customer: x.name, phone: x.phone })), note: "No customer saved under exactly that name. If one of latest_customers is the same name in other letters (احمد = Ahmed), call customer_chats again with that name as written there; otherwise say it was not found." };
     }
     const asks = last.length ? await db.select({ c: agentQuestions.contactId, id: agentQuestions.id, question: agentQuestions.question, status: agentQuestions.status }).from(agentQuestions)
-      .where(inArray(agentQuestions.contactId, last.map((c) => c.id))).orderBy(desc(agentQuestions.id)).limit(20) : [];
-    const questions = asks.map((q) => ({ id: q.id, customer: last.find((c) => c.id === q.c)?.name, question: q.question.slice(0, 160), state: q.status === "open" ? "waiting for the admin" : "already answered" }));
+      .where(inArray(agentQuestions.contactId, found.map((c) => c.id))).orderBy(desc(agentQuestions.id)).limit(20) : [];
+    const questions = asks.map((q) => ({ id: q.id, customer: found.find((c) => c.id === q.c)?.name, question: q.question.slice(0, 160), state: q.status === "open" ? "waiting for the admin" : "already answered" }));
     const [openAll] = await db.select({ n: sql<number>`count(*)::int` }).from(agentQuestions).where(eq(agentQuestions.status, "open"));
     return { customers: chats.length, questions_waiting_in_all: openAll.n, chats, ...(questions.length ? { questions } : {}), note: chats.length ? `One entry per customer, ${chats.length} in all${who || chats.length >= many ? "" : " (no more customers have written): say so if they asked for more, never list the same customer twice"}. A question waits only where questions says so. Say what was asked and what was answered, in a few lines, exactly as written here. 'agent' is our WhatsApp assistant and 'colleague' a person of the team: never tell the admin "you answered".` : who ? "No customer chat with that name or number." : "No customer has written yet." };
   }
@@ -671,6 +674,8 @@ export async function wrongViewing(tool: string, input: Record<string, unknown>,
   if (!row?.a.dueAt || days.some((on) => on(row.a.dueAt!))) return null;
   return `Not done, nothing was changed: viewing ${row.a.id} is on ${showDay(row.a.dueAt)}, not on the day the admin named. Tell the admin there is no viewing that day (check list_viewings), say which viewings there are, and ask if they mean one of those.`;
 }
+/** One property is named ("viewings of the Bawshar villa"), not all of them ("viewings for all villas"). */
+export const ONE_LISTING = (t: string) => /(\bAQ-\d|(?<!\p{L})(ال|لل|بال)?(شق[ةه]|فيل[اه]|فل[ةه]|غرف[ةه]|محل|[أا]رض|مكتب)(?!\p{L})|\b(flat|apartment|villa|room|shop|office|land)\b)/iu.test(t) && !/(كل|جميع|\ball\b|\bevery\b)/iu.test(t);
 /** "Don't answer anyone after 10 at night": a rule can't switch the agent off by the clock. */
 export const CLOCK_RULE = (t: string) => /((لا|ما)\s*[تي]رد|وقف (الرد|الوكيل)|\b(don'?t|do not|never|stop) (reply|answer|respond)\w*|stop (replying|answering|responding))/iu.test(t)
   && /(الساع[ةه]\s*\d|(بعد|قبل|من)\s*(ال)?(ساع[ةه]\s*)?[\d٠-٩]{1,2}(?!\s*(ر|عق|سؤ|رس))|بالليل|الليل|منتصف الليل|\b(after|before|from)\s+\d{1,2}\b|\d\s*(am|pm)\b|at night|midnight)/iu.test(t);
@@ -1021,6 +1026,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         ? { error: "Not saved: write the rule in Arabic, in the admin's own words, and call this again." }
         : notSaid.length
         ? { error: `Not done: the admin did not write this number (${notSaid.join(", ")}). Use only the numbers in the admin's message, change_pct for a percentage, or use_calculated; or ask.` }
+        : call.function.name === "set_viewing_hours" && ONE_LISTING(request)
+        ? { error: "Not done, nothing was changed: viewing hours are the same for every property, there are none for one property only. Say that plainly and offer the two things that are possible: change the hours for all properties, or keep a note for this property (save_answer: viewings of it in the afternoon only) that customers are told." }
         : call.function.name === "add_instruction" && CLOCK_RULE(text)
         ? { error: "Not saved: a rule can't make the agent stop at certain hours every day; it answers day and night. What you can do: switch it off now until a time (set_agent with until), and it comes back by itself. Tell the admin that plainly and offer it; don't switch it off unless they say so." }
         : (wrongVisit = await wrongViewing(call.function.name, input, text, now))

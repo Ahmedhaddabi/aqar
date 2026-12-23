@@ -1,9 +1,9 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
 import { fixWeekdays, omaniWords } from "@/lib/text";
-import { CLOCK_RULE, listingDescription } from "@/lib/wa-admin";
+import { CLOCK_RULE, ONE_LISTING, listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
+import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -438,6 +438,8 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   check("مأجورة is said مؤجرة", omaniWords("الشقة مأجورة الحين") === "الشقة مؤجرة الحين", omaniWords("الشقة مأجورة الحين"));
   check("'ok forget it' drops the matter, 'ok send them' does not", ["ok forget it", "خلاص مو لازم", "no thanks", "اوكي بعدين"].every(dropsIt) && !["ok send them", "ايوه ارسل", "ابا شقة", "don't forget the photos"].some(dropsIt));
   check("'من راسي' never reaches a customer", omaniWords("ما أحب أأكد لك من راسي.\n\nسألت الفريق") === "ما أحب أأكد لك.\n\nسألت الفريق" && omaniWords("ما أقدر أأكد لك من راسي إذا تناسبكم") === "ما أقدر أأكد لك إذا تناسبكم", omaniWords("ما أقدر أأكد لك من راسي إذا تناسبكم"));
+  check("السلام عليكم is answered first", salamBack("السلام عليكم اخوي ابا شقة", "هلا والله، عندنا شقة").startsWith("وعليكم السلام ورحمة الله، هلا") && salamBack("سلام عليكم", "وعليكم السلام، هلا") === "وعليكم السلام، هلا" && salamBack("مرحبا", "هلا") === "هلا");
+  check("viewing hours of one property are told from everyone's", ONE_LISTING("خل معاينات فيلا بوشر بس العصر") && !ONE_LISTING("غير اوقات المعاينة من 9 الى 6") && !ONE_LISTING("viewings for all villas from 10"));
   check("a rule by the clock is told from other rules", ["لا ترد على احد بعد الساعة 10 بالليل", "don't reply to anyone after 10 pm", "لا ترد من 11 بالليل"].every(CLOCK_RULE)
     && !["لا ترد على اسئلة العمولة", "لا تقول حبيبي", "رد على الزباين بسرعة", "don't answer questions about the owner"].some(CLOCK_RULE));
 }

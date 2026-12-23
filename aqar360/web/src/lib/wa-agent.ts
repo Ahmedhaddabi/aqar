@@ -1352,6 +1352,10 @@ export function greetingFirst(text: string): string {
   return `${greet} ${rest}`.replace(/\n{3,}/g, "\n\n");
 }
 
+/** "السلام عليكم" is always answered with "وعليكم السلام" first. */
+export const salamBack = (theirs: string, reply: string) => !/(?<!\p{L})(ال)?سلام\s*(و\s*)?عليكم/u.test(theirs) || /عليكم\s*السلام/.test(reply) ? reply
+  : `وعليكم السلام ورحمة الله${/^\s*(هلا|أهلا|اهلا|مرحبا|حيّاك|حياك)/.test(reply) ? "، " : ".\n\n"}${reply.trim()}`;
+
 export function dropStrayLinks(text: string, listings: ListingFacts[]): string {
   const lines = text.split("\n");
   const linkOf = (line: string) => listings.filter((l) => new RegExp(`/properties/${l.code.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i").test(line));
@@ -3907,6 +3911,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   // (The mark on a shortened listing text is for the model, with the half sentence before it.)
   text = text.replace(/[^\n•.]*…?\s*\(more in property_details\)/g, "").trim();
   text = inOneLanguage(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(text)))), lang);
+  if (v2 && lang === "ar" && text) text = salamBack(ctx.lastAsk ?? "", text);
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
   return finish(text);
