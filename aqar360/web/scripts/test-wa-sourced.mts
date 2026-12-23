@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { reallyTold, judge, proven, linkDead, noEcho, showsWrong, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { reallyTold, judge, proven, alreadyBooked, linkDead, noEcho, notAHome, showsWrong, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -56,6 +56,14 @@ check("the page comes right under 'on this page 👇'; the same introduction is 
   check("a link that doesn't open is sent again, or goes to the team",
     linkDead("الرابط ما يفتح", [{ t: "معذرة منك، جرّب الرابط مرة ثانية", k: "talk", s: [] }], links).length === 1 && !linkDead("الرابط ما يفتح", [{ t: "معذرة، هذا هو {AQ-5.link}", k: "fact", s: ["AQ-5.link"] }], links).length && !linkDead("الرابط ما يفتح", [{ t: "خبرت الفريق", k: "team", s: [], topic: "x" } as Line], links).length
     && linkDead("the link doesn't work", [{ t: "Sorry, try again", k: "talk", s: [] }], links).length === 1 && !linkDead("ارسل الرابط", [{ t: "أي عقار؟", k: "talk", s: [] }], links).length && !linkDead("المكيف ما يشتغل", [{ t: "أي عقار؟", k: "talk", s: [] }], links).length);
+}
+{ const m = new Map<string, Source>([["B1", { id: "B1", text: "the customer's viewing in our calendar: AQ-1005, الاثنين ٢٨ ديسمبر ١:٠٠ م" } as Source], ["AQ-1002.what", { id: "AQ-1002.what", code: "AQ-1002", text: "Shop (محل) for rent, area: Khoudh" } as Source], ["AQ-1002.price", { id: "AQ-1002.price", code: "AQ-1002", text: "price: OMR 700", value: "700 ريال" } as Source], ["AQ-1003.what", { id: "AQ-1003.what", code: "AQ-1003", text: "Room (غرفة) for rent, area: Khoudh" } as Source], ["AQ-1003.price", { id: "AQ-1003.price", code: "AQ-1003", text: "price: OMR 175", value: "175 ريال" } as Source]]);
+  const booked = (t: string, ok = new Set<string>(), k = "done") => alreadyBooked([{ t, k, s: [] } as Line], m, ok)[0];
+  check("a viewing that stands in the calendar is a fact of it, not work of this turn", booked("تم، موعدك محجوز يوم الاثنين").k === "fact" && booked("تم، موعدك محجوز").s.join() === "B1" && booked("تم إلغاء موعدك").k === "done" && booked("تم تسجيل طلبك").k === "done" && alreadyBooked([{ t: "تم حجز موعدك", k: "done", s: [] } as Line], new Map([["B0", m.get("B1")!]]), new Set())[0].k === "done");
+  const shop: Line[] = [{ t: "محل {AQ-1002.price}", k: "fact", s: ["AQ-1002.what", "AQ-1002.price"] }], room: Line[] = [{ t: "غرفة {AQ-1003.price}", k: "fact", s: ["AQ-1003.what", "AQ-1003.price"] }];
+  check("who looks for somewhere to live is offered no shop", notAHome("ادور سكن قريب من جامعة السلطان قابوس", shop, m).length === 1 && !notAHome("ادور سكن قريب من الجامعة", room, m).length && !notAHome("ادور محل قريب من سكن الطلاب", shop, m).length && !notAHome("ايش عندكم في الخوض؟", shop, m).length);
+  check("the ground floor is no land", !showsWrong("للأسف ما عندنا شقق غيرها حاليًا", "Room (غرفة) for rent, area: Khoudh") && !showsWrong("للأسف هذي كل الشقق المتوفرة عندنا حاليًا، ما شي غيرها", "Room (غرفة) for rent, area: Khoudh / الخوض") && lineFault({ t: "ومساحة تجارية 800 م² بالطابق الأرضي", k: "fact", s: ["AQ-4.size"] }, new Map([["AQ-4.size", { id: "AQ-4.size", code: "AQ-4", text: "built-up size: 800 m² (never the land size)", value: "800 م²" } as Source]]), new Set(), "") === null && /land/.test(String(lineFault({ t: "أرض مساحتها 800 م²", k: "fact", s: ["AQ-4.size"] }, new Map([["AQ-4.size", { id: "AQ-4.size", code: "AQ-4", text: "built-up size: 800 m² (never the land size)", value: "800 م²" } as Source]]), new Set(), ""))));
+  check("'ask the team' in a rule is no proof against 'I'll ask the team'", !proven("ask the team for the account", "أبشر، بسأل الفريق عن حساب الإنستقرام", "R9: never say AQAR has no account: ask the team for the account") && proven("the villa has a lift inside", "ما مذكور", "t4: the villa has a lift inside"));
 }
 { const REG = "إذا تبا، أسجل طلبك بميزانية 150 ونبلغك أول ما ينزل شي؟";
   check("the offer to register stands once in a message; a closing offer they just had is not said again word for word, a new question is",
