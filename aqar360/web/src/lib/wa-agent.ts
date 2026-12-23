@@ -314,6 +314,8 @@ export function languageAsked(text: string): "ar" | "en" | null {
   const ar = /((تكلم|تحكي|كلم|[اأ]كتب|رد)\S*\s*(\S+\s+)?(ال|بال)?عربي)|\b(speak|talk|write|reply|answer|chat|in)\b[^.?]{0,15}\barabic\b|^\s*arabic\b/iu.test(text);
   return en === ar ? null : en ? "en" : "ar";
 }
+/** "Ok forget it", "خلاص مو لازم": the matter is dropped, whatever "ok" it starts with. */
+export const dropsIt = (t: string) => t.length < 80 && /\b(forget (it|about it)|never ?mind|leave it|no (thanks|thank you|need)|not (now|interested)|don'?t (want|need) (it|them|any)|maybe later)\b|(?<!\p{L})(خلاص|انس[ىي]?|ان[سص]ا(ه|ها)|مو لازم|ما يحتاج|ما له داعي|ما ابا|ما أبا|ما نبا|ما اريد|لا شكرا|بعدين)(?!\p{L})/iu.test(t);
 /** Places in Muscat people measure from (points from GeoNames, like the areas'). */
 const LANDMARKS: { re: RegExp; nameAr: string; nameEn: string; lat: number; lng: number }[] = [
   { re: /مطار|airport/i, nameAr: "مطار مسقط الدولي", nameEn: "Muscat International Airport", lat: 23.6009, lng: 58.28605 },
@@ -2092,7 +2094,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // ("Photos of the kitchen" → we ask which one → "the villa for rent": the photos are still what they want.)
   const askedBefore = ctx.theySaid[1] ?? "", namesOne = Object.values(KIND_ASK).flat().some((w) => (ctx.lastAsk ?? "").toLowerCase().includes(w)) || /\b[A-Z]{2,}-\d+\b/i.test(ctx.lastAsk ?? "");
   const saysWhich = ASKS_PHOTOS.test(askedBefore) && namesOne && !/[؟?]/.test(ctx.lastAsk ?? "") && (ctx.lastAsk ?? "").trim().split(/\s+/).length <= 7 && !okThenAsks && !NO_PHOTOS.test(ctx.lastAsk ?? "");
-  ctx.wantsPhotos = ASKS_PHOTOS.test(ctx.lastAsk ?? "") || saysWhich || (!okThenAsks && !onlyThanks && !NO_PHOTOS.test(ctx.lastAsk ?? "") && YES_WORD.test(ctx.lastAsk ?? "") && ctx.weSaid.split(/\n|(?<=[.!])\s+/).some((x) => /[؟?]/.test(x) && PHOTO_WORD.test(x)));
+  ctx.wantsPhotos = ASKS_PHOTOS.test(ctx.lastAsk ?? "") || saysWhich || (!okThenAsks && !onlyThanks && !dropsIt(ctx.lastAsk ?? "") && !NO_PHOTOS.test(ctx.lastAsk ?? "") && YES_WORD.test(ctx.lastAsk ?? "") && ctx.weSaid.split(/\n|(?<=[.!])\s+/).some((x) => /[؟?]/.test(x) && PHOTO_WORD.test(x)));
   // Our last list of several listings, in its order: "الأولى" / "the second one" means that line.
   const lastList = (() => {
     for (const x of [...turns].reverse().filter((t) => t.role === "assistant").slice(0, 3)) {
@@ -2159,6 +2161,7 @@ Who a home suits: only what its "about" says. When it says nothing about bachelo
 They ask about one property: answer about that one; do not add another listing unless they ask for more or this one does not fit them.
 They ask for photos or details of "the flat / the kitchen" and no property was named in the chat: ask which one, do not pick one.
 Not mentioned is not "none": never "there is no deposit / no lift" when the data only does not say; say it isn't mentioned and ask_team, once, not both.
+They drop the matter ("ok forget it", "خلاص مو لازم"): accept it in one kind line; no photos, no list, no new offer.
 A price below the listed one: say you pass their number to the team; never "من راسي" or other talk about what you may promise.
 An advert they saw somewhere else (Dubizzle, Instagram, a friend): you cannot see it, so never say it is ours or not. Say which of our listings fits what they describe, with its link, and ask if that is the one.
 Never guess why something went wrong (nobody answered, someone did not come): say sorry, and pass it on.
