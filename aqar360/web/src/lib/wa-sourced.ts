@@ -211,6 +211,8 @@ export const notForThem = (said: string, lines: Line[], by: Map<string, Source>)
 };
 /** The line with its values filled in. */
 export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (all, id: string) => valueOf(by.get(id)) ?? all)
+  // ("Saturday 26 December at" + the time's own "Saturday, 26 December at 9:00": the day once.)
+  .replace(/((?:ال)?(?:سبت|[أا]حد|[إا]ثنين|ثلاثاء|[أا]ربعاء|خميس|جمعة)|\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)[،,]?\s+[\d٠-٩]{1,2}\s+(\p{L}+)[،,]?\s*(?:(?:الساعة|في|at|on)\s+)*(?=\1[،,]?\s+[\d٠-٩]{1,2}\s+\2)/gu, "")
   // (The same day and hour twice in a row: said once.)
   .replace(/(\S[^\n]{11,60}?)[ ،,]+\1(?![\p{L}\d])/gu, "$1")
   // ("Shall you arrange a viewing for you?": we do. "Sorry, I mean the flat": the customer meant it.)
@@ -247,6 +249,18 @@ const DONE_WORDS = /(?<![\p{L}])(تم|حجزت|سجلت|سجّلت|غيرت|لغ
 
 const NO_WORD = /(?<![\p{L}])ما عند(?:ي|نا)\s+(?:\S+\s+)?(?:مسافة|معلوم|تفاصيل|علم|فكرة|خبر)|(?<!(?:مثل|زي|حسب|كل|على)\s)(?:ما|مو|غير|مب)\s*(?:هو\s+|هي\s+|كان\s+)?(?:مذكور[ةه]?|يذكر|تذكر|ذاكر|ذكر)(?![\p{L}])|\b(?:not mentioned|isn'?t mentioned|aren'?t mentioned|doesn'?t (?:mention|say|state)|does not (?:mention|say|state))\b/iu;
 const OFFERS_ASK = /(?<![\p{L}])(?:أقدر|اقدر|تبا(?:ني)?|تبي(?:ني)?|تحب(?:ني)?|إذا تبا|اذا تبا)[،,]?\s+(?:أ|ا)س[أا]ل(?:\s+لك)?\s+(?:ال)?فريق|\b(?:shall|should|can|could|would you like me to|want me to|I can)\s+(?:I\s+)?ask (?:the|our) team\b/iu;
+/** A department or specialist of ours that nobody told of ("my colleague in financing"): all we have is the team. */
+const DEPARTMENT = /(?<![\p{L}])(?:(?:ال|لل|ل|ب)?قسم|(?:ال|لل|ل|ب)?زميل[\p{L}]*)\s+(?:(?:في|مال|من|مسؤول|حق)\s+)?(?:قسم\s+)?(?:ال|لل)(?!فريق|مختص|مسؤول|شرك|عقار|بشري|حين|خوض|موالح)[\p{L}]{3,}|\b(?:financ\w+|legal|mortgage|maintenance|accounting) (?:department|colleague|team|specialist)\b/iu;
+/** "Your message reached the team": true only when something really goes to them. */
+const TOLD_TEAM = /(?:رسالت|طلب|سؤال|استفسار|كلام|ملاحظ)[\p{L}]*\s+(?:وصل|راح|انرفع|تحول)[\p{L}]*\s+(?:لل|إلى ال|الى ال|ل)\s*(?:فريق|زميل)|(?<![\p{L}])و?(?:وص[ّ]?لت|بل[ّ]?غت|خب[ّ]?رت|رفعت|حو[ّ]?لت|مر[ّ]?رت)[\p{L}]*\s+[^\n؟?]{0,30}(?:فريق|زميل)|(?<![\p{L}])تم\s+(?:تحويل|رفع|[إا]بلاغ|توصيل)[\p{L}]*\s+[^\n؟?]{0,30}(?:فريق|زميل)|\b(?:passed|forwarded|told|sent|reached|transferred)\b[^\n.?]{0,40}\b(?:team|colleague)\b/iu;
+/** So it does: such a line, handed over as mere talk, is made a word to the team, who then really get it. */
+export function reallyTold(lines: Line[], by: Map<string, Source>, okTools: Set<string>, latest: string, before: string[]): Line[] {
+  if (!by.has("ALL") || lines.some((l) => l.k === "unknown" || l.k === "team") || [...okTools].some((id) => /^(ask_team|handover)/.test(by.get(id)?.text ?? "")) || before.slice(-3).some((t) => TOLD_TEAM.test(t) || TELLS_ASK.test(t))) return lines;
+  const at = lines.findIndex((l) => (l.k === "talk" || l.k === "fact") && TOLD_TEAM.test(l.t) && !/[؟?]|(?<![\p{L}])(?:إذا|اذا|لو)(?![\p{L}])|\bif\b/iu.test(l.t));
+  return at < 0 ? lines : lines.map((l, i) => (i === at ? { ...l, k: "team" as const, topic: latest.slice(0, 120) } : l));
+}
+/** "Let me look and I'll come back to you", and nothing that runs later. */
+const LATER = /(?<![\p{L}])(?:خلني|خليني|دقيق[ةه]|لحظ[ةه]|ب|أ|ا)?\s*(?:[أا]?شوف|[أا]?تأكد|[أا]?بحث|[أا]?دور|[أا]?راجع|[أا]?شيك|[أا]?طلع)[^\n؟?]{0,70}(?:و|وب|وبـ)(?:[أا]رد|رد|[أا]رجع|رجع|[أا]خبر|خبر)[\p{L}]*(?![\p{L}])|\b(?:let me|i'?ll|i will) (?:check|look|see|find)\b[^\n?]{0,60}\b(?:get back|come back|let you know|tell you)\b/iu;
 const PROGRAMME = /```|\b(?:print|input|console\.log|printf|alert)\s*\(|^\s*(?:def|function)\s+\w+\s*\(|^\s*(?:const|let|var)\s+\w+\s*=|^\s*(?:import\s+\w+\s*;?\s*$|#include)|^\s*\w+\s*=\s*\S+\(/iu;
 const SHORT_LEASE = /(?:مد[ةه]|عقد|[إا]يجار)\s+(?:[أا]قصر|[أا]قل|قصير[ةه]?)|[أا]قل\s+من\s+سن[ةه]|\b(?:shorter|short)[- ](?:term|lease|period|stay|contract)|less than a year/iu;
 /** What an "unknown" line has to say one way or another: that we don't have it, or that it is being asked. */
@@ -267,7 +281,7 @@ const NOT_NEEDED = /(?<![\p{L}])(?:ما|مش)\s+(?:(?:هو|هي)\s+)?شرط(?![\
 /** "The owner's team sometimes asks for it", "usually quiet": what is usual is a guess unless a source says so itself. */
 const USUAL = /(?<![\p{L}])(?:[أا]حيان[اًا]*|عاد[ةه]ً?|بالعاد[ةه]|في العاد[ةه]|غالب[اًا]*|في الغالب|يمكن يطلب[\p{L}]*)(?![\p{L}])|\b(?:usually|sometimes|normally|typically|generally|often)\b/iu;
 /** "A colleague will write to you here": true only when somebody was told. */
-const WILL_CONTACT = /(?<![\p{L}])(?:ال)?(?:زميل[\p{L}]*|فريق[\p{L}]*|موظف[\p{L}]*|حد|[أا]حد|شخص)\s+(?:\S+\s+){0,2}?(?:ب|س|راح\s+|بي)?ي?(?:وصل|رد|تواصل|كلم|راسل|تصل|جاوب|خبر|رجع)[\p{L}]*|\b(?:colleague|team|someone|agent)\b[^\n.?]{0,20}\b(?:will|'ll|is going to)\s+(?:\w+\s+)?(?:contact|reply|reach|call|message|write|get back|be in touch|answer)\b/iu;
+const WILL_CONTACT = /(?<![\p{L}])(?:ال|لل|ل)?(?:زميل[\p{L}]*|فريق[\p{L}]*|موظف[\p{L}]*|حد|[أا]حد|شخص)\s+(?:\S+\s+){0,2}?(?:ب|س|راح\s+|بي)?ي?(?:وصل|رد|تواصل|كلم|راسل|تصل|جاوب|خبر|رجع)[\p{L}]*|\b(?:colleague|team|someone|agent)\b[^\n.?]{0,20}\b(?:will|'ll|is going to)\s+(?:\w+\s+)?(?:contact|reply|reach|call|message|write|get back|be in touch|answer)\b/iu;
 /** "We have no instalments", "there is no commission": a no about a service or a fee that somebody must have written. */
 const SERVICE = "جول[ةه]|تقسيط|[أا]قساط|تمويل|قر[وض]ض?|ضمان|خصم|خصومات|تخفيض|فر[وع]ع?|تنظيف|ت[أا]مين|رسوم|عمول|ضريب|instal|financ|mortgage|loan|tour|discount|branch|cleaning|insurance|warrant|fee|commission|deposit|tax";
 const NO_SERVICE = new RegExp(`(?<![\\p{L}])[وف]?(?:ما شي|ماشي|ما عندنا|ما عندي|ما في|مافي|ما فيه|لا يوجد|لا توجد|ما نوفر|ما نقدم|بدون)(?:\\s+[\\p{L}]+){0,3}?\\s+(?:ال|أو |و)?(${SERVICE})|\\b(?:don'?t (?:have|offer|provide|charge)|do not (?:have|offer|provide|charge)|there(?:'s| is| are) no|no)\\s+(?:\\w+\\s+){0,2}?(${SERVICE})`, "iu");
@@ -372,6 +386,8 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (l.k === "fact" && HAS_NOT.test(typed) && own.some((s) => s.code) && !saysNone(typed, own)) return "says it does not have something, but no source says so: \"not mentioned\" is not \"no\"";
   // (An "unknown" line that states something instead: "the card is no condition, we only want it to confirm the visit".)
   if (l.k !== "fact" && PROGRAMME.test(l.t)) return "is programme code: we only help with property; say that kindly in a few words and ask what property they look for";
+  if (by.has("ALL") && l.k !== "fact" && DEPARTMENT.test(typed) && !NO_WORD.test(typed) && !/(?<![\p{L}])(?:ما\s+(?:عندنا|شي|في)|مافي)|\b(?:no|don'?t have)\b/iu.test(typed) && !own.some((s) => s.id !== "YOU" && DEPARTMENT.test(s.text))) return "names a department or specialist we don't have, whatever an earlier message of ours said: we only have the team";
+  if (by.has("ALL") && REGISTERS.test(typed) && /(?<![\p{L}])(?:لل|ال)?(?:تمويل|قرض|تقسيط|[أا]قساط)(?![\p{L}])|\b(?:financing|loan|mortgage|instal?lments?)\b/iu.test(typed)) return "offers to register them for financing, which we don't do: leave it out";
   if (by.has("ALL") && REGISTERS.test(typed) && SHORT_LEASE.test(typed)) return "offers to register a wish our rules don't allow (a lease of less than a year): leave it out";
   if (l.k === "unknown" && by.has("ALL") && !UNSURE.test(typed)) return "is \"unknown\" but states something itself: say only that it isn't mentioned and that you've asked the team";
   if ((l.k === "fact" || l.k === "talk" || ((l.k === "unknown" || l.k === "team") && !NO_WORD.test(typed) && !/(?<![\p{L}])(?:إذا|اذا|لو|هل)(?![\p{L}])|\b(?:if|whether)\b/iu.test(typed))) && NOT_NEEDED.test(typed) && !/[؟?]/.test(typed) && !own.some((s) => NOT_NEEDED.test(s.text) || /(?:بدون|بلا|(?<![\p{L}])(?:ما|لا|مو|غير|ليس)(?![\p{L}]))|\b(?:no|not|without|optional|free)\b|اختياري/iu.test(s.text))) return "says something is not required, but no source says so: \"not mentioned\" is not \"not needed\"; make it \"unknown\" with its topic";
@@ -389,12 +405,12 @@ For each line decide "ok":
 - Work that has nothing to do with property or our company (programme code, homework, a recipe, a poem) done for the customer in the message: false.
 - An advert the customer saw on another site: false when the line says it is our property, or that it is a different one. We can't see it.
 - A line of kind "talk" (greeting, thanks, a question, an offer of photos, a viewing or registering a request) is true unless it slips in a fact. A question may name what was just talked about.
-- A line of kind "team" (passed on to the team) is true; the system passes it on.
+- A line of kind "team" (passed on to the team) is true; the system passes it on. False only when it also states something made up (a department, an amount, a deadline, what the team will decide); then "quote" is those words of the line.
 - A line of kind "unknown" (we don't have it, not mentioned, I'll check with the team, they or we come back to you) is true as it stands: the system asks the team and answers later. It is false in two cases only, and then "quote" gives the proof, copied word for word: the PROPERTY'S FULL DATA or OUR RULES below answer that very point (quote: the words there that answer it), or the line itself also states a rule, condition or reason that they don't say, like "the card is no condition, we only want it to confirm the visit" (quote: those words of the line).
 Then "missed": the parts of the customer's LATEST MESSAGE that the message leaves without an answer, each in a few words. Saying it isn't mentioned and the team was asked is an answer; so is one short question that is needed first. Nothing they did not ask belongs here. An empty list when all is dealt with.
 Then "wrong_subject": true when the message talks about another property or an older question than the one the customer means now.
 Lines marked "(checked)" are only there to be read with the others: don't judge them.
-JSON only, as short as this: {"ok":[1,3],"bad":[{"n":2,"why":"<up to 12 words>","quote":"<only for a line of kind unknown>"}],"missed":[],"wrong_subject":false}. Every line you judge stands in "ok" or in "bad".`;
+JSON only, as short as this: {"ok":[1,3],"bad":[{"n":2,"why":"<up to 12 words>","quote":"<only for a line of kind unknown or team>"}],"missed":[],"wrong_subject":false}. Every line you judge stands in "ok" or in "bad".`;
 type Verdict = { bad: Map<number, string>; missed: string[]; wrong: boolean };
 
 const parse = (raw: string) => { try { return JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)) as Record<string, unknown>; } catch { return null; } };
@@ -428,7 +444,7 @@ async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<Source
     const o = parse(res?.choices?.[0]?.message?.content ?? "");
     if (!Array.isArray(o?.lines) && !Array.isArray(o?.bad)) continue;
     const bad = new Map<number, string>();
-    for (const x of [...(Array.isArray(o!.lines) ? o!.lines : []), ...(Array.isArray(o!.bad) ? o!.bad.map((b) => ({ ...(typeof b === "object" ? b : { n: b }), ok: false })) : [])] as { n?: unknown; ok?: unknown; why?: unknown; quote?: unknown }[]) { const i = Number(x.n) - 1; if (x.ok === false && lines[i]?.t.trim() && (!only || only.has(i)) && (lines[i].k !== "unknown" || proven(String(x.quote ?? ""), filled(lines[i], by), data))) bad.set(i, String(x.why ?? "not in its sources").slice(0, 160)); }
+    for (const x of [...(Array.isArray(o!.lines) ? o!.lines : []), ...(Array.isArray(o!.bad) ? o!.bad.map((b) => ({ ...(typeof b === "object" ? b : { n: b }), ok: false })) : [])] as { n?: unknown; ok?: unknown; why?: unknown; quote?: unknown }[]) { const i = Number(x.n) - 1; if (x.ok === false && lines[i]?.t.trim() && (!only || only.has(i)) && ((lines[i].k !== "unknown" && lines[i].k !== "team") || proven(String(x.quote ?? ""), filled(lines[i], by), data))) bad.set(i, String(x.why ?? "not in its sources").slice(0, 160)); }
     return { bad, missed: (Array.isArray(o!.missed) ? o!.missed : []).map((x) => String(x).slice(0, 120)).filter(Boolean).slice(0, 5), wrong: o!.wrong_subject === true };
   }
   return null;
@@ -491,6 +507,8 @@ export async function judge(lines: Line[], by: Map<string, Source>, okTools: Set
   if (!lines.some((l) => l.k === "unknown" || l.k === "team")) lines.forEach((l, i) => { if (!bad.has(i) && NO_WORD.test(l.t) && !HOLE_ONE.test(l.t) && !/[؟?]/.test(l.t) && sourcesOf(l, by).some((s) => s.code)) bad.set(i, "says it isn't mentioned: that is \"unknown\" with its topic: say it isn't mentioned and that you've asked the team (it is asked for you); don't offer to ask"); });
   // ...and "I'll check with the team" is only said when the team is really asked.
   if (!lines.some((l) => l.k === "unknown" || l.k === "team") && ![...okTools].some((id) => /^(ask_team|handover)/.test(by.get(id)?.text ?? ""))) lines.forEach((l, i) => { if (!bad.has(i) && TELLS_ASK.test(l.t) && !/[؟?]|(?<![\p{L}])(?:إذا|اذا|لو)(?![\p{L}])|\bif\b/iu.test(l.t)) bad.set(i, "says the team is asked, but nothing goes to them: make it \"unknown\" (or \"team\") with its topic if they must be asked, else leave it out"); });
+  // ...nor "let me look, I'll come back to you": nothing runs after this message.
+  if (by.has("ALL") && !lines.some((l) => l.k === "unknown" || l.k === "team")) lines.forEach((l, i) => { if (!bad.has(i) && LATER.test(l.t)) bad.set(i, "promises to look and come back, but nothing runs after this message: look it up now with the tool (viewing_times for a viewing) and write what you found, ask which property if it isn't clear, or make it \"unknown\" with its topic"); });
   // ...nor is it said that somebody will write or call when nobody was told.
   if (by.has("ALL") && !lines.some((l) => l.k === "unknown" || l.k === "team") && !okTools.size) lines.forEach((l, i) => { if (!bad.has(i) && WILL_CONTACT.test(l.t.replace(/(?:[يت]ر(?:جع|د)(?:ون|وا)?|[يت]عيد(?:ون|وا)?)\s+(?:لكم?|عليك)\s+(?:ال)?(?:شيك|مبلغ|فلوس)[\p{L}]*/gu, " ")) && !/[؟?]|(?<![\p{L}])(?:إذا|اذا|لو|لما)(?![\p{L}])|\b(?:if|when|once)\b/iu.test(l.t) && !sourcesOf(l, by).some((s) => WILL_CONTACT.test(s.text))) bad.set(i, "says somebody will write to them, but nobody was told: make it \"team\" with what the team should know (it is passed on for you)"); });
   const [v, rules] = await Promise.all([readBy(lines, by, input, deps, only), rulesBroken(lines, by, input, deps)]), which = whichVisit(lines, by, input.turns);
@@ -556,9 +574,11 @@ const HOLE_ONLY = /^\s*\{[^{}]+\}\s*$/;
 /** Two links under one property's line: the second is another property nobody named. It gets its own few words. */
 const labelled = (lines: Line[], by: Map<string, Source>): Line[] => {
   const only = (l: Line) => /^\{([A-Z]+-\d+)\.link\}$/.exec(l.t.trim())?.[1], ar = lines.some((l) => /[\u0600-\u06FF]{3}/.test(l.t));
-  return lines.map((l) => {
+  return lines.map((l, i) => {
+    // (Standing alone after a blank line, and only a "we have two shops" above names it with others: nobody said which it is.)
+    const alone = i > 1 && !lines[i - 1].t.trim() && !(lines[i + 1]?.t.trim() && !only(lines[i + 1]));
     const c = only(l), what = c && by.get(`${c}.what`)?.text, price = c && valueOf(by.get(`${c}.price`));
-    if (!c || !what || !price || lines.filter((x) => only(x)).length < 2 || lines.some((x) => x !== l && !only(x) && (x.t.includes(c) || sourcesOf(x, by).some((s) => s.code === c)))) return l;
+    if (!c || !what || !price || lines.filter((x) => only(x)).length < 2 || lines.some((x) => x !== l && !only(x) && (x.t.includes(c) || (sourcesOf(x, by).some((s) => s.code === c) && !(alone && new Set(sourcesOf(x, by).map((s) => s.code).filter(Boolean)).size > 1))))) return l;
     const kind = /^([^(]+?)(?: \(([^)]*)\))? for /.exec(what), names = (/area: ([^,.]+)/.exec(what)?.[1] ?? "").split(" / "), area = names.find((n) => /[\u0600-\u06FF]/.test(n) === ar) ?? names[0], k = ar ? /[\u0600-\u06FF][\u0600-\u06FF ]+/.exec(kind?.[2] ?? "")?.[0].trim() ?? "عقار" : kind?.[1];
     const w = by.get(`${c}.who`)?.text, women = !!w && WOMEN.test(w), whom = !w ? "" : women ? (/طالبات/.test(w) && /موظفات/.test(w) ? (ar ? "للطالبات والموظفات فقط" : "female students and working women only") : ar ? "للنساء فقط" : "women only") : ar ? "للعوائل فقط" : "families only";
     return { ...l, t: `${k} ${ar ? "في" : "in"} ${area}${ar ? "، " : ", "}${price}${whom ? ` (${whom})` : ""}\n{${c}.link}`, s: [...new Set([...l.s, `${c}.what`, `${c}.price`])] };
@@ -604,6 +624,10 @@ export function asMessage(given: Line[], by: Map<string, Source>, before: string
   const item = (t?: string) => /^\s*\d{1,2}[.)]\s/.test(t ?? "");
   for (let i = kept.length - 1; i >= 0; i--) if (item(kept[i]) && !item(kept[i - 1]) && !item(kept[i + 1]) && kept.filter((t) => t.trim() === kept[i].trim()).length > 1) kept.splice(i, 1);
   if (kept.length > 1 && HELLO.test(kept[0]) && !HELLO_THEIRS.test(ask) && before.some((t) => HELLO.test(t.split("\n")[0]))) kept.splice(0, 1);
+  // "They are all on this page 👇", some words, and only then the page: the page comes first.
+  for (let i = 0; i < kept.length - 1; i++) if (/👇\s*$/u.test(kept[i]) && !/https?:/.test(kept[i]) && !/https?:/.test(kept[i + 1])) { const at = kept.findIndex((t, j) => j > i + 1 && /^\s*https?:\S+\s*$/.test(t)); if (at > 0 && at - i <= 3 && !item(kept[i + 1]) && !kept.slice(i + 1, at).some((t) => !t.trim())) kept.splice(i + 1, 0, ...kept.splice(at, 1)); }
+  // ("…, the nearest free times:" and under it "The nearest free times for the villa:": introduced once.)
+  for (let i = 0; i < kept.length - 1; i++) { const m = /^(.*\S)\s*[،,.]\s*([^،,.\n]{8,60})[:：]\s*$/u.exec(kept[i]), w = m?.[2].match(/[\p{L}]{4,}/gu) ?? []; if (m && w.length > 1 && /[:：]\s*$/.test(kept[i + 1]) && w.filter((x) => kept[i + 1].includes(x)).length >= 2) kept[i] = `${m[1]}.`; }
   let n = 0;
   const counted = noEcho(kept, before).map((t) => { const m = /^(\s*)(\d{1,2})([.)]\s)/.exec(t); if (!m) return t; n = m[2] === "1" ? 1 : n + 1; return `${m[1]}${n}${t.slice(m[1].length + m[2].length)}`; });
   return counted.join("\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -738,6 +762,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     const text = lines.map((l) => filled(l, by)).join("\n"), extra = deps.extra(text, lines);
     // (A greeting back, a thank you: nothing in it to check, nothing asked.)
     const idle = lines.every((l) => l.k === "talk" && !l.s.length && !/\d/.test(l.t) && !lineFault(l, by, okTools, customer)) && input.latest.trim().length < 25 && !/[؟?]/.test(input.latest);
+    lines = reallyTold(lines, by, okTools, input.latest, input.turns.filter((t) => t.role === "assistant").map((t) => t.content));
     const hint = round === 0 && input.complete ? overlooked(lines, by) : [];
     const { bad, missed: left } = idle ? { bad: new Map<number, string>(), missed: [] as string[] } : await timed("read", judge(lines, by, okTools, input, deps, guard, only)), missed = [...left, ...hint, ...extra, ...[notForThem(input.turns.filter((t) => t.role === "user").slice(-4).map((t) => t.content).join("\n"), lines, by)].filter(Boolean).map((c) => `${c} is for women only and they are not: leave it out`), ...unsaidWhom(lines).map((c) => `${c} is not for everyone: say who it is for {source ${c}.who: ${by.get(`${c}.who`)!.text.slice(0, 120)}}`)];
     if (!best || bad.size * 2 + missed.length < best.bad.size * 2 + best.missed.length) best = { lines, bad, missed };
@@ -753,6 +778,17 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   }
   await kept;
   if (!best) return null;
+  // Still in another language than theirs after all that: the same lines are put into theirs, sources and all.
+  const tongue = best.missed.find((x) => /^they wr[io]te in /.test(x));
+  if (tongue) {
+    const from = best.lines, res = await timed("language", deps.ask({ model: deps.model, messages: [{ role: "system", content: `You put a WhatsApp message into the customer's language: ${tongue}. Same number of lines, same meaning, nothing added; everything in {curly braces}, numbers, links and codes stay exactly as they are. JSON only: {"lines":["…", …]}` }, { role: "user", content: JSON.stringify({ customer: input.latest.slice(0, 300), lines: from.map((l) => l.t) }) }], max_tokens: 1_500, temperature: 0, reasoning: { enabled: false }, response_format: { type: "json_object" }, provider: { require_parameters: false } })).catch(() => null);
+    const got = (parse(res?.choices?.[0]?.message?.content ?? "") as { lines?: unknown } | null)?.lines;
+    const holesOf = (t: string) => [...t.matchAll(HOLE)].map((m) => m[1]).sort().join();
+    if (Array.isArray(got) && got.length === from.length && got.every((t, i) => typeof t === "string" && !!t.trim() === !!from[i].t.trim() && holesOf(t) === holesOf(from[i].t) && (best!.bad.has(i) || !lineFault({ ...from[i], t }, by, okTools, customer)))) {
+      best = { ...best, lines: from.map((l, i) => ({ ...l, t: String(got[i]) })) };
+      guard.push("put into their language");
+    }
+  }
   // "Its advert doesn't mention it", still not handed over as unknown: it is the answer, so it stays and the team is really asked.
   best.lines = best.lines.map((l, i) => {
     if (!best!.bad.get(i)?.startsWith("says it isn't mentioned")) return l;

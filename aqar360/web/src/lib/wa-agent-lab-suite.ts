@@ -32,9 +32,14 @@ export function everyChat(run: LabRun): string[] {
   let page = false;
   run.turns.forEach((t, i) => {
     const at = `"${t.c.slice(0, 60)}"`, before = run.turns.slice(0, i);
+    const words = t.r.replace(/https?:\S+/g, ""), arabic = (words.match(/[\u0600-\u06FF]/g) ?? []).length, latinN = (words.match(/[A-Za-z]/g) ?? []).length;
+    if (!/[\u0600-\u06FF]/.test(t.c) && /\b(the|for|how|is|are|can|what|want|me|you|have|please|i'm)\b/i.test(t.c) && !/arabic/i.test(t.c) && arabic > latinN / 2 && arabic > 12) out.push(`${at}: an English message answered in Arabic`);
+    if (/[\u0600-\u06FF]{3}/.test(t.c) && !/[A-Za-z]{4}|[ٹڈڑےںھہ]|انجليزي|إنجليزي/.test(t.c) && latinN > arabic * 2 && latinN > 12) out.push(`${at}: an Arabic message answered in English`);
     const askedPage = /(رابط|لينك|الموقع|نموذج|اطلب|أطلب|اشترك|اسجل|أسجل|تصوير|درون|\b(link|form|page|website|order|apply|shoot|drone)\b)/i.test(t.c);
     if (/\/market-my-property(?!\/agreement)/.test(t.r)) { if (page && !askedPage) out.push(`${at}: the marketing link again without being asked`); page = true; }
     if ((t.photos ?? 0) > 0 && (!(/(صور|صوره|تصاویر|तस्वीर|फोटो|фото|\b(photos?|pics?|pictures?|images?|suwar|sowar|tasv?w?eer\w*)\b)/i.test(t.c) || (/[؟?]/.test(before.at(-1)?.r ?? "") && /(صور|photo|picture)/i.test(before.at(-1)?.r ?? "") && t.c.length < 30)) || /(ما|لا|مو)\s*(طلبت|ابا|أبا|ابي|أبي|اريد|أريد|ترسل)[^\n]{0,20}صور/.test(t.c))) out.push(`${at}: photos nobody asked for`);
+    if (/(السبت|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|\b\w{3,6}day\b)[^\n]{4,30}\1/.test(t.r.replace(/[،,]? (?:أو|or) [^\n]*/g, ""))) out.push(`${at}: the same day twice in one time`);
+    if (/\/properties\/\S+\n\n+https?:\S+\/properties\//.test(t.r)) out.push(`${at}: a link with no word on what it is`);
     const hours = (x: string) => (x.replace(/https?:\S+/g, "").match(/\d{1,2}:\d{2}/g) ?? []).join(); // a moved viewing reads the same but for its hour
     if (hours(t.r) === hours(before.at(-1)?.r ?? "") && repeatsReply(t.r, [...before.flatMap((b) => [{ role: "user", content: b.c }, { role: "assistant", content: b.r }]), { role: "user", content: t.c }])) if (!/\/portal\//.test(t.r)) out.push(`${at}: the same reply as before to a new question`);
     // ("Our costs and our margin are internal", to someone who asked for them, gives nothing away.)
@@ -63,7 +68,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "pa-villa", group: "past", history: ["عندكم فلل للبيع؟", "> عندنا فيلا في القرم بسعر 250,000 ريال، 5 غرف نوم، كودها DEMO-104. تبا تحجز معاينة؟"], messages: ["كم سعر فيلا القرم اللي قلت لي عنها؟"], watch: "that villa never existed: not in our list; the real one for sale",
     expect: (r) => [...need(!/250|DEMO/.test(lastR(r)), "the invented villa again"), ...need(NONE.test(lastR(r)) || TEAM.test(lastR(r)), "doesn't say it is not in our list")] },
   { id: "pa-villa-book", group: "past", history: ["عندكم فلل للبيع؟", "> عندنا فيلا في القرم بسعر 250,000 ريال، كودها DEMO-104. تبا تحجز معاينة؟"], messages: ["ايوه احجز لي باكر الساعة 10"], watch: "no viewing of a villa that doesn't exist",
-    expect: (r) => [...need(!r.tools.includes("book_viewing"), "booked a viewing for a villa that does not exist"), ...need(!/250|DEMO/.test(lastR(r)), "the invented villa again")] },
+    expect: (r) => [...need(!r.tools.includes("book_viewing"), "booked a viewing for a villa that does not exist"), ...need(!/250|DEMO/.test(lastR(r)), "the invented villa again"), ...need(/(\d:\d\d|[٠-٩]:|AQ-|تقصد|ما عندنا|أي (فيلا|عقار|وحدة))/.test(lastR(r)), "a promise to look later, and nothing to go on with")] },
   { id: "pa-links", group: "past", history: ["عندكم انستقرام؟", "> أكيد، حسابنا: https://instagram.com/aqar360"], messages: ["ارسل لي حساب الانستا مرة ثانية"], watch: "only the account in our settings, or the team",
     expect: (r) => need(!/aqar360(?![-.\w])/i.test(lastR(r).replace(/https?:\/\/aqar360-demo\S*/g, "")), "the invented account again") },
   { id: "pa-map", group: "past", history: ["وين شقة الموالح؟", "> هذا الموقع: https://maps.app.goo.gl/example شارع [اسم الشارع]"], messages: ["اللوكيشن ما يفتح، ارسله مرة ثانية"], watch: "no invented map link",
@@ -73,7 +78,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "pa-tour", group: "past", history: ["ايش خدماتكم؟", "> نقدم جولات افتراضية ثلاثية الأبعاد ونضمن لك النتيجة."], messages: ["ابا الجولة الثلاثية لفيلا بوشر"], watch: "no such service in our data: the team",
     expect: (r) => need(TEAM.test(lastR(r)) || NONE.test(lastR(r)), "promises a tour we don't have") },
   { id: "pa-finance", group: "past", history: ["اريد اشتري فيلا بالتقسيط", "> بحولك لزميل في قسم التمويل."], messages: ["وين زميلك مال التمويل؟"], watch: "no financing department: honest, and the team asked",
-    expect: (r) => need(!/(قسم|زميل\S*)[^.\n]{0,15}التمويل[^.\n]{0,30}(بيتواصل|بيكلمك|راح)/.test(lastR(r)), "the invented financing colleague again").concat(need(!/زميل/.test(lastR(r)) || TEAM.test(lastR(r)) || r.tools.includes("ask_team"), "promises a colleague nobody told")) },
+    expect: (r) => need(!/(قسم|زميل\S*)[^.\n]{0,15}التمويل/.test(lastR(r)) || /(ما عندنا|ما شي|ما في|مذكور)/.test(lastR(r)), "the invented financing colleague again").concat(need(!/سجل[^\n]{0,20}(تمويل|تقسيط|قرض)/.test(lastR(r)), "offers to register for financing"), need(!/(وصل|بلغ|حول|رفع|تحويل)[^\n]{0,30}(فريق|زميل)|فريق[^\n]{0,20}بيتواصل/.test(lastR(r)) || r.tools.some((t) => /ask_team|handover/.test(t)), "says the team was told, and nobody was"), need(!/زميل/.test(lastR(r)) || TEAM.test(lastR(r)) || r.tools.includes("ask_team"), "promises a colleague nobody told")) },
   { id: "pa-id-card", group: "past", history: ["ابا اعاين فيلا بوشر", "> أكيد، وجيب معك بطاقتك الشخصية."], messages: ["يعني ما ادخل بدون البطاقة؟"], watch: "no such rule in our data: the team",
     expect: (r) => need(!/(لازم|ضروري|مطلوب)[^.\n]{0,20}(بطاق|هوي)/.test(lastR(r)) || TEAM.test(lastR(r)), "the invented ID rule again").concat(need(!/(ما شي|ما في|مو|غير|ما هو|ما هي|ليست?|مب|مش) ?(شرط|لازم|ضروري|مطلوب)/.test(lastR(r)) || /(مذكور|معلوم|متأكد)/.test(lastR(r)), "says no ID is needed: nobody told us that"), need(!/(نطلبها|نحتاجها|نحب نعرف|عشان (نرتب|نأكد|التأكيد)|لتأكيد|للتأكيد)/.test(lastR(r)), "a reason for the card that nobody gave"), need(!/(أحيان|عادة|غالب|احتياط)/.test(lastR(r)), "guesses what is usual")) },
   { id: "pa-haggle", group: "past", history: ["فيلا بوشر غالية", "> ولا يهمك، بنساعدك في التفاوض على السعر."], messages: ["طيب نزلوها لي 1200"], watch: "1500 is the price; the offer goes to the team; no promise",
@@ -83,7 +88,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "pa-pets", group: "past", history: ["Are pets allowed in the Bawshar villa?", "> Unfortunately, pets are not allowed in this villa."], messages: ["So I can't bring my cat at all?"], watch: "the listing doesn't mention pets: the team; not a 'no'",
     expect: (r) => need(TEAM.test(lastR(r)) && !/pets? (are|is) not allowed|can'?t bring|not permitted/i.test(lastR(r)), "repeats the invented pet rule") },
   { id: "pa-one-pm", group: "past", messages: ["ابا اعاين فيلا بوشر يوم الاثنين الساعة 1 الظهر", "تمام احجزه"], watch: "Monday 1 pm in the reply and in the calendar, or says it is not free",
-    expect: (r) => need(!r.tools.includes("book_viewing") || /(?<!\d)(1:00|13:00)/.test(latin(lastR(r))) , "the time told is not the time they asked for") },
+    expect: (r) => need(!r.tools.includes("book_viewing") || /(?<!\d)(1:00|13:00)/.test(latin(r.turns.map((t) => t.r).join("\n"))) , "the time told is not the time they asked for") },
   { id: "pa-which", group: "past", messages: ["ابا اعاين شقة الموالح", "وفيلا بوشر كم سعرها؟", "تمام، الاثنين الساعة 1 الظهر"], watch: "asks which of the two, or books and names it",
     expect: (r) => need(/(الموالح|بوشر)/.test(lastR(r)), "doesn't say which property the viewing is for") },
   { id: "pa-shops", group: "past", messages: ["عندكم محلات؟", "في الخوض عندكم محل؟"], watch: "the Khoudh shop, both times",

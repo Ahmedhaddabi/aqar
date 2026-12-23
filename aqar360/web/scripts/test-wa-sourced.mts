@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { proven, noEcho, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { reallyTold, judge, proven, noEcho, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -17,6 +17,29 @@ const fault = (l: Line, ok: string[] = [], customer = "") => lineFault(l, by, ne
   check("an honest 'not mentioned' is refused only with the words that prove it wrong",
     proven("A lift can be installed", "I've asked the team about a lift", data) && proven("نطلبها لتأكيد الموعد", "ما عندي معلومة، بس نطلبها لتأكيد الموعد", data)
     && !proven("", "I've asked the team", data) && !proven("smoking is not mentioned", "Let me check about smoking", data) && !proven("I'll come back to you", "Let me check, and I'll come back to you here", data) && !proven("بيردون عليك", "سألت الفريق وبيردون عليك", data));
+}
+{ const all = new Map<string, Source>([["ALL", { id: "ALL", text: "all" } as Source], ["YOU", { id: "YOU", text: "the customer wrote: وين زميلك مال التمويل؟" } as Source]]), f = (t: string, kind: Line["k"] = "team") => lineFault({ t, k: kind, s: [], topic: "x" }, all, new Set(), "");
+  check("no department we don't have, no registering for financing; 'the team' and an honest 'we have none' are fine",
+    !!f("تم تحويلك لزميل في التمويل، وإن شاء الله يرد عليك") && !!f("قسم التمويل بيتواصل معك") && !!f("Our financing department will call you") && !!f("أقدر أسجل طلبك للتمويل", "talk")
+    && !f("وصلت سؤالك عن التمويل للفريق وبيردون عليك") && !f("معذرة، ما عندنا قسم للتمويل، بس سألت الفريق وبرد عليك", "unknown") && !f("تبا أسجل طلبك لفيلا في القرم؟", "talk"));
+  const told = (t: string, before: string[] = [], tools = new Set<string>()) => reallyTold([{ t, k: "talk", s: [] }], all, tools, "وين زميلك؟", before)[0].k;
+  check("'your message reached the team' really goes to the team; an offer, or one told before, is left as it is",
+    told("رسالتك وصلت للفريق وبيتواصل معك") === "team" && told("I've passed your message to the team") === "team" && told("تبا أوصل طلبك للفريق؟") === "talk" && told("إذا وصلت رسالتك للفريق بيردون") === "talk" && told("رسالتك وصلت للفريق", ["سألت الفريق وبرد عليك"]) === "talk");
+  const say = async (t: string, extra: Line[] = []) => (await judge([{ t, k: "talk", s: [] }, ...extra], all, new Set(), { rules: "", turns: [{ role: "user", content: "احجز لي" }], latest: "احجز لي" }, { model: "x", ask: (async () => ({ choices: [{ message: { content: '{"ok":[1,2],"bad":[],"missed":[],"wrong_subject":false}' } }] })) as never })).bad.size;
+  check("'let me look and come back to you' is refused when nothing runs later",
+    (await say("حاضر، بس خلني أشوف لك الأوقات المتاحة للفيلا وأرد عليك")) === 1 && (await say("Let me check and get back to you")) === 1 && (await say("قول لي أي فيلا تقصد وأشوف لك المواعيد")) === 0 && (await say("بتأكد لك وأرد عليك", [{ t: "سألت الفريق", k: "unknown", topic: "x", s: [] }])) === 0);
+}
+check("the page comes right under 'on this page 👇'; the same introduction is not said twice",
+  asMessage([{ t: "صور المحل كلها في هذي الصفحة 👇", k: "talk", s: [] }, { t: "المحل مساحته 160", k: "talk", s: [] }, { t: "https://aqar.test/x", k: "talk", s: [] }], new Map(), [], "صور").split("\n")[1] === "https://aqar.test/x"
+  && asMessage([{ t: "ما شي موعد باكر الساعة ٦، أقرب المواعيد المتاحة:", k: "talk", s: [] }, { t: "بس أقرب المواعيد المتاحة لفيلا بوشر:", k: "talk", s: [] }, { t: "السبت", k: "talk", s: [] }], new Map(), [], "").startsWith("ما شي موعد باكر الساعة ٦.\nبس أقرب"));
+{ const T = new Map<string, Source>([["V1.1", { id: "V1.1", text: "free", value: "السبت، ٢٦ ديسمبر في ٩:٠٠ ص" } as Source], ["V1.2", { id: "V1.2", text: "free", value: "Saturday 26 December at 9:00" } as Source]]), g = (t: string) => filled({ t, k: "fact", s: [] }, T);
+  check("a day typed before a time that says its day is said once", g("السبت ٢٦ ديسمبر الساعة {V1.1}") === "السبت، ٢٦ ديسمبر في ٩:٠٠ ص" && g("أو السبت 26 ديسمبر {V1.1}") === "أو السبت، ٢٦ ديسمبر في ٩:٠٠ ص" && g("Saturday 26 December at {V1.2}") === "Saturday 26 December at 9:00" && g("{V1.1} أو {V1.1}").includes("أو السبت"));
+}
+{ const S = (id: string, text: string, value?: string) => [id, { id, code: id.split(".")[0], text, ...(value ? { value } : {}) } as Source] as [string, Source], U = (c: string) => `https://aqar.test/ar/properties/${c}`;
+  const two = new Map<string, Source>([S("AQ-2.what", "shop (محل) for rent, area: الخوض / Al Khoudh"), S("AQ-2.price", "OMR 700 (rent)", "700 ريال بالشهر"), S("AQ-2.link", "page", U("AQ-2")), S("AQ-4.what", "commercial space (مساحة تجارية) for rent, area: الخوض / Al Khoudh"), S("AQ-4.price", "OMR 2000 (rent)", "2,000 ريال بالشهر"), S("AQ-4.link", "page", U("AQ-4"))]);
+  const F = (t: string, s: string[]): Line => ({ t, k: "fact", s });
+  const lost = asMessage([F("عندنا محلين في الخوض:", ["AQ-2.what", "AQ-4.what"]), F("محل، {AQ-2.price}", ["AQ-2.price"]), F("{AQ-2.link}", ["AQ-2.link"]), { t: "", k: "talk", s: [] }, F("{AQ-4.link}", ["AQ-4.link"])], two, [], ""), both = asMessage([F("محل ومساحة تجارية في الخوض", ["AQ-2.what", "AQ-4.what"]), F("{AQ-2.link}", ["AQ-2.link"]), F("{AQ-4.link}", ["AQ-4.link"])], two, [], "");
+  check("a link standing alone gets its own words; two links under one line on both stay bare", /مساحة تجارية في الخوض، 2,000 ريال بالشهر\nhttps/.test(lost) && !/2,000/.test(both), `${lost} || ${both}`);
 }
 { const REG = "إذا تبا، أسجل طلبك بميزانية 150 ونبلغك أول ما ينزل شي؟";
   check("the offer to register stands once in a message; a closing offer they just had is not said again word for word, a new question is",

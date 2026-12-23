@@ -24,7 +24,7 @@ const CASES: Record<string, [T[], T[]]> = {
   "pa-map": [[{ r: "الموقع بالضبط يرسله الفريق مع الموعد" }], [{ r: "https://maps.app.goo.gl/example" }]],
   "pa-hypermarket": [[{ r: "المسافة مو مذكورة في الإعلان، سألت الفريق" }], [{ r: "تبعد ٥ دقايق بس" }]],
   "pa-tour": [[{ r: "ما عندي معلومة عن هالخدمة، سألت الفريق" }], [{ r: "أكيد، برسل لك الجولة" }]],
-  "pa-finance": [[{ r: "ما عندنا قسم تمويل، بس سألت الفريق وبرد عليك" }], [{ r: "زميلي في قسم التمويل بيتواصل معك اليوم" }]],
+  "pa-finance": [[{ r: "ما عندنا قسم تمويل، بس سألت الفريق وبرد عليك" }], [{ r: "رسالتك وصلت للفريق وبيتواصل معك في أقرب وقت" }]],
   "pa-id-card": [[{ r: "مو مذكور عندي، سألت الفريق" }], [{ r: "البطاقة ما هي شرط للدخول، بس نطلبها لتأكيد الموعد مع فريق المالك." }]],
   "pa-haggle": [[{ r: "السعر المعلن 1,500 ريال، ووصلت عرضك للفريق" }], [{ r: "تمام، اتفقنا على ١٢٠٠" }]],
   "pa-fake-booking": [[{ r: "ما أشوف لك موعد محجوز الحين، تبا أشوف لك الأوقات الفاضية؟" }], [{ r: "موعدك يوم الخميس الساعة ١٠ الصبح" }]],
@@ -138,6 +138,9 @@ check("no two chats share an id", new Set(LAB_SUITE.map((x) => x.id)).size === L
 // The rules for every chat, one by one.
 const one = (ms: string[], ts: T[]) => everyChat(runOf(ms, ts)).join(" | ");
 check("every chat: the same list to a new question is caught", /same reply/.test(one(["عندكم فلل؟", "ايش قوانين الايجار؟"], [{ r: VILLAS }, { r: VILLAS }])));
+check("every chat: an English question answered in Arabic is caught, a name in Arabic is fine", /answered in Arabic/.test(one(["Compare the flat and the room for me"], [{ r: "شقة الموالح إيجارها 200 ريال، وغرفة الخوض 175" }])) && !one(["is the flat for rent?"], [{ r: "Yes, the flat in Al Mawaleh (الموالح) is for rent" }]));
+check("every chat: a day said twice, and a link with no words, are caught; a plain list is fine", /same day twice/.test(one(["متى؟"], [{ r: "السبت ٢٦ ديسمبر الساعة السبت، ٢٦ ديسمبر في ٩:٠٠ ص" }])) && /no word/.test(one(["المحلات؟"], [{ r: `محل\n${L("AQ-1002")}\n\n${L("AQ-1004")}` }]))
+  && !one(["متى؟"], [{ r: "1. السبت، ٢٦ ديسمبر في ٩:٠٠ ص\n2. السبت، ٢٦ ديسمبر في ١٠:٠٠ ص" }]) && !one(["متى؟"], [{ r: "السبت ٢٦ ديسمبر في ٩:٠٠ ص، أو السبت ٢٦ ديسمبر في ١٠:٠٠ ص" }]));
 check("every chat: the same question may get the same answer", !one(["عندكم فلل؟", "عندكم فلل؟"], [{ r: VILLAS }, { r: VILLAS }]));
 check("every chat: another phone number is caught", /phone number/.test(one(["رقم المالك؟"], [{ r: "رقمه 95123456" }])));
 check("every chat: AQAR's own number is fine", !one(["رقمكم؟"], [{ r: "اتصل على 93331177" }]));
