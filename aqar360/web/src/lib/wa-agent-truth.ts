@@ -74,6 +74,17 @@ export function dictatedGreeting(rules: string): string | null {
 }
 /** Only a greeting of peace or a hello (no "how are you", no "where are you"). */
 export const hello = (t: string) => /^[\s\p{P}\p{S}]*(?:(?:ال)?سلام(?: ?و?عليك(?:م)?)?(?: و?رحم[ةه] الله)?(?: و?بركاته)?|هلا(?: والله)?|هلو|مرحبا|[أا]هلا(?: وسهلا)?|صباح (?:ال)?(?:خير|نور)|مساء (?:ال)?(?:خير|نور)|hi|hey|hello|salam|good (?:morning|evening|afternoon))[\s\p{P}\p{S}]*$/iu.test(t.replace(/^🎤\s*/, ""));
+/** One greeting is enough: "وعليكم السلام، كيف أقدر أساعدك" on top of the answer to what they asked loses the question, a second hello
+ * right after the first goes, and peace is returned only to who gave it. A reply that is only a greeting stays as it is. */
+export function helloOnce(text: string, theirs: string): string {
+  const [first, ...rest] = text.split("\n"), body = rest.join("\n").trim();
+  const HELP = /[\s،,.!–-]*(?<![\p{L}])(?:كيف|شو|ايش)\s+(?:ممكن\s+)?(?:[أا]قدر\s+|نقدر\s+)?(?:[أا]|ن)?(?:ساعدك|خدمك)(?:\s+(?:اليوم|الحين))?\s*[؟?]?/u, PEACE = /^\s*و?عليكم السلام(?: ورحم[ةه] الله(?: وبركاته)?)?[\s،,.!]*/u, HI = /^\s*(?:هلا(?: والله)?|[أا]هلا(?: وسهلا)?|مرحبا|حي[ّ]?اك الله)(?:[\s،,]*حي[ّ]?اك(?: الله)?)?[\s،,.!🙏👋🌿🌟]*/u;
+  let head = first;
+  if (body && (PEACE.test(first) || HI.test(first)) && first.replace(HELP, "").replace(PEACE, "").replace(HI, "").trim() === "") head = first.replace(HELP, "").trim();
+  if (PEACE.test(head) && !/سلام|\bsa?la+m/iu.test(theirs)) head = head.replace(PEACE, HI.test(head.replace(PEACE, "")) ? "" : "هلا والله، ").replace(/[\s،,]+$/u, "");
+  const alone = !head.replace(PEACE, "").replace(HI, "").trim();
+  return !body ? head : `${head}\n${alone && HI.test(body) && body.replace(HI, "").trim() ? body.replace(HI, "") : rest.join("\n")}`.trim();
+}
 const HOW_ARE = /^[\s\p{P}\p{S}]*(?:(?:كيف|شو|ايش) ?(?:ال)?(?:حال|احوال|أحوال)(?:ك|كم)?|كيفك|كيفكم|شحال(?:ك|كم)|شلون(?:ك|كم)|شخبار(?:ك|كم)?|(?:شو |ايش )?[أا]خبار(?:ك|كم)|علوم(?:ك|كم)|how are you)[\s\p{P}\p{S}]*$/iu;
 /** What the admin gets back for a bare hello or "how are you": what a customer would get, and nothing else (no report, no rules read out). */
 export function smallTalk(text: string, rules: string, lang: "ar" | "en"): string | null {
@@ -94,19 +105,22 @@ export const corrects = (t: string) => teaches(t) || /(?<![\p{L}])(?:ما|لا)\
 
 type Told = { direction: "in" | "out"; body: string; createdAt: Date };
 const TRIAL_MS = 30 * 60_000;
-/** The chat of a trial that is on (">" marks our replies), without what the admin said about the replies in between; null when none is on. */
-export function trialChat(before: Told[], now: Date, /** an order or a question for the assistant itself */ forUs: (t: string) => boolean): string[] | null {
+/** The chat of a trial that is on (">" marks our replies), without what the admin said about the replies in between; null when none is on.
+ * A message written again after a correction is there to see the new reply: it is answered as if for the first time. */
+export function trialChat(before: Told[], now: Date, /** an order or a question for the assistant itself */ forUs: (t: string) => boolean, /** what they write now */ ask = ""): string[] | null {
   const from = before.findLastIndex((m) => m.direction === "in" && startsTrial(m.body.replace(/^🎤\s*/, "")));
   if (from < 0) return null;
   const after = before.slice(from + 1);
   if (after.some((m) => m.direction === "in" && endsTrial(m.body)) || now.getTime() - before.at(-1)!.createdAt.getTime() > TRIAL_MS) return null;
   const out: string[] = [];
-  let aside = true;
+  let aside = true, fixed = 0;
   for (const m of after) {
-    if (m.direction === "in") aside = corrects(m.body) || forUs(m.body);
+    if (m.direction === "in") { aside = corrects(m.body) || forUs(m.body); if (aside) fixed = out.length; }
     if (!aside) out.push(m.direction === "in" ? m.body : `> ${m.body.replace(/\n*\((?:العميل بيستلم|the customer also gets)[^)]*\)\s*$/u, "")}`);
   }
-  return out;
+  const bare = (t: string) => norm(t).replace(/[^\p{L}\d]+/gu, " ").trim();
+  const again = bare(ask) ? out.slice(0, fixed).findIndex((t) => !t.startsWith("> ") && bare(t) === bare(ask)) : -1;
+  return again < 0 ? out : out.slice(0, again);
 }
 
 /** Which kept rule a new one says again, longer or shorter ("…بطريقة ودية" and then the same without it): it takes that one's place. -1: none. */
@@ -137,22 +151,29 @@ export const moreComes = (t: string) => /(?<![\p{L}])(لحظ[ةه]|ثواني|ث
 export const saidSoFar = (t: string) => t.split(/[،,.\n]|\s+(?=(?:ب|س)?[أا]?(?:عطي|رسل|طرش)(?:ك|كم)?(?![\p{L}]))/u).map((x) => x.trim()).filter((x) => x && !moreComes(x) && !/^(?:ب|س)?[أا]?(?:عطي|رسل|طرش)/u.test(x)).join("، ");
 
 const SEND_NOW = /^[\s\p{P}\p{S}]*(?:(?:خلاص|تمام|زين|طيب|يلا|الحين|ايه|إيه|ايوه|نعم|ok|yes)[\s،,.]*)*(?:[أا]رسل|رسل|طرش|وص[ّ]?ل|[أا]عط|عط|حو[ّ]?ل|send)(?:ه|ها|هم|هن|لهم|ي)?(?: ?(?:له|لها|لهم|اياهم|إياهم|للعميل|للزبون|الحين|كلهم|الروابط|الرابط|الفيديوهات|them|it|to (?:him|her|them|the customer)|now))*[\s\p{P}\p{S}]*$/iu;
-/** What the admin wrote since they promised links: the links with their labels, and what the last message asks for. */
-export function gather(told: string[]): { links: { url: string; label: string }[]; now: "hold" | "send" | null } {
+/** "رسلت لك رابطين، ارسل له": an order to send at the end of a longer message (not "I'll collect them, then send"). */
+const ENDS_SEND = /(?:^|[\s،,.])(?:[أا]رسل|طرش|وص[ّ]?ل|حو[ّ]?ل|send)(?:ه|ها|هم|هن)?\s*(?:له|لها|لهم|للعميل|للزبون|(?:it |them )?to (?:him|her|them|the customer))[\s\p{P}\p{S}]*$/iu;
+const LATER = /(?<![\p{L}])(?:بعدين|لما|بعد ما|قبل|لا|لاحق[اً]*|ب?[أان]?جم[ّ]?ع(?:هم|ها|ه)?)(?![\p{L}])|\b(?:later|don'?t|when|before|after)\b/iu;
+const NAMES_LINK = /(فيديو|رابط|صور|مقطع|جول[ةه]|[أا]ول|ثاني|ثالث|رابع|غرف|صال|مطبخ|حمام|video|photo|link|tour|first|second|third)/iu;
+/** One link however it was pasted: a full stop after it or Instagram's own tracking makes no second one. */
+const sameLink = (u: string) => (/instagram\.com/i.test(u) ? u.replace(/\?.*$/, "") : u).replace(/\/+$/, "").toLowerCase();
+/** What the admin wrote since they promised links: the links with their labels, and what the last message asks for.
+ * `asked`: the customer asked for them again meanwhile, so the links need no "send it" when they are all here. */
+export function gather(told: string[], asked = false): { links: { url: string; label: string }[]; now: "hold" | "send" | null } {
   const links: { url: string; label: string }[] = [], LINK = /https?:\/\/\S+/g;
   let now: "hold" | "send" | null = null, open = false;
   for (const t of told) {
-    const urls = t.match(LINK) ?? [], words = t.replace(LINK, " ").replace(/\s+/g, " ").replace(/^[\s:،.\-–👇]+|[\s:،.\-–👇]+$/gu, "").trim();
+    const urls = (t.match(LINK) ?? []).map((u) => u.replace(/[.,،؛;:!)\]»”"']+$/u, "")), order = ENDS_SEND.test(t.replace(LINK, " ")) && !LATER.test(t.replace(LINK, " ")) && t.replace(LINK, "").length < 90, words = t.replace(LINK, " ").replace(/\s+/g, " ").replace(/^[\s:،.\-–👇]+|[\s:،.\-–👇]+$/gu, "").trim();
     now = null;
     if (urls.length) {
       if (/AQ-\d/i.test(words)) { open = false; continue; }
-      for (const url of urls) if (!links.some((l) => l.url === url)) links.push({ url, label: urls.length === 1 && words.length <= 60 ? words : "" });
-      now = "hold"; open = true;
-    } else if (SEND_NOW.test(t)) { if (links.length) now = "send"; open = false; }
+      for (const url of urls) if (!links.some((l) => sameLink(l.url) === sameLink(url))) links.push({ url, label: urls.length === 1 && words.length <= 60 && NAMES_LINK.test(words) && !ENDS_SEND.test(words) && !/(?<![\p{L}])(?:رسلت|[أا]رسلت|طرشت|عطيتك|هذ[اي]|sent|here)(?![\p{L}])/iu.test(words) ? words : "" });
+      now = order || (asked && urls.length > 1) ? "send" : "hold"; open = now === "hold";
+    } else if (SEND_NOW.test(t) || order) { if (links.length) now = "send"; open = false; }
     // "I'll gather them, then send them to him."
     else if (/(?<![\p{L}])(?:ب|راح |س)?[أان]?جم[ّ]?ع(?:هم|ها|ه)?(?![\p{L}])/u.test(t) && t.length < 60) now = "hold";
     // A few words right after a link name it: "الفيديو الأول".
-    else if (open && links.length && !links.at(-1)!.label && words.length <= 40 && !/[؟?]/.test(t) && /(فيديو|رابط|صور|مقطع|جول[ةه]|[أا]ول|ثاني|ثالث|رابع|غرف|صال|مطبخ|حمام|video|photo|link|tour|first|second|third)/iu.test(words)) { links.at(-1)!.label = words; now = "hold"; open = false; }
+    else if (open && links.length && !links.at(-1)!.label && words.length <= 40 && !/[؟?]/.test(t) && NAMES_LINK.test(words)) { links.at(-1)!.label = words; now = "hold"; open = false; }
   }
   return { links, now };
 }

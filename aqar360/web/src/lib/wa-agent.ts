@@ -32,7 +32,7 @@ import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
 import { aboutPlans, availabilityReply, declinesMarketing, greets, justTalks, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
 import { repeatsReply } from "./wa-agent-repeat";
-import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, dropServices, hello, gather, ignoreThat, MANNER_RULES, moreComes, noManner, nonAnswer, replyFrom, saidSoFar, spokenRule, talkStart } from "./wa-agent-truth";
+import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, dropServices, hello, helloOnce, gather, ignoreThat, MANNER_RULES, moreComes, noManner, nonAnswer, replyFrom, saidSoFar, spokenRule, talkStart } from "./wa-agent-truth";
 import { type Listing, sourcedReply } from "./wa-sourced";
 import { plansText, publicPlans } from "./plans";
 import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords, chattyAr } from "./text";
@@ -1324,6 +1324,8 @@ export type AgentDeps = {
   think?: boolean;
   /** Another model for this answer only (the agent lab compares models). */
   model?: string;
+  /** Rules on top of the saved ones, in a dry run only (the agent lab). */
+  rules?: string[];
   /** Kept answers to use instead of the saved ones (the agent lab tries an answer without saving it). */
   saved?: SavedAnswer[];
   /** How long to wait for another answer to the same chat to finish (tests make it short). */
@@ -2197,7 +2199,7 @@ async function markAnswered(contactId: number, inboundId: number) {
 export async function agentReply(contactId: number, triggerId: number | null, deps: AgentDeps = {}): Promise<AgentResult> {
   const skip = (reason: string): AgentResult => ({ status: "skipped", reason });
   const saved = await botSettings();
-  const s = deps.dryRun ? { ...saved, enabled: true, mode: "auto" as const, hours: "always" as const } : saved;
+  const s = deps.dryRun ? { ...saved, enabled: true, mode: "auto" as const, hours: "always" as const, adminRules: [saved.adminRules, ...(deps.rules ?? [])].filter(Boolean).join("\n") } : saved;
   // Voice notes are written out first, so staff can read them in the inbox even when the agent is off or paused.
   await transcribeVoices(contactId, s, deps);
   if (!s.enabled) return skip("off");
@@ -2274,7 +2276,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   /** Sends the finished reply, keeps it as a draft for staff, or (dry run) only returns it. */
   const phone = contact.phone;
   const finish = async (written: string): Promise<AgentResult> => {
-    const text = noManner(written.replaceAll(ANSWERED, "")).trim();
+    const text = helloOnce(noManner(written.replaceAll(ANSWERED, "")).trim(), since.map((m) => m.body).join("\n") || lastIn.body);
     if (ctx.guard?.length && !deps.dryRun) console.warn(`wa agent guard (contact ${contactId}):`, ctx.guard.join(" | ").slice(0, 900));
     if (deps.dryRun) return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, tools: ctx.used, reason: ctx.handedOver ?? undefined, guard: ctx.guard };
     await markAnswered(contactId, lastIn.id);
@@ -4921,13 +4923,17 @@ async function adminTurnAs(contactId: number, m: typeof waMessages.$inferSelect,
     const [owed] = await db.select().from(agentQuestions).where(and(eq(agentQuestions.status, "sent"), eq(agentQuestions.answeredContactId, contactId), gte(agentQuestions.answeredAt, new Date(Date.now() - 2 * 3_600_000)))).orderBy(desc(agentQuestions.answeredAt)).limit(1);
     if (owed?.answer && owed.answeredAt && moreComes(owed.answer)) {
       const told = await db.select({ body: waMessages.body }).from(waMessages).where(and(eq(waMessages.contactId, contactId), eq(waMessages.direction, "in"), gt(waMessages.createdAt, owed.answeredAt), lt(waMessages.id, m.id + 1))).orderBy(asc(waMessages.id)).limit(40);
-      const step = gather(told.map((x) => x.body.replace(/^🎤\s*/, "").trim()));
+      // (The customer asked for them again since: that question is answered by the same links.)
+      const again = (await db.select().from(agentQuestions).where(and(eq(agentQuestions.contactId, owed.contactId), eq(agentQuestions.status, "open"), gt(agentQuestions.id, owed.id))))
+        .filter((x) => (x.propertyCode ?? "") === (owed.propertyCode ?? "") && /فيديو|رابط|روابط|video|link/iu.test(x.question));
+      const step = gather(told.map((x) => x.body.replace(/^🎤\s*/, "").trim()), again.length > 0);
       const [who] = await db.select({ name: contacts.name }).from(contacts).where(eq(contacts.id, owed.contactId));
       if (step.now === "hold") return { status: "assistant" as const, reply: await say(`${step.links.length > 1 ? `وصلني، صاروا ${step.links.length} روابط 👍` : step.links.length ? "وصلني الرابط 👍" : "تمام، على راحتك 👍"}\nلما تخلص اكتب «ارسل له» وأوصلها لـ ${who?.name || "العميل"}.`), done: [] as string[] };
       if (step.now === "send") {
         const ar = ((await botState(owed.contactId)).language ?? languageOf(owed.question)) === "ar", list = step.links.map((l) => (l.label ? `${l.label}:\n${l.url}` : l.url)).join("\n\n");
         const sent = await relayAnswer(owed.id, `${saidSoFar(owed.answer)}\n${list}`.trim(), null, { chat: deps.chat, fromContact: contactId, told: `${ar ? "تفضل 👇" : "Here you go 👇"}\n${list}` });
         await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", owed.id, { text: list.slice(0, 300) });
+        if (sent.ok && again.length) await db.update(agentQuestions).set({ status: "sent", answer: list, replyText: list, answeredContactId: contactId, answeredAt: new Date() }).where(inArray(agentQuestions.id, again.map((x) => x.id)));
         if (sent.ok) return { status: "sent" as const, reply: await say(`✅ وصلت لـ ${sent.contact.name}:\n${list}${sent.note ? `\n\n${sent.note}` : ""}`) };
       }
     }

@@ -7,15 +7,17 @@ import { db } from "@/db";
 import { agentKnowledge, agentQuestions } from "@/db/schema";
 
 import { audit } from "./auth";
-import { nonAnswer } from "./wa-agent-truth";
+import { moreComes, nonAnswer } from "./wa-agent-truth";
 
 export type SavedAnswer = { id: number; scope: "property" | "all"; propertyCode: string | null; question: string; answer: string };
 type AskAI = (system: string, user: string) => Promise<string>;
 
-/** Every kept answer still in use, newest first. */
+/** Every kept answer still in use, newest first. A bare promise ("I'll give you the links in a moment") is no answer for the next
+ * customer: it is left out, so the team is asked again. */
 export async function savedAnswers(): Promise<SavedAnswer[]> {
-  return db.select({ id: agentKnowledge.id, scope: agentKnowledge.scope, propertyCode: agentKnowledge.propertyCode, question: agentKnowledge.question, answer: agentKnowledge.answer })
+  const all = await db.select({ id: agentKnowledge.id, scope: agentKnowledge.scope, propertyCode: agentKnowledge.propertyCode, question: agentKnowledge.question, answer: agentKnowledge.answer })
     .from(agentKnowledge).where(eq(agentKnowledge.active, true)).orderBy(desc(agentKnowledge.id)).limit(500);
+  return all.filter((a) => !moreComes(a.answer) || /https?:/.test(a.answer));
 }
 export const forCode = (all: SavedAnswer[], code: string | null | undefined) => !code ? [] : all.filter((a) => a.scope === "property" && a.propertyCode?.toUpperCase() === code.toUpperCase());
 

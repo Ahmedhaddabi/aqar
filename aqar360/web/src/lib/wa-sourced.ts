@@ -234,6 +234,7 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   const url = typed.match(/(https?:|www\.)\S+/)?.[0];
   if (url && !own.some((s) => `${s.text} ${s.value ?? ""}`.includes(url.replace(/[.,،)]+$/, "")))) return "a link is typed by hand: use {id}";
   if (/[{}]/.test(typed)) return "a { } that names no id";
+  if (own.some((s) => /\.map$/.test(s.id) && s.value) && /تقريب|\bapproximate/iu.test(typed)) return "calls it approximate, but the exact spot is shared: say this is its place";
   if (l.k === "fact" && !own.length) return "states something but names no source";
   if (l.k === "done" && !own.some((s) => okTools.has(s.id))) return "says something was done, but no tool did it in this turn: call the tool, or don't say it";
   if (l.k !== "done" && l.k !== "unknown" && l.k !== "team" && DONE_WORDS.test(typed) && !own.some((s) => okTools.has(s.id) || /^(B\d|T\d|R\d|YOU|TEAM|BOOKED|REQUEST|[A-Z]+-[^.]+\.(t|a)\d)/.test(s.id))) return "says something was booked, registered or changed: that is \"done\", with the tool result as its source";
@@ -395,6 +396,8 @@ export function asMessage(lines: Line[], by: Map<string, Source>, before: string
       const u = linkOf(c), later = codes.slice(i + 1).some((x) => x.includes(c));
       if (u && !added.has(c) && !later && codes[i].length === 1 && !all.includes(u) && !sent.includes(u) && l.k !== "unknown" && l.k !== "team") { out.push(u); added.add(c); }
     }
+    // "This is its place on the map" goes with the map link, also when the writer forgot it.
+    for (const s of sourcesOf(l, by)) if (/\.map$/.test(s.id) && s.value && !all.includes(s.value) && !out.includes(s.value) && (!sent.includes(s.value) || /موقع|مكان|وين|خريط|لوكيشن|\b(?:map|location|where)\b/iu.test(ask))) out.push(s.value);
   });
   // "Here it is on the map:" with nothing under it says nothing: it goes. A list that lost a line is counted again.
   const kept = out.filter((t, i) => !(/(?:موقع|خريط|لوكيشن|رابط|\bmap\b|\blink\b|location)[^\n]*[:：👇]\s*$/iu.test(t) && !/https?:/.test(t) && !/https?:/.test(out.slice(i + 1).find((x) => x.trim()) ?? "")));
@@ -403,7 +406,7 @@ export function asMessage(lines: Line[], by: Map<string, Source>, before: string
   for (let i = kept.length - 1; i >= 0; i--) if (item(kept[i]) && !item(kept[i - 1]) && !item(kept[i + 1]) && kept.filter((t) => t.trim() === kept[i].trim()).length > 1) kept.splice(i, 1);
   if (kept.length > 1 && HELLO.test(kept[0]) && !HELLO_THEIRS.test(ask) && before.some((t) => HELLO.test(t.split("\n")[0]))) kept.splice(0, 1);
   let n = 0;
-  const counted = kept.map((t) => { const m = /^(\s*)(\d{1,2})([.)]\s)/.exec(t); if (!m) { if (t.trim() && !/^\s*https?:/.test(t)) n = 0; return t; } n++; return `${m[1]}${n}${t.slice(m[1].length + m[2].length)}`; });
+  const counted = kept.map((t) => { const m = /^(\s*)(\d{1,2})([.)]\s)/.exec(t); if (!m) return t; n = m[2] === "1" ? 1 : n + 1; return `${m[1]}${n}${t.slice(m[1].length + m[2].length)}`; });
   return counted.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 

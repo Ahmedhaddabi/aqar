@@ -475,6 +475,10 @@ try {
     await say("ارسل له", [talk]);
     const got = sent.filter((x) => x.to === "96890000971").at(-1)?.text ?? "", whole = await kept(), links = "الفيديو الأول:\nhttps://www.instagram.com/reel/abc1/\n\nالفيديو الثاني:\nhttps://www.instagram.com/reel/abc2/";
     check("control: promised links are gathered, go to the customer on 'ارسل له', and only the whole answer is kept", !early.length && /أرسل لي الروابط هني/.test(note1) && /2 روابط/.test(held) && !sentEarly && got === `تفضل 👇\n${links}` && /وصلت لـ/.test(last()) && whole.length === 1 && whole[0] === `نعم متوفر\n${links}`, JSON.stringify([early, note1, held, sentEarly, got, last(), whole]));
+    await db.update(agentKnowledge).set({ answer: "نعم متوفر، بعطيك الروابط لحظة" }).where(eq(agentKnowledge.questionId, vq.id));
+    const { savedAnswers } = await import("@/lib/wa-agent-memory"), used = async () => (await savedAnswers()).some((a) => a.question.includes("فيديو للغرفة")), promise = await used();
+    await db.update(agentKnowledge).set({ answer: "بعطيك الرابط: https://www.instagram.com/reel/abc1/" }).where(eq(agentKnowledge.questionId, vq.id));
+    check("a kept answer that only promises links is not given to the next customer; one that holds the link is", !promise && await used(), String(promise));
     await db.delete(agentKnowledge).where(eq(agentKnowledge.questionId, vq.id));
     await say("خلينا ندربك شوي شوي", [talk]);
     check("control: 'let us train you' is a yes, here", /خبرني هني/.test(sent[sent.length - 1].text ?? ""), sent[sent.length - 1].text);

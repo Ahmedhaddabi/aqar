@@ -1029,7 +1029,7 @@ export function doneText(calls: { name: string; input: Record<string, unknown> }
   return parts.length && parts.every(Boolean) ? (ar ? `✅ تم: ${parts.join("، و")}.` : `✅ Done: ${parts.join(", and ")}.`) : ar ? "✅ تم." : "✅ Done.";
 }
 
-export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"]; /** the agent lab: try another model */ model?: string; /** the agent lab: why a reply was not used */ guard?: string[]; /** every fact names its source (lib/wa-sourced.ts); default: setting waAgentSourced, off */ sourced?: boolean;
+export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"]; /** the agent lab: try another model */ model?: string; /** the agent lab: why a reply was not used */ guard?: string[]; /** the agent lab: rules taught in this chat (never saved) */ rules?: string[]; /** every fact names its source (lib/wa-sourced.ts); default: setting waAgentSourced, off */ sourced?: boolean;
   /** The agent lab: runs tool calls instead of runAdminTool (so changes can be simulated). */
   tool?: (name: string, input: Record<string, unknown>, said?: string, lang?: "ar" | "en") => Promise<unknown> } = {}) {
   const s = await botSettings();
@@ -1098,13 +1098,13 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
   const forUs = (t: string) => (orderGiven(t) && /AQ-\d|المواعيد|[إا]علان|العقار |باق[ةه]|\b(?:listing|package|times)\b/iu.test(t)) || planChangeAsked(t) || undoAsked(t) || /^#\s*\d/.test(t) || /(?<![\p{L}])(?:التقرير|العملاء|الزبائن|القواعد|الوكيل)(?![\p{L}])|\b(?:the )?(?:report|customers|agent)\b/iu.test(t);
   const plain = text.replace(/^🎤\s*/, "").trim();
   const before = (await db.select().from(waMessages).where(and(eq(waMessages.contactId, contactId), gte(waMessages.createdAt, new Date(now.getTime() - 3 * 3_600_000)))).orderBy(desc(waMessages.id)).limit(60)).reverse().slice(0, -1).filter((m) => m.body.trim());
-  const trial = trialChat(before, now, forUs);
+  const trial = trialChat(before, now, forUs, plain);
   if (trial && endsTrial(plain)) return { reply: say("تمام، خلصنا التجربة 👍 إذا تبا نعدل شي في ردوده قول لي.", "OK, the trial is over 👍 Tell me if you want anything in its replies changed."), done: [], calls: [] };
   if (startsTrial(plain) && !corrects(plain) && !forUs(plain)) return { reply: say("تمام، اكتب لي الحين كأنك عميل وأرد عليك مثل ما يرد الوكيل 👍\nإذا ما عجبك رد، قول لي كيف تباه وأعدله. ولما تخلص اكتب «خلاص».",
     "OK, write to me now as a customer would and I'll answer as the agent does 👍\nIf you don't like a reply, tell me how you want it and I'll change it. When you're done, write \"stop\"."), done: [], calls: [] };
   if (trial && !corrects(plain) && !forUs(plain) && !ignoreThat(plain)) {
     const { runConversation } = await import("./wa-agent-test");
-    const [turn] = await runConversation([plain], { history: trial.slice(-20), name: "Admin trial", model: deps.model, sourced: deps.sourced, chat: deps.chat });
+    const [turn] = await runConversation([plain], { history: trial.slice(-20), name: "Admin trial", model: deps.model, sourced: deps.sourced, chat: deps.chat, rules: deps.rules });
     if (turn && !turn.reply.startsWith("(")) return { reply: turn.photos ? `${turn.reply}\n\n${say(`(العميل بيستلم معها ${turn.photos} صور)`, `(the customer also gets ${turn.photos} photos)`)}` : turn.reply, done: [], calls: [] };
   }
   // A bare hello, "how are you": what a customer would get back, nothing more.
