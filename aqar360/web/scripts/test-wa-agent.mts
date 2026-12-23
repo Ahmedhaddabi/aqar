@@ -12,7 +12,7 @@ import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { omaniWords } from "@/lib/text";
 import { linkOnce } from "@/lib/wa-agent-plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { agreesToSave, placeWanted, onlyRegister, searchSaid, weekLater, adminMessage, agentReply, relayAnswer, customerReply, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns, viewingWish } from "@/lib/wa-agent";
+import { bareBudget, agreesToSave, placeWanted, onlyRegister, searchSaid, weekLater, adminMessage, agentReply, relayAnswer, customerReply, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns, viewingWish } from "@/lib/wa-agent";
 import { asActor } from "@/lib/actor";
 import { adminAssistant } from "@/lib/wa-admin";
 import { SOURCED, speakSourced } from "./sourced-adapter.mts";
@@ -1930,6 +1930,7 @@ try {
     const moved = await chat([barka], "ايوه سجله بس في مسقط", [() => ({ text: "تمام" })]), movedReq = (await db.select().from(requestsT).where(eq(requestsT.contactId, moved.id)))[0];
     check("their yes with another place registers that place", !!movedReq && !movedReq.areaIds?.includes(quiet.id) && !/الزبارة/.test(moved.t), JSON.stringify([moved.t, movedReq?.areaIds]));
     await db.delete(areas).where(eq(areas.id, quiet.id));
+    check("a bare number that ends a wish is the budget; a code, a size or a phone number is not", bareBudget("ابي شقة غرفة وصالة في السيب 200") === 200 && bareBudget("villa in Bawshar 1,500") === 1500 && !bareBudget("ابا شقة 120 متر") && !bareBudget("شقة AQ-1001") && !bareBudget("سعرها 200") && !bareBudget("شقة رقم 200") && !bareBudget("99887766"));
     const spoken = ["شقة ثلاث غرف في القرم بحدود أربعمية ريال", "فيلا بحدود مية وخمسين ألف", "شقة بميتين وخمسين ريال", "غرفة فيها مية وكهرب", "بحدود ألف ريال", "150 ألف ريال"].map(searchSaid);
     check("money said in words (a voice note) is read too", JSON.stringify(spoken) === JSON.stringify([{ budget: 400, beds: 3 }, { budget: 150000 }, { budget: 250 }, {}, { budget: 1000 }, { budget: 150000 }]), JSON.stringify(spoken));
     check("what they look for is read out of their words", JSON.stringify(read4) === JSON.stringify([{ budget: 300, beds: 2 }, { budget: 150000 }, { beds: 3 }, { budget: 1200, beds: 4 }]), JSON.stringify(read4));

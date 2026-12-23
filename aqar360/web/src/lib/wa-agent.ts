@@ -1407,6 +1407,11 @@ export function searchSaid(said: string): { budget?: number; beds?: number } {
   const n = /(\d{1,2})\s*(?:غرف|bed)/iu.exec(t), beds = n ? Number(n[1]) : words.find(([re]) => re.test(t))?.[1];
   return { ...(budget ? { budget } : {}), ...(beds && beds < 20 ? { beds } : {}) };
 }
+/** "A flat in Al Seeb 200": a bare number that ends a wish is what they pay. */
+export function bareBudget(t: string): number | undefined {
+  const m = /(?<![\d.,-])(\d{1,3}(?:,\d{3})+|\d{3,6})[\s.!،]*$/u.exec(LATIN(t));
+  return m && /(شق|فيل|فلل|محل|غرف|مكتب|[أا]رض|flat|apartment|villa|shop|room|office|land)/iu.test(t) && !/(رقم|كود|شقتي|عندي|شفت|\b(?:no|number|code|my)\b)[^\n]*$/iu.test(t) ? Number(m[1].replace(/,/g, "")) : undefined;
+}
 /** "Register my request" and nothing else: what they look for stands in what they wrote before. */
 export const onlyRegister = (ask: string, before: string[]) => /(?<![\p{L}])(?:سج[ّ]?ل(?:ني|ي|وا|وني)?(?![\p{L}])|(?:ضيف|أضف|اضف|احفظ)(?:ي|وا|و)?\s*(?:لي\s*)?(?:ال)?طلب(?:ي)?(?![\p{L}])|register\b|(?:add|save) my request)/iu.test(ask)
   && ask.trim().split(/\s+/).length <= 9 && !/[؟?\d٠-٩]|(?<![\p{L}])(كيف|وين|ليش|كم|لا|ما|مو|تجاري|شق|فيل|فلل|محل|غرف|[أا]رض|مكتب|بيت|موعد|معاين|تصوير|تسويق|درون|باق|سعر|عقار)|\b(how|where|why|don'?t|not|viewing|company|package|flat|villa|shop|room|price)\b/iu.test(ask)
@@ -2375,7 +2380,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     const kinds: [RegExp, string, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "Apartment", "شقة"], [/فيل[اه]|فلل|villa/i, "Villa", "فيلا"], [/محل|shop/i, "Shop", "محل"], [/ارض|أرض|land/i, "Land", "أرض"], [/مكتب|office/i, "Office", "مكتب"], [/غرف[ةه]|room/i, "Room", "غرفة"]];
     const heard = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "").replace(/^🎤\s*/, "")), latest = lastIn.body.replace(/^🎤\s*/, ""), before = heard.slice(-5).filter((t) => t !== latest && said.includes(t));
     const { areas: wanted, wide } = placeWanted([...(before.length ? before : [said]), ...(ctx.agreedSave ? [ctx.agreedSave] : []), latest], await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas)), places = wanted.slice(0, 4); // (Also an area the site has nothing in today: that is why they register.)
-    const { budget, beds } = searchSaid(said), kind = kinds.find(([re]) => re.test(said)), buy = /(شراء|اشتري|أشتري|للبيع|buy|for sale)/i.test(said) || (budget ?? 0) >= 15_000;
+    const { budget: told, beds } = searchSaid(said), kind = kinds.find(([re]) => re.test(said)), bare = told ? undefined : [...before, latest].map(bareBudget).filter(Boolean).at(-1), budget = told ?? bare, buy = /(شراء|اشتري|أشتري|للبيع|buy|for sale)/i.test(said) || (budget ?? 0) >= 15_000;
     const r = await runTool("save_request", { ...(places.length ? { area_ids: places.map((a) => a.id) } : {}), purpose: buy ? "Buy" : "Rent", property_type: kind?.[1] ?? "Other",
       customer_agreed: true, notes: said.slice(0, 500), budget_max: budget, ...(beds && kind?.[1] !== "Room" ? { bedrooms: beds } : {}) }, ctx).catch(() => null) as { ok?: boolean; request_number?: string } | null;
     if (r?.ok && kind) savedWhat = lang === "ar"

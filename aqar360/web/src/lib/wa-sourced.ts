@@ -274,6 +274,8 @@ const wrongSize = (typed: string, own: Source[]) => {
   }
   return null;
 };
+/** The twelfth cheque is against damage; a listing's own text may still say maintenance. */
+const TWELFTH_DAMAGE = /(?:شيك[^\n]{0,20}12|12[^\n]{0,12}شيك)[^\n]{0,40}تلف|cheque[^\n]{0,12}12[^\n]{0,40}damage/iu, TWELFTH_REPAIR = /شيك[^\n،,.]{0,12}(?:12|١٢)[^\n،,.]{0,20}صيان|\bcheque[^\n,.]{0,12}12[^\n,.]{0,30}(?:maintenance|repairs?)/iu;
 /** An advert on another site: we can't see it, so never "yes, that's ours". */
 const OTHER_SITE = /السوق المفتوح|دوبيزل|\b(?:open ?sooq|dubizzle)\b/iu, OURS = /\b(?:that|this|it)(?:'?s| is| was)\s+(?:one of )?(?:our|ours)\b|(?<![\p{L}])(?:هذ[يا]ك?|هي|هو)\s+(?:هي\s+|هو\s+)?(?:شقتنا|[إا]علاننا|عقارنا|غرفتنا|فيلتنا|مالنا|حقنا|من عندنا)(?![\p{L}])/iu;
 /** "The cheapest we have" beside a cheaper one; "bigger", "cheaper per m²" where one of the two has no stated size. */
@@ -323,6 +325,7 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (l.k !== "team" && OTHER_SITE.test(customer) && OURS.test(typed)) return "says the advert they saw on another site is ours: we can't see it. Name what we have that fits and ask if that is the one";
   const compared = l.k === "unknown" || l.k === "team" || /[؟?]/.test(typed) ? null : falseCompare(typed, own, by);
   if (compared) return compared;
+  if (TWELFTH_REPAIR.test(typed) && !/(?:مو|مب|ما هو|مش|ليس|وليس|غير)\s+(?:لل|ل)?\s*صيان|\bnot\b[^.\n]{0,20}(?:maint|repair)/iu.test(typed) && [...by.values()].some((s) => TWELFTH_DAMAGE.test(s.text))) return "says cheque 12 is for maintenance: our policy is that it covers damage from misuse when they leave, not maintenance, and comes back if there is none";
   if (OUR_WAY.test(typed)) return "tells them how we do things inside (photos not sent as images): just give the page with the photos, warmly";
   const claim = l.k === "unknown" || l.k === "team" ? null : unbackedService(typed, own.map((s) => `${s.text} ${s.value ?? ""}`).join("\n"), "en");
   if (claim) return `speaks of ${claim}, and no source does, whatever an earlier message of ours said: make it "unknown" with its topic if they asked, else leave it out`;
@@ -351,10 +354,12 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (l.calc && (Number.isNaN(worked) || numbersIn(l.calc).some((n) => !have.has(n) && ![1, 2, 12, 100].includes(n)))) return `the sum ${l.calc} uses numbers that are not in its sources`;
   const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.051, Math.abs(b) * 0.02);
   for (const n of thousands(typed)) if (have.has(n * 1000)) have.add(n);
-  const loose = said.filter((n) => !have.has(n) && !(!Number.isNaN(worked) && near(n, worked)) && ![...have].some((h) => !Number.isInteger(h) && near(n, h)));
+  // ("12 years and 7 months" is 12.6 years.)
+  const ym = /(\d+)\s*(?:سن[ةه]|سنوات|سنين|years?)\s*(?:و\s*|and\s+)(\d{1,2})\s*(?:[أا]?شهر|شهور|شهرًا|months?)/iu.exec(LATIN_DIGITS(typed)), whole = ym && !Number.isNaN(worked) && Math.abs(Number(ym[1]) + Number(ym[2]) / 12 - worked) < 0.15 ? [Number(ym[1]), Number(ym[2])] : [];
+  const loose = said.filter((n) => !have.has(n) && !whole.includes(n) && !(!Number.isNaN(worked) && near(n, worked)) && ![...have].some((h) => !Number.isInteger(h) && near(n, h)));
   if (l.k === "fact" && HAS_NOT.test(typed) && own.some((s) => s.code) && !saysNone(typed, own)) return "says it does not have something, but no source says so: \"not mentioned\" is not \"no\"";
   if ((l.k === "fact" || l.k === "talk") && NOT_NEEDED.test(typed) && !/[؟?]/.test(typed) && !own.some((s) => NOT_NEEDED.test(s.text) || /(?:بدون|بلا|(?<![\p{L}])(?:ما|لا|مو|غير|ليس)(?![\p{L}]))|\b(?:no|not|without|optional|free)\b|اختياري/iu.test(s.text))) return "says something is not required, but no source says so: \"not mentioned\" is not \"not needed\"; make it \"unknown\" with its topic";
-  return loose.length ? `the number ${loose.join(", ")} is in none of its sources` : null;
+  return loose.length ? `the number ${loose.join(", ")} is in none of its sources${l.calc ? "" : " (a sum of your own needs its \"calc\")"}` : null;
 }
 
 const NOTHING = /(?<![\p{L}])(?:ما شي|ماشي|ما عندنا|ما في|مافي|ما لقيت|لا يوجد|ما توفر|ما متوفر)(?![\p{L}])|\b(?:don'?t have|do not have|have no|there(?:'s| is| are) no|nothing)\b/iu;
@@ -557,6 +562,8 @@ export function asMessage(lines: Line[], by: Map<string, Source>, before: string
     if (u && line >= 0 && !all.includes(u) && !sent.includes(u)) out.splice(/^\s*(?:\d{1,2}[.)]\s*)?\{/.test(lines[at].t) ? line : line + 1, 0, u);
   }
   // "Here it is on the map:" with nothing under it says nothing: it goes. A list that lost a line is counted again.
+  // ("… and cheque no. 12." and nothing on what it is for: the policy's own words finish it.)
+  if ([...by.values()].some((s) => TWELFTH_DAMAGE.test(s.text)) && !/تلف|damage/iu.test(out.join("\n"))) out.forEach((t, i) => { out[i] = t.replace(/(شيك (?:إضافي )?رقم (?:12|١٢))(?=\s*(?:[.،]|$))/gmu, "$1 للتلف عند الخروج").replace(/(\bcheque (?:no\.?|number|#)? ?12)(?=\s*(?:[.,]|$))/gimu, "$1 against damage"); });
   const kept = out.filter((t, i) => !(/(?:موقع|خريط|لوكيشن|رابط|\bmap\b|\blink\b|location)[^\n]*[:：👇]\s*$/iu.test(t) && !/https?:/.test(t) && !/https?:/.test(out.slice(i + 1).find((x) => x.trim()) ?? "")));
   // A line of a list standing alone that comes again in the list itself; a greeting they already had.
   const item = (t?: string) => /^\s*\d{1,2}[.)]\s/.test(t ?? "");
@@ -638,7 +645,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   const before = input.turns.filter((t) => t.role === "assistant").map((t) => t.content).join("\n");
   const unsaidWhom = (list: Line[]) => {
     const all = `${before}\n${list.map((l) => filled(l, by)).join("\n")}\n${customer}`;
-    return [...new Set(list.filter((l) => l.k === "fact" && !l.s.some((x) => /^R\d/.test(x)) && sourcesOf(l, by).some((s) => s.code)).flatMap((l) => sourcesOf(l, by).filter((s) => /\.(price|link|rooms|size|rent|what|t\d+)$/.test(s.id) && !list.some((x) => sourcesOf(x, by).some((y) => y.id === `${s.code}.who`))).map((s) => s.code)))].filter((c): c is string => !!c && by.has(`${c}.who`) && !before.includes(by.get(`${c}.link`)?.value ?? "\u0000"))
+    return [...new Set(list.filter((l) => l.k === "fact" && !l.s.some((x) => /^R\d/.test(x)) && !(/شيك|\bcheques?\b/iu.test(l.t) && l.s.every((x) => /\.t\d+$/.test(x))) && sourcesOf(l, by).some((s) => s.code)).flatMap((l) => sourcesOf(l, by).filter((s) => /\.(price|link|rooms|size|rent|what|t\d+)$/.test(s.id) && !list.some((x) => sourcesOf(x, by).some((y) => y.id === `${s.code}.who`))).map((s) => s.code)))].filter((c): c is string => !!c && by.has(`${c}.who`) && !before.includes(by.get(`${c}.link`)?.value ?? "\u0000"))
       .filter((c) => { const w = by.get(`${c}.who`)!.text; return WOMEN.test(w) ? !WOMEN.test(all) && !/(طالب[ةه]|موظف[ةه]|بنات|نساء|student)/i.test(all) : !/(عوائل|عائل|عوايل|عايل|famil)/i.test(all)
         // ("How much is the flat in Mawaleh?" asks about one they know: the price is the answer.)
         && !((WOMEN.test(w) ? [] : input.listings.find((l) => l.code === c)?.areaNames as string[] | undefined) ?? []).some((a) => input.latest.toLowerCase().includes(a.toLowerCase())); })
