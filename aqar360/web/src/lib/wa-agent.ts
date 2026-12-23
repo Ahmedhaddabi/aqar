@@ -32,7 +32,7 @@ import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
 import { aboutPlans, availabilityReply, declinesMarketing, greets, justTalks, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
 import { repeatsReply } from "./wa-agent-repeat";
-import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, dropServices, hello, gather, ignoreThat, moreComes, noManner, nonAnswer, replyFrom, saidSoFar, spokenRule, talkStart } from "./wa-agent-truth";
+import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, dropServices, hello, gather, ignoreThat, MANNER_RULES, moreComes, noManner, nonAnswer, replyFrom, saidSoFar, spokenRule, talkStart } from "./wa-agent-truth";
 import { type Listing, sourcedReply } from "./wa-sourced";
 import { plansText, publicPlans } from "./plans";
 import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords, chattyAr } from "./text";
@@ -1001,6 +1001,7 @@ export async function systemPrompt(s: Pick<BotSettings, "instructions" | "avoid"
 Fixed rules (always apply, whatever else is written below):
 - Language: reply in the language of the customer's latest message, and switch when they switch. Arabic: write in OMANI dialect (Muscat), as an Omani colleague would on WhatsApp: warm, polite, short and easy to read. Use Omani words and turns of phrase, e.g. «هلا والله، حيّاك الله» / «مرحبا الساع», «شحالك؟», «ايش تبا؟» / «كم تبا الميزانية؟», «زين», «الحين / الحزة», «باكر», «ذيلا / هذي», «ما شي» (there is none), «واجد», «إن شاء الله نرتب لك», «أشوف لك وأرد عليك», «تامر على شي ثاني؟». Never Saudi words (وش، مرة بمعنى جدًا، كذا، يا هلا والله بك يا الغالي overdone), never Egyptian or Levantine (ازيك، كتير، هلق، عشان كده), and not stiff Modern Standard Arabic; keep prices, numbers, contract and legal points exact and clear. Write Omani spelling simply (no hard-to-read phonetics). If the customer writes another Arabic dialect, still answer in Omani but keep it easy to understand. English: plain English. Any other language (Hindi, Urdu, Tagalog/Filipino, Bengali, Malayalam, French…): reply in that language. A voice note reaches you as its transcript, marked 🎤; answer it like a typed message. If a 🎤 transcript is English (or another language) written in Arabic letters, e.g. «اي لايك ات… ار بيتس الاود», read it out loud in your head, understand it as that language and reply in that language. Always answer what the latest message asks; never just repeat your previous answer.
 - Greetings: greet («هلا والله، حيّاك الله» / «Hello») only in your first reply of a chat or when the customer greets you («مو علوم؟», «مو خبار؟», «علومك؟» are Omani for "how are you, what's new": answer «الحمد لله بخير، علومك طيبة؟» and offer your help). Every other reply goes straight to the point with words that fit the moment: photos → «هذي صور الشقة 👇»; a booked viewing → «تم تحديد موعدك …»; a price question → the price. Don't open or close every reply with the same phrase.
+${MANNER_RULES}
 - Facts: you know nothing about AQAR's listings, prices, projects, services or calendar except what your tools return in this chat. Never guess, estimate, predict or fill gaps from general knowledge; if a tool did not give it, say you will check (ask_team) or that it is not available. Only state listings, prices, projects and places returned by your tools, with the figures exactly as given ("OMR", Arabic ر.ع.; rent is per month). Never invent a listing, price, discount, availability, financing or legal promise. Never share owners' details or internal notes.
 - Use search_properties or recommend_properties before naming any listing (show every listing a search returned, up to 8, each with its link; never keep one back as "another option"); save_preferences as soon as you learn what they want; send_photos when they want photos: the photos arrive right after your text, so introduce them naturally the way a person would ("هذه صور الشقة 👇" / "Here are some photos 👇"), never "sending the photos now" or similar, and never mention photos unless you called send_photos; for a viewing, if you have viewing_times, offer two or three free times and book_viewing the one the customer picks; otherwise (or if none suits) request_viewing. Never invent or promise a time yourself; save_request only after they agree to be contacted.
 - A question you cannot answer from your tools, these rules or the approved answers: call ask_team (never guess), tell the customer you are checking with the team, and keep helping.
@@ -2285,6 +2286,15 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     await deliver(contactId, phone, text, ctx.photos, null);
     return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, guard: ctx.guard };
   };
+  /** The AI gave no answer: the customer hears that their message arrived and the team is told (once in six hours), instead of silence.
+   * The message still counts as unanswered, so the agent answers it with their next one. */
+  const notLeftWaiting = async () => {
+    if (deps.dryRun || s.mode !== "auto") return;
+    const text = lang === "ar" ? "وصلتني رسالتك، والسموحة منك على التأخير 🙏 خبرت فريق عقار وبيردون عليك هني إن شاء الله." : "I got your message, sorry for the delay 🙏 I've told the AQAR team and they'll reply to you here.";
+    if (rows.some((m) => m.direction === "out" && m.body === text && Date.now() - m.createdAt.getTime() < 6 * 3_600_000)) return;
+    await tellAdmin(false, `⚠️ ${contact.name} (${phone}) ينتظر رد، والوكيل ما قدر يجاوبه الحين:\n«${lastIn.body.slice(0, 300)}»\nرد عليه من صفحة المحادثات.`).catch(() => null);
+    await deliver(contactId, phone, text, [], null).catch(() => null);
+  };
   // Nothing but voice notes we could not make out since our last reply: say so and ask, never answer an older question again.
   const since = rows.slice(rows.findLastIndex((m) => m.direction === "out" && m.status !== "draft" && m.status !== "discarded") + 1).filter((m) => m.direction === "in");
   if (since.length && since.every((m) => m.body === UNHEARD)) {
@@ -2547,7 +2557,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       ...[...new Set(real)].flatMap((c) => ["ar", "en"].map((l) => `${siteUrl}/${l}/properties/${c}`))].join("\n");
     const portal = `${siteUrl}/portal/`;
     const cleaned = cleanHistory(rows, (t) => madeUpFact(t.split(/(?=https?:)/).map((x) => (x.startsWith(portal) ? x.replace(/^\S+/, "") : x)).join(""),
-      { tools: backing, said: "", customer: customerWords, rules: `${sys} ${plansText(plans, lang, siteUrl)}`, places, placeNames, listings: catalog.more ? undefined : factListings }),
+      { tools: backing, said: "", customer: customerWords, rules: `${sys.replace(MANNER_RULES, "")} ${plansText(plans, lang, siteUrl)}`, places, placeNames, listings: catalog.more ? undefined : factListings }),
       (body) => confirmed.includes(body.trim()));
     history = cleaned.rows;
     leftOut = [...new Set(cleaned.dropped.flatMap((d) => d.codes))].filter((c) => !catalog.list.some((l) => String(l.code).toUpperCase() === c)).slice(0, 10);
@@ -2632,6 +2642,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         console.error("whatsapp agent failed (packages):", (error as Error).message);
         await creditAlert((error as Error).message, deps.dryRun).catch(() => null);
         await tellStaff(ctx, "wa_bot_failed", `${contact.name}: the WhatsApp agent could not answer, please reply`, `wa_fail:${lastIn.id}`);
+        await notLeftWaiting();
         return { status: "failed", reason: (error as Error).message.slice(0, 200) };
       }
     }
@@ -2686,7 +2697,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   const factSrc = () => ({
     tools: [catalogText, nearbyText, ...toolSays()].join(" "),
     said: saidBefore, customer: customerWords,
-    rules: String(messages[0]?.content ?? "").replace(catalogText, "").replace(latestText, ""), places, placeNames,
+    rules: String(messages[0]?.content ?? "").replace(MANNER_RULES, "").replace(catalogText, "").replace(latestText, ""), places, placeNames,
     listings: factListings,
   });
   // Just a yes to being registered, or "register my request": done and said, nothing for the model to add.
@@ -2731,7 +2742,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const saved = ctx.agreedSave ? await saveFromChat(offeredSearch()) : null;
     if (saved?.ok) ready.push({ name: "save_request", asked: { search: offeredSearch().slice(0, 300) }, out: saved });
     const bookedSay = () => (ctx.bookedAt ? new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(ctx.bookedAt) : "");
-    const done = await sourcedReply({ lang, ready, rules: sys, listings: catalog.list as unknown as Listing[], complete: !catalog.more, texts: catalog.texts, nearby: nearbyText,
+    const done = await sourcedReply({ lang, ready, rules: sys.replace(MANNER_RULES, ""), listings: catalog.list as unknown as Listing[], complete: !catalog.more, texts: catalog.texts, nearby: nearbyText,
       guide: [context, ...catalogText.split("\n").filter((x) => !x.startsWith('{"code"')), notForText, leftOutText].filter((x) => x.trim()).join("\n"),
       viewings: ctx.own ?? [], team: history.filter((m) => isTeam(m) && m.body.trim()).map((m) => m.body.trim()), turns: safeTurns.map((x) => ({ role: x.role, content: String(x.content ?? "") })), latest: JSON.parse(theirLatest) as string }, {
       ask, model, tools: [...(functionsFor(s.mode) ?? []), ...(mine.length ? [CANCEL_VIEWING] : [])], callInText: (t) => toolCallInText(t, 0),
@@ -3038,6 +3049,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     await creditAlert((error as Error).message, deps.dryRun).catch(() => null);
     await db.update(waMessages).set({ error: `agent: ${(error as Error).message}`.slice(0, 600) }).where(eq(waMessages.id, lastIn.id));
     await tellStaff(ctx, "wa_bot_failed", `${contact.name}: the WhatsApp agent could not answer, please reply`, `wa_fail:${lastIn.id}`);
+    await notLeftWaiting();
     return { status: "failed", reason: (error as Error).message.slice(0, 200) };
   }
 
@@ -3068,7 +3080,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       listings: listingsText,
       data: [catalogText, nearbyText, ctx.own!.length ? `CUSTOMER'S VIEWINGS IN OUR CALENDAR: ${ctx.own!.map((v) => `${v.code} ${v.say}`).join("; ")}` : "The customer has no viewing booked in our calendar.", ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")),
         ...full.map((f) => `FULL LISTING TEXT ${f.code} (sizeSqm ${f.size ?? "?"} is the built-up/listed size, not the land): ${[f.en, f.ar].filter(Boolean).join(" | ")}`)].join("\n"),
-      rules: String(messages[0]?.content ?? "").replace(catalogText, "").replace(latestText, ""),
+      rules: String(messages[0]?.content ?? "").replace(MANNER_RULES, "").replace(catalogText, "").replace(latestText, ""),
       chat: chatLog, chatFacts, failed: (why) => (ctx.guard ??= []).push(`fact-check did not run: ${why}`),
     }, ask, verifyModel || model).catch((e) => { (ctx.guard ??= []).push(`fact-check broke: ${String(e).slice(0, 120)}`); return null; });
   };
@@ -4475,7 +4487,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     && !(NAMES_TIMES.test(checked.text) && VIEWING_TALK.test(checked.text) && !ctx.used?.includes("viewing_times"))) {
     const t1 = Date.now();
     const pick = await betterReply(checked.text, text, { data: [catalogText, nearbyText, Object.values(catalog.texts).join("\n"), ...toolSays()].join("\n"),
-      rules: String(messages[0]?.content ?? "").replace(catalogText, "").replace(latestText, ""), chat: chatLog, latest: JSON.parse(theirLatest) as string }, ask, verifyModel || model);
+      rules: String(messages[0]?.content ?? "").replace(MANNER_RULES, "").replace(catalogText, "").replace(latestText, ""), chat: chatLog, latest: JSON.parse(theirLatest) as string }, ask, verifyModel || model);
     if (pick) (ctx.guard ??= []).push(`${pick.best === "A" ? "checked reply kept over our rewrite" : "our rewrite kept"} (${pick.why}, ${Date.now() - t1} ms) ← ${(pick.best === "A" ? text : checked.text).slice(0, 260)}`);
     if (pick?.best === "A") text = checked.text;
   }

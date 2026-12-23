@@ -302,7 +302,7 @@ try {
   check("24-hour window closed: no reply", (await agentReply(first.contactId, null, { waitMs: 0, chat: fakeAi([() => ({ text: "x" })]) })).reason === "window_closed");
   const failing = await customerSays(phone, "ok");
   const r6 = await agentReply(first.contactId, failing.messageId, { waitMs: 0, chat: async () => { throw new Error("overloaded"); } });
-  check("AI error: nothing sent, staff told", r6.status === "failed" && (await db.select().from(notifications).where(eq(notifications.userId, staff.id))).some((n) => n.kind === "wa_bot_failed"));
+  check("AI error: staff told, and the customer is not left in silence", r6.status === "failed" && /(وصلتني رسالتك|I got your message)/.test(sent.at(-1)?.text ?? "") && (await db.select().from(notifications).where(eq(notifications.userId, staff.id))).some((n) => n.kind === "wa_bot_failed"));
 
 
   // ---- V3: voice notes, any language, rented / sold, batches of 5, questions for the admin -------------------------------

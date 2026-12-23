@@ -8,6 +8,7 @@
 // A line that fails is written again by the agent, knowing why; one that keeps failing is left out and the team is asked.
 // Off unless the setting waAgentSourced is true (or the lab asks for it).
 import type { ChatMessage, ChatRequest, ChatResponse } from "./wa-agent";
+import { MANNER_RULES } from "./wa-agent-truth";
 
 export type Source = { id: string; text: string; /** what {id} becomes in the message */ value?: string; /** the listing it belongs to */ code?: string; /** what a tool wants instead of the id (a time in ISO) */ arg?: string; /** known to us, not shown to the writer */ quiet?: boolean };
 export type Line = { t: string; s: string[]; k: "fact" | "talk" | "unknown" | "done" | "team"; topic?: string; calc?: string };
@@ -123,7 +124,10 @@ export function toolSources(name: string, out: unknown, n: number, lang: "ar" | 
   return list;
 }
 
-const RULES = `HOW TO HAND OVER YOUR REPLY
+const RULES = `HOW YOU SPEAK
+${MANNER_RULES}
+
+HOW TO HAND OVER YOUR REPLY
 Think about what the customer really wants, use the tools you need, then write the reply as you always do: warm, natural, short, like a person on WhatsApp. Hand it over as JSON only:
 {"lines":[{"t":"<one line of the message>","k":"fact","s":["<source id>", …]}, …]}
 The customer sees only the lines, one under the other ("t":"" leaves an empty line between two listings or subjects). They must read as one friendly message, not as a form.
