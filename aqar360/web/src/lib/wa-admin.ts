@@ -7,6 +7,8 @@ import { and, asc, desc, eq, gte, ilike, inArray, isNull, like, lt, notInArray, 
 import { db } from "@/db";
 import { activities, agentQuestions, areas, chatUsage, contacts, images, marketListings, matches, OPEN_STATUSES, properties, propertyViews, requests, settings, waMessages } from "@/db/schema";
 
+import { financeSummary } from "@/admin/money";
+
 import { guessArea } from "./agent-web";
 import { actor, asActor } from "./actor";
 import { audit, auditChange, settingsNow } from "./auth";
@@ -161,6 +163,8 @@ const TOOLS: Tool[] = [
     parameters: obj({ purpose: { type: "string", enum: ["rent", "sale", "any"] }, code: { type: "string", description: "one listing, with its full text" }, kind: { type: "string" }, area: { type: "string" }, include_unpublished: { type: "boolean" } }) },
   { name: "numbers", description: "Counts for today, this week or this month: new requests (rent / buy), viewings, WhatsApp chats, waiting questions, listings available; for today also how many replies the agent sent and has left.",
     parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
+  { name: "company_money", description: "The company's own money from the CRM's invoices, payments and expenses: income received, spent, profit, still owed by customers. For 'how much did we make this month?', 'what did we spend?', 'who still owes us?' (total only). Not the rents or prices of the listings (our_listings).",
+    parameters: obj({ period: { type: "string", enum: ["today", "this_month", "last_month", "this_year"] } }, ["period"]) },
   { name: "customer_requests", description: "Open requests from customers looking for a property: how many, and who (request number, customer, type, area, budget, bedrooms). For 'how many are looking for a flat in Bausher?'. All filters optional.",
     parameters: obj({ purpose: { type: "string", enum: ["rent", "sale", "any"] }, kind: { type: "string" }, area: { type: "string" } }) },
   { name: "customer_chats", description: "What customers wrote on WhatsApp lately and what was answered (by the agent or a colleague), newest chat first. For 'what did you tell the last customer?', 'what did Said ask?', 'show me today's chats'. customer: part of a name or phone number, only if the admin names one. about: for 'what did the agent tell them about pets?', 'did anyone ask about the pool?': searches every customer chat for a subject.",
@@ -237,7 +241,7 @@ function kindKey(v: unknown) {
 const kindMatches = (text: string, kind: string) => text.toLowerCase().includes(kind) || kindKey(text) === kind;
 
 /** Tools that only read. Every other tool is a change and always ends in the change log. */
-export const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices", "customer_requests", "recent_changes", "saved_answers", "customer_chats", "website_contact"]);
+export const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "company_money", "market_prices", "customer_requests", "recent_changes", "saved_answers", "customer_chats", "website_contact"]);
 
 /** The new price of a listing from the admin's order: a full price, or raised/lowered by an amount or percent. A price far from the old one is asked about first. */
 export function listingPrice(p: { rentPrice: number | null; salePrice: number | null; purpose: string }, input: Record<string, unknown>): { rentPrice?: number; salePrice?: number } | { error: string } {
@@ -697,6 +701,15 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     return { period: input.period, since: muscatDay(from), new_requests: reqs.n, rent_requests: rentReqs.n, buy_or_other_requests: reqs.n - rentReqs.n,
       viewings: viewings.n, ...(days ? {} : { agent_replies_today: usedToday?.count ?? 0, agent_replies_left_today: Math.max(0, s.dailyCap - (usedToday?.count ?? 0)), agent_reply_limit_a_day: s.dailyCap }), whatsapp_customers: chats.n, questions_waiting: waiting.n, listings_available_now: listings.n,
       note: "These are totals for everything together, not for one area or type. For one area or type use customer_requests (people looking) or our_listings (what we have)." };
+  }
+  if (name === "company_money") {
+    const day = muscatDay(new Date()), [y, m] = day.split("-").map(Number);
+    const iso = (d: Date) => d.toISOString().slice(0, 10);
+    const [from, to] = input.period === "today" ? [day, day] : input.period === "last_month" ? [iso(new Date(Date.UTC(y, m - 2, 1))), iso(new Date(Date.UTC(y, m - 1, 0)))]
+      : input.period === "this_year" ? [`${y}-01-01`, day] : [`${day.slice(0, 7)}-01`, day];
+    const f = await financeSummary(from, to), r = (x: number) => Math.round(x * 1000) / 1000;
+    return { from, to, income_received: r(f.income), spent: r(f.spent), profit: r(f.profit), customers_still_owe_us_in_total: r(f.receivable), currency: "OMR",
+      note: "From the payments and expenses entered in the CRM (Finance page); what nobody entered is not in it. VAT and clients' advertising money are not counted as income." };
   }
   if (name === "customer_requests") {
     const areaRows = await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr }).from(areas);
@@ -1304,7 +1317,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         : call.function.name === "set_agent" && stopsTooEarly(input, text)
         ? { error: "Not done, nothing was changed: the admin named a later day, and this would stop the agent from now on. Call set_agent again with from (when it starts; a whole day: 00:00) and until (when it ends; a whole day: 23:59)." }
         : call.function.name === "add_instruction" && CLOCK_RULE(text)
-        ? { error: "Not saved: a rule can't make the agent stop at certain hours every day; it answers day and night. What you can do: switch it off now until a time, or once on a later day (set_agent with from and until), and it comes back by itself. Tell the admin that plainly and offer it; don't switch it off unless they say so." }
+        ? { error: "Not saved: a rule can't make the agent stop at certain hours every day; it answers day and night. What you can do: switch it off now until a time, or once on a later day (set_agent with from and until), and it comes back by itself. Tell the admin that plainly in one or two sentences (that it can't be every day, and the one thing you offer), as a question they can answer with yes; never ask yourself a question and answer it; don't switch it off unless they say so." }
         : (wrongVisit = await wrongViewing(call.function.name, input, text, now))
         ? { error: wrongVisit }
         : call.function.name === "set_website_contact" && contactNotSaid(input, [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).slice(-3)].join(" "), request)

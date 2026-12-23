@@ -397,6 +397,13 @@ function offersNearest(text: string, nearest: NonNullable<Ctx["nearest"]>) {
  * Each day-with-an-hour written in a message, in order ("الخميس ٢٤ ديسمبر، ٩:٠٠ ص", "Saturday 26 December at 10:00 am"). An hour
  * without its own day takes the one before it in its line, or the heading's ("باكر الخميس عندنا:" then "1) 2:00 م").
  */
+/** "4" after a list of fewer than four times: the lines that are at four o'clock, or null when the number is a line's own. */
+export function hourPicked(ours: string, n: number): { idx: number; say: string }[] | null {
+  const lines = ours.split("\n").map((x) => x.trim()).filter((x) => timesIn(x).length === 1 && /^(?:-|•|[\d٠-٩]+[.)-])\s*\S/.test(x)).map((x, idx) => ({ idx, say: x.replace(/^(?:-|•|[\d٠-٩]+[.)-])\s*/, "") }));
+  if (!lines.length || n <= lines.length) return null;
+  const hits = lines.filter((x) => Number(LATIN(timesIn(x.say)[0]).match(/(\d{1,2}):\d{2}/)?.[1]) % 12 === n % 12);
+  return hits.length ? hits : null;
+}
 export function timesIn(text: string) {
   const day = "(?:ال[أا]حد|ال[إا]ثنين|الثلاثاء|ال[أا]ربعاء|الخميس|الجمع[ةه]|السبت|sunday|monday|tuesday|wednesday|thursday|friday|saturday)";
   const out: string[] = [];
@@ -467,6 +474,9 @@ export function viewingWish(ask: string, /** the viewing they have: "Monday, sam
   return { night, rel, wd, pm, am, hr, fits, any: rel >= 0 || !!wd || pm || am || hr >= 0 };
 }
 
+/** "How do I cancel if I can't come?", "is there a fee?": a question about cancelling or moving, not the order to do it. */
+const ASKS_ABOUT_IT = /(?<![\p{L}])(اذا|إذا|لو|كيف|ليش|ليه|منو|مين|متى|رسوم|غرام[ةه]|سياس[ةه]|شروط|لاحق|بعدين)(?![\p{L}])|\b(if|in case|how|why|who|when|fees?|charges?|policy|penalty|later)\b/iu;
+
 /**
  * "لا خلاص الغيه", "cancel my viewing": which of their viewings they call off. null = this is no such order (a question about
  * the rules, "don't cancel", a request or a package, or another day instead: that moves it).
@@ -475,7 +485,7 @@ export function cancelsViewing(ask: string, lastOurs: string, own: { code: strin
   const t = LATIN(ask);
   if (!own.length || !/(?<![\p{L}])(و|ب|ف)?([اأإ]?لغ(ي|و|وا|اء)|[تني]لغ(ي|و|وا|ون)|كنسل|[تني]كنسل|اكنسل|أكنسل)(ه|ها|وه|وها|وا|و|ي|يه|يها|لي)?(?![\p{L}])|\bcancel\b/iu.test(t)) return null;
   if (/(?<![\p{L}])(لا|ما|مو|مش)\s+((ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|ودي|نبا|نريد)\s+)?([اأنتي]?لغ|[اأنتي]?كنسل)|\b(don'?t|do not|never|not)\s+(want to\s+|going to\s+)?cancel/iu.test(t)) return null;
-  if (/(?<![\p{L}])(اذا|إذا|لو|كيف|ليش|ليه|منو|مين|متى|رسوم|غرام[ةه]|سياس[ةه]|شروط|لاحق|بعدين)(?![\p{L}])|\b(if|in case|how|why|who|when|fees?|charges?|policy|penalty|later)\b/iu.test(t)) return null;
+  if (ASKS_ABOUT_IT.test(t)) return null;
   const VIEW = /(موعد|مواعيد|معاين|زيار|حجز|viewing|visit|appointment|booking)/i;
   if (!VIEW.test(t) && (/(طلب|باق|حمل[ةه]|عقد|تسجيل|اعلان|إعلان|request|package|contract|campaign|registration|order|listing)/i.test(t) || !VIEW.test(lastOurs))) return null;
   // Another day or hour with it: "cancel Sunday and make it Monday" moves it; "cancel Sunday's" names the one.
@@ -894,7 +904,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
 export const DEFAULT_INSTRUCTIONS = `من نحن:
 - عقار (AQAR) شركة تسويق عقاري سكني وتجاري للبيع والإيجار في سلطنة عمان، وليست شركة إدارة عقارات. نسوّق العقارات، نرد على الاستفسارات، نرتب المعاينات، نجمع طلبات المشترين والمستأجرين، وننسق مع فريق المالك.
 - لا نستلم مبالغ حجز أو إيجار أو شراء أو شيكات، ولا نوقع العقود. الحجز والعقد والمدفوعات تتم مباشرة مع فريق المالك بعد تنسيق عقار.
-- لا تعطِ رقم المالك أبدًا. عند طلبه: «يسعدنا مساعدتك والتنسيق مع فريق المالك مباشرة.»
+- لا تعطِ رقم المالك أبدًا. عند طلبه: «بيانات المالك ما نعطيها، بس يسعدنا نساعدك وننسّق لك مع فريق المالك مباشرة.»
 
 الأسلوب:
 - بالعربية: باللهجة العمانية، كأنك موظف عماني من مسقط يكلم العميل على واتساب: طبيعية ومحترمة ومختصرة، وواضحة لكل من يقرأ. لا عبارات رسمية جامدة مثل «نحيطكم علمًا».
@@ -1022,7 +1032,7 @@ export async function openRouterChat(apiKey: string, body: ChatRequest, attempt 
     // up to twice, so a customer is not left without a reply because of one bad second at the provider.
     const msg = String((e as Error)?.message ?? e);
     const transient = /^ai_(429|502|503|504|408)\b/.test(msg) || /(fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|network)/i.test(msg), slow = /(timeout|aborted)/i.test(msg) && !transient;
-    // No answer in half a minute: once more, answering straight away.
+    // No answer in 20 seconds: once more, answering straight away.
     if (slow && attempt === 0) { console.warn("ai answer took too long, asked again without thinking"); return openRouterChat(apiKey, { ...body, reasoning: { enabled: false } }, 2); }
     if (!transient || attempt >= 2) throw e;
     await new Promise((r) => setTimeout(r, attempt === 0 ? 1200 : 3000));
@@ -1031,7 +1041,7 @@ export async function openRouterChat(apiKey: string, body: ChatRequest, attempt 
 }
 
 async function openRouterOnce(apiKey: string, body: ChatRequest): Promise<ChatResponse> {
-  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(30_000),
+  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(20_000),
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "X-Title": "AQAR WhatsApp agent" }, body: JSON.stringify(body) });
   const json = (await res.json().catch(() => ({}))) as ChatResponse;
   // Some providers serve a model but not every parameter (e.g. a forced tool choice): then any provider of it may answer.
@@ -1893,10 +1903,15 @@ export function audienceOf(about: string, type?: string | null): "women" | "fami
   if (has("عوائل|عائلات|للعائلات|للعوائل|famil(y|ies)")) return "families";
   return null;
 }
+/** "A room for my wife, she works" / "لاختي طالبة": the one who will live there is a woman, not the family (unless he comes along). */
+export function forAWoman(who: string) {
+  return /(?<![\p{L}])ل[اأ]?(زوجتي|حرمتي|ختي|خواتي|بنتي|بناتي|مي|والدتي|موظف[ةه]|طالب[ةه])(?![\p{L}])|\bfor my (wife|sister|daughter|mother|mom|mum|niece)\b(?!('s)? (and|family))|my (sister|daughter|niece) is/iu.test(who)
+    && !/(?<![\p{L}])(انا\s*و|أنا\s*و|لي\s*و|لنا|معي|معها|معاها|ونا|وانا|وأنا|عيال\S*|عايل\S*|عائل\S*|زوجين|كلنا)|\b(us|we|our|together|and (me|i)|me and|with me|kids|children|family|couple)\b/iu.test(who);
+}
 export function excludes(who: string, about: string, type?: string | null): string | null {
   const single = /(عزوبي|عزاب|عزابي|اعزب|أعزب|عازب|bachelor|single (man|guy))/i.test(who);
   const man = single || /(انا رجال|أنا رجال|انا رجل|أنا رجل|(انا|أنا) (طالب|موظف|عامل|شاب)(?![ةاه\p{L}])|i'?m a (man|guy|male student)|i am a (man|guy)|\bmale\b)/iu.test(who);
-  const family = /(عايل[ةه]|عائل[ةه]|عيلت|عائلتي|عايلتي|\bfamily\b|زوجتي|عيالي|my wife|kids)/i.test(who);
+  const family = !forAWoman(who) && /(عايل[ةه]|عائل[ةه]|عيلت|عائلتي|عايلتي|\bfamily\b|زوجتي|عيالي|my wife|kids)/i.test(who);
   const only = audienceOf(about, type);
   if ((man || family) && only === "women") return "women only";
   if (single && only === "families") return "families only";
@@ -2208,18 +2223,21 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     const words = ask.trim().split(/\s+/).filter(Boolean).length;
     // A bare number ("3", "٣", "رقم 2", "option 1") right after our list picks that line.
     const bare = ask.trim().match(/^(?:رقم|الخيار|خيار|الموعد|موعد|option|no\.?|#)?\s*(\d)\s*[.!]?$/i);
-    if (bare && Number(bare[1]) >= 1) return { idx: Number(bare[1]) - 1 } as { idx?: number; day?: number; hour?: number };
+    // (Three days, all at 4, and "4": the hour, not a line that isn't there. One line has it: that one; several: which day.)
+    const byHour = bare ? hourPicked(ours, Number(bare[1])) : null;
+    if (byHour) return (byHour.length === 1 ? { idx: byHour[0].idx } : { which: byHour.map((x) => x.say) }) as { idx?: number; day?: number; hour?: number; which?: string[] };
+    if (bare && Number(bare[1]) >= 1) return { idx: Number(bare[1]) - 1 } as { idx?: number; day?: number; hour?: number; which?: string[] };
     const ord = ORD.find(([re]) => re.test(ask));
     const intent = /(احجز|أحجز|حجز|ثبت|ثبّت|يناسبني|\bbook|\breserve)/i.test(ask) || /(موعد|الوقت|خيار|اختيار|option|choice|\bone\b|\btime\b|\bslot\b)/i.test(ask) || words <= 3;
-    if (ord && intent) return { idx: ord[1] } as { idx?: number; day?: number; hour?: number };
+    if (ord && intent) return { idx: ord[1] } as { idx?: number; day?: number; hour?: number; which?: string[] };
     // "الخميس الساعة 9", "Thursday 10am": a weekday plus an hour that we listed; a weekday alone ("الخميس") narrows the list.
     const WD: [RegExp, number][] = [[/((?:ال|لل)[أا]حد|sunday)/i, 0], [/((?:ال|لل)[إا]ثنين|monday)/i, 1], [/((?:ال|لل)ثلاثاء|tuesday)/i, 2], [/((?:ال|لل)[أا]ربعاء|wednesday)/i, 3], [/((?:ال|لل)خميس|thursday)/i, 4], [/((?:ال|لل)جمع[ةه]|friday)/i, 5], [/((?:ال|لل)سبت|saturday)/i, 6]];
     const wd = WD.find(([re]) => re.test(ask))?.[1];
     const h = Number(ask.match(/(?:الساعة|الساعه|at|@)?\s*(\d{1,2})(?::00)?\s*(?:ص|م|am|pm|الصبح|العصر|المغرب|مساء)?/i)?.[1]);
-    if (wd != null && !h && words <= 4) return { day: wd } as { idx?: number; day?: number; hour?: number };
+    if (wd != null && !h && words <= 4) return { day: wd } as { idx?: number; day?: number; hour?: number; which?: string[] };
     if (wd == null || !h || h > 23) return null;
     const pm = /(\bpm\b|(?<![\p{L}])م(?![\p{L}])|العصر|المغرب|مساء|الليل)/iu.test(ask);
-    return { day: wd, hour: pm && h < 12 ? h + 12 : h } as { idx?: number; day?: number; hour?: number };
+    return { day: wd, hour: pm && h < 12 ? h + 12 : h } as { idx?: number; day?: number; hour?: number; which?: string[] };
   })();
   if (!turns.length || turns[turns.length - 1].role !== "user") return skip("nothing_to_answer");
   // The bookings that really exist for this customer: the only ones a reply may speak of.
@@ -2296,7 +2314,7 @@ If the message asks several things, answer each one briefly.`;
 ${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available right now)"}
 When the customer asks what we have ("ويش عندكم", "الموجود", "what do you have"), list the matching listings with their links straight away; ask about budget or area only after. When they ask about one listing, answer about that one only; do not repeat the whole list. Each listing's type, area, price, rooms and size belong to that listing only: never move a fact from one listing to another.
 "sizeSqm" is the listed (built-up) size, never the land or plot size. Land or plot size, year built, floors and any detail not in a listing's row: call property_details and answer only from its description; if it is not there, say the listing does not mention it and ask_team.
-Conditions in a listing's "about" (who it is for, e.g. women only; what the rent includes; contract terms) are facts: mention the ones that matter to the customer's question (e.g. a women-only room for someone asking for bachelors).
+Conditions in a listing's "about" (who it is for, e.g. women only; what the rent includes; contract terms) are facts: mention the ones that matter to the customer's question (e.g. a women-only room for someone asking for bachelors). It is about who will live there, not who writes: a man asking for a room for his working wife, his sister or his daughter alone → the women-only room suits her; say it is for women only, so he cannot live there with her.
 A listing's "teamAnswers" are what AQAR's team already answered about it: facts like the rest, for that listing only. When the customer asks the same thing in any words, answer from them straight away; never say it is not mentioned and never ask_team again for it. Say only what the answer says: nothing that seems to follow from it ("no filming at night" does not say when we film).
 Every listing here is available now: rented and sold ones are taken off. "Is it still available / empty / فاضية / موجودة؟", "when will it be free / متى تفضى؟" → it is available now (never ask_team for that). When they can move in is not known unless the listing says so.
 "Why this price / why so expensive / ليش غالي": you do not know why the owner set it. Say in one line that the owner sets the price, then what the listing offers, as facts and not as the reason.
@@ -2415,6 +2433,25 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       return finish(lang === "ar" ? `تم، لغيت لك معاينة ${gone.map(named).join("، ومعاينة ")} 👍\nومتى ما حبيت موعد ثاني أو تشوف شي غيره، قول لي.`
         : `Done, I've cancelled your viewing of ${gone.map(named).join(", and of ")} 👍\nIf you'd like another time or want to see something else, just tell me.`);
     }
+  }
+  // The viewing was only asked for (no free time fitted, the team was to confirm): "cancel it" takes that request back.
+  if (v2 && !ctx.own.length && !WANTS_HUMAN.test(ctx.lastAsk ?? "") && cancelsViewing(ctx.lastAsk ?? "", ourLast, [{ code: "", at: new Date() }])) {
+    const asked = await db.select({ id: activities.id, body: activities.body, code: properties.code }).from(activities).leftJoin(properties, eq(properties.id, activities.propertyId))
+      .where(and(eq(activities.contactId, contactId), eq(activities.type, "follow_up"), eq(activities.done, false), eq(activities.source, "whatsapp_agent"), sql`${activities.body} like 'Viewing request on WhatsApp%'`));
+    if (asked.length) {
+      for (const a of asked) await db.update(activities).set({ done: true, body: `${a.body}\nThe customer took it back on WhatsApp.` }).where(eq(activities.id, a.id));
+      const codes = [...new Set(asked.map((a) => a.code).filter(Boolean))].join(", ");
+      (ctx.used ??= []).push("cancel_viewing");
+      (ctx.guard ??= []).push("viewing request taken back in code");
+      await tellStaff(ctx, "viewing_cancelled", `${contact.name}: ${codes} · viewing request taken back`, `viewing_request_cancelled:${asked[0].id}`);
+      await tellAdmin(ctx.dryRun, `❌ العميل سحب طلب المعاينة\n${contact.name} (${contact.phone})\nالعقار: ${codes}`);
+      return finish(lang === "ar" ? "تم، لغيت طلب المعاينة وبلغت الفريق 👍\nومتى ما حبيت موعد ثاني أو تشوف شي غيره، قول لي." : "Done, I've cancelled your viewing request and told the team 👍\nIf you'd like another time or want to see something else, just tell me.");
+    }
+  }
+  if (pickOrd?.which) {
+    (ctx.guard ??= []).push("hour picked, several days have it");
+    const rows = pickOrd.which.map((x, i) => `${i + 1}. ${x}`).join("\n");
+    return finish(lang === "ar" ? `زين، أي يوم يناسبك؟\n${rows}` : `Sure, which day suits you?\n${rows}`);
   }
   if ((plans.length || orders.length) && !WANTS_HUMAN.test(ctx.lastAsk ?? "")) {
     const askPlans = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
@@ -2652,7 +2689,11 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         // A line copied from a listing's own text ("جميع الخدمات قريبة من الشقة") is the listing speaking, not a made-up surrounding.
         const squash = (x: string) => x.replace(/[\s\p{P}\u064B-\u0652]/gu, "");
         const abouts = catalog.list.map((l) => squash(String(l.about ?? "")));
-        const ownLines = text.split("\n").filter((ln) => { const q = squash(ln.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, "")); return !(q.length >= 8 && abouts.some((a) => a.includes(q))); }).join("\n");
+        const ownLines = text.split("\n").filter((ln) => { const q = squash(ln.replace(/^\s*(?:[-•*]|\d+[.)])\s*/, "")); return !(q.length >= 8 && abouts.some((a) => a.includes(q))); })
+          // ("قريب من واحة المعرفة وجامعة السلطان قابوس": both stand in the listing's own location line.)
+          .map((ln) => ln.replace(/(قريب[ةه]?\s+(?:من|على)|بالقرب من|خلف|\bnear(?:by)?|close to|behind)\s+([^\n.،,؛;:(]+)/giu, (all, _w, place: string) => {
+            const words = place.split(/[^\p{L}]+/u).map((w) => w.toLowerCase().replace(/^و?(ال)?/, "")).filter((w) => w.length >= 3 && !/^(and|the)$/.test(w));
+            return words.length && abouts.some((a) => words.every((w) => a.toLowerCase().includes(w))) ? "" : all; })).join("\n");
         const nearMadeUp = v2 && !SELLER.test(ctx.lastAsk ?? "") && !ctx.used?.includes("property_details") && !nearbyText && (ctx.nearest?.length ? LANDMARK_TALK : NEAR_TALK)
           .test(ownLines.replace(/(nearby|close|near)\s+(areas?|options?|listings?|places)|(other\s+)?areas?\s+(nearby|close by)|(مناطق|خيارات|عقارات)\s+(ثانية\s+)?قريب\S*/gi, ""));
         // With the listings already in front of it, a property answer without a tool call is fine as long as every fact
@@ -2820,7 +2861,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       // A time or "I'll pass your offer on" is not something a listing would mention.
       const notAFact = /(موعد|مواعيد|الساع[ةه]|عرض|\boffer\b|viewing|appointment|\btime\b|forward|pass (it|this|on))/i;
       // Topics in the reply's language only (the checker sometimes names them in English for an Arabic reply).
-      const topics = [...new Set(fc.removed.map((r) => r.topic).filter((t) => !!t && !notAFact.test(t) && (!ar || /[\u0600-\u06FF]/.test(t)) && aboutIt(t)))].slice(0, 3).join(ar ? " و" : ", ");
+      const topics = [...new Set(fc.removed.map((r) => r.topic).filter((t) => !!t && !notAFact.test(t) && !/(?<![\p{L}])(لا|ما|مو|ليس|ليست|not|no|isn'?t|won'?t|can'?t|doesn'?t)(?![\p{L}])/iu.test(t) && (!ar || /[\u0600-\u06FF]/.test(t)) && aboutIt(t)))].slice(0, 3).join(ar ? " و" : ", ");
       // Something the customer never asked about ("it suits you", "shops usually have a street front") was only our own addition:
       // it goes, and there is nothing to ask the team, as long as what is left still answers them (checked again).
       const KIND_WORDS = /(ال|لل|بال)?(مساح[ةه] (ال)?تجاري[ةه]|شق[ةه]|شقق|فيل[اه]|فل[ةه]|فلل|محل(ات)?|غرف[ةه]?|عقار(ات)?|بيت|إعلان|اعلان)(?!\p{L})|\b(commercial space|flats?|apartments?|villas?|shops?|rooms?|house|propert(y|ies)|listing)\b/giu;
@@ -3172,7 +3213,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   }
   // Cancelling or changing a booking is staff work: if nothing reached them, a person takes over (staff are alerted).
   if (v2 && text && !ctx.handedOver && !ctx.bookedAt && /(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|أأجل|أجل|reschedule|postpone)/i.test(ctx.lastAsk ?? "")
-    && /(موعد|معاين|زيار|حجز|viewing|visit|appointment|booking)/i.test(ctx.lastAsk ?? "") && !ctx.used?.includes("ask_team")) {
+    && /(موعد|معاين|زيار|حجز|viewing|visit|appointment|booking)/i.test(ctx.lastAsk ?? "") && !ctx.used?.includes("ask_team") && !ASKS_ABOUT_IT.test(LATIN(ctx.lastAsk ?? ""))) {
     // Nothing booked and nothing requested in this chat: there is nothing to cancel, and nobody is called for it.
     const hadOne = ctx.own!.length || turns.some((x) => x.role === "assistant" && /(حجزت|محجوز|طلب (ال)?معاين|بيأكدون|booked|viewing request|they'?ll confirm)/i.test(String(x.content ?? "")))
       || /(حجزت|حجزنا|حاجز|موعدي|معاينتي|حجزي|booked|\bmy\b)/i.test(ctx.lastAsk ?? "");
@@ -3926,7 +3967,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       if (single && only === "families") {
         exclude(l, lang === "ar" ? `${what} للعوائل بس، فللأسف ما تناسبك.` : `${what} is for families only, so it won't suit you.`, dropIt);
       }
-      if (/(عايل[ةه]|عائل[ةه]|عيلت|عائلتي|عايلتي|\bfamily\b|زوجتي|عيالي|my wife|kids)/i.test(who) && only === "women") {
+      if (!forAWoman(who) && /(عايل[ةه]|عائل[ةه]|عيلت|عائلتي|عايلتي|\bfamily\b|زوجتي|عيالي|my wife|kids)/i.test(who) && only === "women") {
         // A family asking: a women-only room is not an option at all. If they asked about it by name, say why.
         const ask1 = (ctx.lastAsk ?? "").toLowerCase();
         const askedIt = ask1.includes(String(l.code).toLowerCase()) || ((KIND_ASK[String(l.type ?? "").toLowerCase()] ?? []).some((w) => ask1.includes(w))

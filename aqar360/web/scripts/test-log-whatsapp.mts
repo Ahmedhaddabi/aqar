@@ -186,6 +186,10 @@ try {
     const links = await Promise.all(["en", "ar", undefined].map((lang) => runAdminTool("our_listings", { code: C }, { contactId: cust, lang } as never))) as { listings: { link: string }[] }[];
     check("admin listings: links in the admin's language, Arabic by default", /\/en\/properties\//.test(links[0].listings[0].link) && links.slice(1).every((x) => /\/ar\/properties\//.test(x.listings[0].link)), links.map((x) => x.listings[0].link));
     const talks = await runAdminTool("customer_chats", { customer: "Salim", chats: 5 }, actx) as { customers: number; chats: unknown[]; questions?: { id: number; state: string }[] };
+    const money = await runAdminTool("company_money", { period: "this_month" }, actx) as Record<string, number | string>;
+    const year = await runAdminTool("company_money", { period: "this_year" }, actx) as Record<string, number | string>, last = await runAdminTool("company_money", { period: "last_month" }, actx) as Record<string, string>;
+    check("admin asks what the company made: income, spending and what is owed, for the right days", ["income_received", "spent", "profit", "customers_still_owe_us_in_total"].every((x) => typeof money[x] === "number")
+      && /-01$/.test(String(money.from)) && /-01-01$/.test(String(year.from)) && last.to < String(money.from) && last.from < last.to, { money, year, last });
     const today = await runAdminTool("numbers", { period: "today" }, actx) as { agent_replies_left_today?: number };
     check("admin reads: a listing's own text and photos, a customer's questions with their state, replies left today", one.count === 1 && typeof one.listings[0].about === "string" && typeof one.listings[0].photos === "number"
       && talks.customers === talks.chats.length && talks.questions?.find((x) => x.id === q.id)?.state === "already answered" && typeof today.agent_replies_left_today === "number", { one: one.count, talks: talks.questions, today });

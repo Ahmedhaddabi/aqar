@@ -3,7 +3,7 @@ import { askedNotChecked, fixWeekdays, masculine, omaniWords } from "@/lib/text"
 import { CLOCK_RULE, ONE_LISTING, listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { meantOf, asksIfBot, cancelsViewing, KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
+import { forAWoman, hourPicked, meantOf, asksIfBot, cancelsViewing, KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -41,6 +41,10 @@ check("a true 'no 3-bedroom apartments' is fine", none("We have no 3-bedroom apa
 check("a false 'no 2-bedroom apartments' is caught", none("We have no 2-bedroom apartments right now.") === "nothing-type apartment");
 const OFFICE = "مساحة تجارية للإيجار. • 16 دورة مياه (8 للرجال و8 للنساء) • مواقف", ROOM = "غرف للإيجار (للطالبات والموظفات فقط). غرفة مؤثثة", FLAT = "شقة للإيجار في الموالح (للعوائل فقط). غير مؤثثة.";
 check("'8 bathrooms for women' does not make a shop women-only", audienceOf(OFFICE, "Commercial") === null && audienceOf(OFFICE) === null && excludes("أنا رجل وعندي عائلة", OFFICE) === null);
+check("a room for his working wife is not a family's room, a home for both of them is", forAWoman("ابا غرفة لزوجتي موظفة") && excludes("ابا غرفة لزوجتي موظفة", ROOM, "Room") === null && excludes("a room for my wife, she works nearby", ROOM, "Room") === null
+  && excludes("ابا غرفة لي ولزوجتي", ROOM, "Room") === "women only" && excludes("الغرفة تنفع لي انا وزوجتي", ROOM, "Room") === "women only" && excludes("a room for my wife and me", ROOM, "Room") === "women only" && excludes("انا رجال وابا الغرفة", ROOM, "Room") === "women only");
+const THREE = "أقرب الأوقات العصر:\n1. السبت ٢٦ ديسمبر، ٤:٠٠ م\n2. الأحد ٢٧ ديسمبر، ٤:٠٠ م\n3. الاثنين ٢٨ ديسمبر، ٣:٠٠ م";
+check("'4' after three times is the hour, '2' is the second line", hourPicked(THREE, 4)?.length === 2 && hourPicked(THREE, 2) === null && hourPicked(THREE, 3) === null && hourPicked(THREE, 9) === null && hourPicked("1. السبت ٢٦ ديسمبر، ٩:٠٠ ص\n2. الأحد ٢٧ ديسمبر، ٤:٠٠ م", 4)?.[0].idx === 1, [hourPicked(THREE, 4), hourPicked(THREE, 3)]);
 check("the women-only room and the families-only flat are still known", audienceOf(ROOM, "Room") === "women" && audienceOf("rooms for rent (female students and working women only).", "Room") === "women" && audienceOf(FLAT, "Apartment") === "families" && excludes("انا عزابي", FLAT) === "families only");
 const at = (d: string) => ({ time: `${d}:00+04:00` });
 const sat = viewingWish("سجل لي موعد السبت الساعة 4"), eve = viewingWish("أقدر أجي أشوفه الأحد 5 المغرب؟"), am = viewingWish("ok can someone show me on Sunday morning");
@@ -62,7 +66,7 @@ check("'the second' after speaking of number 2 is the other of two; else as numb
   globalThis.fetch = (async (_u: unknown, init: RequestInit) => { bodies.push(JSON.parse(String(init.body))); if (bodies.length === 1) throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "ok" } }] }), { status: 200 }); }) as never;
   const late = await openRouterChat("k", { model: "m", messages: [], max_tokens: 2500, temperature: 0, provider: { require_parameters: true } }).catch((e) => String(e));
   globalThis.fetch = real;
-  check("no answer in half a minute: asked once more without the thinking", typeof late !== "string" && late.choices?.[0]?.message?.content === "ok" && bodies.length === 2 && bodies[1].reasoning?.enabled === false, { late, bodies }); }
+  check("no answer in 20 seconds: asked once more without the thinking", typeof late !== "string" && late.choices?.[0]?.message?.content === "ok" && bodies.length === 2 && bodies[1].reasoning?.enabled === false, { late, bodies }); }
 check("'the same day' is not today", viewingWish("ممكن اشوف الشقة والغرفة بنفس اليوم").rel === -1 && viewingWish("can I see both on the same day").rel === -1 && viewingWish("اليوم الثاني يناسبني").rel === -1 && viewingWish("ابا اشوفها اليوم").rel === 0 && viewingWish("today please").rel === 0);
 check("نجوف is said نشوف, تجويف and الجوف stay", omaniWords("ونجوف لك حل") === "ونشوف لك حل" && omaniWords("في الجوف تجويف") === "في الجوف تجويف", omaniWords("ونجوف لك حل"));
 check("'are you a bot?' is that question; 'are you open?' and 'is this real estate?' are not", ["are you a bot?", "am I talking to a real person", "يعني أنت شخص ولا ويش وضعك ؟", "انت روبوت؟"].every(asksIfBot)

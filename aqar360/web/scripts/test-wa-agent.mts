@@ -1912,6 +1912,16 @@ try {
     const left = (await mine(mv.id)).filter((x) => !x.done);
     check("'cancel it' cancels the viewing they have and says which", left.length === 0 && /لغيت لك معاينة/.test(cxo.text ?? "") && !!cxo.guard?.includes("viewing cancelled in code"), JSON.stringify({ t: cxo.text, n: left.length, g: cxo.guard }));
     await db.delete(activities).where(and(eq(activities.contactId, mv.id), eq(activities.type, "viewing")));
+    // A viewing only asked for: "cancel it" takes the request back; "how do I cancel?" does not.
+    const [reqA1] = await db.select().from(properties).where(eq(properties.code, `${tag}-A1`));
+    await db.insert(activities).values({ contactId: mv.id, type: "follow_up", propertyId: reqA1.id, dueAt: new Date(), done: false, source: "whatsapp_agent", body: `Viewing request on WhatsApp for ${tag}-A1. Preferred time: 4. Call the customer to confirm.` });
+    const openReq = async () => (await db.select().from(activities).where(and(eq(activities.contactId, mv.id), eq(activities.type, "follow_up"), eq(activities.done, false)))).filter((x) => /^Viewing request on WhatsApp/.test(x.body ?? "")).length;
+    const how = await customerSays(`+9689000${String(3100 + k - 1)}`, "كيف الغي المعاينة لو ما قدرت اجي؟");
+    await agentReply(how.contactId, how.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "تقدر تكتب لي هني وألغيها لك." })]) });
+    const stillOpen = await openReq();
+    const back = await customerSays(`+9689000${String(3100 + k - 1)}`, "خلاص الغي المعاينة");
+    const backO = await agentReply(back.contactId, back.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "تم، خلاص." })]) });
+    check("'cancel it' takes back a viewing request, a question about cancelling does not", stillOpen === 1 && await openReq() === 0 && /لغيت طلب المعاينة/.test(backO.text ?? ""), JSON.stringify({ stillOpen, now: await openReq(), t: backO.text, g: backO.guard }));
     // A checked, correct answer stands: a keyword in the question never puts a price in its place.
     const okFc = () => ({ text: '{"unsupported":[],"answers":true}' });
     const land = await chat([`غرفة بـ 380 ريال بالشهر\n${url("A1")}`], "متى بتنزل عندكم اراضي؟", [() => ({ text: "ما عندي موعد لها، سألت الفريق وبرد عليك هني." }), okFc], { verify: true });
