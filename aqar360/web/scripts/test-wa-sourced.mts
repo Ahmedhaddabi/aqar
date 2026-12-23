@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { COUNTS, whichVisit, asMessage, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { COUNTS, whichVisit, sameAgain, asMessage, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -118,6 +118,8 @@ const J = (...lines: Partial<Line>[]) => JSON.stringify({ lines });
   check("list numbers on every line are not figures", !lineFault({ t: "1. {AQ-8.price}\n2. {AQ-8.price}", s: ["AQ-8.price"], k: "fact" }, m, new Set(), "")); }
 { const a = await reply("فيها مسبح؟", { write: [J({ t: "الإعلان ما يذكر مسبح، تبا أسأل الفريق؟", k: "fact", s: ["AQ-1.t1"] }, { t: "المسبح ما مذكور في الإعلان", k: "fact", s: ["AQ-1.t1"] }), J({ t: "المسبح ما مذكور في الإعلان، سألت الفريق وبرد عليك هني", k: "unknown", topic: "هل فيها مسبح؟", s: ["AQ-1.t1"] })] });
   check("'not mentioned' as a passing remark is asked for real", a.asked.length === 1 && /سألت الفريق/.test(a.out?.text ?? ""), [a.out, a.asked]); }
+{ const a = await reply("فيها تكييف مركزي؟", { write: [J({ t: "إعلانها ما يذكر تكييف مركزي", k: "fact", s: ["AQ-1.t1"] })] });
+  check("...and stays, as the answer, when the writer never hands it over as unknown", /ما يذكر تكييف مركزي[^\n]*\nسألت الفريق/.test(a.out?.text ?? "") && a.asked.length === 1, [a.out, a.asked]); }
 { const a = await reply("ايش عندكم؟", { write: [{ tool: "search_properties", input: { purpose: "rent" } }, J({ t: "شقة للعوائل بـ {AQ-1.price}", k: "fact", s: ["AQ-1.price", "AQ-1.who"] })] });
   check("all listings are known: searching again is not done", !a.ran.length && /200/.test(a.out?.text ?? ""), a.ran); }
 { const X = listingSources({ code: "AQ-9", type: "villa", purpose: "sale", priceOMR: 220000, area: "MSQ", exactLocation: "not shared" }, "", "ar"), map = X.find((x) => x.id === "AQ-9.map");
@@ -151,8 +153,12 @@ const J = (...lines: Partial<Line>[]) => JSON.stringify({ lines });
   check("'I'll check with the team' really asks them", a.asked.length === 1 && a.told.some((t) => /nothing goes to them/.test(t)), [a.out, a.asked]); }
 { const m = new Map([["R1", { id: "R1", text: "Viewings are by appointment, Saturday to Thursday." }], ["R2", { id: "R2", text: "الكفيل غير مطلوب" }], ["V1", { id: "V1", text: "Monday 2:00 PM", value: "الاثنين ٢:٠٠ م" }]] as [string, Source][]), f = (t: string, s: string[], k: Line["k"] = "fact") => lineFault({ t, s, k }, m, new Set(), "");
   check("what is usual or happens sometimes is a guess unless a source says it", !!f("فريق المالك أحيانًا يطلب البطاقة", ["R1"]) && !!f("They usually ask for an ID", ["R1"]) && !f("متى تكون فاضي عادة؟", [], "talk"));
+  check("'no instalments' and 'yes' to a lift that can only be added need a source that says so", !!f("ما شي عندنا خيارات تقسيط أو تمويل من طرفنا", ["R1"]) && !!f("We don't offer instalments", ["R1"]) && !!f("أيوه، الفيلا تذكر إنه يمكن تركيب مصعد", ["R1"]) && !!f("The villa in Bawshar, and yes, its listing says a lift can be added", ["R1"]) && !f("تبا بدون تقسيط؟", [], "talk") && !f("ما فيها مصعد الحين", [], "talk"));
+  { const by2 = new Map(["AQ-7", "AQ-8"].flatMap((c) => [[`${c}.price`, { id: `${c}.price`, code: c, text: "price", value: "10" }]] as [string, Source][])), two = [{ t: "{AQ-7.price}", s: [], k: "fact" as const }, { t: "{AQ-8.price}", s: [], k: "fact" as const }], had = [{ role: "assistant", content: "x https://a.om/ar/properties/AQ-7\ny https://a.om/ar/properties/AQ-8" }];
+    check("the same listings are not sent again after a short answer, but are when asked for", sameAgain(two, by2, had, "تأجير").length === 1 && !sameAgain(two, by2, had, "كل الشقق").length && !sameAgain(two, by2, had, "عندكم شي؟").length && !sameAgain(two.slice(0, 1), by2, had, "تأجير").length); }
+  check("slips of the pen: 'shall you arrange', 'I mean', the day twice", filled({ t: "تبا ترتب لك معاينة؟", s: [], k: "talk" }, new Map()) === "تبا نرتب لك معاينة؟" && filled({ t: "معذرة، أقصد الشقة", s: [], k: "talk" }, new Map()) === "معذرة، تقصد الشقة" && filled({ t: "نقلتها للثلاثاء، الثلاثاء، ٢٩ ديسمبر", s: [], k: "talk" }, new Map()) === "نقلتها إلى الثلاثاء، ٢٩ ديسمبر");
   check("'no ID needed' with nothing about it in the sources is a guess", !!f("لا عادي، ما شي شرط بطاقة للدخول", ["R1"]) && !!f("عادي، البطاقة مو لازمة", [], "talk") && !!f("An ID is not required", ["R1"]) && !f("الكفيل مو مطلوب", ["R2"]) && !f("تبا مواعيد؟ مو لازم اليوم", [], "talk"));
   const turns = [{ content: "شقة https://x.om/ar/properties/AQ-1001" }, { content: "فيلا https://x.om/ar/properties/AQ-1005" }], w = (t: string, x = turns) => whichVisit([{ t, s: ["V1"], k: "fact" }], m, x).length;
-  check("times are told with the property they are for when two are spoken of", w("فاضي {V1}، يناسبك؟") === 1 && !w("فيلا بوشر فاضية {V1}، تناسبك؟") && !w("فاضي {V1}، يناسبك؟", turns.slice(1))); }
+  check("times are told with the property they are for when two are spoken of", w("فاضي {V1}، يناسبك؟") === 1 && w("نفس اليوم الساعة ١٢ أو ٢ فاضي") === 1 && !w("فيلا بوشر فاضية {V1}، تناسبك؟") && !w("فاضي {V1}، يناسبك؟", turns.slice(1))); }
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);

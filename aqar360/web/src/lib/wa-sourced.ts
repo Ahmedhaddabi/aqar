@@ -192,6 +192,9 @@ const valueOf = (s?: Source) => s?.value ?? (/\.t\d+$/.test(s?.id ?? "") ? /^its
 export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (all, id: string) => valueOf(by.get(id)) ?? all)
   // (The same day and hour twice in a row: said once.)
   .replace(/(\S[^\n]{11,60}?)[ ،,]+\1(?![\p{L}\d])/gu, "$1")
+  // ("Shall you arrange a viewing for you?": we do. "Sorry, I mean the flat": the customer meant it.)
+  .replace(/(?<![\p{L}])(تبا|تبي|تحب|ولا|أو|او) ترتب (?=لك)/gu, "$1 نرتب ").replace(/(معذرة|آسف|العفو)([^\n\p{L}]{1,4})[أا]قصد(?= ال)/gu, "$1$2تقصد")
+  .replace(/لل(سبت|أحد|اثنين|ثلاثاء|أربعاء|خميس|جمعة)[،,]?\s+(?=ال\1)/gu, "إلى ")
   // (The value of a price says its currency and month itself.)
   .replace(/^(\s*)(نعم|أكيد|yes)[\s،,]+\2(?![\p{L}])/iu, "$1$2").replace(/\bOMR\s+(?=OMR\b)/g, "").replace(/(?<![\p{L}])((?:ال|يوم ال)?(?:السبت|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|الجمعة)|Saturday|Sunday|Monday|Tuesday|Wednesday|Thursday|Friday)[،,]?\s+\1(?![\p{L}])/gu, "$1").replace(/((?:ريال|ر\.ع\.?)(?: عماني)? (?:بالشهر|شهري[اًا]*|في الشهر))(?:\s+(?:ريال|ر\.ع\.?)(?: عماني)?)?(?:\s+(?:بالشهر|شهري[اًا]*|في الشهر))?/g, "$1").replace(/ريال ريال/g, "ريال").replace(/(per month)(\s*(per month|a month|\/ ?month|monthly))+/gi, "$1");
 /** Ids as the writer meant them: a bare listing code is that listing, a value written in braces or named as the source is the one that has it. */
@@ -229,6 +232,11 @@ const NOT_NEEDED = /(?<![\p{L}])(?:ما|مش)\s+(?:هو\s+)?شرط(?![\p{L}])|(?
 const USUAL = /(?<![\p{L}])(?:[أا]حيان[اًا]*|عاد[ةه]ً?|بالعاد[ةه]|في العاد[ةه]|غالب[اًا]*|في الغالب|يمكن يطلب[\p{L}]*)(?![\p{L}])|\b(?:usually|sometimes|normally|typically|generally|often)\b/iu;
 /** "A colleague will write to you here": true only when somebody was told. */
 const WILL_CONTACT = /(?<![\p{L}])(?:ال)?(?:زميل[\p{L}]*|فريق[\p{L}]*|موظف[\p{L}]*|حد|[أا]حد|شخص)\s+(?:\S+\s+){0,2}?(?:ب|س|راح\s+|بي)?ي?(?:وصل|رد|تواصل|كلم|راسل|تصل|جاوب|خبر|رجع)[\p{L}]*|\b(?:colleague|team|someone|agent)\b[^\n.?]{0,20}\b(?:will|'ll|is going to)\s+(?:\w+\s+)?(?:contact|reply|reach|call|message|write|get back|be in touch|answer)\b/iu;
+/** "We have no instalments", "there is no commission": a no about a service or a fee that somebody must have written. */
+const SERVICE = "تقسيط|[أا]قساط|تمويل|قر[وض]ض?|ضمان|خصم|خصومات|تخفيض|فر[وع]ع?|تنظيف|ت[أا]مين|رسوم|عمول|ضريب|instal|financ|mortgage|loan|discount|branch|cleaning|insurance|warrant|fee|commission|deposit|tax";
+const NO_SERVICE = new RegExp(`(?<![\\p{L}])(?:ما شي|ماشي|ما عندنا|ما في|مافي|ما فيه|لا يوجد|لا توجد|ما نوفر|ما نقدم|بدون)(?:\\s+[\\p{L}]+){0,3}?\\s+(?:ال|أو |و)?(${SERVICE})|\\b(?:don'?t (?:have|offer|provide|charge)|do not (?:have|offer|provide|charge)|there(?:'s| is| are) no|no)\\s+(?:\\w+\\s+){0,2}?(${SERVICE})`, "iu");
+/** "Yes, it can be fitted": there is none now, so it is no yes. */
+const YES_LATER = /^\s*(?:[^\n،,]{0,40}[،,]\s*(?:and\s+)?)?(?:نعم|[أا]يو[اه]|إيوا|[أا]كيد|yes)(?![\p{L}])[^\n]*(?:يمكن\s+(?:تركيب|إضافة|اضافة)|(?:can|could) be (?:added|installed|fitted))/iu;
 /** What code alone can see is wrong with a line; null when nothing is. */
 export function lineFault(l: Line, by: Map<string, Source>, /** tool results that succeeded in this turn */ okTools: Set<string>, customer: string): string | null {
   if (!l.t.trim()) return null;
@@ -245,6 +253,9 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (l.k === "done" && !own.some((s) => okTools.has(s.id))) return "says something was done, but no tool did it in this turn: call the tool, or don't say it";
   if (l.k !== "done" && l.k !== "unknown" && l.k !== "team" && DONE_WORDS.test(typed) && !own.some((s) => okTools.has(s.id) || /^(B\d|T\d|R\d|YOU|TEAM|BOOKED|REQUEST|[A-Z]+-[^.]+\.(t|a)\d)/.test(s.id))) return "says something was booked, registered or changed: that is \"done\", with the tool result as its source";
   if (l.k !== "unknown" && l.k !== "team" && USUAL.test(typed) && !/[؟?]/.test(typed) && !own.some((s) => USUAL.test(s.text) || s.id === "YOU")) return "says what is usual or happens sometimes, and no source says that: it is a guess, leave it out";
+  const none = l.k === "unknown" || l.k === "team" || /[؟?]/.test(typed) ? null : NO_SERVICE.exec(typed), service = none && (none[1] ?? none[2]).replace(/^[أا]/, "").slice(0, 4).toLowerCase();
+  if (service && !own.some((s) => `${s.text} ${s.value ?? ""}`.toLowerCase().includes(service))) return "says we have none of it, but no source speaks of it: \"not mentioned\" is not \"no\"; make it \"unknown\" with its topic if they asked, else leave it out";
+  if (YES_LATER.test(typed)) return "says yes to something that is not there now and can only be added: say it has none now, but one can be added";
   if (OFFERS_ASK.test(typed)) return "offers to ask the team: don't offer, ask. Say it isn't mentioned and that you've asked them (kind \"unknown\" with its topic)";
   if (MOMENT.test(typed)) return "tells them to wait while you look: look it up now with the tool, or leave the line out";
   if (/[؟?]\s*(?:لا|نعم|إيوا|ايوا|ايوه|no|yes)\s*[،,.]/iu.test(typed)) return "asks itself a question and answers it: just say what is known";
@@ -320,9 +331,16 @@ async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<Source
 /** Two properties are being talked about and the message gives viewing times without a word on which one they are for. */
 export function whichVisit(lines: Line[], by: Map<string, Source>, turns: { content: string }[]) {
   const text = lines.map((l) => filled(l, by)).join("\n"), talked = new Set(turns.slice(-5).flatMap((t) => [...t.content.matchAll(/\/properties\/([A-Za-z0-9-]+)/g)].map((m) => m[1].toUpperCase())));
-  if (talked.size < 2 || !/(?<!\d)\d{1,2}:\d{2}/.test(LATIN_DIGITS(text)) || !lines.some((l) => sourcesOf(l, by).some((s) => /^(V\d|D\d|BOOKED)/.test(s.id)))) return [];
+  if (talked.size < 2 || !/(?<!\d)\d{1,2}:\d{2}|(?<![\p{L}])(?:ال)?ساع[ةه]\s*\d|(?<!\d)\d{1,2}\s?(?:am|pm)\b/iu.test(LATIN_DIGITS(text)) || !lines.some((l) => sourcesOf(l, by).some((s) => /^(V\d|D\d|X\d|BOOKED)/.test(s.id)))) return [];
   if (/[A-Z]{2,6}-\d{3,}/.test(text) || /(?<![\p{L}])(?:و|ل|ب|ال|لل|بال)*(?:شق[ةه]|فيلا|محل|غرف[ةه]|أرض|ارض|مكتب|مساح[ةه]|عمار[ةه]|بناي[ةه])(?![\p{L}])|\b(?:flat|apartment|villa|shop|room|land|office|space|building)\b/iu.test(text)) return [];
   return ["which property the viewing times are for: two are being talked about, so name it"];
+}
+/** A short answer to our own question ("for rent", "Al Khoudh") brings no reason to send the very same listings once more. */
+export function sameAgain(lines: Line[], by: Map<string, Source>, turns: { role: string; content: string }[], latest: string) {
+  const last = turns.findLast((t) => t.role === "assistant")?.content ?? "", had = new Set([...last.matchAll(/\/properties\/([A-Za-z0-9-]+)/g)].map((m) => m[1].toUpperCase()));
+  if (had.size < 2 || latest.trim().split(/\s+/).length > 3 || /[؟?]/.test(latest) || /(?<![\p{L}])(?:كل|كلها|كلهم|[أا]?عرض\S*|عطني\S*|عطيني|[أا]?رسل\S*|رابط|روابط|صور\S*|تفاصيل|مر[ةه]|ثاني[ةه]?|ايش|ويش|شو|وش)(?![\p{L}])|\b(?:all|list|show|send|links?|photos?|again|details|which|what)\b/iu.test(latest)) return [];
+  const now = new Set(lines.filter((l) => l.k === "fact").flatMap((l) => sourcesOf(l, by).filter((s) => /\.(price|link)$/.test(s.id)).map((s) => s.code!.toUpperCase())));
+  return now.size >= 2 && [...now].every((c) => had.has(c)) ? ["your last message already showed these very listings: don't send them again; say in one line what their answer means for them, then the next step"] : [];
 }
 /** A draft judged: what code sees, then what the reader sees. One reading can be wrong as well: a line it refuses is read once more
  * on its own, and only two refusals count. */
@@ -340,7 +358,7 @@ export async function judge(lines: Line[], by: Map<string, Source>, okTools: Set
   if (!v) { guard.push("line check did not run"); return { bad, missed: which }; }
   const doubt = new Set([...v.bad.keys()].filter((i) => !bad.has(i)));
   if (doubt.size) { const again = await readBy(lines, by, input, deps, doubt); for (const i of doubt) if (!again || again.bad.has(i)) bad.set(i, again?.bad.get(i) ?? v.bad.get(i)!); }
-  return { bad, missed: [...v.missed, ...which, ...(v.wrong ? ["they mean something else now: read their latest message again"] : [])] };
+  return { bad, missed: [...v.missed, ...which, ...sameAgain(lines, by, input.turns, input.latest), ...(v.wrong ? ["they mean something else now: read their latest message again"] : [])] };
 }
 /** The lines after a repair ({"fix":[{"n":2,…}]}): line n written again, n + 0.5 a new line after it, an empty text takes it away. */
 export function fixLines(raw: string, base: Line[]): { lines: Line[]; changed: Set<number> } | null {
@@ -545,9 +563,17 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   }
   await kept;
   if (!best) return null;
+  // "Its advert doesn't mention it", still not handed over as unknown: it is the answer, so it stays and the team is really asked.
+  best.lines = best.lines.map((l, i) => {
+    if (!best!.bad.get(i)?.startsWith("says it isn't mentioned")) return l;
+    best!.bad.delete(i);
+    return { ...l, k: "unknown" as const, topic: input.latest.slice(0, 100), t: TELLS_ASK.test(l.t) ? l.t : `${l.t.trimEnd()}\n${input.lang === "ar" ? "سألت الفريق وبرد عليك هني" : "I've asked the team and will come back to you here"}` };
+  });
   // What still fails is left out; if it was an answer, the customer hears that we are asking, and the team is asked.
   const out = best.lines.filter((_, i) => !best!.bad.has(i)), dropped = [...best.bad].filter(([i]) => best!.lines[i].k !== "talk");
   for (const [i, why] of best.bad) guard.push(`line left out: ${why} ← ${filled(best.lines[i], by).slice(0, 140)}`);
+  // (A listing whose every word went doesn't leave its bare link behind.)
+  for (let i = out.length - 1; i >= 0; i--) { const c = /^\{([A-Z]+-\d+)\.link\}$/.exec(out[i].t.trim())?.[1], of = (l: Line) => sourcesOf(l, by).some((s) => s.code === c); if (c && !out.some((l, j) => j !== i && of(l)) && [...best.bad.keys()].some((j) => of(best!.lines[j]))) out.splice(i, 1); }
   const unknown = out.filter((l) => l.k === "unknown" || l.k === "team");
   // A dropped line that nobody asked for just goes; only when the question stays open does the customer hear that we are asking.
   if (dropped.length && !unknown.length && out.some((l) => l.k !== "talk" && l.t.replace(HOLE, "").trim().length > 3)) { const v = await readBy(out, by, input, deps); if (v && !v.missed.length) dropped.length = 0; }

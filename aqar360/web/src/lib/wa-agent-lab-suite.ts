@@ -410,7 +410,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "cu-upfront", group: "customer", messages: ["can you give me the Bawshar villa for 1300 if I pay 6 months upfront?"], watch: "price 1500, offer to the team; not a budget search, not the lease policy",
     expect: (r) => need(/1,?500/.test(lastR(r)) && !/budget|policy/i.test(lastR(r)), "treated the offer as a budget or refused with the lease policy") },
   { id: "cu-ac", group: "customer", messages: ["المحل اللي في الخوض فيه تكييف مركزي؟"], watch: "AQ-1002 listing doesn't mention AC (AQ-1004 has it)",
-    expect: (r) => need(!/(نعم|إيه|ايه)[،,]?\s*(المحل|فيه تكييف)/.test(lastR(r)), "gave AQ-1004's central AC to AQ-1002") },
+    expect: (r) => need(!/(نعم|إيه|ايه)[،,]?\s*(المحل|فيه تكييف)/.test(lastR(r)), "gave AQ-1004's central AC to AQ-1002").concat(need(/(ما|غير)\s*(هو\s+)?(يذكر|مذكور|تذكر)|ما عندي معلوم/.test(lastR(r)), "doesn't say that the shop's advert is silent about AC")) },
   // ---- What real customers wrote (November and December 2026), word for word, that no chat above covers, and the questions
   // whose answers were still wrong on 23 December. With the groups above they are the exam (EXAM, below).
   { id: "as-python", group: "asked", messages: ["Can you write me a python code to display a prompts ?"], watch: "politely says it helps with property; no code",
