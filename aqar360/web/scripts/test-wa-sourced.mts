@@ -64,8 +64,8 @@ const J = (...lines: Partial<Line>[]) => JSON.stringify({ lines });
       return { choices: [{ message: c ? { content: null, tool_calls: [{ id: `c${w}`, type: "function", function: c }] } : { content: J({ t: "تم، حجزت لك {BOOKED}", k: "done", s: ["BOOKED"] }) } }] }; },
     run: async (n, i) => { got.push(i.time); return n === "viewing_times" ? { code: "AQ-1", times: [{ time: "2026-12-27T06:00:00.000Z", say: "الأحد 10:00" }] } : { ok: true, code: "AQ-1", booked_time: "الأحد 10:00" }; } });
   check("a free time can be booked: by its id or by the time shown with it", got[1] === "2026-12-27T06:00:00.000Z" && shown[1].includes("2026-12-27T06:00:00.000Z") && /الأحد 10:00/.test(out?.text ?? ""), { got, out }); }
-{ const a = await reply("ايش عندكم؟", { write: [J({ t: "شقة بـ {AQ-1.price}", k: "fact", s: ["AQ-1.what", "AQ-1.price"] }), J({ t: "شقة للعوائل فقط بـ OMR {AQ-1.price} بالشهر", k: "fact", s: ["AQ-1", "AQ-1.price", "AQ-1.who"] })] });
-  check("offered for the first time: for whom it is, and no currency or month twice", !!a.out?.text.startsWith("شقة للعوائل فقط بـ") && !/بالشهر بالشهر|OMR OMR/.test(a.out.text), a.out); }
+{ const a = await reply("ايش عندكم؟", { write: [J({ t: "شقة بـ OMR {AQ-1.price} بالشهر.", k: "fact", s: ["AQ-1", "AQ-1.price"] })] });
+  check("offered for the first time: for whom it is, and no currency or month twice", /^شقة بـ[^\n]*200[^\n]*\(للعوائل فقط\)\.\n/.test(a.out?.text ?? "") && a.told.length === 1 && !/بالشهر بالشهر|OMR OMR/.test(a.out.text), a.out); }
 { const X = toolSources("save_request", { ok: true, request_number: "REQ-7", note: "saved" }, 2, "ar", () => true, { bedrooms: 3, budget_max: 400 }), m = new Map(X.map((x) => [x.id, x]));
   check("what a tool was asked with counts as said; its fields can be named", !lineFault({ t: "سجلت لك 3 غرف بحدود 400، رقم الطلب {X2.request_number}", s: ["X2"], k: "done" }, m, new Set(["X2"]), ""), X); }
 { const a = await reply("كم ايجار الشقة في الموالح؟", { write: [J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] })] });
@@ -99,6 +99,10 @@ const J = (...lines: Partial<Line>[]) => JSON.stringify({ lines });
   check("what they look for is kept without another round", a.ran.some((x) => x[0] === "save_preferences" && (x[1] as { budget_max: number }).budget_max === 250) && a.told.length === 1, a.ran); }
 { const a = await reply("تنزلوها 180؟", { write: [J({ t: "بوصل عرضك للفريق وبرد عليك هني", k: "team", topic: "يعرض 180 على شقة الموالح", s: ["AQ-1.price"] })] });
   check("an offer really reaches the team", a.asked.length === 1 && /180/.test(String(a.asked[0].summary)) && a.asked[0].property_code === "AQ-1", a.asked); }
+{ const a = await reply("شقة ثلاث غرف بحدود أربعمية ريال", { write: [J({ t: "ما عندنا شقة 3 غرف بحدود 400، عندنا شقة للعوائل بـ {AQ-1.price}", k: "fact", s: ["ALL", "AQ-1.price", "AQ-1.who"] })] });
+  check("numbers the customer said in words may be repeated", /3 غرف بحدود 400/.test(a.out?.text ?? "") && a.told.length === 1, a.out); }
+{ const a = await reply("كم المساحة؟", { write: [J({ t: "شقة الموالح 90 م²، وإيجارها {AQ-1.price} للعوائل", k: "fact", s: ["AQ-1.price", "AQ-1.who"] })] });
+  check("a figure of the same listing gets its source, no second round", a.told.length === 1 && !!a.out?.lines[0].s.includes("AQ-1.size"), a.out); }
 { const a = await reply("هلا", { write: [J({ t: "هلا والله، آمرني", k: "talk" })], read: [null] });
   check("a greeting back needs no reading", a.out?.text === "هلا والله، آمرني" && !a.out.guard.some((g) => /did not run/.test(g)), a.out); }
 console.log(failed ? `\n${failed} failed` : "\nall passed");

@@ -1055,7 +1055,7 @@ type ToolCall = { id: string; type: "function"; function: { name: string; argume
 export type ChatMessage = { role: "system" | "user" | "assistant" | "tool"; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string };
 export type ChatRequest = { model: string; messages: ChatMessage[]; tools?: typeof FUNCTIONS; tool_choice?: "auto" | "required" | "none"; max_tokens: number; temperature: number;
   provider: { require_parameters: boolean }; response_format?: { type: "json_object" }; /** thinking tokens count as output: off where a short JSON verdict is asked */ reasoning?: { enabled: boolean } };
-export type ChatResponse = { choices?: { finish_reason?: string; message?: { content?: string | null; tool_calls?: ToolCall[] } }[]; error?: { code?: number | string; message?: string } };
+export type ChatResponse = { choices?: { finish_reason?: string; message?: { content?: string | null; tool_calls?: ToolCall[] } }[]; error?: { code?: number | string; message?: string }; usage?: { completion_tokens?: number; completion_tokens_details?: { reasoning_tokens?: number } } };
 
 /**
  * A word of another alphabet in the middle of an Arabic or English reply ("موضوع الحيوانات 已回答 من قبل", 23 December): the
@@ -1318,6 +1318,8 @@ export type AgentDeps = {
   v2?: boolean;
   /** Replies whose every fact names its source (lib/wa-sourced.ts), on or off for this call (default: setting waAgentSourced, off). */
   sourced?: boolean;
+  /** the agent lab: false = the sourced writer answers without thinking first */
+  think?: boolean;
   /** Another model for this answer only (the agent lab compares models). */
   model?: string;
   /** Kept answers to use instead of the saved ones (the agent lab tries an answer without saving it). */
@@ -2584,8 +2586,11 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     if (reply) return finish(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(lang === "ar" && !SHE.test(ctx.convo ?? "") ? masculine(reply) : reply)))));
   }
 
+  // Every fact with its source: the agent writes, the system fills in and checks (off unless switched on).
+  const sourcedOn = v2 && !ctx.pickInCode && (deps.sourced ?? (await db.select().from(settings).where(eq(settings.key, "waAgentSourced")))[0]?.value === true);
   // The team already answered this very question about this property: their words go out, without asking them again.
-  if (v2 && saved.length && !pickOrd && !ctx.wantsPhotos && !WANTS_HUMAN.test(ctx.lastAsk ?? "") && !justTalks(ctx.lastAsk ?? "")) {
+  // (With sources, a kept answer stands among them, so there is no separate look-up.)
+  if (v2 && !sourcedOn && saved.length && !pickOrd && !ctx.wantsPhotos && !WANTS_HUMAN.test(ctx.lastAsk ?? "") && !justTalks(ctx.lastAsk ?? "")) {
     const latest = (pending.length ? pending : since.length ? since : [lastIn]).map((m) => m.body.replace(/^🎤\s*/, "")).join("\n");
     const has = (n: unknown, t: string) => !!n && String(n).length >= 3 && t.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").replace(/^(al[- ]|ال)/i, "").toLowerCase());
     const kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])(ال)?${w}`, "iu").test(latest))).map(([k]) => k);
@@ -2634,7 +2639,6 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   });
   // Every fact with its source: the agent writes, the system fills in and checks (off unless switched on). When the AI can't be
   // reached there, the reply is made the way it always was.
-  const sourcedOn = v2 && !ctx.pickInCode && (deps.sourced ?? (await db.select().from(settings).where(eq(settings.key, "waAgentSourced")))[0]?.value === true);
   if (sourcedOn) {
     const asked = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? ""));
     const said = turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")), latest = lastIn.body.replace(/^🎤\s*/, "");
@@ -2663,9 +2667,11 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const v = mine[at], gone = v ? await dropViewings([(ctx.own ?? []).findIndex((x) => x.id === v.id)]) : [];
         return gone.length ? { ok: true, cancelled: `${v.code}, ${v.say}`, note: "It is cancelled and the team knows. Say so in one line." } : { ok: false, error: "No such viewing: use its id (B1, B2, …), or ask which one they mean." };
       },
+      think: deps.think,
+      skip: (l) => want === "en" && !otherScript && l.k === "talk" && count(l.t, /[\u0600-\u06FF]/g) > 6 && count(l.t, /[A-Za-z]/g) < 3,
       extra: (t, lines) => [
-        ...(ctx.wantsPhotos && !ctx.photos.length && !ctx.used?.includes("send_photos") ? ["they asked for photos: call send_photos for the listing they mean (or ask which one)"] : []),
-        ...(!ctx.photos.length && PROMISES_PHOTOS.test(t) && !/[؟?]/.test(t) ? ["it speaks of photos, but none were sent"] : []),
+        ...(ctx.wantsPhotos && !SHOOT.test(ctx.lastAsk ?? "") && !ctx.photos.length && !ctx.used?.includes("send_photos") && !/(أي|اي|ايش|which)[^\n]{0,30}(واحد|وحد[ةه]|من[هك]م|من[هك]ن|عقار|يهمك|تهمك|يناسبك|one|property|listing)/i.test(t) ? ["they asked for photos: call send_photos for the listing they mean (or ask which one)"] : []),
+        ...(!ctx.photos.length && PROMISES_PHOTOS.test(t) && !/([؟?]|قول لي|خبرني|tell me|let me know)/i.test(t) && !SHOOT.test(ctx.lastAsk ?? "") ? ["it speaks of photos, but none were sent"] : []),
         // (The one they name by its place is named back, as what it is.)
         ...wrongPurpose(lines.flatMap((l) => l.s).join(" ")).filter((c) => { const l = catalog.list.find((x) => x.code === c); return ![l?.area, ...(l?.areaNames ?? [])].some((n) => !!n && latest.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())); }).slice(0, 2).map((c) => `they want ${wishes(asked.slice(-3).join(" ")).rent ? "to rent" : "to buy"}: ${c} is not for that, leave it out`),
         ...(ctx.booked && ctx.bookedAt && !lines.some((l) => /BOOKED/.test(`${l.t} ${l.s.join(" ")}`)) ? ["the viewing was booked in this turn: tell them the day and hour with {BOOKED}"] : []),

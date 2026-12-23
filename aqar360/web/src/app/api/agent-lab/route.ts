@@ -59,7 +59,7 @@ export async function GET(request: NextRequest) {
   const q = request.nextUrl.searchParams;
   if (!(await allowed(q.get("key"), request.headers.get("host")))) return new NextResponse("Not found", { status: 404 });
   // sourced=1: the way of answering where every fact names its source; without it, the way customers are answered today.
-  const sourced = q.get("sourced") === null ? undefined : q.get("sourced") === "1";
+  const sourced = q.get("sourced") === null ? undefined : q.get("sourced") === "1", think = q.get("think") !== "0";
   // ?models=1: OpenRouter models that accept tools and a forced tool choice.
   if (q.get("models")) {
     const ai = await integrationConfig("openrouter");
@@ -117,7 +117,7 @@ export async function GET(request: NextRequest) {
           const failed = sc.expect?.(run) ?? [];
           return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, calls: t.calls })) };
         }
-        const turns = await runConversation(sc.messages, { sourced, history: sc.history, model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
+        const turns = await runConversation(sc.messages, { sourced, think, history: sc.history, model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
         const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))), tools: t.tools, s: t.status, photos: t.photos })), tools: turns.flatMap((t) => t.tools), calls: [] };
         const failed = [...(sc.expect?.(run) ?? []), ...everyChat(run), ...(await flags(turns)).filter((f) => !((sc.id === "ft-human" || sc.id === "ft-cancel" || sc.id === "hd-reschedule" || sc.id === "re-change-mind" || sc.id === "re-foreigner") && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
         return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status, ...(t.guard?.length ? { stopped: t.guard } : {}) })) };
@@ -136,7 +136,7 @@ export async function GET(request: NextRequest) {
     const told = await Promise.all(chats.map(async (list, i) => {
       try {
         const lines = admin ? (await runAdminConversation(list, { sourced, name: `Lab admin ${i}`, model })).map((t) => `> ${t.customer}\n${t.reply}\n   [${t.calls.map((c) => `${c.name} ${JSON.stringify(c.input)}`).join("; ").slice(0, 300)}]${t.guard.length ? ` {${t.guard.join(" || ")}}` : ""}`)
-          : (await runConversation(list, { sourced, name: `Lab ${i}`, model, verify: true, judge: q.get("judge") !== "0" })).map((t) => { const g = (t.guard ?? []).filter((x) => full || !/^fact-check ok/.test(x));
+          : (await runConversation(list, { sourced, think, name: `Lab ${i}`, model, verify: true, judge: q.get("judge") !== "0" })).map((t) => { const g = (t.guard ?? []).filter((x) => full || !/^fact-check ok/.test(x));
             return `> ${t.customer}\n${t.reply}\n   [${t.status === "sent" ? "" : `${t.status} `}${[...new Set(t.tools)].join(",")}${t.photos ? ` photos:${t.photos}` : ""} ${Math.round(t.ms / 1000)}s]${g.length ? ` {${g.map((x) => x.slice(0, 900)).join(" || ")}}` : ""}`; });
         return `#${i + 1}\n${lines.join("\n")}`;
       } catch (error) { return `#${i + 1} error: ${(error as Error).message.slice(0, 200)}`; }
