@@ -1,0 +1,82 @@
+// Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
+// npx tsx scripts/test-wa-sourced.mts
+import { asMessage, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources } from "@/lib/wa-sourced";
+import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
+
+let failed = 0;
+const check = (name: string, ok: boolean, extra: unknown = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${typeof extra === "string" ? extra : JSON.stringify(extra)}`}`); if (!ok) failed++; };
+const flat = { code: "AQ-1", type: "Apartment", purpose: "rent (OMR per month)", priceOMR: 200, bedrooms: 2, bathrooms: 2, sizeSqm: 90, furnished: "Unfurnished", area: "الموالح", areaNames: ["الموالح", "Al Mawaleh"], photos: "yes (send_photos)", exactLocation: "not shared (area only)", link: "https://aqar.test/ar/properties/AQ-1" };
+const villa = { ...flat, code: "AQ-2", type: "Villa", purpose: "sale (OMR)", priceOMR: 220000, bedrooms: 5, bathrooms: 6, area: "بوشر", areaNames: ["بوشر", "Bawshar"], link: "https://aqar.test/ar/properties/AQ-2" };
+const texts = { "AQ-1": "شقة للعوائل فقط\nالماء والكهرباء على المستأجر", "AQ-2": "الفيلا مؤجرة بدخل 1450 ريال شهريا\nمساحة الأرض 600 متر" };
+const src = [...listingSources(flat, texts["AQ-1"], "ar"), ...listingSources(villa, texts["AQ-2"], "ar"), { id: "R1", text: "11 rent cheques and cheque 12 against damage" }, ...toolSources("viewing_times", { code: "AQ-1", times: [{ say: "الأحد ٢٧ ديسمبر، ٤:٠٠ م" }] }, 1, "ar", () => true)];
+const by = new Map<string, Source>(src.map((s) => [s.id, s]));
+const L = (t: string, s: string[] = [], k: Line["k"] = "fact", more: Partial<Line> = {}): Line => ({ t, s, k, ...more });
+const fault = (l: Line, ok: string[] = [], customer = "") => lineFault(l, by, new Set(ok), customer);
+
+check("a price written by its id is fine and is filled in", !fault(L("الإيجار {AQ-1.price}")) && asMessage([L("الإيجار {AQ-1.price}")], by, [], "كم").startsWith("الإيجار 200 ريال بالشهر"));
+check("a number that its own source has is fine, one of another listing is not", !fault(L("فيها غرفتين و 2 حمام", ["AQ-1.rooms"])) && !!fault(L("فيها 5 غرف", ["AQ-1.rooms"])), fault(L("فيها 5 غرف", ["AQ-1.rooms"])));
+check("Arabic digits are read too", !!fault(L("الإيجار ٢٥٠ ريال", ["AQ-1.price"])) && !fault(L("المساحة ٩٠ متر", ["AQ-1.size"])));
+check("a fact without a source, an id we don't have and a hand-typed link are refused", !!fault(L("الشقة قريبة من المسجد")) && !!fault(L("x", ["AQ-9.price"])) && !!fault(L("{AQ-9.price}")) && !!fault(L("https://evil.test/x", ["AQ-1.link"])) && !!fault(L("{AQ-1.rooms}")));
+check("'booked' needs the tool that booked it", !!fault(L("تم، حجزت لك المعاينة", ["V1.1"], "done")) && !!fault(L("تم حجز المعاينة", ["AQ-1.what"])) && !fault(L("تم، حجزت لك", ["V1.1"], "done"), ["V1.1"]));
+check("the budget the customer wrote may be repeated", !fault(L("بحدود 300 ريال ما عندنا", ["AQ-1.what"]), [], "ميزانيتي 300"));
+check("a sum is worked out here", sum("220000/(1450*12)") > 12.6 && sum("220000/(1450*12)") < 12.7 && Number.isNaN(sum("process.exit()")) && Number.isNaN(sum("2*(3")));
+check("a sum from the sources is fine, a wrong result or a made-up number in it is not", !fault(L("ترجع قيمتها في حوالي 12.6 سنة", ["AQ-2.price", "AQ-2.t1"], "fact", { calc: "220000/(1450*12)" }))
+  && !!fault(L("ترجع في 9 سنوات", ["AQ-2.price", "AQ-2.t1"], "fact", { calc: "220000/(1450*12)" })) && !!fault(L("ترجع في 11 سنة", ["AQ-2.price", "AQ-2.t1"], "fact", { calc: "220000/(1600*12)" })));
+check("an unknown needs its topic", !!fault(L("مو مذكور", ["AQ-1.what"], "unknown")) && !fault(L("مو مذكور، سألت الفريق", ["AQ-1.what"], "unknown", { topic: "القطط" })));
+check("list numbers and listing codes are not figures", !fault(L("1. شقة AQ-1 في الموالح", ["AQ-1.what"])));
+check("the page goes with a listing the first time, once, and not again in the next reply", asMessage([L("الإيجار {AQ-1.price}"), L("فيها 2 غرف", ["AQ-1.rooms"])], by, [], "كم").match(/AQ-1/g)?.length === 1
+  && !asMessage([L("فيها 2 غرف", ["AQ-1.rooms"])], by, ["https://aqar.test/ar/properties/AQ-1"], "كم غرفة").includes("http")
+  && !asMessage([L("فيها 2 غرف", ["AQ-1.rooms"]), L("{AQ-1.link}")], by, ["https://aqar.test/ar/properties/AQ-1"], "كم غرفة").includes("http")
+  && asMessage([L("{AQ-1.link}")], by, ["https://aqar.test/ar/properties/AQ-1"], "ارسل الرابط").includes("http"));
+check("lines are read out of the model's JSON, whatever stands around it", readLines('```json\n{"lines":[{"t":"هلا","k":"talk"},{"t":"{AQ-1.price}","s":"[AQ-1.price]"}]}\n```')?.[1].s[0] === "AQ-1.price" && readLines("هلا والله") === null && readLines('{"purpose":"rent"}') === null);
+check("numbers with thousands commas", numbersIn("220,000 و ١٬٤٥٠").join() === "220000,1450", numbersIn("220,000 و ١٬٤٥٠"));
+
+// ---- Whole replies: the writer and the reader are scripted ----
+type Script = { write: (string | { tool: string; input: Record<string, unknown> })[]; read?: (Record<string, unknown> | null)[] };
+async function reply(latest: string, script: Script, tools: Record<string, unknown> = {}, turns: { role: "user" | "assistant"; content: string }[] = []) {
+  let w = 0, r = 0;
+  const asked: Record<string, unknown>[] = [], told: string[] = [];
+  const ask = async (body: ChatRequest): Promise<ChatResponse> => {
+    if (String(body.messages[0].content).startsWith("You check a WhatsApp message")) {
+      const v = script.read?.[Math.min(r++, (script.read?.length ?? 1) - 1)];
+      return { choices: [{ message: { content: v === null ? "?" : JSON.stringify(v ?? { lines: [], missed: [], wrong_subject: false }) } }] };
+    }
+    told.push(String(body.messages.at(-1)?.content ?? ""));
+    const x = script.write[Math.min(w++, script.write.length - 1)];
+    return { choices: [{ message: typeof x === "string" ? { content: x } : { content: null, tool_calls: [{ id: `c${w}`, type: "function", function: { name: x.tool, arguments: JSON.stringify(x.input) } }] } }] };
+  };
+  const out = await sourcedReply({ lang: "ar", rules: "Be kind.\n11 rent cheques.", guide: "Viewings by appointment.", listings: [flat, villa], complete: true, texts, nearby: "", viewings: [], team: [], turns: [...turns, { role: "user", content: latest }], latest },
+    { ask, model: "m", tools: [], callInText: () => null, extra: () => [], run: async (name, input) => { if (name === "ask_team") asked.push(input); return tools[name] ?? { ok: true }; } });
+  return { out, asked, told };
+}
+const J = (...lines: Partial<Line>[]) => JSON.stringify({ lines });
+{ const got: unknown[] = []; let w = 0; const steps = [{ name: "viewing_times", arguments: '{"code":"AQ-1"}' }, { name: "book_viewing", arguments: '{"code":"AQ-1","time":"V1.1","customer_agreed":true}' }]; const shown: string[] = [];
+  const out = await sourcedReply({ lang: "ar", rules: "x1", guide: "", listings: [flat], complete: true, texts, nearby: "", viewings: [], team: [], turns: [{ role: "user", content: "احجز الأحد" }], latest: "احجز الأحد" }, { model: "m", tools: [], callInText: () => null, extra: () => [],
+    ask: async (b) => { if (String(b.messages[0].content).startsWith("You check")) return { choices: [{ message: { content: '{"lines":[],"missed":[]}' } }] }; shown.push(String(b.messages.at(-1)?.content ?? "")); const c = steps[w++];
+      return { choices: [{ message: c ? { content: null, tool_calls: [{ id: `c${w}`, type: "function", function: c }] } : { content: J({ t: "تم، حجزت لك {BOOKED}", k: "done", s: ["BOOKED"] }) } }] }; },
+    run: async (n, i) => { got.push(i.time); return n === "viewing_times" ? { code: "AQ-1", times: [{ time: "2026-12-27T06:00:00.000Z", say: "الأحد 10:00" }] } : { ok: true, code: "AQ-1", booked_time: "الأحد 10:00" }; } });
+  check("a free time can be booked: by its id or by the time shown with it", got[1] === "2026-12-27T06:00:00.000Z" && shown[1].includes("2026-12-27T06:00:00.000Z") && /الأحد 10:00/.test(out?.text ?? ""), { got, out }); }
+{ const a = await reply("كم ايجار الشقة؟", { write: [J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] })] });
+  check("a right reply goes out as written, with the real price", a.out?.text === "إيجارها 200 ريال بالشهر\nhttps://aqar.test/ar/properties/AQ-1" && !a.asked.length, a.out); }
+{ const a = await reply("كم ايجار الشقة؟", { write: [J({ t: "إيجارها 250 ريال", k: "fact", s: ["AQ-1.price"] }), J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] })] });
+  check("a wrong price is sent back and written again", !!a.out?.text.startsWith("إيجارها 200") && a.told.some((t) => /250/.test(t)) && !a.asked.length, a.out); }
+{ const a = await reply("كم ايجار الشقة وقريبة من مدرسة؟", { write: [J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] }, { t: "وقريبة من مدرسة", k: "fact", s: ["AQ-1.what"], topic: "المدارس القريبة" })],
+    read: [{ lines: [{ n: 1, ok: true }, { n: 2, ok: false, why: "no school in its sources" }], missed: [], wrong_subject: false }] });
+  check("a claim that never finds a source is left out, the customer is told and the team asked", !!a.out && !/قريبة من مدرسة/.test(a.out.text) && /200/.test(a.out.text) && /سألت الفريق/.test(a.out.text) && a.asked.length === 1 && a.asked[0].property_code === "AQ-1", [a.out, a.asked]); }
+{ const a = await reply("كم ايجارها؟", { write: [J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] })], read: [{ lines: [{ n: 1, ok: false, why: "?" }], missed: [] }, { lines: [{ n: 1, ok: true }], missed: [] }] });
+  check("one mistaken refusal by the reader does not touch a right line", !!a.out?.text.startsWith("إيجارها 200") && !a.asked.length && a.told.length === 1, a.out); }
+{ const a = await reply("تسمحون بالقطط؟", { write: [J({ t: "القطط مو مذكورة في الإعلان، سألت الفريق وبرد عليك هني.", k: "unknown", topic: "القطط", s: ["AQ-1.what"] })] });
+  check("'not mentioned' always reaches the team, even if the agent forgot to ask", a.asked.length === 1 && /القطط/.test(String(a.asked[0].summary)) && !/https/.test(a.out?.text ?? ""), [a.out, a.asked]); }
+{ const a = await reply("تمام احجز", { write: [J({ t: "تم، حجزت لك المعاينة", k: "done", s: ["AQ-1.what"] }), { tool: "book_viewing", input: { code: "AQ-1" } }, J({ t: "تم، معاينتك {BOOKED}", k: "done", s: ["BOOKED"] })] }, { book_viewing: { ok: true, booked_time: "الأحد ٢٧ ديسمبر، ٤:٠٠ م" } });
+  check("'booked' without booking is sent back; the second time it is really booked", /تم، معاينتك الأحد ٢٧ ديسمبر/.test(a.out?.text ?? "") && a.told.some((t) => /no tool did it/.test(t)), a.out); }
+{ const a = await reply("هلا", { write: ["هلا والله، كيف أقدر أساعدك؟", J({ t: "هلا والله، كيف أقدر أساعدك؟", k: "talk" })] });
+  check("a plain text answer is asked for again as lines", a.out?.text === "هلا والله، كيف أقدر أساعدك؟", a.out); }
+{ const a = await reply("هلا", { write: ["هلا"] });
+  check("never handed over as lines: nothing, so the agent answers the way it did before", a.out === null); }
+{ const a = await reply("كم ايجارها وكم غرفة؟", { write: [J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] }), J({ t: "إيجارها {AQ-1.price}، وفيها 2 غرف", k: "fact", s: ["AQ-1.price", "AQ-1.rooms"] })],
+    read: [{ lines: [{ n: 1, ok: true }], missed: ["how many rooms"] }, { lines: [{ n: 1, ok: true }], missed: [] }] });
+  check("a question left out is dealt with before it goes", /2 غرف/.test(a.out?.text ?? ""), a.out); }
+{ const a = await reply("كم ايجارها؟", { write: [J({ t: "إيجارها 999 ريال", k: "fact", s: ["AQ-1.price"] })], read: [null] });
+  check("the AI insists on a wrong price and the reader is down: the price still does not go out", !!a.out && !/999/.test(a.out.text) && a.asked.length === 1, a.out); }
+console.log(failed ? `\n${failed} failed` : "\nall passed");
+process.exit(failed ? 1 : 0);

@@ -27,6 +27,7 @@ import { refreshSite } from "./plans";
 import { changeLog } from "./change-log";
 import { fixWeekdays, htmlToText, omaniWords, textToHtml } from "./text";
 import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, lastOther, numbersNotSaid, orderGiven, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool, undoAsked, saidNumbers } from "./wa-admin-plans";
+import { ADMIN_LINES, filled, judge, type Line, linesOf, readLines, refusal, resultSources, show as showSources, type Source } from "./wa-sourced";
 import { adminPhones, downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
 const OFFSET = 4 * 3_600_000;
@@ -1012,7 +1013,7 @@ export function doneText(calls: { name: string; input: Record<string, unknown> }
   return parts.length && parts.every(Boolean) ? (ar ? `✅ تم: ${parts.join("، و")}.` : `✅ Done: ${parts.join(", and ")}.`) : ar ? "✅ تم." : "✅ Done.";
 }
 
-export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"]; /** the agent lab: try another model */ model?: string; /** the agent lab: why a reply was not used */ guard?: string[];
+export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"]; /** the agent lab: try another model */ model?: string; /** the agent lab: why a reply was not used */ guard?: string[]; /** every fact names its source (lib/wa-sourced.ts); default: setting waAgentSourced, off */ sourced?: boolean;
   /** The agent lab: runs tool calls instead of runAdminTool (so changes can be simulated). */
   tool?: (name: string, input: Record<string, unknown>, said?: string, lang?: "ar" | "en") => Promise<unknown> } = {}) {
   const s = await botSettings();
@@ -1063,6 +1064,16 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - Write like a person texting: short natural lines, no bold, no stars, no headings, no tables. When you list listings, give each one's link.
 - If unclear, ask one short question. Plain text, no markdown tables.
 - Answer this message in ${lang === "ar" ? "Arabic (Omani)" : "English"}.` }, ...history, { role: "user", content: request === text ? text : `${text}\n(system: this answers your question; the whole request is: "${request}". Do it now if nothing is missing.)` }];
+  // Every line of the answer names what it rests on (off unless switched on): the rules above and each tool result get ids, the
+  // draft comes as lines, and a line that rests on nothing, or claims a change no tool made, does not go out.
+  const sourcedOn = deps.sourced ?? (await db.select().from(settings).where(eq(settings.key, "waAgentSourced")))[0]?.value === true;
+  const by = new Map<string, Source>(), okTools = new Set<string>(), rulesText = String(messages[0].content ?? "");
+  let toolNo = 0, refused = 0, asLines = false, last: { lines: Line[]; bad: Map<number, string> } | null = null;
+  if (sourcedOn) {
+    const r = linesOf("R", rulesText);
+    for (const x of [...r.sources, { id: "YOU", text: `the admin wrote: ${[...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")), text].join("\n").slice(-3_000)}` }]) by.set(x.id, x);
+    messages[0].content = `${r.shown}\n\n${ADMIN_LINES}`;
+  }
   // "مشكور" after an answer is thanks, not a question about the business.
   if (THANKS.test(text) && !/[؟?]/.test(text) && !YES.test(text) && (/(شكر|مشكور|تسلم|قصرت|عافي|thank|thx)/i.test(text) || !/[؟?]\s*$/.test(String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "").trim()))) return { reply: say("العفو، حاضرين 🙏", "You're welcome 🙏"), done: [], calls: [] };
   // Told as if to a customer, a sentence or more that is no question and no order: an answer to pass on or to keep.
@@ -1073,7 +1084,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
   const lastBotText = String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
   const taken = offerTaken(text, lastBotText);
   let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false, told = false, emptied = false, undoPushed = false, restAsked = false, viewingFixed = false, viewingsSeen = "", looked = false, counted = false;
-  for (let step = 0; step < 8; step++) {
+  for (let step = 0; step < (sourcedOn ? 11 : 8); step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: mustUse ? "required" : "auto", max_tokens: 2500 /* thinking counts too: with 800 some replies came back empty */, temperature: 0.2, provider: { require_parameters: true } });
     mustUse = false;
     const msg = res.choices?.[0]?.message;
@@ -1083,6 +1094,13 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
     const calls = textCall ? [textCall] : msg?.tool_calls ?? [];
     if (!calls.length) {
       let reply = (msg?.content ?? "").trim();
+      const draft = sourcedOn ? readLines(reply) : null;
+      if (sourcedOn && !draft && reply && !asLines) {
+        asLines = true;
+        messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) Hand that over as the JSON described above, {\"lines\":[…]}, each line with its kind and sources. Nothing else." });
+        continue;
+      }
+      if (draft) reply = draft.map((l) => filled(l, by)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
       // Nothing about the business is answered from the model's head: "how is today?" answered with made-up figures, or
       // "let me look for it" with no look. Only a greeting, thanks or a yes/no may be answered without a tool.
       if (!done.length && !looked && !SMALL_TALK.test(text)) {
@@ -1152,6 +1170,25 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         emptied = true;
         messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: "(system) Your reply was empty or talked about tools, so it was not sent. Write the answer for the admin in one or two plain lines, from the tool results above; if something is missing, ask one short question." });
         continue;
+      }
+      if (draft) {
+        const { bad, missed } = await judge(draft, by, okTools, { rules: rulesText, turns: [...history.map((h) => ({ role: h.role as "user" | "assistant", content: String(h.content ?? "") })), { role: "user" as const, content: text }], latest: request }, { ask, model }, deps.guard);
+        if (!last || bad.size <= last.bad.size) last = { lines: draft, bad };
+        if ((bad.size || missed.length) && refused < 2 && step < 10) {
+          refused++;
+          deps.guard?.push(...[...bad].map(([i, why]) => `line refused: ${why} ← ${filled(draft[i], by).slice(0, 120)}`), ...missed.map((x) => `missing: ${x}`));
+          messages.push({ role: "assistant", content: msg?.content ?? "" }, { role: "user", content: refusal(draft, bad, missed) });
+          continue;
+        }
+        // What still rests on nothing is left out, and the admin is told that this part is not confirmed.
+        if (last.bad.size) {
+          const kept = last.lines.filter((_, i) => !last!.bad.has(i)).map((l) => filled(l, by)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+          deps.guard?.push(...[...last.bad].map(([i, why]) => `line left out: ${why} ← ${filled(last!.lines[i], by).slice(0, 140)}`));
+          // (A greeting or a question that failed is simply dropped; only a missing fact is spoken of.)
+          reply = ![...last.bad.keys()].some((i) => last!.lines[i].k !== "talk") && kept ? kept : [kept, say("الباقي ما عندي عنه معلومة مؤكدة من النظام.", "I have nothing confirmed in the system about the rest.")].filter(Boolean).join("\n");
+          if (!kept) reply = orderGiven(request) && !calls_made.some((c) => WRITES.includes(c.name)) ? say("ما تم التغيير، ما قدرت أنفذه. اكتب لي أي عقار أو قاعدة تقصد والتغيير بوضوح.", "Nothing was changed: I couldn't do it. Tell me which listing or rule you mean, and the change.")
+            : calls_made.some((c) => WRITES.includes(c.name)) ? doneText(calls_made, lang) : say("ما عندي معلومة مؤكدة عن هذا من النظام.", "I have nothing confirmed about this in the system.");
+        } else reply = last.lines.map((l) => filled(l, by)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
       }
       // A price or listing in the reply that no tool returned is invented: ask once more, then refuse to send it.
       // (The admin's own words count as a source here: "set AQ-1001 to 400" may be repeated back.)
@@ -1235,7 +1272,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         continue;
       }
       // (Asked for in words but never tried as a rule: the same plain answer, not "nothing confirmed about that".)
-      if (invented && announcesDeal(text) && /(الوكيل|للعملاء|العملاء|قول|agent|customers|tell|say)/i.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) dealRefused = true;
+      if ((invented || last?.bad.size) && announcesDeal(text) && /(الوكيل|للعملاء|العملاء|قول|agent|customers|tell|say)/i.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) dealRefused = true;
       if (dealRefused && !calls_made.some((c) => c.name === "add_instruction")) reply = say("ما أقدر أحفظ هالقاعدة: الوكيل ما يقول عن خصم أو عرض مو موجود في الإعلانات، لأنه بيكون كلام غير صحيح. إذا في خصم فعلًا، غيّر سعر العقار نفسه (مثلًا: «غير سعر AQ-1001 إلى 180») ويطلع للعملاء بالسعر الجديد. ما انحفظ شي.",
         "I can't save that rule: the agent never mentions a discount the listings don't have. If there really is one, change the listing's own price (e.g. \"change the price of AQ-1001 to 180\") and customers get the new price. Nothing was saved.");
       // One language for every customer: a fixed rule, whatever the model wrote about it.
@@ -1360,7 +1397,10 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // Only what really went through counts as done (a refused rule was not saved).
       if (!(out && typeof out === "object" && "error" in out)) calls_made.push({ name: call.function.name, input });
       if (fakeDeal) dealRefused = true;
-      messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(out).slice(0, 6000) });
+      const told = sourcedOn ? resultSources(call.function.name, out, ++toolNo) : [], failed = !!out && typeof out === "object" && ("error" in out || (out as { ok?: unknown }).ok === false);
+      last = null; // (what was written before this result may be out of date)
+      for (const x of told) { by.set(x.id, x); if (!ADMIN_READS.has(call.function.name) && !failed) okTools.add(x.id); }
+      messages.push({ role: "tool", tool_call_id: call.id, content: sourcedOn ? showSources(told).slice(0, 16_000) : JSON.stringify(out).slice(0, 6000) });
     }
   }
   return { reply: calls_made.some((c) => WRITES.includes(c.name)) ? doneText(calls_made, lang) : say("ما قدرت أكمل الطلب، جرب مرة ثانية.", "I couldn't finish that, please try again."), done, calls: calls_made };

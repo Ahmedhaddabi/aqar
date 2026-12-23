@@ -33,6 +33,7 @@ import { siteContact } from "./public-data";
 import { aboutPlans, availabilityReply, declinesMarketing, justTalks, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
 import { repeatsReply } from "./wa-agent-repeat";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer } from "./wa-agent-truth";
+import { type Listing, sourcedReply } from "./wa-sourced";
 import { plansText, publicPlans } from "./plans";
 import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords } from "./text";
 import { bookForChat, cancelOnline, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
@@ -1302,6 +1303,8 @@ export type AgentDeps = {
   dryRun?: boolean;
   /** The new answer path (listings in the prompt, place and surroundings checks) on or off for this call. */
   v2?: boolean;
+  /** Replies whose every fact names its source (lib/wa-sourced.ts), on or off for this call (default: setting waAgentSourced, off). */
+  sourced?: boolean;
   /** Another model for this answer only (the agent lab compares models). */
   model?: string;
   /** Kept answers to use instead of the saved ones (the agent lab tries an answer without saving it). */
@@ -2607,6 +2610,32 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     rules: String(messages[0]?.content ?? "").replace(catalogText, "").replace(latestText, ""), places, placeNames,
     listings: factListings,
   });
+  // Every fact with its source: the agent writes, the system fills in and checks (off unless switched on). When the AI can't be
+  // reached there, the reply is made the way it always was.
+  const sourcedOn = v2 && !ctx.pickInCode && (deps.sourced ?? (await db.select().from(settings).where(eq(settings.key, "waAgentSourced")))[0]?.value === true);
+  if (sourcedOn) {
+    const asked = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? ""));
+    const done = await sourcedReply({ lang, rules: sys, listings: catalog.list as unknown as Listing[], complete: !catalog.more, texts: catalog.texts, nearby: nearbyText,
+      guide: [context, ...catalogText.split("\n").filter((x) => !x.startsWith('{"code"')), notForText, leftOutText].filter((x) => x.trim()).join("\n"),
+      viewings: ctx.own ?? [], team: history.filter((m) => isTeam(m) && m.body.trim()).map((m) => m.body.trim()), turns: safeTurns.map((x) => ({ role: x.role, content: String(x.content ?? "") })), latest: JSON.parse(theirLatest) as string }, {
+      ask, model, tools: functionsFor(s.mode), callInText: (t) => toolCallInText(t, 0),
+      // (What the team already answered stands among the sources, so ask_team goes straight out.)
+      run: (name, input) => runTool(name, input, ctx),
+      extra: (t, lines) => [
+        ...(ctx.wantsPhotos && !ctx.photos.length && !ctx.used?.includes("send_photos") ? ["they asked for photos: call send_photos for the listing they mean (or ask which one)"] : []),
+        ...(!ctx.photos.length && PROMISES_PHOTOS.test(t) && !/[؟?]/.test(t) ? ["it speaks of photos, but none were sent"] : []),
+        ...wrongPurpose(lines.flatMap((l) => l.s).join(" ")).slice(0, 2).map((c) => `they want ${wishes(asked.slice(-3).join(" ")).rent ? "to rent" : "to buy"}: ${c} is not for that, leave it out`),
+        ...(ctx.booked && ctx.bookedAt && !lines.some((l) => /BOOKED/.test(`${l.t} ${l.s.join(" ")}`)) ? ["the viewing was booked in this turn: tell them the day and hour with {BOOKED}"] : []),
+        ...(asksIfBot(ctx.lastAsk ?? "") && !SAYS_BOT.test(t) ? ["they ask if you are a person: say plainly that you are AQAR's automated assistant"] : []),
+      ],
+      style: (t) => (lang === "ar" && FORMAL_AR.test(t) ? "The Arabic is too formal: say the same thing in natural Omani dialect, as a friendly colleague in Muscat would text it." : null),
+    }).catch((e) => { (ctx.guard ??= []).push(`sourced reply failed: ${String((e as Error)?.message ?? e).slice(0, 120)}`); return null; });
+    if (done) {
+      (ctx.guard ??= []).push(...done.guard, `sourced: ${done.lines.filter((l) => l.t.trim()).map((l) => `${l.k}[${l.s.join(",")}]`).join(" ").slice(0, 600)}`);
+      const told = forWhatsApp(lang === "ar" && !SHE.test(ctx.convo ?? "") ? masculine(done.text) : done.text);
+      return finish(fixWeekdays(greetingFirst(lang === "ar" ? omaniWords(told) : told)));
+    }
+  }
   let text = "";
   // Text written here in code from the database (not by the model): the fact check leaves it alone.
   let codeWrote = false;

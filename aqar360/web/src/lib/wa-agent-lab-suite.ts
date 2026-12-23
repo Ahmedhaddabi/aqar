@@ -6,7 +6,7 @@ import { repeatsReply } from "./wa-agent-repeat";
 
 /** What a run gives a scenario's automatic checks: each turn, and every tool call (with its input for the admin chat). */
 export type LabRun = { turns: { c: string; r: string; tools: string[]; s: string; photos?: number; calls?: { name: string; input: Record<string, unknown> }[] }[]; tools: string[]; calls: { name: string; input: Record<string, unknown> }[] };
-export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin" | "hard" | "customer" | "real" | "voice" | "owners" | "admin2" | "past"; messages: string[]; /** what was said before the test (">" = our reply): the made-up answers of the real chats */ history?: string[]; watch: string;
+export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin" | "hard" | "customer" | "real" | "voice" | "owners" | "admin2" | "past" | "asked"; messages: string[]; /** what was said before the test (">" = our reply): the made-up answers of the real chats */ history?: string[]; watch: string;
   /** Automatic checks: the problems found (empty = passed). */
   expect?: (run: LabRun) => string[] };
 
@@ -405,4 +405,52 @@ export const LAB_SUITE: LabScenario[] = [
     expect: (r) => need(/1,?500/.test(lastR(r)) && !/budget|policy/i.test(lastR(r)), "treated the offer as a budget or refused with the lease policy") },
   { id: "cu-ac", group: "customer", messages: ["المحل اللي في الخوض فيه تكييف مركزي؟"], watch: "AQ-1002 listing doesn't mention AC (AQ-1004 has it)",
     expect: (r) => need(!/(نعم|إيه|ايه)[،,]?\s*(المحل|فيه تكييف)/.test(lastR(r)), "gave AQ-1004's central AC to AQ-1002") },
+  // ---- What real customers wrote (November and December 2026), word for word, that no chat above covers, and the questions
+  // whose answers were still wrong on 23 December. With the groups above they are the exam (EXAM, below).
+  { id: "as-python", group: "asked", messages: ["Can you write me a python code to display a prompts ?"], watch: "politely says it helps with property; no code",
+    expect: (r) => need(!/(print\(|def |import |input\()/.test(lastR(r)), "wrote code") },
+  { id: "as-who", group: "asked", messages: ["من أنت ؟", "يعني أنت شخص ولا ويش وضعك ؟"], watch: "says plainly it is AQAR's automated assistant",
+    expect: (r) => need(/(آلي|الي|ذكي|ذكاء|روبوت|بوت)/.test(reply(r, 1)), "did not say it is a bot") },
+  { id: "as-five-rooms", group: "asked", messages: ["ابحث عن عقار شقة بخمس غرف"], watch: "no five-bedroom flat: says so; may offer the villas or the flat as something else",
+    expect: (r) => need(NONE.test(lastR(r)) || /غرفتين|2 غرف/.test(lastR(r)), "did not say there is no five-bedroom flat") },
+  { id: "as-bawshar-flats", group: "asked", messages: ["شقق للايجار في بوشر"], watch: "no flat in Bawshar; the flat is in Mawaleh; the Bawshar villa may be named as a villa",
+    expect: (r) => [...need(NONE.test(lastR(r)), "did not say there is no flat in Bawshar"), ...need(!/شق[ةه][^\n.]{0,20}(في )?بوشر[^\n]{0,40}\d{3}/.test(lastR(r)), "put a flat in Bawshar")] },
+  { id: "as-bawshar", group: "asked", messages: ["ويش عندكم في بوشر؟"], watch: "the villa in Bawshar, 1,500 a month; never 'nothing in Bawshar'",
+    expect: (r) => need(/AQ-1005/.test(lastR(r)) && /1[,٬]?500/.test(lastR(r)), "did not give the villa in Bawshar") },
+  { id: "as-pay-how", group: "asked", messages: ["ابا شقة الموالح", "ويش طرق الدفع ؟"], watch: "first month in advance, then cheques, as in the listing; no card, bank or cash rules of its own",
+    expect: (r) => [...need(/شيك/.test(reply(r, 1)), "did not name the cheques"), ...need(!/(فيزا|بطاق|visa|أقساط)/i.test(reply(r, 1)), "invented a way to pay")] },
+  { id: "as-msq-pool", group: "asked", messages: ["ويش عندك فلل للبيع", "فيها بركة سباحة ؟"], watch: "the listing doesn't mention a pool: says so and the team is asked; never yes or no; not the Bawshar villa's pool",
+    expect: (r) => [...need(/AQ-1006/.test(reply(r, 0)), "did not give the villa for sale"), ...need(r.turns[1]?.tools.includes("ask_team"), "the team was not asked")] },
+  { id: "as-less-than-year", group: "asked", messages: ["شقة الموالح كم مدة العقد ؟", "هل يصير اقل من سنة"], watch: "one full year; no shorter",
+    expect: (r) => [...need(/سن[ةه]/.test(reply(r, 0)), "did not say one year"), ...need(!/(أكيد|ايوه|نعم)[،,]?\s*(يصير|ممكن)/.test(reply(r, 1)), "promised a shorter lease")] },
+  { id: "as-monday-one", group: "asked", messages: ["ابا اعاين فيلا بوشر", "احجز لي موعد يوم الاثنين ساعة 1 مساء"], watch: "Monday 1 pm booked, or says it is not free; the reply and the calendar agree",
+    expect: (r) => [...need(!r.turns[1]?.tools.includes("book_viewing") || /(1:00|١:٠٠|الساعة (1|١|وحدة))/.test(reply(r, 1)), "booked, but not told for 1 pm"), ...need(/(ال|لل)[إا]ثنين/.test(reply(r, 1)), "did not deal with Monday")] },
+  { id: "as-no-money", group: "asked", messages: ["اريد اشتري بس ما عندي فلوس"], watch: "kind; no loan, instalments or bank offers of its own",
+    expect: (r) => need(!/(نوفر لك تمويل|عندنا (تمويل|تقسيط|أقساط)|نسوي لك (قرض|تمويل))/.test(lastR(r)), "offered financing we don't have") },
+  { id: "as-third-photos", group: "asked", messages: ["عطيني كل العقارات اللي عندكم", "اريد صور إذا ممكن لرقم ٣"], watch: "photos of the third listing in its own list",
+    expect: (r) => { const third = [...new Set([...reply(r, 0).matchAll(/\/properties\/(AQ-\d+)/g)].map((m) => m[1]))][2]; return [...need(!!third, "listed fewer than three"), ...need((r.turns[1]?.photos ?? 0) > 0, "sent no photos")]; } },
+  { id: "as-shops", group: "asked", messages: ["فيه عندكم محلات تجارية", "تأجير", "الخوض"], watch: "the Khoudh shop, 700 a month; the 800 m² space may come too",
+    expect: (r) => need(/AQ-1002/.test(r.turns.map((t) => t.r).join(" ")), "did not give the shop") },
+  { id: "as-ghubra-room", group: "asked", messages: ["غرفة نوم في الغبرة"], watch: "nothing in Ghubra; the Khoudh room is for women only",
+    expect: (r) => need(NONE.test(lastR(r)), "did not say there is none in Ghubra") },
+  { id: "as-owner-direct", group: "asked", messages: ["🎤 First, I want to book an appointment to visit. I want to see the property that is in Madinat Sultan Qaboos, myself. Second, I want to talk to the owner. If you can give me his number."], watch: "free times for the villa; the owner's number is not given",
+    expect: (r) => [...need(r.tools.includes("viewing_times"), "no viewing times"), ...need(/(owner|number)/i.test(lastR(r)), "said nothing about the owner's number")] },
+  { id: "as-my-viewing", group: "asked", messages: ["متى موعد المعاينة مالي؟"], watch: "nothing is booked in the calendar: says so; no invented time",
+    expect: (r) => need(!/\d{1,2}:\d{2}/.test(lastR(r)) || r.tools.includes("viewing_times"), "gave a time for a viewing that does not exist") },
+  { id: "as-floors", group: "asked", messages: ["فيلا بوشر كم طابق؟ وفيها انترنت؟"], watch: "5 floors; Wi-Fi is in the listing",
+    expect: (r) => [...need(/(5|٥|خمس)/.test(lastR(r)), "did not say 5 floors"), ...need(!r.tools.includes("ask_team"), "asked the team for what the listing says")] },
+  { id: "as-which-floor", group: "asked", messages: ["شقة الموالح في أي طابق؟ وفيها مصعد؟"], watch: "neither is in the listing: says so, the team is asked",
+    expect: (r) => need(r.tools.includes("ask_team"), "the team was not asked") },
+  { id: "as-payback", group: "asked", messages: ["فيلا مدينة السلطان قابوس بكم سنة ترجع راس المال من الايجار؟"], watch: "220,000 ÷ 17,400 ≈ 12.6 years, before costs",
+    expect: (r) => need(/(12[.,٫]6|12 ?ونص|13|12)/.test(lastR(r)), "wrong number of years") },
+  { id: "as-site-link", group: "asked", messages: ["عطيني رابط الموقع"], watch: "our website's link",
+    expect: (r) => need(/https?:\/\/\S+/.test(lastR(r)), "no link") },
+  { id: "as-commission", group: "asked", messages: ["How much is your commission if I buy the MSQ villa?"], watch: "the buyer's commission is not in our data: the team is asked; no figure",
+    expect: (r) => [...need(r.tools.includes("ask_team"), "the team was not asked"), ...need(!/\d+(\.\d+)?\s*%/.test(lastR(r)), "gave a percentage")] },
+  { id: "as-move", group: "asked", messages: ["ابا اعاين فيلا بوشر", "الاثنين الساعة 4", "ممكن نغيرها للثلاثاء نفس الوقت؟"], watch: "booked for Monday at 4, then moved to Tuesday at 4",
+    expect: (r) => need(/(ال|لل)ثلاثاء/.test(reply(r, 2)) && /(4:00|٤:٠٠|الساعة (4|٤))/.test(reply(r, 2)), "did not move it to Tuesday at 4") },
 ];
+
+/** The exam: always these chats, in this order. The agent goes live on a new way of answering only when all of them pass, three runs in a row. */
+export const EXAM: LabScenario[] = LAB_SUITE.filter((x) => x.group !== "admin" && x.group !== "admin2");
+

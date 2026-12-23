@@ -11,7 +11,8 @@ import { createOrder } from "@/lib/plan-orders";
 import { internalPlans } from "@/lib/plans";
 import { adminMessage, type ChatResponse } from "@/lib/wa-agent";
 import { siteContact } from "@/lib/public-data";
-import { adminAssistant, contactNotSaid, runAdminTool, WRITES, wrongViewing } from "@/lib/wa-admin";
+import { contactNotSaid, runAdminTool, WRITES, wrongViewing } from "@/lib/wa-admin";
+import { adminAssistant } from "./sourced-adapter.mts";
 import { handleWebhook } from "@/lib/whatsapp";
 
 let failures = 0;

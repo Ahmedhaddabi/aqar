@@ -14,6 +14,8 @@ import { linkOnce } from "@/lib/wa-agent-plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
 import { adminMessage, agentReply, relayAnswer, customerReply, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns, viewingWish } from "@/lib/wa-agent";
 import { asActor } from "@/lib/actor";
+import { adminAssistant } from "@/lib/wa-admin";
+import { SOURCED, speakSourced } from "./sourced-adapter.mts";
 import { siteUrl } from "@/lib/config";
 import { runPlanTool } from "@/lib/wa-admin-plans";
 import { adminLines, handleWebhook, parseAdmins } from "@/lib/whatsapp";
@@ -387,13 +389,36 @@ try {
   const keep = await db.select().from(settings).where(inArray(settings.key, ["waBotAdminRules", "waBotInstructions", "waBotAvoid", "viewingBlocks", "waBotEnabled"]));
   const say = async (body: string, steps: Parameters<typeof fakeAi>[0]) => {
     const m = await waIn(adminNumber, { type: "text", text: { body } });
-    return adminMessage(m.admin[0].contactId, m.admin[0].messageId, null, { chat: fakeAi(steps) });
+    return adminMessage(m.admin[0].contactId, m.admin[0].messageId, null, { chat: SOURCED ? speakSourced(fakeAi(steps)) : fakeAi(steps), ...(SOURCED ? { sourced: true } : {}) });
   };
   const fakeList = "### 1. **شقة للإيجار في بوشر**\n- السعر: 400 ريال عماني";
   const inv = await say("اعطني كل العقارات المتاحة", [() => ({ text: fakeList }), () => ({ text: fakeList })]);
   check("control: invented listings and prices are never sent to the admin", inv.status === "assistant" && !sent[sent.length - 1].text?.includes("400") && !sent[sent.length - 1].text?.includes("###"), sent[sent.length - 1].text);
   const real = await say("اعرض العقارات", [() => ({ tools: [{ name: "our_listings", input: { purpose: "any" } }] }), () => ({ text: "**عندنا عقارات** متاحة، شوف الروابط." })]);
   check("control: WhatsApp formatting (no **)", real.status === "assistant" && !sent[sent.length - 1].text?.includes("**"), sent[sent.length - 1].text);
+  {
+    // The way of answering where every line names its source: lines in, a colleague's text message out.
+    const reader = "You check a WhatsApp message", J = (...lines: object[]) => () => ({ text: JSON.stringify({ lines }) });
+    const sourcedSay = async (body: string, steps: Parameters<typeof fakeAi>[0], verdicts: Record<string, unknown>[] = []) => {
+      const m = await waIn(adminNumber, { type: "text", text: { body } }); let v = 0;
+      const writer = fakeAi(steps), told: string[] = [];
+      const r = await adminAssistant(m.admin[0].contactId, body, { sourced: true, guard: told, chat: async (req) => String(req.messages[0].content).startsWith(reader)
+        ? { choices: [{ message: { content: JSON.stringify(verdicts[v++] ?? { lines: [], missed: [] }) } }] } : writer(req) });
+      return { ...r!, told };
+    };
+    const [one] = await db.select().from(properties).where(eq(properties.code, `${tag}-A1`));
+    const list = () => ({ tools: [{ name: "our_listings", input: { purpose: "any" } }] });
+    const right = await sourcedSay("كم عقار عندنا؟", [list, (req) => { const m = /\[(T1)\][^\n]*how many: \{"listings":(\d+)/.exec(String(req.messages.at(-1)!.content)); return J({ t: `عندك ${m?.[2]} عقارات متاحة`, k: "fact", s: ["T1"] })(); }]);
+    check("sourced admin: a count from the tool goes out as written", /^عندك \d+ عقارات متاحة/.test(right.reply), JSON.stringify(right));
+    const wrong = await sourcedSay("كم عقار عندنا؟", [list, J({ t: "عندك 4321 عقار", k: "fact", s: ["T1"] })]);
+    check("sourced admin: a count no tool gave never goes out", !/4321/.test(wrong.reply) && wrong.told.some((x) => /4321/.test(x)), JSON.stringify(wrong));
+    const fake = await sourcedSay(`غير سعر ${tag}-A1 إلى 444`, [list, J({ t: "تم، غيرت السعر إلى 444", k: "done", s: ["T1"] }), () => ({ tools: [{ name: "set_listing_price", input: { code: `${tag}-A1`, rent_price: 444 } }] }), J({ t: "تم، السعر الحين 444", k: "done", s: ["T2"] })]);
+    const [now] = await db.select().from(properties).where(eq(properties.id, one.id));
+    check("sourced admin: 'changed' without the change is sent back, then really changed", now.rentPrice === 444 && /444/.test(fake.reply), JSON.stringify([fake, now.rentPrice]));
+    await db.update(properties).set({ rentPrice: one.rentPrice, salePrice: one.salePrice }).where(eq(properties.id, one.id));
+    const plain = await sourcedSay("هلا", [() => ({ text: "هلا والله، آمرني" }), J({ t: "هلا والله، آمرني", k: "talk" })]);
+    check("sourced admin: small talk still works", plain.reply.includes("آمرني"), JSON.stringify(plain));
+  }
   await setBot({ waBotInstructions: "", waBotAvoid: "" });
   await say("لا تذكر كلمة خصم أبدًا", [() => ({ tools: [{ name: "add_instruction", input: { kind: "avoid", text: "Never mention discounts (خصم)." } }] }), () => ({ text: "✅ أضفت: لا تذكر الخصم (سطر 1)." })]);
   await say("كن مختصرًا", [() => ({ tools: [{ name: "add_instruction", input: { kind: "instruction", text: "خلي الردود قصيرة." } }] }), () => ({ text: "✅" })]);
@@ -1994,6 +2019,40 @@ try {
     const form = `${siteUrl}/ar/market-my-property`;
     const ownr = linkOnce(`الفريق يدرس العقار ويعطيك تصور واضح. إذا تحب، عبّي النموذج ويتواصلون معك:\n${form}`, "كم تضمنون لي تنباع؟", [`عبّي النموذج:\n${form}`]);
     check("the form link left out the second time leaves no hanging colon", !ownr.includes(form) && !/:\s*$/.test(ownr), ownr);
+  }
+  {
+    // Every fact with its source, inside the whole agent: same tools, same calendar, same questions to the team.
+    const reader = "You check a WhatsApp message", J = (...lines: object[]) => () => ({ text: JSON.stringify({ lines }) }), one = `${tag}-A1`;
+    let no = 0;
+    const sourcedChat = async (ph: string, body: string, steps: Turn[]) => {
+      const m = await customerSays(ph, body), writer = fakeAi(steps), guard: string[] = [];
+      if (!made.contacts.includes(m.contactId)) made.contacts.push(m.contactId);
+      const out = await agentReply(m.contactId, m.messageId, { waitMs: 0, sourced: true, guard, chat: async (req) => String(req.messages[0].content).startsWith(reader)
+        ? { choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ lines: [], missed: [], wrong_subject: false }) } }] } : writer(req) });
+      return { t: out.text ?? "", status: out.status, guard, contactId: m.contactId };
+    };
+    const phone = () => `+9689000079${no++}`;
+    const price = await sourcedChat(phone(), `كم ايجار ${one}؟`, [J({ t: `إيجارها {${one}.price}`, k: "fact", s: [`${one}.price`] })]);
+    check("sourced: the price comes from the listing, with its page", /380/.test(price.t) && price.t.includes(`/properties/${one}`), JSON.stringify(price));
+    const lie = await sourcedChat(phone(), `كم ايجار ${one}؟`, [J({ t: "إيجارها 275 ريال", k: "fact", s: [`${one}.price`] }), J({ t: `إيجارها {${one}.price}`, k: "fact", s: [`${one}.price`] })]);
+    check("sourced: a wrong price is never sent", /380/.test(lie.t) && !/275/.test(lie.t), JSON.stringify(lie));
+    const cats = await sourcedChat(phone(), `مسموح القطط في ${one}؟`, [J({ t: "القطط مو مذكورة في الإعلان، بسأل الفريق وأرد عليك", k: "unknown", s: [`${one}.what`], topic: "هل القطط مسموحة؟" })]);
+    const asked = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, cats.contactId));
+    check("sourced: not in the data: said so, and the admin really gets the question", /القطط/.test(cats.t) && asked.length === 1, JSON.stringify([cats, asked.length]));
+    const pics = await sourcedChat(phone(), `ارسل صور ${one}`, [() => ({ tools: [{ name: "send_photos", input: { code: one } }] }), J({ t: "هذي صور الشقة", k: "talk" })]);
+    check("sourced: photos are sent with the reply", pics.status === "sent" && /صور/.test(pics.t), JSON.stringify(pics));
+    const ph = phone(), free = (await runTool("viewing_times", { code: `${tag}-A2`, all: true }, { ...vctx, v2: true, convo: `${tag}-A2` }) as { times: { time: string }[] }).times.map((x) => x.time);
+    const visits = (id: number) => db.select().from(activities).where(and(eq(activities.contactId, id), eq(activities.type, "viewing")));
+    const fakeBook = await sourcedChat(ph, `ابا اشوف ${tag}-A2`, [J({ t: "تم، حجزت لك المعاينة", k: "done", s: [`${tag}-A2.what`] }), J({ t: "أي يوم ووقت يناسبك؟", k: "talk" })]);
+    check("sourced: 'booked' without a booking is never sent", !/حجزت/.test(fakeBook.t) && !(await visits(fakeBook.contactId)).length, JSON.stringify(fakeBook));
+    const mus = new Date(new Date(free[3]).getTime() + 4 * 3_600_000), H = mus.getUTCHours(), day = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"][mus.getUTCDay()];
+    const book = await sourcedChat(ph, `احجز لي ${tag}-A2 يوم ${day} الساعة ${H > 12 ? H - 12 : H} ${H >= 12 ? "العصر" : "الصبح"}`, [() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A2`, time: free[3], customer_agreed: true } }] }), J({ t: "تم، حجزت لك المعاينة {BOOKED}", k: "done", s: ["BOOKED"] })]);
+    const had = await visits(book.contactId);
+    check("sourced: a booking is in the calendar and the reply gives its real time", had.length === 1 && book.t.includes(day) && !/[{}]/.test(book.t), JSON.stringify([book, had.map((x) => x.dueAt), free[3]]));
+    const drop = await sourcedChat(ph, "الغي المعاينة", [J({ t: "تم الإلغاء", k: "done", s: ["B1"] })]);
+    check("sourced: cancelling still really cancels", (await visits(book.contactId)).every((x) => x.done || /cancel|ملغ|ألغ/i.test(JSON.stringify(x))) && /ل?غيت|لغاء/.test(drop.t), JSON.stringify([drop, await visits(book.contactId)]));
+    const down = await sourcedChat(phone(), `كم ايجار ${one}؟`, [() => ({ text: `الشقة ${one} إيجارها 380 ريال بالشهر` })]);
+    check("sourced: when the lines never come, the reply is made the way it always was", /380/.test(down.t), JSON.stringify(down));
   }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })

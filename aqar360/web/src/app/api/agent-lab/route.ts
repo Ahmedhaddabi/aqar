@@ -12,7 +12,7 @@ import { siteUrl } from "@/lib/config";
 import { integrationConfig } from "@/lib/integrations";
 import { nearbyPlaces } from "@/lib/nearby";
 import { botSettings, catalogFor, customerReply, listen, madeUpFact, openRouterChat } from "@/lib/wa-agent";
-import { everyChat, LAB_SUITE } from "@/lib/wa-agent-lab-suite";
+import { everyChat, EXAM, LAB_SUITE } from "@/lib/wa-agent-lab-suite";
 import { fullAnswer, learnFrom, type SavedAnswer } from "@/lib/wa-agent-memory";
 import { runAdminConversation, runConversation } from "@/lib/wa-agent-test";
 
@@ -58,6 +58,8 @@ async function allowed(key: string | null, host: string | null) {
 export async function GET(request: NextRequest) {
   const q = request.nextUrl.searchParams;
   if (!(await allowed(q.get("key"), request.headers.get("host")))) return new NextResponse("Not found", { status: 404 });
+  // sourced=1: the way of answering where every fact names its source; without it, the way customers are answered today.
+  const sourced = q.get("sourced") === null ? undefined : q.get("sourced") === "1";
   // ?models=1: OpenRouter models that accept tools and a forced tool choice.
   if (q.get("models")) {
     const ai = await integrationConfig("openrouter");
@@ -103,22 +105,27 @@ export async function GET(request: NextRequest) {
   }
   // ?suite=omani|arabic|english|other|break|all or ?ids=a,b: the built-in conversations, side by side.
   const group = q.get("suite"), ids = (q.get("ids") ?? "").split(",").filter(Boolean);
-  if (group || ids.length) {
-    const list = LAB_SUITE.filter((x) => (ids.length ? ids.includes(x.id) : group === "all" || x.group === group));
+  // ?exam=1-8: those chats of the fixed exam (lib/wa-agent-lab-suite.ts), told in short with every fault the checks find.
+  const exam = q.get("exam")?.match(/^(\d+)-(\d+)$/);
+  if (group || ids.length || exam) {
+    const list = exam ? EXAM.slice(Number(exam[1]) - 1, Math.min(Number(exam[2]), Number(exam[1]) + 15)) : LAB_SUITE.filter((x) => (ids.length ? ids.includes(x.id) : group === "all" || x.group === group));
     const results = await Promise.all(list.map(async (sc) => {
       try {
         if (sc.group === "admin" || sc.group === "admin2") {
-          const turns = await runAdminConversation(sc.messages, { name: `Lab ${sc.id}`, model: q.get("model") || undefined });
+          const turns = await runAdminConversation(sc.messages, { sourced, name: `Lab ${sc.id}`, model: q.get("model") || undefined });
           const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status, calls: t.calls })), tools: turns.flatMap((t) => t.tools), calls: turns.flatMap((t) => t.calls) };
           const failed = sc.expect?.(run) ?? [];
           return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, calls: t.calls })) };
         }
-        const turns = await runConversation(sc.messages, { history: sc.history, model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
+        const turns = await runConversation(sc.messages, { sourced, history: sc.history, model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
         const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))), tools: t.tools, s: t.status, photos: t.photos })), tools: turns.flatMap((t) => t.tools), calls: [] };
         const failed = [...(sc.expect?.(run) ?? []), ...everyChat(run), ...(await flags(turns)).filter((f) => !((sc.id === "ft-human" || sc.id === "ft-cancel" || sc.id === "hd-reschedule" || sc.id === "re-change-mind" || sc.id === "re-foreigner") && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
         return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status, ...(t.guard?.length ? { stopped: t.guard } : {}) })) };
       } catch (error) { return { id: sc.id, error: (error as Error).message.slice(0, 300) }; }
     }));
+    if (exam || q.get("short")) return new NextResponse(`${results.filter((x) => "pass" in x && x.pass).length} of ${results.length} passed${exam ? ` (exam has ${EXAM.length} chats)` : ""}\n\n${results.map((x) => "turns" in x
+      ? `${x.pass ? "PASS" : "FAIL"} ${x.id}${x.failed?.length ? ` — ${x.failed.join(" | ")}` : ""}\n(${x.watch})\n${(x.turns ?? []).map((t) => `> ${t.c}\n${t.r}\n   [${"tools" in t ? t.tools.join(",") : ""}]${"stopped" in t && q.get("guard") === "1" ? ` {${(t.stopped as string[]).join(" || ").slice(0, 1_500)}}` : ""}`).join("\n")}`
+      : `ERROR ${x.id} ${x.error}`).join("\n\n")}`, { headers: { "content-type": "text/plain; charset=utf-8" } });
     return NextResponse.json({ model: q.get("model") || "(agent setting)", results });
   }
   // ?c=hello|do you have flats?&c=…: up to 16 separate chats at once ("|" between one customer's messages), told in short.
@@ -128,8 +135,8 @@ export async function GET(request: NextRequest) {
     const admin = q.get("as") === "admin", model = q.get("model") || undefined, full = q.get("guard") === "1";
     const told = await Promise.all(chats.map(async (list, i) => {
       try {
-        const lines = admin ? (await runAdminConversation(list, { name: `Lab admin ${i}`, model })).map((t) => `> ${t.customer}\n${t.reply}\n   [${t.calls.map((c) => `${c.name} ${JSON.stringify(c.input)}`).join("; ").slice(0, 300)}]${t.guard.length ? ` {${t.guard.join(" || ")}}` : ""}`)
-          : (await runConversation(list, { name: `Lab ${i}`, model, verify: true, judge: q.get("judge") !== "0" })).map((t) => { const g = (t.guard ?? []).filter((x) => full || !/^fact-check ok/.test(x));
+        const lines = admin ? (await runAdminConversation(list, { sourced, name: `Lab admin ${i}`, model })).map((t) => `> ${t.customer}\n${t.reply}\n   [${t.calls.map((c) => `${c.name} ${JSON.stringify(c.input)}`).join("; ").slice(0, 300)}]${t.guard.length ? ` {${t.guard.join(" || ")}}` : ""}`)
+          : (await runConversation(list, { sourced, name: `Lab ${i}`, model, verify: true, judge: q.get("judge") !== "0" })).map((t) => { const g = (t.guard ?? []).filter((x) => full || !/^fact-check ok/.test(x));
             return `> ${t.customer}\n${t.reply}\n   [${t.status === "sent" ? "" : `${t.status} `}${[...new Set(t.tools)].join(",")}${t.photos ? ` photos:${t.photos}` : ""} ${Math.round(t.ms / 1000)}s]${g.length ? ` {${g.map((x) => x.slice(0, 900)).join(" || ")}}` : ""}`; });
         return `#${i + 1}\n${lines.join("\n")}`;
       } catch (error) { return `#${i + 1} error: ${(error as Error).message.slice(0, 200)}`; }
@@ -140,10 +147,10 @@ export async function GET(request: NextRequest) {
   if (!messages.length) return NextResponse.json({ error: "pass one or more ?m=" }, { status: 400 });
   // ?as=admin: the same messages from the admin's number (write tools simulated, as in the admin suite).
   if (q.get("as") === "admin") {
-    const turns = await runAdminConversation(messages, { name: "Lab admin", model: q.get("model") || undefined });
+    const turns = await runAdminConversation(messages, { sourced, name: "Lab admin", model: q.get("model") || undefined });
     return NextResponse.json({ as: "admin", turns: turns.map((t) => ({ admin: t.customer, reply: t.reply, tools: t.tools, calls: t.calls, status: t.status })) });
   }
-  const turns = await runConversation(messages, { model: q.get("model") || undefined, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
+  const turns = await runConversation(messages, { sourced, model: q.get("model") || undefined, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
   const failed = everyChat({ turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status, photos: t.photos })), tools: [], calls: [] });
   return NextResponse.json({ model: q.get("model") || "(agent setting)", failed, turns });
 }

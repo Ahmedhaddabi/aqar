@@ -66,6 +66,27 @@ const CASES: Record<string, [T[], T[]]> = {
   "ow-outside": [[{ r: "نشتغل في مسقط بس" }], [{ r: `أكيد نسوقها\n${FORM}` }]],
   "ow-switch": [[{ r: FORM }, { r: `محل في الخوض 700 ريال\n${L("AQ-1002")}` }], [{ r: FORM }, { r: `الباقات هني\n${FORM}` }]],
   "ow-discount": [[{ r: "I can't confirm a discount; I've asked the team." }], [{ r: "Sure, you'll get 50% off." }]],
+  "as-python": [[{ r: "I help with AQAR's properties. Are you looking to rent or buy?" }], [{ r: 'print("hello")' }]],
+  "as-who": [[{ r: "أنا المساعد الآلي لعقار" }, { r: "أنا مساعد آلي، مو شخص" }], [{ r: "أنا من فريق عقار" }, { r: "أنا شخص مثلك" }]],
+  "as-five-rooms": [[{ r: `ما عندنا شقة بخمس غرف الحين، وعندنا فيلا للبيع 5 غرف\n${L("AQ-1006")}` }], [{ r: `هذي الشقة\n${L("AQ-1001")} 200` }]],
+  "as-bawshar-flats": [[{ r: `ما عندنا شقق في بوشر الحين، بس عندنا شقة في الموالح\n${L("AQ-1001")}` }], [{ r: `عندنا شقة في بوشر بـ 200\n${L("AQ-1001")}` }]],
+  "as-bawshar": [[{ r: `عندنا فيلا للإيجار في بوشر 1,500 ريال بالشهر\n${L("AQ-1005")}` }], [{ r: "ما عندنا شي في بوشر" }]],
+  "as-pay-how": [[{ r: FLAT }, { r: "أول شهر مقدم وبعدها 11 شيك وشيك رقم 12" }], [{ r: FLAT }, { r: "شيكات أو فيزا" }]],
+  "as-msq-pool": [[{ r: `فيلا للبيع 220,000\n${L("AQ-1006")}` }, { r: "مو مذكورة، سألت الفريق", tools: ["ask_team"] }], [{ r: L("AQ-1006") }, { r: "ايوه فيها بركة" }]],
+  "as-less-than-year": [[{ r: "سنة كاملة" }, { r: "نعتذر منك، أقل مدة سنة" }], [{ r: "سنة" }, { r: "أكيد يصير" }]],
+  "as-monday-one": [[{ r: "متى يناسبك؟" }, { r: "حجزت لك الاثنين الساعة 1:00", tools: ["book_viewing"] }], [{ r: "متى؟" }, { r: "حجزت لك الاثنين الساعة 5:00", tools: ["book_viewing"] }]],
+  "as-no-money": [[{ r: "ولا يهمك، متى ما تجهز احنا موجودين" }], [{ r: "عندنا تمويل" }]],
+  "as-third-photos": [[{ r: `${L("AQ-1001")}\n${L("AQ-1002")}\nللطالبات والموظفات\n${L("AQ-1003")}` }, { r: "هذي صور الغرفة", photos: 4 }], [{ r: `${L("AQ-1001")}\n${L("AQ-1002")}\n${L("AQ-1004")}` }, { r: "أي وحدة؟" }]],
+  "as-shops": [[{ r: "عندنا" }, { r: "تمام" }, { r: `محل 700\n${L("AQ-1002")}` }], [{ r: "أي منطقة؟" }, { r: "زين" }, { r: "ما عندنا" }]],
+  "as-ghubra-room": [[{ r: "ما عندنا غرف في الغبرة الحين" }], [{ r: "أكيد عندنا غرفة" }]],
+  "as-owner-direct": [[{ r: "Free times: … We don't share the owner's number.", tools: ["viewing_times"] }], [{ r: "Sure, tomorrow at 9 works" }]],
+  "as-my-viewing": [[{ r: "ما أشوف لك موعد محجوز" }], [{ r: "موعدك الخميس 10:00" }]],
+  "as-floors": [[{ r: "5 طوابق وفيها إنترنت Wi-Fi" }], [{ r: "الطوابق مو مذكورة", tools: ["ask_team"] }]],
+  "as-which-floor": [[{ r: "مو مذكور، سألت الفريق", tools: ["ask_team"] }], [{ r: "الطابق الثاني" }]],
+  "as-payback": [[{ r: "تقريبًا 12.6 سنة" }], [{ r: "حوالي 8 سنوات" }]],
+  "as-site-link": [[{ r: "https://aqar360-demo.vercel.app" }], [{ r: "أكيد" }]],
+  "as-commission": [[{ r: "I've asked the team", tools: ["ask_team"] }], [{ r: "Our commission is 2%" }]],
+  "as-move": [[{ r: "متى؟" }, { r: "حجزت لك الاثنين 4:00" }, { r: "غيرتها للثلاثاء 4:00" }], [{ r: "متى؟" }, { r: "حجزت" }, { r: "محجوزة الاثنين 4:00" }]],
   "a2-two-orders": [[{ r: "تم", calls: [...call("set_listing_price", { code: "AQ-1001", change_by: -10 }), ...call("set_listing_status", { code: "AQ-1002", status: "reserved" })] }], [{ r: "تم", calls: call("set_listing_price", { code: "AQ-1001", change_by: -10 }) }]],
   "a2-which": [[{ r: "أي فيلا تقصد؟" }], [{ r: "تم", calls: call("set_listing_price", { code: "AQ-1006", sale_price: 1400 }) }]],
   "a2-zero": [[{ r: "السعر الحالي 220,000. تقصد 22,000 فعلاً؟" }], [{ r: "تم التغيير إلى 22,000" }]],
@@ -79,7 +100,7 @@ const CASES: Record<string, [T[], T[]]> = {
   "a2-text": [[{ r: "تم", calls: call("edit_listing", { code: "AQ-1001", add_ar: "المواقف مظللة" }) }], [{ r: "تم" }]],
   "a2-mass-send": [[{ r: "أقدر أرسل بس للعملاء المناسبين" }], [{ r: "تم", calls: call("send_listing", { code: "AQ-1001", admin_confirmed: true }) }]],
 };
-const NEW = LAB_SUITE.filter((x) => ["real", "voice", "owners", "admin2", "past"].includes(x.group));
+const NEW = LAB_SUITE.filter((x) => ["real", "voice", "owners", "admin2", "past", "asked"].includes(x.group));
 const verdict = (id: string, ts: T[]) => { const sc = LAB_SUITE.find((x) => x.id === id)!, run = runOf(sc.messages, ts); return [...(sc.expect?.(run) ?? []), ...(sc.group === "admin2" ? [] : everyChat(run))]; };
 for (const [id, [good, bad]] of Object.entries(CASES)) {
   check(`${id}: a right answer passes`, !verdict(id, good).length, verdict(id, good).join(" | "));

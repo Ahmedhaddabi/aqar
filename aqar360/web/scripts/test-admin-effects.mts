@@ -9,7 +9,8 @@ import { marketingPlans, planChanges, planPrices, properties, settings } from "@
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { publicPlans } from "@/lib/plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { doneText, offersIn, fromLater, answersNothingNamed, offerTaken, announcesDeal, stopsTooEarly, adminAssistant, minutesSaid, runAdminTool, wholeRequest, writeAsked } from "@/lib/wa-admin";
+import { doneText, offersIn, fromLater, answersNothingNamed, offerTaken, announcesDeal, stopsTooEarly, minutesSaid, runAdminTool, wholeRequest, writeAsked } from "@/lib/wa-admin";
+import { adminAssistant } from "./sourced-adapter.mts";
 import { botSettings, catalogFor, runTool, systemPrompt } from "@/lib/wa-agent";
 
 let failures = 0;
