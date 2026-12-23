@@ -25,7 +25,7 @@ const check = (name: string, ok: boolean, detail = "") => {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${!ok && detail ? ` — ${detail}` : ""}`);
   if (!ok) failures++;
 };
-const tag = `wa${Date.now().toString(36)}377`;
+const tag = `wa${Date.now().toString(36).replace(/m2/g, "mx")}377`;
 const made = { contacts: [] as number[], properties: [] as number[], areas: [] as number[], users: [] as number[] };
 
 // ---- Pretend WhatsApp: every Graph API call is recorded and answered with a message id ----------------------------------

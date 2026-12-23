@@ -14,7 +14,7 @@ export const LOG_ACTIONS: Record<string, Label> = {
   photo_uploaded: ["listings", "Added a photo", "أضاف صورة"], photo_removed: ["listings", "Removed a photo", "حذف صورة"], cover_changed: ["listings", "Changed the cover photo", "غيّر صورة الغلاف"],
   plot_saved: ["listings", "Saved the land plan", "حفظ مخطط الأرض"], plot_deleted: ["listings", "Removed the land plan", "حذف مخطط الأرض"], croquis_uploaded: ["listings", "Uploaded the krooki", "رفع الكروكي"],
   wa_admin_listing_status: ["listings", "Changed a listing's status", "غيّر حالة عقار"], wa_admin_listing_price: ["listings", "Changed a listing's price", "غيّر سعر عقار"],
-  wa_admin_listing_edited: ["listings", "Edited a listing", "عدّل عقارا"], wa_admin_listing_created: ["listings", "Added a draft listing", "أضاف عقارا كمسودة"],
+  wa_admin_listing_location: ["listings", "Changed a listing's place on the map", "غيّر موقع عقار على الخريطة"], wa_admin_listing_edited: ["listings", "Edited a listing", "عدّل عقارا"], wa_admin_listing_created: ["listings", "Added a draft listing", "أضاف عقارا كمسودة"],
   wa_admin_listing_sent: ["listings", "Sent a listing to customers", "أرسل عقارا للعملاء"], wa_admin_brochure: ["listings", "Sent a project brochure", "أرسل كتيب مشروع"],
   // Marketing packages
   plan_plan_changed: ["packages", "Changed a marketing package", "غيّر باقة تسويق"], plan_channel_changed: ["packages", "Changed a platform", "غيّر منصة"],

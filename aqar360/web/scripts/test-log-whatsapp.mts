@@ -83,6 +83,7 @@ try {
   await change(`عدل ${C} خليها 4 غرف`, { name: "edit_listing", input: { code: C, bedrooms: 4 } }, (r) => has(r, "3", "4"));
   await change(`اخفي ${C} من الموقع`, { name: "edit_listing", input: { code: C, publish: false } }, (r) => has(r, "نعم", "لا"));
   await change(`انشر ${C} في الموقع`, { name: "edit_listing", input: { code: C, publish: true } }, (r) => has(r, "لا", "نعم"));
+  await change(`موقع ${C} https://www.google.com/maps?q=23.5512,58.1034`, { name: "set_listing_location", input: { code: C } }, (r) => has(r, "لا", "نعم"));
   await change(`${C} انأجرت`, { name: "set_listing_status", input: { code: C, status: "rented" } }, (r) => has(r, "متاح", "مؤجر"));
   await change(`رجع ${C} متاح`, { name: "set_listing_status", input: { code: C, status: "available" } }, (r) => has(r, "مؤجر", "متاح"));
   await change("ضيف عقار جديد شقة غرفتين للإيجار 320 ريال", { name: "create_listing", input: { kind: "Apartment", purpose: "rent", price: 320, bedrooms: 2, description_ar: "شقة غرفتين" } }, (r) => text(r, "320"));

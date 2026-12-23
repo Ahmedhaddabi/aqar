@@ -21,9 +21,31 @@ const had = await db.select().from(settings), pricesHad = await db.select().from
 const firstChange = (await db.select({ id: planChanges.id }).from(planChanges)).map((x) => x.id);
 const admin = async (name: string, input: Record<string, unknown>) => { const r = await runAdminTool(name, input) as Record<string, unknown>; if (r.error) check(`${name} runs`, false, r); return r; };
 const customer = async () => (await catalogFor("ar", 500)).list.find((l) => l.code === code);
+const maps = (pages: Record<string, string>) => async (url: string) => { const to = pages[url.split("?")[0]] ?? ""; return to.startsWith("http") ? new Response(null, { status: 302, headers: { location: to } }) : new Response(to, { status: to ? 200 : 404 }); };
 const ctx = { contactId: 0, lang: "ar", photos: [], handedOver: null, contact: {}, v2: false } as unknown as Parameters<typeof runTool>[2];
 try {
   check("before: the customer sees 300", customer !== undefined && (await customer())?.priceOMR === 300, await customer());
+  // The place on the map, from the link the admin sends.
+  const place = async (said: string, pages: Record<string, string> = {}, input: Record<string, unknown> = {}) => await runAdminTool("set_listing_location", { code, ...input }, { contactId: 0, said, fetcher: maps(pages) }) as { ok?: boolean; error?: string; already_there?: boolean; map_link_now?: string };
+  const at = async () => { const [x] = await db.select().from(properties).where(eq(properties.id, p.id)); return [x.lat, x.lng, x.showExactLocation]; };
+  const SHORT = "https://maps.app.goo.gl/AbC", start = await at();
+  const a = await place(`موقع بناية العلا ${SHORT}?g_st=ic`, { [SHORT]: "https://www.google.com/maps/place/X/@23.60,58.10,17z/data=!4m6!3m5!1s0x0:0x1!8m2!3d23.5741!4d58.1795!16s" });
+  check("a short link moves the listing to the place's own pin, not the centre of the view", a.ok === true && JSON.stringify(await at()) === "[23.5741,58.1795,true]", [a, await at()]);
+  check("the customer gets the new map link", JSON.stringify(await customer()).includes("23.5741,58.1795"), await customer());
+  check("the same place again: nothing changed", (await place(SHORT, { [SHORT]: "https://maps.google.com/?q=23.5741,58.1795" })).already_there === true);
+  const page = await place(SHORT, { [SHORT]: "https://maps.google.com/?q=Al+Ula&ftid=0x1:0x2", "https://maps.google.com/": '<meta content="https://maps.google.com/maps/api/staticmap?center=23.5750%2C58.1800&amp;zoom=17">' });
+  check("a link with a name only: the point is read from the page", page.ok === true && JSON.stringify(await at()) === "[23.575,58.18,true]", [page, await at()]);
+  check("Google's consent page in between", (await place(SHORT, { [SHORT]: "https://consent.google.com/m?continue=https%3A%2F%2Fwww.google.com%2Fmaps%2Fplace%2FX%2F%4023.5750%2C58.1800%2C17z&gl=NL" })).already_there === true);
+  const far = await place(SHORT, { [SHORT]: "https://www.google.com/maps?q=23.60,58.50" });
+  check("many kilometres away: asked first, then done after the yes", /km away/.test(far.error ?? "") && JSON.stringify(await at()) === "[23.575,58.18,true]" && (await place(SHORT, { [SHORT]: "https://www.google.com/maps?q=23.60,58.50" }, { admin_confirmed: true })).ok === true, far);
+  check("no link, another site, abroad, no point: nothing changed and it says why", (await Promise.all([place("صلح الموقع"), place("https://example.com/maps?q=23.6,58.5"), place(SHORT, { [SHORT]: "https://www.google.com/maps?q=25.20,55.27" }), place(SHORT, { [SHORT]: "https://evil.example/maps?q=23.5,58.1" }), place(SHORT, { [SHORT]: "https://www.google.com/maps/search/cafe" })])).every((x) => /^Nothing was changed/.test(x.error ?? "")) && JSON.stringify(await at()) === "[23.6,58.5,true]", await at());
+  await runAdminTool("undo_plan_change", {});
+  check("undo puts it back on the map", JSON.stringify(await at()) === "[23.575,58.18,true]", await at());
+  await db.update(properties).set({ lat: start[0] as number | null, lng: start[1] as number | null, showExactLocation: start[2] as boolean }).where(eq(properties.id, p.id));
+  // Going round in circles ends in words that help, never in a bare "try again".
+  let round = 0;
+  const lost = await adminAssistant(0, "صلح الرابط في الموقع", { sourced: false, model: "x", chat: (async (req: { tools?: unknown[] }) => ({ choices: [{ message: req.tools ? { content: null, tool_calls: [{ id: `c${round++}`, type: "function", function: { name: "our_listings", arguments: "{}" } }] } : { content: "ما وصلني رابط الخريطة. ارسل لي رابط المكان من خرائط جوجل وأحطه لك." } }] })) as never });
+  check("out of steps: what is missing, in plain words", /ارسل لي رابط المكان/.test(lost?.reply ?? "") && !/جرب مرة ثانية/.test(lost?.reply ?? ""), lost);
   await admin("set_listing_price", { code, change_by: -10 });
   check("'lower it by 10' → the customer is told 290", (await customer())?.priceOMR === 290, await customer());
   await admin("set_listing_price", { code, change_pct: 10 });

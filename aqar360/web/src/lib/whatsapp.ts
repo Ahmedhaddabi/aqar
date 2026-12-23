@@ -139,7 +139,7 @@ export async function validSignature(raw: string, header: string | null) {
 type WebhookValue = {
   messages?: { from: string; id: string; timestamp?: string; type?: string; text?: { body?: string }; button?: { text?: string };
     interactive?: { button_reply?: { title?: string } }; audio?: { id?: string; mime_type?: string; voice?: boolean };
-    image?: { id?: string; caption?: string }; video?: { id?: string; caption?: string }; document?: { id?: string; caption?: string; filename?: string; mime_type?: string };
+    location?: { latitude?: number; longitude?: number; name?: string; address?: string }; image?: { id?: string; caption?: string }; video?: { id?: string; caption?: string }; document?: { id?: string; caption?: string; filename?: string; mime_type?: string };
     context?: { id?: string } }[];
   contacts?: { profile?: { name?: string }; wa_id?: string }[];
   statuses?: { id: string; status: string; recipient_id?: string; errors?: { code?: number; title?: string; message?: string }[] }[];
@@ -182,7 +182,10 @@ export async function handleWebhook(payload: { entry?: { changes?: { field?: str
       const caption = m.image?.caption ?? m.video?.caption ?? m.document?.caption ?? "";
       const text = voice ? VOICE_BODY : m.text?.body ?? m.button?.text ?? m.interactive?.button_reply?.title
         ?? (m.type === "image" ? `[photo]${caption ? ` ${caption}` : ""}` : m.type === "video" ? `[video]${caption ? ` ${caption}` : ""}`
-          : m.type === "document" ? `[file] ${m.document?.filename ?? ""}`.trim() : `[${m.type ?? "message"}]`);
+          : m.type === "document" ? `[file] ${m.document?.filename ?? ""}`.trim() 
+          // An admin's location pin reads as the map link it is, so a listing can be put there.
+          : m.type === "location" && admins.has(digits(m.from)) && m.location?.latitude != null ? `${[m.location.name, m.location.address].filter(Boolean).join("، ")} https://www.google.com/maps?q=${m.location.latitude},${m.location.longitude}`.trim()
+          : `[${m.type ?? "message"}]`);
       // From an admin's own number, a file (a project brochure) is kept by its media id so the agent can read it.
       const fromAdmin = admins.has(digits(m.from));
       const doc = fromAdmin && m.type === "document" && m.document?.id ? m.document : null;

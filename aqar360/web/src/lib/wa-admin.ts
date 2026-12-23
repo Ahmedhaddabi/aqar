@@ -25,6 +25,7 @@ import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, for
 import { forgetAnswer, fullAnswer, keepAnswer, savedAnswers } from "./wa-agent-memory";
 import { refreshSite } from "./plans";
 import { changeLog } from "./change-log";
+import { mapLinksIn, pointFromMapLink } from "./map-link";
 import { fixWeekdays, htmlToText, omaniWords, textToHtml } from "./text";
 import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, lastOther, numbersNotSaid, orderGiven, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool, undoAsked, saidNumbers } from "./wa-admin-plans";
 import { asksWhyAgent, corrects, endsTrial, GIVES_REASON, ignoreThat, sameRule, smallTalk, startsTrial, takenOut, teaches, trialChat, wantsToTrain } from "./wa-agent-truth";
@@ -143,6 +144,8 @@ const TOOLS: Tool[] = [
     parameters: obj({ code: { type: "string" }, status: { type: "string", enum: ["available", "reserved", "rented", "sold", "hidden"] } }, ["code", "status"]) },
   { name: "set_listing_price", description: "Change a listing's monthly rent and/or sale price in OMR. rent_price / sale_price are the NEW full price ('make it 220'). To raise or lower it by an amount or percent ('lower it by 10', 'نزل السعر عشرة ريال', 'زيد 5%') give change_by or change_pct instead (negative to lower) and the system works out the new price. Customers whose requests now fit are listed.",
     parameters: obj({ code: { type: "string" }, rent_price: { type: "number" }, sale_price: { type: "number" }, change_by: { type: "number" }, change_pct: { type: "number" }, admin_confirmed: { type: "boolean", description: "true only after the admin confirmed an unusually big change" } }, ["code"]) },
+  { name: "set_listing_location", description: "Put one of our listings at the right place on the map: its page's map, the map link customers get and the places nearby follow. The admin sends a Google Maps link (short ones from the phone are fine) or a location pin, in this message or one just before; the system reads the point from it itself. For a building (\"موقع بناية العلا\"), call it once for each of our listings in that building.",
+    parameters: obj({ code: { type: "string" }, admin_confirmed: { type: "boolean", description: "true only after the admin confirmed a move of several kilometres" } }, ["code"]) },
   { name: "edit_listing", description: "Change what the website shows about one of our listings: put a draft on the website or take it off (publish), its description, bedrooms, bathrooms, size, floor or furnishing. Give only what the admin asked to change, with their own words and numbers. Not for price or sold/rented.",
     parameters: obj({ code: { type: "string" }, publish: { type: "boolean" }, bedrooms: { type: "integer" }, bathrooms: { type: "integer" }, floor: { type: "integer" }, size_sqm: { type: "number" }, furnished: { type: "string" },
       add_ar: { type: "string", description: "a line to ADD to the Arabic description, the rest stays ('write in the description that…', 'اكتب في الوصف إن…', 'ضيف')" }, add_en: { type: "string", description: "the same added line in English" },
@@ -222,7 +225,7 @@ export const contactValue = (field: string, raw: string): string | null => {
   const link = /^https?:\/\//.test(raw) ? raw.replace(/^http:/, "https:") : `https://${raw}`;
   return new RegExp(`^https://([\\w-]+\\.)*${field}\\.(com|net)/[^\\s]+$`, "i").test(link) ? link : null;
 };
-type AdminCtx = { contactId: number; /** the language the admin writes in: names and links of listings follow it */ lang?: "ar" | "en"; /** what the admin wrote (this message and the last few), to check a new text is really theirs */ said?: string; /** package changes made in one message are undone together */ batch?: string; download?: (mediaId: string) => Promise<{ data: Buffer; mime: string } | null> };
+type AdminCtx = { contactId: number; /** the language the admin writes in: names and links of listings follow it */ lang?: "ar" | "en"; /** what the admin wrote (this message and the last few), to check a new text is really theirs */ said?: string; /** package changes made in one message are undone together */ batch?: string; download?: (mediaId: string) => Promise<{ data: Buffer; mime: string } | null>; /** tests: Google Maps stands in here */ fetcher?: (url: string, init?: RequestInit) => Promise<Response> };
 
 /** Open requests that fit a listing (the matcher's suggestions), with the customer, for the admin's yes/no. */
 async function fitting(propertyId: number) {
@@ -344,6 +347,23 @@ async function attachPhotos(ctx: AdminCtx, propertyId: number) {
   }
   return { photos, storage, had: had.n };
 }
+const movedMetres = (p: { lat: number | null; lng: number | null }, [lat, lng]: [number, number]) => p.lat != null && p.lng != null
+  ? Math.round(6_371_000 * Math.hypot((lng - p.lng) * Math.PI / 180 * Math.cos(lat * Math.PI / 180), (lat - p.lat) * Math.PI / 180)) : null;
+/** A correction is a short way. Kilometres away it may be another listing's link: asked once, never done quietly. */
+export const farMove = (p: { code: string; lat: number | null; lng: number | null; showExactLocation: boolean }, to: [number, number]) => {
+  const m = movedMetres(p, to);
+  return m != null && m > 5_000 && p.showExactLocation ? `Nothing was changed yet: the link is ${(m / 1000).toFixed(1)} km away from where ${p.code} is on the map now. Name the listing, say how far it is, and ask if this really is its new place on the map. After a yes, call this again with admin_confirmed true.` : null;
+};
+/** The place on the map the admin sent, read from their own link (never a point the model writes). */
+export async function placeSent(said: string, fetcher?: AdminCtx["fetcher"]): Promise<{ point: [number, number] } | { error: string }> {
+  const link = mapLinksIn(said)[0];
+  if (!link) return { error: "Nothing was changed: there is no Google Maps link in the admin's last messages. Ask them to send the place's link from Google Maps (or their location pin) here." };
+  const got = await pointFromMapLink(link, fetcher);
+  if ("point" in got) return got;
+  return { error: got.error === "outside_oman" ? "Nothing was changed: the link opens a place outside Oman. Say that and ask for the right link."
+    : got.error === "no_answer" ? "Nothing was changed: Google Maps did not answer just now. Say that and ask them to send the link again in a minute."
+    : "Nothing was changed: the link opens, but shows no exact point. Ask them to put a pin on the building in Google Maps (press and hold), then Share, and send that link, or to send the location pin itself here in WhatsApp." };
+}
 export async function runAdminTool(name: string, input: Record<string, unknown>, ctx: AdminCtx = { contactId: 0 }): Promise<unknown> {
   const who = actor();
   if (!who) return asActor({ via: "whatsapp", name: "Admin", said: "" }, () => runAdminTool(name, input, ctx));
@@ -356,12 +376,12 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
 }
 
 /** What an undo can put back on a listing. Texts are not here: the log keeps them shortened. */
-const UNDOABLE = ["rentPrice", "salePrice", "status", "public", "verified", "bedrooms", "bathrooms", "floor", "sizeSqm", "furnished"] as const;
+const UNDOABLE = ["rentPrice", "salePrice", "status", "public", "verified", "bedrooms", "bathrooms", "floor", "sizeSqm", "furnished", "lat", "lng", "showExactLocation"] as const;
 /** "Undo it" / "رجعه مثل ما كان" when this admin's last change was to a listing: the old values, from the log. null = not such a change. */
 async function undoListingChange() {
   if (PLAN_TALK.test(actor()?.said ?? "")) return null;
   const last = await lastOther();
-  if (!last || !/^wa_admin_listing_(price|status|edited)$/.test(last.action) || !last.id) return null;
+  if (!last || !/^wa_admin_listing_(price|status|edited|location)$/.test(last.action) || !last.id) return null;
   const was = last.was as Record<string, unknown> | null, became = last.became as Record<string, unknown> | null;
   const keys = Object.keys(became ?? {});
   if (!was || !keys.length || !keys.every((k) => (UNDOABLE as readonly string[]).includes(k))) return null;
@@ -575,7 +595,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     await audit("wa_admin_agent_switched", "setting", null, { before: { waBotEnabled: s.enabled }, after: { waBotEnabled: input.on === true, ...(back ? { waBotOffUntil: show(back) } : {}) } });
     return { ok: true, on: input.on === true, ...(back ? { back_on_by_itself_at: showDay(back) } : input.on === true ? {} : { note: "Off until an admin turns it on again." }) };
   }
-  if (name === "set_listing_status" || name === "set_listing_price" || name === "edit_listing" || name === "matching_customers" || name === "send_listing") {
+  if (name === "set_listing_status" || name === "set_listing_price" || name === "edit_listing" || name === "set_listing_location" || name === "matching_customers" || name === "send_listing") {
     const code = String(input.code ?? "").trim().toUpperCase();
     const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = ${code}`);
     if (!p) return { error: `No listing with code "${code}". Find the right code with our_listings, then call this again with it. Do not say it is done.` };
@@ -597,6 +617,20 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       await auditChange("wa_admin_listing_price", "property", p.id, p, { rentPrice, salePrice });
       const fits = await fitting(p.id);
       return { ok: true, code, rent: rentPrice ?? p.rentPrice, sale: salePrice ?? p.salePrice, customers_now_fitting: fits.length, list: fits.slice(0, 10).map((f) => f.line) };
+    }
+    if (name === "set_listing_location") {
+      const place = await placeSent(ctx.said ?? "", ctx.fetcher);
+      if ("error" in place) return place;
+      const [lat, lng] = place.point, from = movedMetres(p, place.point);
+      if (farMove(p, place.point) && input.admin_confirmed !== true) return { error: farMove(p, place.point) };
+      const now = { map_link_now: `https://www.google.com/maps?q=${lat},${lng}`, page: `${siteUrl}/${ctx.lang ?? "ar"}/properties/${encodeURIComponent(p.code)}` };
+      if (from != null && from < 5 && p.showExactLocation) return { ok: true, already_there: true, code, ...now, note: "It is at this very place already, so nothing changed. Say that and give the map link." };
+      const set = { lat, lng, showExactLocation: true };
+      await db.update(properties).set({ ...set, updatedAt: new Date() }).where(eq(properties.id, p.id));
+      await matchSupply({ propertyIds: [p.id] });
+      await refreshSite();
+      await auditChange("wa_admin_listing_location", "property", p.id, p, set);
+      return { ok: true, code, ...(from != null ? { moved_metres: from } : {}), ...now, note: "Tell the admin it is changed and give map_link_now so they can check it." };
     }
     if (name === "edit_listing") {
       const int = (v: unknown) => (Number.isInteger(v) && Number(v) >= 0 && Number(v) < 200 ? Number(v) : undefined);
@@ -887,6 +921,7 @@ const EVERY_LISTING = /(?<![\p{L}])(كل|جميع|كافة)\s+(ال)?(عقار|[
 const WRITE_INTENT: Record<string, RegExp> = {
   set_listing_price: /(سعر|ايجار|إيجار|بيع|ريال|خصم|نزل|ارفع|price|rent|\d)/i,
   set_listing_status: /(محجوز|حجز|عربون|reserv|مؤجر|مأجر|تأجر|انأجر|استأجر|انباع|مباع|بيع|تباع|متاح|متوفر|رجع|اخف|أخف|وقف الإعلان|نشر|انشر|rented|sold|available|publish|hide|status)/i,
+  set_listing_location: /(موقع|لوكيش|خريط|خارط|مكان|رابط|عنوان|location|\bmap\b|\bpin\b|place|address|link|goo\.gl|google\.[a-z.]+\/maps)/i,
   edit_listing: /(غي[ّ]?ر|عد[ّ]?ل|حد[ّ]?ث|خل|حط|اكتب|ضيف|أضف|اضف|شيل|احذف|انشر|نشر|اعرض|أظهر|اظهر|اخف|أخف|نز[ّ]?ل|صار|\b(change|edit|update|set|make|add|remove|write|publish|show|hide|unpublish)\b)/i,
   message_customer: /(قول|(?<![\p{L}])قل|خب[ّ]?ر|بل[ّ]?غ|[اأ]رسل|رس[ّ]?ل|[اأ]بعث|طر[ّ]?ش|(?<![\p{L}])رد|رسال[ةه]|[اأ]كتب|كل[ّ]?م|\b(tell|send|message|write|reply|inform|let|text|answer|say)\b)/iu,
   add_photos: /(صور|تصوير|photo|pic|image)/i,
@@ -943,7 +978,7 @@ export const CLOCK_RULE = (t: string) => /((لا|ما)\s*[تي]رد|وقف (ال
   && /(الساع[ةه]\s*\d|(بعد|قبل|من)\s*(ال)?(ساع[ةه]\s*)?[\d٠-٩]{1,2}(?!\s*(ر|عق|سؤ|رس))|بالليل|الليل|منتصف الليل|\b(after|before|from)\s+\d{1,2}\b|\d\s*(am|pm)\b|at night|midnight)/iu.test(t);
 export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || (tool === "add_instruction" && teaches(request)) || WRITE_INTENT[tool].test(request)
   || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
-export const WRITES = ["message_customer", "pause_customer", "book_viewing", "add_photos", "edit_photos", "set_website_contact", "set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
+export const WRITES = ["message_customer", "pause_customer", "book_viewing", "add_photos", "edit_photos", "set_website_contact", "set_listing_price", "set_listing_status", "set_listing_location", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
 const ASKS = /([؟?]|^\s*[اأ]ي\s+(ال)?(عقار|[اأإ]علان|شق|فيل|محل|غرف|واحد|وحد|باق|عميل|زبون|يوم)|(?<![\p{L}])[وف]?(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
 const NO = /^\s*(لا|لأ|خلاص|مو الحين|no|nope|never mind|leave it)(?![\p{L}])/iu;
 const NEW_ASK = /^\s*(ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|اعرض|وريني|ارسل|أرسل|عطني|أعطني|اعطني|i want|i need|show|send|give|list)(?![\p{L}])/iu;
@@ -1013,6 +1048,7 @@ export function doneText(calls: { name: string; input: Record<string, unknown> }
     if (name === "edit_listing") return ar ? `تعدل إعلان ${code}` : `the listing ${code} was edited`;
     if (name === "message_customer") return ar ? "انرسلت الرسالة للعميل" : "the message went to the customer";
     if (name === "pause_customer") return ar ? "تغير رد الوكيل في محادثة العميل" : "the agent was changed in that customer's chat";
+    if (name === "set_listing_location") return ar ? `تغير موقع ${code} على الخريطة` : `${code} was moved on the map`;
     if (name === "edit_photos") return ar ? `تعدلت صور ${code}` : `the photos of ${code} were changed`;
     if (name === "add_photos") return ar ? `انضافت الصور إلى ${code}` : `the photos were added to ${code}`;
     if (name === "add_instruction") return ar ? "انضافت القاعدة" : "the rule was added";
@@ -1051,7 +1087,7 @@ export async function adminAssistant(contactId: number, text: string, deps: { ch
   const lang = adminLang(text, history), request = wholeRequest(text, history);
   const say = (ar: string, en: string) => (lang === "ar" ? ar : en);
   const messages: ChatMessage[] = [{ role: "system", content: `You are AQAR's control assistant on the admin's own WhatsApp. The admin manages the company's customer WhatsApp agent and its viewing calendar through you, in plain words (Arabic or English, voice notes arrive as 🎤 text).
-What you can do, with your tools: mark listings rented/sold/available, change prices, change what a listing shows (description, rooms, size, furnishing) and put it on or off the website, add the photos they send here to an existing listing (add_photos), take one photo off a listing or make it the cover (edit_photos), create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; send one customer a message the admin dictates (message_customer); add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, book (for a customer), move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
+What you can do, with your tools: mark listings rented/sold/available, change prices, change what a listing shows (description, rooms, size, furnishing), put it at the right place on the map (set_listing_location, from the Google Maps link or pin they send) and put it on or off the website, add the photos they send here to an existing listing (add_photos), take one photo off a listing or make it the cover (edit_photos), create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; send one customer a message the admin dictates (message_customer); add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, book (for a customer), move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
 - Do what the admin asks with the tools, then confirm in one or two short lines what changed (in the admin's language), with line numbers or ids so they can undo it ("شيل القاعدة رقم 4").
 - Arabic replies in Omani (Muscat) style, short and friendly like a colleague ("تم، غيرت السعر", "ما عندك مواعيد باكر"), not formal Arabic. Speak to the admin in the masculine ("تبا", "قول لي", never "تبين", "قولي"). Never name tools, settings or fields (remove_instruction, kind avoid, waBotAvoid…): say it in plain words.
 - "Don't say / don't mention X" → add_instruction kind avoid. "Talk like / always / tell customers" → kind instruction. One rule per line: a clear short sentence keeping the admin's exact meaning and words (quote the word or phrase they named); never add anything they did not say, never merge or rewrite other lines. Then tell the admin the exact line you saved (saved_exactly) and its number.
@@ -1079,6 +1115,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - Never name a listing, price, size, service, package or appointment that a tool did not return in this chat. To list properties use our_listings (and give their links). Photography, drone shoots and packages are ordered by owners on the website, not from this chat: say so plainly.
 - Marketing packages (الباقة الأساسية / المتقدمة / الاحترافية): answer and change them only with the package tools, never the listing tools. A change shows on the website and to customers' agent at once. Use only the admin's own numbers; never work out a price yourself (for "raise by 10%" use change_pct). If the admin did not say sale or rent, or how many days, and it matters, ask one short question. If a price is saved but customers don't see it yet, say so and ask if you should publish it. Say clearly what is shown to customers and what is internal. The agreements can only be changed on the website (Admin → Marketing packages).
 - They don't like how a reply looks or sounds ("الرسالة ما مرتبة", "ردك طويل"): say sorry in a few words, keep what they want as a rule on how to write to customers (add_instruction, e.g. "رتب الرسالة: كل معلومة في سطر، والروابط في الأخير"), and show that last message written the new way, with the same facts and links. Asked what the agent sends when someone asks about X: show that message, built from our_listings.
+- A Google Maps link or a location pin with a listing's or building's name ("موقع بناية العلا <link>", "صلح الرابط في الموقع", "غير الموقع"): that is the right place for it, set_listing_location; our_listings first for which of ours are in that building, and do all of them. "الموقع" with a map link is the place, not the website. Never write a map link into the description for this.
+- Videos and links the admin sent for a listing are kept with its answers (saved_answers) and the customer agent can send them. "Send the videos with the link" ("لما ترسل الرابط ارسل معاه الفيديوهات") is a rule: add_instruction, naming the listing they mean; never say the agent has no access to them.
 - The admin can try the customer agent right here: when they write "خلينا نجرب" (let me try), their next messages are answered as a customer's would be, until they write "خلاص". Never say that trying needs another phone number.
 - Say a thing once. Never repeat a question or a reminder from an earlier reply, never read out the saved rules or numbers of the day unless they ask in this message.
 - Write like a person texting: short natural lines, no bold, no stars, no headings, no tables. When you list listings, give each one's link.
@@ -1399,6 +1437,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         const asked = v != null && saidNumbers(lastBotText.replace(/(\d)[,٬](?=\d{3})/g, "$1")).some((x) => x === v || x * 1000 === v) && /[؟?]/.test(lastBotText);
         if (!(asked && (YES.test(text) || saidNumbers(text).includes(v!)))) delete input.admin_confirmed;
       }
+      if (call.function.name === "set_listing_location" && input.admin_confirmed === true && !(YES.test(text) && /[؟?]/.test(lastBotText))) delete input.admin_confirmed;
       // A customer only ever gets the admin's own answer: the words sent must come from this admin message.
       const words = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 2);
       // One message to a customer, not the same said twice (once in Arabic, once in English).
@@ -1419,7 +1458,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // "Change the Basic package price": never a listing's price; and package numbers are the admin's own, never worked out by the model.
       const wrongKind = call.function.name === "set_listing_price" && PLAN_TALK.test(request) && !/AQ-\d/i.test(request);
       const notSaid = planWrite || call.function.name === "edit_listing" ? numbersNotSaid(input, [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? ""))].join(" ")) : [];
-      const said = [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).slice(-3)].join("\n");
+      const said = [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).slice(-3).reverse()].join("\n"); // (the newest first)
       // "Raise the shop by 50" sent as the worked-out 750: the same order, kept as the admin gave it.
       if (call.function.name === "set_listing_price" && !input.change_by && !input.change_pct) {
         const v = [input.rent_price, input.sale_price].find((x): x is number => typeof x === "number");
@@ -1488,6 +1527,12 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
     }
   }
   if (taught && !calls_made.some((c) => WRITES.includes(c.name))) { const kept = await keepTaught(); if (kept) return kept; }
-  return { reply: calls_made.some((c) => WRITES.includes(c.name)) ? doneText(calls_made, lang) : say("ما قدرت أكمل الطلب، جرب مرة ثانية.", "I couldn't finish that, please try again."), done, calls: calls_made };
+  if (calls_made.some((c) => WRITES.includes(c.name))) return { reply: doneText(calls_made, lang), done, calls: calls_made };
+  // Out of steps: never a bare "try again" (23 December, three times in a row). What stopped it, in the model's own plain words, or what we need.
+  const why = await ask({ model, messages: [...messages, { role: "user", content: `(system) Stop using tools. Nothing was changed. In one or two short lines in ${lang === "ar" ? "Arabic (Omani)" : "English"}, plain text: tell the admin what is missing or not possible, from the tool results above only, and ask the one thing you need. Never "try again".` }], max_tokens: 1200, temperature: 0.2, provider: { require_parameters: true } })
+    .then((r) => forWhatsApp(plainWords(String(r.choices?.[0]?.message?.content ?? "").trim()))).catch(() => "");
+  const claims = /(^|[\s،.])(تم|تمت|غيرت|عدلت|حفظت|صلحت|done|changed|updated|saved)(?![\p{L}])/iu.test(why);
+  const ok = why && !claims && !readLines(why) && !madeUpFact(why, { tools: messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")).join(" "), said: [...history.map((x) => String(x.content ?? "")), text].join(" "), customer: "", rules: rulesText });
+  return { reply: ok ? why : say("ما تم التغيير، ما فهمت بالضبط ايش أغير. قول لي أي عقار (اسمه أو رمزه) وايش تباه يصير، وأسويه لك.", "Nothing was changed: I didn't get exactly what to change. Tell me which listing (its name or code) and what it should be, and I'll do it."), done, calls: calls_made };
 }
 

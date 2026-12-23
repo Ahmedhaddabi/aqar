@@ -13,7 +13,7 @@ import { htmlToText } from "./text";
 import { type AgentDeps, agentReply, botSettings } from "./wa-agent";
 import { priceTable } from "./plans";
 import { priceMistake } from "./wa-admin-plans";
-import { ADMIN_READS, adminAssistant, contactValue, listingDescription, listingPrice, pauseEnd, pauseLater, runAdminTool } from "./wa-admin";
+import { ADMIN_READS, adminAssistant, contactValue, farMove, listingDescription, listingPrice, pauseEnd, pauseLater, placeSent, runAdminTool } from "./wa-admin";
 
 type Check = { name: string; ok: boolean };
 export type ScenarioResult = { id: string; title: string; turns: { customer: string; reply: string; tools: string[]; photos: number; status: string }[];
@@ -135,6 +135,13 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
     const next = listingPrice(p, input);
     return "error" in next ? next : { ok: true, simulated: true, code: p.code, was: p.rentPrice ?? p.salePrice, rent: next.rentPrice ?? p.rentPrice, sale: next.salePrice ?? p.salePrice, customers_now_fitting: 0, list: [] };
   };
+  /** The link is really opened and its point really read; only the listing stays as it is. */
+  const tryPlace = async (input: Record<string, unknown>, said?: string) => {
+    const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = upper(${String(input.code)})`), place = await placeSent(said ?? "");
+    if ("error" in place) return place;
+    const far = input.admin_confirmed === true ? null : farMove(p, place.point);
+    return far ? { error: far } : { ok: true, simulated: true, code: p.code, map_link_now: `https://www.google.com/maps?q=${place.point.join(",")}`, page: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}`, note: "Tell the admin it is changed and give map_link_now so they can check it." };
+  };
   const tryText = async (input: Record<string, unknown>, said?: string) => {
     const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = upper(${String(input.code)})`);
     const next = listingDescription(p, input, said);
@@ -181,6 +188,7 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
       ? { error: `No listing with code "${input.code}". Find the code with our_listings first.` }
       : name === "save_answer" ? keep(input)
       : name === "set_listing_price" ? await tryPrice(input)
+      : name === "set_listing_location" ? await tryPlace(input, said)
       : name === "edit_listing" ? await tryText(input, said)
       : name === "create_listing" && (!input.kind || !(Number(input.price) > 0)) ? { error: "kind and price are needed" }
       : name === "add_photos" ? { error: "No new photos from this admin in the last hour, so nothing was added. Ask them to send the photos here first, then say which listing they are for." }

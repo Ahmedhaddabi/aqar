@@ -15,8 +15,10 @@ export const slugify = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/
 
 /** (lat, lng) from a pasted Google Maps link, or null. */
 export function coordsFromLink(url: string): [number, number] | null {
-  const patterns = [/@(-?\d+\.\d+),(-?\d+\.\d+)/, /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/,
-    /[?&](?:q|query|ll|destination)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/, /\/place\/(-?\d+\.\d+),(-?\d+\.\d+)/];
+  // (The place's own pin first; "@…" is only where the view is centred.)
+  const patterns = [/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/, /\/(?:search|place)\/(-?\d+\.\d+)(?:,|%2C)[+\s]*(-?\d+\.\d+)/,
+    /@(-?\d+\.\d+),(-?\d+\.\d+)/,
+    /[?&](?:q|query|ll|destination)=(-?\d+\.\d+)(?:,|%2C)[+\s]*(-?\d+\.\d+)/];
   for (const pattern of patterns) {
     const m = pattern.exec(url);
     if (m) {
