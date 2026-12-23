@@ -1204,6 +1204,15 @@ const ASKS_TEAM = (t: string) => (PROMISES_TEAM.test(t) && /(الفريق|فري
 const HANDS_OVER = /(أحولك|احولك|بحولك|نحولك|حولتك|حوّلتك|حولنا المحادثة|حوّلنا المحادثة|بيتواصل معك (موظف|زميل)|يكلمك (موظف|زميل)|(transfer|connect|pass)(ring)? you to|a colleague will (reply|contact|call))/i;
 /** The customer asks for a person. */
 // ("هي موظفة" / "انا موظف" describes who will live there: a bare "موظف" asks for a person only as the whole message.)
+/** The text with every link blanked out, same length: the dots and "?" inside a link end no sentence and ask nothing. */
+export const noLinks = (t: string) => t.replace(/https?:\S+/g, (m) => "x".repeat(m.length));
+/** The model's own words first, then these lines, then its closing question ("what's your budget?"). Never cuts a link. */
+export function beforeQuestion(text: string, lines: string, intro: string) {
+  const t = text.trim(), plain = noLinks(t), fq = plain.search(/[؟?]/);
+  const at = fq < 0 ? t.length : Math.max(plain.lastIndexOf(".", fq), plain.lastIndexOf("!", fq), plain.lastIndexOf("\n", fq)) + 1;
+  const head = t.slice(0, at).trim(), q = t.slice(at).trim();
+  return [head ? `${head}\n${lines}` : `${intro}\n${lines}`, q].filter(Boolean).join("\n\n");
+}
 /** The reply expects an answer from the customer, or says we are here. */
 export const KEEPS_TALKING = /[؟?]|(?<![\p{L}])(قول لي|خبرني|عطني|[اأ]نا (معك|هني|هنا|موجود))(?![\p{L}])|\b(tell me|let me know|i'?m here)\b/iu;
 const WANTS_HUMAN = /(ابي|أبي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|ودي|ممكن|خلني|كلمني|بغيت)\s*(اكلم|أكلم|احاكي|أحاكي|اتكلم مع|أتكلم مع|اتواصل مع|أتواصل مع)?\s*(مع\s+)?(موظف|شخص|انسان|إنسان|بشر|احد من الفريق|أحد من الفريق|مسؤول|المسؤول|المدير)(?![ةاه\p{L}])|\b(talk|speak|chat) (to|with) (a |an )?(human|person|agent|someone|staff|real)|\bhuman (agent|please)\b|^\s*(موظف|موظفة|المسؤول|المدير|شخص حقيقي|real person|human)\s*[؟?!.]*\s*$|(?<![\p{L}])(شخص حقيقي|real person)(?![\p{L}])/iu;
@@ -2539,7 +2548,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
           .test(ownLines.replace(/(nearby|close|near)\s+(areas?|options?|listings?|places)|(other\s+)?areas?\s+(nearby|close by)|(مناطق|خيارات|عقارات)\s+(ثانية\s+)?قريب\S*/gi, ""));
         // With the listings already in front of it, a property answer without a tool call is fine as long as every fact
         // checks out; only play-acting a search still counts.
-        const fakeSearch = madeUp || (!ctx.looked && ((!catalog.list.length && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || ACTS_OUT.test(text) || (SAYS_CHECKING.test(text) && !ASKS_THEM.test(text) && !ASKS_TEAM(text) && !/[؟?]/.test(text)) || (!catalog.list.length && /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text))))
+        const fakeSearch = madeUp || (!ctx.looked && ((!catalog.list.length && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || ACTS_OUT.test(text) || (SAYS_CHECKING.test(text) && !ASKS_THEM.test(text) && !ASKS_TEAM(text) && !/[؟?]/.test(noLinks(text))) || (!catalog.list.length && /(ر\.ع|ريال|OMR|\/properties\/|\/map\?)/i.test(text))))
           // Surroundings ("near the main road and a hypermarket") are only known from property_details' "nearby".
           || nearMadeUp
           // A reply that is only "one moment, I'll check" (nothing follows it in WhatsApp).
@@ -3170,17 +3179,13 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const namedPlace = places.some((p) => p.length >= 3 && (hasPlace(ask, p.toLowerCase()) || hasPlace(ask, p.toLowerCase().replace(/^(al[- ]|ال)/, ""))));
     const countsRooms = /(كم|عدد)\s*(عدد\s*)?(فيها\s*|فيه\s*)?(من\s*)?(ال)?(غرف|حمام|دور)|how many (bed|bath)?rooms?|number of (bed|bath)?rooms?/i.test(ask);
     const saysNone = good && NONE_SUCH.test(text);
-    if (fits.length && !countsRooms && !saysNone && /[؟?]/.test(text) && !ASKS_TEAM(text) && !ctx.used?.includes("ask_team") && !namedPlace) {
+    if (fits.length && !countsRooms && !saysNone && !ctx.booked && !ctx.bookedAt && /[؟?]/.test(noLinks(text)) && !ASKS_TEAM(text) && !ctx.used?.includes("ask_team") && !namedPlace) {
       const lines = fits.slice(0, 5).map((l) => {
         const rent = l.purpose.startsWith("rent"), price = Number(l.priceOMR ?? 0).toLocaleString("en-US");
         return lang === "ar" ? `- ${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""} بـ ${price} ريال${rent ? " بالشهر" : ""}:\n${l.link}`
           : `- ${l.type} for ${rent ? "rent" : "sale"}${l.area ? ` in ${l.area}` : ""}: ${price} OMR${rent ? " a month" : ""}\n${l.link}`;
       }).join("\n");
-      // The model's own words first, the list, then its closing question ("what's your budget?").
-      const t = text.trim(), fq = t.search(/[؟?]/);
-      const qAt = fq < 0 ? t.length : Math.max(t.lastIndexOf(".", fq), t.lastIndexOf("!", fq), t.lastIndexOf("\n", fq)) + 1;
-      const head = t.slice(0, qAt).trim(), q = t.slice(qAt).trim();
-      text = head ? `${head}\n${lines}\n\n${q}` : `${lang === "ar" ? "هذا اللي عندنا الحين:" : "Here's what we have right now:"}\n${lines}\n\n${q}`;
+      text = beforeQuestion(text, lines, lang === "ar" ? "هذا اللي عندنا الحين:" : "Here's what we have right now:");
       (ctx.guard ??= []).push(`asked for ${kinds[0]}, reply had no listings ← ${text.slice(0, 80)}`);
     }
   }
@@ -3228,7 +3233,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       || !!ctx.nearest?.length || placeNames.some((names) => names.some((n) => n.length >= 3 && hasPlace(phrase.toLowerCase(), n.toLowerCase()))) || /^(ال)?(شغل|دوام|عمل|بيت|أهل|اهل|عائل|my |work)/i.test(phrase);
     const words = phrase.split(/\s+/).map((w) => w.replace(/^(ال|al-?)/i, "").toLowerCase()).filter((w) => w.length >= 3);
     const listed = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()));
-    if (v2 && text && !ctx.handedOver && phrase && !isArea && words.length && listed.length >= 2) {
+    // (A place we have on the map, with the real distances already in the reply, needs no "our listings don't say".)
+    const measured = landmarksNamed(phrase).length > 0 && /\d\s*(كم|كيلو|km\b)/i.test(LATIN(noLinks(text)));
+    if (v2 && text && !ctx.handedOver && phrase && !isArea && !measured && words.length && listed.length >= 2) {
       const near: string[] = [];
       for (const l of listed) {
         const t = `${await aboutOf(l)} ${JSON.stringify((l as { nearby?: unknown }).nearby ?? "")}`.toLowerCase();
@@ -3654,7 +3661,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   }
   // Handed over on the model's own idea while the reply goes on talking ("what are you looking for?", "I'm here"): the team is
   // told, but the agent stays, or the customer answers into silence. Only a wish for a person, or a reply that ends it, pauses.
-  if (v2 && ctx.handedOver && ctx.used?.includes("handover") && KEEPS_TALKING.test(text) && !WANTS_HUMAN.test(ctx.lastAsk ?? "") && !HANDS_OVER.test(text)) {
+  if (v2 && ctx.handedOver && ctx.used?.includes("handover") && KEEPS_TALKING.test(noLinks(text)) && !WANTS_HUMAN.test(ctx.lastAsk ?? "") && !HANDS_OVER.test(text)) {
     await tellStaff(ctx, "wa_handover", `${contact.name} may need a person: ${ctx.handedOver}`.slice(0, 200), `wa_hand:${lastIn.id}`);
     (ctx.guard ??= []).push("team told, agent stays in the chat");
     ctx.handedOver = null;

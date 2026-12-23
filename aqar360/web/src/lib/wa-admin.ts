@@ -131,7 +131,7 @@ const TOOLS: Tool[] = [
   { name: "customer_requests", description: "Open requests from customers looking for a property: how many, and who (request number, customer, type, area, budget, bedrooms). For 'how many are looking for a flat in Bausher?'. All filters optional.",
     parameters: obj({ purpose: { type: "string", enum: ["rent", "sale", "any"] }, kind: { type: "string" }, area: { type: "string" } }) },
   { name: "customer_chats", description: "What customers wrote on WhatsApp lately and what was answered (by the agent or a colleague), newest chat first. For 'what did you tell the last customer?', 'what did Said ask?', 'show me today's chats'. customer: part of a name or phone number, only if the admin names one.",
-    parameters: obj({ customer: { type: "string" }, chats: { type: "integer", description: "how many chats, 1 to 5 (default 1)" } }) },
+    parameters: obj({ customer: { type: "string" }, chats: { type: "integer", description: "how many chats, 1 to 5 (default 1)" }, today_only: { type: "boolean", description: "true for \"today's chats\": only customers who wrote today" } }) },
   { name: "recent_changes", description: "The change log: what was changed in the system, when, and by whom (staff on the website admin, or by WhatsApp). For 'what changed today?', 'who changed the price?'.",
     parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
   { name: "market_prices", description: "Prices in an area from other sites (Market Radar, last 30 days) next to our own listings: count, lowest, average, highest.",
@@ -613,10 +613,11 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       ...(areaId ? { also_open_to_any_area: rows.filter(({ r }) => !r.areaIds.length).length } : {}), note: "Only registered requests that are still open; people who only chatted are not counted." };
   }
   if (name === "customer_chats") {
-    const who = String(input.customer ?? "").trim(), digits = who.replace(/\D/g, ""), many = Math.min(5, Math.max(1, Number(input.chats) || (who ? 3 : 1)));
+    const who = String(input.customer ?? "").trim(), digits = who.replace(/\D/g, ""), many = Math.min(5, Math.max(1, Number(input.chats) || (who ? 3 : input.today_only === true ? 5 : 1)));
+    const today = input.today_only === true ? new Date(Date.parse(`${muscatDay(new Date())}T00:00:00Z`) - OFFSET) : null;
     const admins = (await adminPhones()).map((a) => `+${a.phone}`);
     const found = await db.select({ id: contacts.id, name: contacts.name, phone: contacts.phone, at: sql<number>`max(${waMessages.id})` }).from(waMessages).innerJoin(contacts, eq(contacts.id, waMessages.contactId))
-      .where(and(eq(waMessages.direction, "in"), admins.length ? notInArray(contacts.phone, admins) : undefined, sql`${contacts.phone} not like '+96800%'`,
+      .where(and(eq(waMessages.direction, "in"), today ? gte(waMessages.createdAt, today) : undefined, admins.length ? notInArray(contacts.phone, admins) : undefined, sql`${contacts.phone} not like '+96800%'`,
         who ? or(ilike(contacts.name, `%${who.replace(/[%_\\]/g, "")}%`), digits.length >= 4 ? like(contacts.phone, `%${digits}%`) : undefined) : undefined))
       .groupBy(contacts.id).orderBy(desc(sql`max(${waMessages.id})`)).limit(many * 2);
     // (One person saved twice under the same number is one customer.)
@@ -895,6 +896,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - The phone, WhatsApp, email and social links on the website: set_website_contact (website_contact shows them). Do it only when they say what to change; then tell them what the site shows now.
 - Asked to write an advert, a caption or a message about a listing: write it, ready to copy, from that listing's own text and price only (our_listings with its code), with its link. You cannot post it anywhere yourself.
 - They say a listing is sold or rented and it is not listed for that (the flat is for rent, "الشقة انباعت"): change nothing, ask in one line whether they mean it is rented, and name the listing.
+- What they ask for is already so ("الشقة رجعت فاضية" and it already shows as available): say that in one line, name the listing, change nothing. When only one of our listings is of the kind they name, it is that one: never ask which.
 - Before you say a policy, answer or refund rule is not written or not kept, look in saved_answers.
 - Several people can be admin, each from their own number. Admin numbers are added or removed only in the CRM by a signed-in manager: WhatsApp page, Agent settings, Admin WhatsApp numbers. If asked to add or remove one here, say that.
 - The agent's fixed safety rules (no invented listings or prices, privacy, language) cannot be changed from here; say so if asked.
