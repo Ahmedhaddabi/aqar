@@ -125,6 +125,12 @@ try {
     const asks = await says("اي عقار عليه اكثر مشاهدات", null, { chat: async () => ({ choices: [{ finish_reason: "stop", message: q++ === 0 ? { content: null, tool_calls: [{ id: "v1", type: "function", function: { name: "our_listings", arguments: "{}" } }] } : { content: "أكثر واحد عليه مشاهدات المحل، والباقي ما فتحت صفحتهم من يوم نشرت." } }] }) as ChatResponse });
     check("a question answered from the listings is never turned into 'nothing was changed'", /المحل/.test(String((asks.result as { reply?: string }).reply ?? "")), asks.result);
   }
+  {
+    // Nothing on the day asked for is not "nothing coming": what comes next is in the answer.
+    const today = new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 10);
+    const none = await runAdminTool("list_viewings", { day: today }, { contactId: cust } as never) as { viewings: unknown[]; next_after_that?: { id: number }[] };
+    check("no viewing today still tells the next one", none.viewings.length === 0 && !!none.next_after_that?.some((v) => v.id === visit.id), none);
+  }
   await change("انقل معاينة سالم إلى الساعة 5 العصر", { name: "move_viewing", input: { viewing_id: visit.id, new_time: `${day} 17:00` } }, (r) => r.some((x) => x.lines.length === 1 && x.lines[0].from !== x.lines[0].to) && text(r, "Salim"));
   {
     const on = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"], d = at(3, 10).getUTCDay();

@@ -161,7 +161,7 @@ const TOOLS: Tool[] = [
     parameters: obj({ code: { type: "string" }, admin_confirmed: { type: "boolean" } }, ["code", "admin_confirmed"]) },
   { name: "our_listings", description: "AQAR's own listings with code, type, area, rent/sale price, status, photos, how often their page was opened on the website, and link. Filters optional. The ONLY source for naming listings or prices.",
     parameters: obj({ purpose: { type: "string", enum: ["rent", "sale", "any"] }, code: { type: "string", description: "one listing, with its full text" }, kind: { type: "string" }, area: { type: "string" }, include_unpublished: { type: "boolean" } }) },
-  { name: "numbers", description: "Counts for today, this week or this month: new requests (rent / buy), viewings, WhatsApp chats, waiting questions, listings available; for today also how many replies the agent sent and has left.",
+  { name: "numbers", description: "Counts for today, the last 7 days (week) or since the 1st of this month (month): new requests (rent / buy), viewings, WhatsApp chats, waiting questions, listings available; for today also how many replies the agent sent and has left.",
     parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
   { name: "company_money", description: "The company's own money from the CRM's invoices, payments and expenses: income received, spent, profit, still owed by customers. For 'how much did we make this month?', 'what did we spend?', 'who still owes us?' (total only). Not the rents or prices of the listings (our_listings).",
     parameters: obj({ period: { type: "string", enum: ["today", "this_month", "last_month", "this_year"] } }, ["period"]) },
@@ -420,7 +420,13 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       .leftJoin(contacts, eq(activities.contactId, contacts.id)).leftJoin(properties, eq(activities.propertyId, properties.id))
       .where(and(eq(activities.type, "viewing"), eq(activities.done, false), gte(activities.dueAt, from), lt(activities.dueAt, to)))
       .orderBy(asc(activities.dueAt)).limit(30);
-    return { viewings: rows.map(({ a, c, p }) => ({ id: a.id, time: showDay(a.dueAt!), customer: c?.name ?? "", property: p?.code ?? "" })) };
+    // One day or a period was asked: what comes after it is said too, so "none today" is never told as "none coming".
+    const later = day || date(input.to) ? await db.select({ a: activities, c: contacts, p: properties }).from(activities)
+      .leftJoin(contacts, eq(activities.contactId, contacts.id)).leftJoin(properties, eq(activities.propertyId, properties.id))
+      .where(and(eq(activities.type, "viewing"), eq(activities.done, false), gte(activities.dueAt, new Date(Math.max(to.getTime(), Date.now())))))
+      .orderBy(asc(activities.dueAt)).limit(3) : null;
+    const row = ({ a, c, p }: (typeof rows)[number]) => ({ id: a.id, time: showDay(a.dueAt!), customer: c?.name ?? "", property: p?.code ?? "" });
+    return { viewings: rows.map(row), ...(later ? { asked_for: day ?? `${String(input.from ?? "today")} to ${String(input.to)}`, ...(later.length ? { next_after_that: later.map(row) } : { after_that: "no viewing booked" }) } : {}) };
   }
   if (name === "book_viewing") {
     const who = String(input.customer ?? "").trim(), at = muscatMoment(String(input.time));
@@ -685,7 +691,8 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
   if (name === "numbers") {
     const days = input.period === "month" ? 30 : input.period === "week" ? 7 : 0;
     const today = new Date(Date.parse(`${muscatDay(new Date())}T00:00:00Z`) - OFFSET);
-    const from = new Date(today.getTime() - days * 86_400_000);
+    // "This month" is since the 1st.
+    const from = input.period === "month" ? new Date(Date.parse(`${muscatDay(new Date()).slice(0, 7)}-01T00:00:00Z`) - OFFSET) : new Date(today.getTime() - days * 86_400_000);
     const n = sql<number>`count(*)::int`;
     const admins = (await adminPhones()).map((a) => `+${a.phone}`);   // the admins' own chats are no customers
     const [[reqs], [rentReqs], [viewings], [chats], [waiting], [listings]] = await Promise.all([

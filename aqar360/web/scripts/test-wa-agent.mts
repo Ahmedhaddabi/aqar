@@ -1056,6 +1056,22 @@ try {
     check("'book the first one' after real times: booked in code", t1.status === "sent" && /حجزت لك معاينة/.test(t2.text ?? ""), JSON.stringify({ t1: t1.text?.slice(0, 80), t2: t2.text }));
   }
   {
+    // Times listed, "4" (none is at four), our list of free days at four, "the first": booked at once, without the model.
+    const ph = "+96890000177";
+    const a = await customerSays(ph, `ابا اشوف ${tag}-A3`);
+    made.contacts.push(a.contactId);
+    await agentReply(a.contactId, a.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A3`, all: true } }] }),
+      (req) => ({ text: `أقرب المواعيد الفاضية للمعاينة لـ ${tag}-A3:\n${((lastToolResults(req)[0]?.times ?? []) as { time: string; say: string }[]).filter((t) => new Date(new Date(t.time).getTime() + 4 * 3_600_000).getUTCHours() < 12).slice(0, 2).map((t, i) => `${i + 1}. ${t.say}`).join("\n")}` })]) });
+    let asked = 0;
+    const count = () => { asked++; return { text: "الموعد فاضي. أكده لك الحين؟" }; };
+    const four = await customerSays(ph, "4");
+    const t4 = await agentReply(a.contactId, four.messageId, { waitMs: 0, chat: fakeAi([count, count, count]) });
+    const first = await customerSays(ph, "الاول");
+    const t5 = await agentReply(a.contactId, first.messageId, { waitMs: 0, chat: fakeAi([count, count, count]) });
+    const visits = await db.select().from(activities).where(and(eq(activities.contactId, a.contactId), eq(activities.type, "viewing")));
+    check("'4', then 'the first' of the free days at four: booked at once", /الساعة 4 فاضية/.test(t4.text ?? "") && /حجزت لك معاينة/.test(t5.text ?? "") && visits.length === 1 && new Date(visits[0].dueAt!.getTime() + 4 * 3_600_000).getUTCHours() === 16 && asked === 0, JSON.stringify({ t4: t4.text, t5: t5.text, n: visits.length, asked }));
+  }
+  {
     // 2026-12-22: asked for a day and hour, said "ok, book it", and got the first time in the list.
     const ph = "+96890000137";
     const all = (await runTool("viewing_times", { code: `${tag}-A3`, all: true }, { ...vctx, v2: true, convo: `${tag}-A3` }) as { times: { time: string }[] }).times.map((t) => t.time);

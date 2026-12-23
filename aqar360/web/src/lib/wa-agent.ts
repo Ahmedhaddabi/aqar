@@ -33,7 +33,7 @@ import { aboutPlans, availabilityReply, declinesMarketing, justTalks, linkOnce, 
 import { repeatsReply } from "./wa-agent-repeat";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer } from "./wa-agent-truth";
 import { plansText, publicPlans } from "./plans";
-import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, omaniWords } from "./text";
+import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, omaniWords } from "./text";
 import { bookForChat, cancelOnline, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
 import { adminPhones, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, type WaAdmin, parseAdmins, waReady, windowOpen } from "./whatsapp";
 
@@ -398,6 +398,8 @@ function offersNearest(text: string, nearest: NonNullable<Ctx["nearest"]>) {
  * without its own day takes the one before it in its line, or the heading's ("باكر الخميس عندنا:" then "1) 2:00 م").
  */
 /** "4" after a list of fewer than four times: the lines that are at four o'clock, or null when the number is a line's own. */
+/** How many lines of our message are a weekday with a clock time ("1. السبت، ٢٦ ديسمبر في ٤:٠٠ م"). */
+export const dayLines = (ours: string) => ours.split("\n").map((x) => LATIN(x.trim())).filter((x) => /^(?:-|•|\d+[.)-])\s*(?:ال[أا]حد|ال[إا]ثنين|الثلاثاء|ال[أا]ربعاء|الخميس|الجمع[ةه]|السبت|(?:sun|mon|tues|wednes|thurs|fri|satur)day)/iu.test(x) && /\d{1,2}:\d\d/.test(x)).length;
 export function hourPicked(ours: string, n: number): { idx: number; say: string }[] | null {
   const lines = ours.split("\n").map((x) => x.trim()).filter((x) => timesIn(x).length === 1 && /^(?:-|•|[\d٠-٩]+[.)-])\s*\S/.test(x)).map((x, idx) => ({ idx, say: x.replace(/^(?:-|•|[\d٠-٩]+[.)-])\s*/, "") }));
   if (!lines.length || n <= lines.length) return null;
@@ -927,7 +929,7 @@ export const DEFAULT_INSTRUCTIONS = `من نحن:
 
 الأسعار والتفاوض:
 - السعر من الإعلان بالريال العماني (الإيجار شهري). لا تذكر أن السعر قابل للتفاوض من نفسك. إذا طلب العميل تخفيضًا: اسأله عن السعر الذي يناسبه، ثم أرسله للفريق (ask_team) دون وعد بالقبول.
-- العمولة: لا يدفع المستأجر عمولة عادةً. عمولة المشتري تختلف حسب العقار؛ إذا سُئلت اسأل الفريق.
+- العمولة: المستأجر ليس عليه عمولة في العادة. عمولة المشتري تختلف حسب العقار؛ إذا سُئلت اسأل الفريق.
 - تملك الأجانب: لا تضمن الأهلية؛ اسأل الفريق.
 
 البحث والترشيح:
@@ -2253,7 +2255,9 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     const ours = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
     // A list of times however it was headed ("أوقات متاحة للمعاينة", "free slots"): at least two clock times beside a day.
     const listed = /(المواعيد|مواعيد|viewing times|free times|available viewing)/i.test(ours)
-      || (/(معاين|أوقات|اوقات|viewing|slot|times)/i.test(ours) && timesIn(ours).length >= 2);
+      || (/(معاين|أوقات|اوقات|viewing|slot|times)/i.test(ours) && timesIn(ours).length >= 2)
+      // ("4 is free on these days: 1. Saturday 26 December at 4:00 …": lines of a day and an hour are a list of times.)
+      || dayLines(ours) >= 2;
     if (!listed || /(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|reschedule|postpone)/i.test(ask)) return null;
     const ORD: [RegExp, number][] = [[/(اول|أول|الأول|الاول|first|1st|earliest|أقرب|اقرب)/i, 0], [/(ثاني|الثاني|second|2nd)/i, 1], [/(ثالث|الثالث|third|3rd)/i, 2], [/(رابع|الرابع|fourth|4th)/i, 3], [/(خامس|الخامس|fifth|5th)/i, 4], [/(سادس|السادس|sixth|6th)/i, 5]];
     const words = ask.trim().split(/\s+/).filter(Boolean).length;
@@ -4234,7 +4238,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if (lang === "en" && /^\s*تم\s*[—–،,.!-]*\s*[A-Za-z]/.test(text)) text = text.replace(/^\s*تم\s*[—–،,.!-]*\s*/, "").replace(/^[a-z]/, (c) => c.toUpperCase());
   // (The mark on a shortened listing text is for the model, with the half sentence before it.)
   text = text.replace(/[^\n•.]*…?\s*\(more in property_details\)/g, "").trim();
-  text = inOneLanguage(fixWeekdays(greetingFirst(omaniWords(noPetNames(askedNotChecked(forWhatsApp(text)))))), lang);
+  text = inOneLanguage(fixWeekdays(greetingFirst(omaniWords(noPetNames(plainNegation(askedNotChecked(forWhatsApp(text))))))), lang);
   if (v2 && lang === "ar" && text) text = salamBack(ctx.lastAsk ?? "", text);
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
