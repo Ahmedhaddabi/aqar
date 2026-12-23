@@ -202,6 +202,12 @@ const HOLE_ONE = /\{\s*[A-Za-z][\w.-]*\s*\}/;
 const HOLE = /\{\s*([A-Za-z][\w.-]*)\s*\}/g;
 /** What {id} becomes: its value, or what stands after the colon of a short line of a listing's text ("Monthly income: 1,450"). */
 const valueOf = (s?: Source) => s?.value ?? (/\.t\d+$/.test(s?.id ?? "") ? /^its text says: [^:：]{2,60}[:：]\s*([^:：]{1,40})$/.exec(s!.text)?.[1].replace(/[.،]\s*$/, "") : undefined);
+/** The women's room named to a man or a family who never asked for a room: the listing's code. */
+export const notForThem = (said: string, lines: Line[], by: Map<string, Source>): string | undefined => {
+  if (!/(?<![\p{L}])(?:[أا]نا\s+(?:رجال|رجل|شاب|ولد)|عزوبي|[أا]عزب|عا?[ئي]ل(?:[ةه]|تي|تنا)|زوجتي|حرمتي|[أا]طفالي|عيالي)(?![\p{L}])|\b(?:i'?m a (?:man|bachelor|guy)|bachelor|my (?:wife|family|kids)|family of)\b/iu.test(said)
+    || /غرف[ةه](?!\s*نوم)|(?<![\p{L}])(?:[أا]خت|بنت|طالب|موظف|سكن طالبات)[\p{L}]*|[أا]ي\s+شي|\b(?:rooms?(?!s)|sister|daughter|student|anything)\b/iu.test(said)) return undefined;
+  return [...new Set(lines.filter((l) => l.k === "fact").flatMap((l) => sourcesOf(l, by).map((s) => s.code)))].find((c): c is string => !!c && WOMEN.test(by.get(`${c}.who`)?.text ?? ""));
+};
 /** The line with its values filled in. */
 export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (all, id: string) => valueOf(by.get(id)) ?? all)
   // (The same day and hour twice in a row: said once.)
@@ -211,7 +217,8 @@ export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (a
   .replace(/(?<![\p{L}])(تفضل[ي]?|[أا]كيد|حياك الله|حيّاك الله)([،,]?\s+)[أا]سولف(?![\p{L}])/gu, "$1$2سولف")
   .replace(/لل(سبت|أحد|اثنين|ثلاثاء|أربعاء|خميس|جمعة)[،,]?\s+(?=ال\1)/gu, "إلى ")
   // ("About 8% about 8%": the writer's words and the value filled in.)
-  .replace(/(?<!\S)((?:\p{L}+ )?[^\s]*\d[^\s]*) \1(?!\S)/gu, "$1")
+  .replace(/(?<!\S)((?:\p{L}+ )?[^\s]*\d[^\s]*) \1(?![^\s.,،؟!])/gu, "$1")
+  .replace(/(?<![\p{L}])وتبلغك(?= [أا]ول ما)/gu, "ونبلغك")
   // ("1.8 km (about 1.8 km)": once.)
   .replace(/(?<![\d.,])(\d[\d.,]*)\s*(\p{L}+)\s*\((?:(?:حوالي|تقريب[\p{L}\p{M}]*|about|approx\p{L}*\.?)\s*)?\1\s*\2(?:\s*تقريب[\p{L}\p{M}]*)?\)/gu, "$1 $2").replace(/والمسافة مستقيمة/g, "بخط مستقيم")
   // (Nobody says "it is 1789 metres away".)
@@ -682,7 +689,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     const text = lines.map((l) => filled(l, by)).join("\n"), extra = deps.extra(text, lines);
     // (A greeting back, a thank you: nothing in it to check, nothing asked.)
     const idle = lines.every((l) => l.k === "talk" && !l.s.length && !/\d/.test(l.t) && !lineFault(l, by, okTools, customer)) && input.latest.trim().length < 25 && !/[؟?]/.test(input.latest);
-    const { bad, missed: left } = idle ? { bad: new Map<number, string>(), missed: [] as string[] } : await timed("read", judge(lines, by, okTools, input, deps, guard, only)), missed = [...left, ...extra, ...unsaidWhom(lines).map((c) => `${c} is not for everyone: say who it is for {source ${c}.who: ${by.get(`${c}.who`)!.text.slice(0, 120)}}`)];
+    const { bad, missed: left } = idle ? { bad: new Map<number, string>(), missed: [] as string[] } : await timed("read", judge(lines, by, okTools, input, deps, guard, only)), missed = [...left, ...extra, ...[notForThem(input.turns.filter((t) => t.role === "user").slice(-4).map((t) => t.content).join("\n"), lines, by)].filter(Boolean).map((c) => `${c} is for women only and they are not: leave it out`), ...unsaidWhom(lines).map((c) => `${c} is not for everyone: say who it is for {source ${c}.who: ${by.get(`${c}.who`)!.text.slice(0, 120)}}`)];
     if (!best || bad.size * 2 + missed.length < best.bad.size * 2 + best.missed.length) best = { lines, bad, missed };
     if (!bad.size && !missed.length) break;
     // (After a quarter of a minute the customer has waited enough: what is right goes, what is not stays out.)
@@ -710,6 +717,8 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   const unknown = out.filter((l) => l.k === "unknown" || l.k === "team");
   // A dropped line that nobody asked for just goes; only when the question stays open does the customer hear that we are asking.
   if (dropped.length && !unknown.length && out.some((l) => l.k !== "talk" && l.t.replace(HOLE, "").trim().length > 3)) { const v = await readBy(out, by, input, deps); if (v && !v.missed.length) dropped.length = 0; }
+  // (We ask back which property they mean: that is the open point, nothing for the team yet.)
+  if (dropped.length && !unknown.length && out.some((l) => /(?:قول|خبر)(?:ي|ني)?\s*(?:لي\s+)?(?:أي|اي)\s+(?:عقار|وحد|شق|فيل|محل|غرف)|\bwhich (?:property|one|listing|flat|villa)\b/iu.test(l.t))) dropped.length = 0;
   const code = [...unknown, ...dropped.map(([i]) => best!.lines[i]), ...out].flatMap((l) => sourcesOf(l, by).map((s) => s.code)).find(Boolean);
   if (unknown.length || dropped.length) {
     const topics = [...new Set([...unknown.map((l) => l.topic!), ...dropped.map(([i]) => best!.lines[i].topic ?? "").filter(Boolean)])];

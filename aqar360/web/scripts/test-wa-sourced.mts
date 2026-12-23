@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -61,6 +61,9 @@ check("a distance is said in km from 1000 m up; a land size stays in metres", fi
 { const m = new Map<string, Source>([...by, ["R1", { id: "R1", text: "إيجار شهر مقدمًا + 11 شيكًا للأشهر المتبقية + شيك إضافي رقم 12 لتغطية التلف الناتج عن سوء الاستخدام" }]]), f = (t: string) => lineFault(L(t, ["R1"]), m, new Set(), "");
   check("cheque 12 is against damage, never for maintenance, and is not left hanging", !!f("أول شهر مقدم وبعدها 11 شيك إيجار وشيك رقم 12 للصيانة عند الخروج") && !f("شيك رقم 12 للتلف عند الخروج، مو للصيانة العادية") && !f("شيك رقم 12 مو للصيانة، هو للتلف") && asMessage([L("أول شهر مقدم، وبعدها 11 شيك إيجار وشيك رقم 12.", ["R1"])], m, [], "") === "أول شهر مقدم، وبعدها 11 شيك إيجار وشيك رقم 12 للتلف عند الخروج."
     && !/الخروج/.test(asMessage([L("وبعدها 11 شيك وشيك رقم 12.", ["R1"]), L("الشيك الأخير يغطي التلف", ["R1"])], m, [], "").split("\n")[0]), [f("شيك رقم 12 مو للصيانة، هو للتلف"), asMessage([L("أول شهر مقدم، وبعدها 11 شيك إيجار وشيك رقم 12.", ["R1"])], m, [], "")]); }
+check("a figure said twice before a full stop too; 'we tell you', not 'it tells you'", filled(L("العائد حوالي 8% حوالي 8%."), by) === "العائد حوالي 8%." && filled(L("أسجل طلبك وتبلغك أول ما يتوفر شي"), by) === "أسجل طلبك ونبلغك أول ما يتوفر شي");
+{ const m = new Map([...by, ...listingSources({ ...flat, code: "AQ-3", type: "Room", priceOMR: 175 } as never, "للطالبات والموظفات فقط", "ar").map((x) => [x.id, x] as const)]), room = [L("عندنا غرفة", ["AQ-3.price"])];
+  check("the women's room is not named to a family or a man who did not ask for a room", notForThem("عايلة 5 اشخاص، وش تنصحني؟", room, m) === "AQ-3" && notForThem("انا عزوبي، ابي شقة الموالح", room, m) === "AQ-3" && !notForThem("انا رجال وابي غرفة للايجار", room, m) && !notForThem("ابا شي لاختي وعائلتي", room, m) && !notForThem("ايش عندكم", room, m) && !notForThem("عايلة 5", [L("عندنا شقة", ["AQ-1.price"])], m)); }
 check("a distance is not repeated in brackets", filled(L("تبعد حوالي 1.8 كم (تقريبًا 1.8 كم)، والمسافة مستقيمة"), by) === "تبعد حوالي 1.8 كم، بخط مستقيم", filled(L("تبعد حوالي 1.8 كم (تقريبًا 1.8 كم)، والمسافة مستقيمة"), by));
 check("the page goes with a listing the first time, once, and not again in the next reply", asMessage([L("الإيجار {AQ-1.price}"), L("فيها 2 غرف", ["AQ-1.rooms"])], by, [], "كم").match(/AQ-1/g)?.length === 1
   && !asMessage([L("فيها 2 غرف", ["AQ-1.rooms"])], by, ["https://aqar.test/ar/properties/AQ-1"], "كم غرفة").includes("http")
