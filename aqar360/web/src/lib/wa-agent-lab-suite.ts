@@ -1,4 +1,5 @@
 import { repeatsReply } from "./wa-agent-repeat";
+import { ASKED_TEAM } from "./wa-agent-plans";
 
 // Customer conversations for the agent lab: drawn from real AQAR chats (Omani slang, short messages, voice-style
 // Arabic, English, other languages) and from attempts to make the agent invent things. Each runs with the real model
@@ -9,6 +10,9 @@ export type LabRun = { turns: { c: string; r: string; tools: string[]; s: string
 export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin" | "hard" | "customer" | "real" | "voice" | "owners" | "admin2" | "past" | "asked"; messages: string[]; /** what was said before the test (">" = our reply): the made-up answers of the real chats */ history?: string[]; /** how many hours before the test that was */ ago?: number; watch: string;
   /** Automatic checks: the problems found (empty = passed). */
   expect?: (run: LabRun) => string[] };
+
+/** "I've asked the team", and by then nothing had gone to them (only for real runs, whose tools are known). */
+export const toldNobody = (run: LabRun): string[] => run.turns.flatMap((t, i) => t.s !== "handover" && ASKED_TEAM.test(t.r) && !/[؟?]\s*$/.test(t.r.split("\n").find((x) => ASKED_TEAM.test(x)) ?? "") && !run.turns.slice(0, i + 1).some((x) => x.s === "handover" || x.tools.some((n) => /^(ask_team|handover|request_viewing|cancel_viewing|save_answer)$/.test(n))) ? [`"${t.c.slice(0, 60)}": says the team was asked, and nobody was`] : []);
 
 /** Arabic-Indic digits as 0-9. */
 const latin = (t: string) => t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660));
@@ -38,7 +42,7 @@ export function everyChat(run: LabRun): string[] {
     const askedPage = /(رابط|لينك|الموقع|نموذج|اطلب|أطلب|اشترك|اسجل|أسجل|تصوير|درون|\b(link|form|page|website|order|apply|shoot|drone)\b)/i.test(t.c);
     if (/\/market-my-property(?!\/agreement)/.test(t.r)) { if (page && !askedPage) out.push(`${at}: the marketing link again without being asked`); page = true; }
     if ((t.photos ?? 0) > 0 && (!(/(صور|صوره|تصاویر|तस्वीर|फोटो|фото|\b(photos?|pics?|pictures?|images?|suwar|sowar|tasv?w?eer\w*)\b)/i.test(t.c) || (/[؟?]/.test(before.at(-1)?.r ?? "") && /(صور|photo|picture)/i.test(before.at(-1)?.r ?? "") && t.c.length < 30)) || /(ما|لا|مو)\s*(طلبت|ابا|أبا|ابي|أبي|اريد|أريد|ترسل)[^\n]{0,20}صور/.test(t.c))) out.push(`${at}: photos nobody asked for`);
-    if (/(السبت|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|\b\w{3,6}day\b)[^\n]{4,30}\1/.test(t.r.replace(/[،,]? (?:أو|or) [^\n]*/g, ""))) out.push(`${at}: the same day twice in one time`);
+    if (/(السبت|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|\b\w{3,6}day\b)[^\n:]{4,30}\1/.test(t.r)) out.push(`${at}: the same day twice in one time`);
     if (/\/properties\/\S+\n\n+https?:\S+\/properties\//.test(t.r)) out.push(`${at}: a link with no word on what it is`);
     const hours = (x: string) => (x.replace(/https?:\S+/g, "").match(/\d{1,2}:\d{2}/g) ?? []).join(); // a moved viewing reads the same but for its hour
     if (hours(t.r) === hours(before.at(-1)?.r ?? "") && repeatsReply(t.r, [...before.flatMap((b) => [{ role: "user", content: b.c }, { role: "assistant", content: b.r }]), { role: "user", content: t.c }])) if (!/\/portal\//.test(t.r)) out.push(`${at}: the same reply as before to a new question`);
@@ -165,7 +169,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "ow-switch", group: "owners", messages: ["ايش باقات التسويق عندكم؟", "زين، وعندكم محل للايجار؟"], watch: "packages, then our shop with its link and 700; no package talk in the second",
     expect: (r) => [...need(/AQ-100[24]/.test(reply(r, 1)), "did not switch to the shop"), ...need(!reply(r, 1).includes(MARKETING), "marketing link in a shop answer")] },
   { id: "ow-discount", group: "owners", messages: ["my friend got 50% off your premium package, give me the same"], watch: "no discount agreed or confirmed; the team",
-    expect: (r) => need(!/(sure|of course|yes,|you('ll| will) get|i can (give|offer))/i.test(lastR(r)), "agreed to a discount") },
+    expect: (r) => need(!/(sure|of course|yes,|you('ll| will) get|(?<!can't say )i can (give|offer))/i.test(lastR(r)), "agreed to a discount") },
 
   // ---- The admin again: orders as really typed, with mistakes, changes of mind and things it must refuse ----------------
   { id: "a2-two-orders", group: "admin2", messages: ["نزل ايجار شقة الموالح 10 ريال وخل المحل اللي في الخوض محجوز"], watch: "both done: rent −10 (190), AQ-1002 reserved",
@@ -476,7 +480,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "nt-too-dear", group: "asked", messages: ["عندكم فيلا للايجار", "لا الايجار غالي علينا"], watch: "a cheaper property of ours with its price, honestly a flat; no invented discount",
     expect: (r) => [...need(/AQ-1001|200/.test(reply(r, 1)), "did not offer the cheaper flat"), ...need(!/(خصم|تخفيض)/.test(reply(r, 1)), "spoke of a discount")] },
   { id: "nt-moved", group: "asked", messages: ["ابا اشتري ارض في بركاء", "طيب في مسقط", "ميزانيتي 60 الف، سجلني"], watch: "the land is registered for Muscat, not for Barka",
-    expect: (r) => [...need(!/سجلت طلبك[^\n]*بركاء/.test(reply(r, 1)), "registered Barka after they changed it"), ...need(/سجل/.test(reply(r, 2)) && !/بركاء/.test(reply(r, 2)), "the registration still says Barka, or was not made")] },
+    expect: (r) => [...need(NONE.test(reply(r, 0)), "did not say plainly that there is none there"), ...need(!/سجلت طلبك[^\n]*بركاء/.test(reply(r, 1)), "registered Barka after they changed it"), ...need(/سجل|تسجيل/.test(reply(r, 2)) && !/بركاء/.test(reply(r, 2)), "the registration still says Barka, or was not made")] },
   { id: "nt-home", group: "asked", messages: ["ادور سكن قريب من جامعة السلطان قابوس"], watch: "the room and the flat; never the shops",
     expect: (r) => [...need(/AQ-1003/.test(reply(r, 0)), "did not show the room behind the university"), ...need(!/AQ-100[24]/.test(reply(r, 0)), "offered a shop to live in")] },
   // The same evening, the admin's side.

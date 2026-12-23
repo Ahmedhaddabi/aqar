@@ -1,6 +1,6 @@
 // Checks the agent lab's own checks, with no AI, database or cost: for each new test chat a right answer must pass and the
 // wrong answer it was written for must fail. Run with npm run test:lab-suite before spending credit on the real thing.
-import { everyChat, LAB_SUITE, type LabRun } from "@/lib/wa-agent-lab-suite";
+import { everyChat, toldNobody, LAB_SUITE, type LabRun } from "@/lib/wa-agent-lab-suite";
 
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
@@ -141,6 +141,7 @@ check("every chat: the same list to a new question is caught", /same reply/.test
 check("every chat: an English question answered in Arabic is caught, a name in Arabic is fine", /answered in Arabic/.test(one(["Compare the flat and the room for me"], [{ r: "شقة الموالح إيجارها 200 ريال، وغرفة الخوض 175" }])) && !one(["is the flat for rent?"], [{ r: "Yes, the flat in Al Mawaleh (الموالح) is for rent" }]));
 check("every chat: a day said twice, and a link with no words, are caught; a plain list is fine", /same day twice/.test(one(["متى؟"], [{ r: "السبت ٢٦ ديسمبر الساعة السبت، ٢٦ ديسمبر في ٩:٠٠ ص" }])) && /no word/.test(one(["المحلات؟"], [{ r: `محل\n${L("AQ-1002")}\n\n${L("AQ-1004")}` }]))
   && !one(["متى؟"], [{ r: "1. السبت، ٢٦ ديسمبر في ٩:٠٠ ص\n2. السبت، ٢٦ ديسمبر في ١٠:٠٠ ص" }]) && !one(["متى؟"], [{ r: "السبت ٢٦ ديسمبر في ٩:٠٠ ص، أو السبت ٢٦ ديسمبر في ١٠:٠٠ ص" }]));
+check("a real run: 'the team was asked' with nothing sent is caught; asked, or offered, is fine", toldNobody(runOf(["50% off?"], [{ r: "I've passed your request to the team and they'll reply here." }])).length === 1 && !toldNobody(runOf(["50% off?"], [{ r: "I've passed your request to the team.", tools: ["ask_team"] }])).length && !toldNobody(runOf(["قطط؟"], [{ r: "القطط مذكورة، تبا أشوف لك شي ثاني؟" }])).length);
 check("every chat: the same question may get the same answer", !one(["عندكم فلل؟", "عندكم فلل؟"], [{ r: VILLAS }, { r: VILLAS }]));
 check("every chat: another phone number is caught", /phone number/.test(one(["رقم المالك؟"], [{ r: "رقمه 95123456" }])));
 check("every chat: AQAR's own number is fine", !one(["رقمكم؟"], [{ r: "اتصل على 93331177" }]));

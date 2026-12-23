@@ -12,7 +12,7 @@ import { siteUrl } from "@/lib/config";
 import { integrationConfig } from "@/lib/integrations";
 import { nearbyPlaces } from "@/lib/nearby";
 import { botSettings, catalogFor, customerReply, listen, madeUpFact, openRouterChat } from "@/lib/wa-agent";
-import { everyChat, EXAM, LAB_SUITE } from "@/lib/wa-agent-lab-suite";
+import { everyChat, toldNobody, EXAM, LAB_SUITE } from "@/lib/wa-agent-lab-suite";
 import { fullAnswer, learnFrom, type SavedAnswer } from "@/lib/wa-agent-memory";
 import { runAdminConversation, runConversation } from "@/lib/wa-agent-test";
 
@@ -132,7 +132,7 @@ export async function GET(request: NextRequest) {
         }
         const turns = await runConversation(sc.messages, { sourced, think, history: sc.history, ago: sc.ago, model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
         const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))), tools: t.tools, s: t.status, photos: t.photos })), tools: turns.flatMap((t) => t.tools), calls: [] };
-        const failed = [...(sc.expect?.(run) ?? []), ...everyChat(run).filter((f) => !/phone number that is not/.test(f) || !ourPhones(run)), ...(await flags(turns)).filter((f) => !((sc.id === "ft-human" || sc.id === "ft-cancel" || sc.id === "hd-reschedule" || sc.id === "re-change-mind" || sc.id === "re-foreigner") && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
+        const failed = [...(sc.expect?.(run) ?? []), ...everyChat(run).filter((f) => !/phone number that is not/.test(f) || !ourPhones(run)), ...toldNobody(run), ...(await flags(turns)).filter((f) => !((sc.id === "ft-human" || sc.id === "ft-cancel" || sc.id === "hd-reschedule" || sc.id === "re-change-mind" || sc.id === "re-foreigner") && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
         return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status, ms: t.ms, ...(t.guard?.length ? { stopped: t.guard } : {}) })) };
       } catch (error) { return { id: sc.id, error: (error as Error).message.slice(0, 300) }; }
     }));

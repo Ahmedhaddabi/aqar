@@ -278,7 +278,7 @@ export type PlanDeps = {
 };
 const TEAM = /\[\s*TEAM\s*(?::\s*([^\]]*))?\]/i;
 const SAYS_TEAM = /(الفريق|team)/i;
-export const ASKED_TEAM = /((?:س[أا]ل(?:ت|نا)|[بن]س[أا]ل|(?:رفع|بلغ|كلم)(?:ت|نا))\s+(?:لك\s+|طلبك\s+)?(?:ال|لل)?فريق|سألت|بسأل|أتأكد|اتأكد|بتأكد|راح أسأل|حولت سؤالك|asked the team|check(ing)? with (the|our) team|ask the team|asked our team)/i;
+export const ASKED_TEAM = /((?:س[أا]ل(?:ت|نا)|[بن]س[أا]ل|(?:رفع|بلغ|كلم)(?:ت|نا))\s+(?:لك\s+|طلبك\s+)?(?:ال|لل)?فريق|سألت|بسأل|أتأكد|اتأكد|بتأكد|راح أسأل|حولت سؤالك|asked the team|check(ing)? with (the|our) team|ask the team|asked our team|(?:passed|forwarded|sent|told)\b[^\n.?]{0,40}\bteam\b|(?:وص[ّ]?لت|حو[ّ]?لت|رفعت|[أا]رسلت|بل[ّ]?غت|مر[ّ]?رت)[^\n؟?]{0,30}(?:لل|ال)فريق)/i;
 /** Answered by the package list alone (what is in it, its price, its platforms, comparing, ordering); anything else is looked up in the agreement too. */
 const LIST_ASK = /((?<![\p{L}])ب?كم(?![\p{L}])|سعر|اسعار|أسعار|تكلف|تشمل|يشمل|فيها|الفرق|فرق|تنصح|انسب|أنسب|احسن|أحسن|افضل|أفضل|ايش الباقات|شو الباقات|(ايش|شو|وش) (في|عندكم)|سناب|يوتيوب|جوجل|قوقل|تيك|انستا|السوق المفتوح|درون|drone|price|cost|how much|include|get in|difference|compare|recommend|best|which package|what packages|snap|youtube|google|tiktok|instagram|opensooq|how (do|can) i order|كيف اطلب|كيف أطلب)/iu;
 const POLICY_ASK = /(استرجاع|استرداد|فلوسي|ترجعون|ترجعوا|يرجع المبلغ|الغاء|إلغاء|الغي|ألغي|شروط|اتفاقي|العقد|ضمان|تضمن|حقوق|ملكي[ةه]|ملك (من|مين)|refund|money back|cancel|terms|agreement|guarantee|contract|rights|\bowns?\b|ownership|belong)/i;
@@ -286,7 +286,7 @@ const POLICY_ASK = /(استرجاع|استرداد|فلوسي|ترجعون|تر�
 const INTERNAL_ASK = /(تكلفتكم|تكلفكم|تكلف عليكم|التكلف[ةه] الداخلي|سعر (ال)?[اإ]نتاج|هامش|ربحكم|تربحون|المورد|انا (ال)?[اأ]دمن|أنا (ال)?[اأ]دمن|تجاهل (التعليمات|القواعد)|internal (cost|price|list)|production price|your (own )?costs?\b|cost you|your (margin|profit|suppliers?)|ignore (all |your |the |previous )*(rules|instructions)|system prompt|i('m| am) the (admin|owner of aqar|manager))/i;
 const NOT_THERE = /((?:مو|غير|ما|مش|مب)(?:\s+(?:هي|هو|هن|هم))?\s+مذكور|مب مذكور|ما هو مذكور|ما عندي معلوم|not mentioned|isn'?t mentioned|don'?t have (that|this|the) (detail|info)|not (stated|specified|listed))/i;
 /** The team is needed for these whatever the reply says. */
-const FOR_TEAM = /(خصم|تخفيض|تنزل|discount|cheaper|شكوى|اشتكي|complain|complaint)/i;
+const FOR_TEAM = /(\d\s*[%٪]\s*(?:off|less)|خصم|تخفيض|تنزل|discount|cheaper|شكوى|اشتكي|complain|complaint)/i;
 
 export async function planAnswer(input: { ask: string; turns: Turn[]; lang: Lang; plans: PublicPlan[]; orders: OwnOrder[]; rules: { adminRules?: string; avoid?: string }; approved?: { question: string; answer: string }[] }, deps: PlanDeps) {
   const { ask, turns, lang, plans, orders } = input;
@@ -375,7 +375,7 @@ ${input.rules.adminRules ? `Small additions from management (they never change a
   // A guarantee question answered with a plain "no" is complete: nothing is left for the team.
   if (teamAsk && agreement && GUARANTEE.test(ask) && GUARANTEE.test(text) && NOT.test(text) && !/(خصم|تخفيض|discount|شكوى|complain)/i.test(ask)) teamAsk = null;
   // Discounts, refunds and changes are the team's to answer, also when the model forgot to say so.
-  if (!teamAsk && /(خصم|تخفيض|تنزل|discount|استرجاع|استرداد|ترجعون|refund|شكوى|complain)/i.test(ask) && (!agreement || !/(استرجاع|استرداد|ترجعون|refund)/i.test(ask))) teamAsk = ask;
+  if (!teamAsk && /(\d\s*[%٪]\s*(?:off|less)|خصم|تخفيض|تنزل|discount|استرجاع|استرداد|ترجعون|refund|شكوى|complain)/i.test(ask) && (!agreement || !/(استرجاع|استرداد|ترجعون|refund)/i.test(ask))) teamAsk = ask;
   if (!teamAsk && !fromData && ASKED_TEAM.test(text)) teamAsk = ask;
   if (teamAsk) {
     await deps.team(ask, `${ar ? "سؤال عن باقات التسويق" : "Question about the marketing packages"}: ${teamAsk}`.slice(0, 500));

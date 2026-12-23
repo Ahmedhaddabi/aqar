@@ -410,7 +410,7 @@ For each line decide "ok":
 Then "missed": the parts of the customer's LATEST MESSAGE that the message leaves without an answer, each in a few words. Saying it isn't mentioned and the team was asked is an answer; so is one short question that is needed first. Nothing they did not ask belongs here. An empty list when all is dealt with.
 Then "wrong_subject": true when the message talks about another property or an older question than the one the customer means now.
 Lines marked "(checked)" are only there to be read with the others: don't judge them.
-JSON only, as short as this: {"ok":[1,3],"bad":[{"n":2,"why":"<up to 12 words>","quote":"<only for a line of kind unknown or team>"}],"missed":[],"wrong_subject":false}. Every line you judge stands in "ok" or in "bad".`;
+JSON only, as short as this: {"ok":[1,3],"bad":[{"n":2,"why":"<up to 12 words>","quote":"<only for a line of kind unknown or team, or one that says we have none: the code of the listing that shows it wrong>"}],"missed":[],"wrong_subject":false}. Every line you judge stands in "ok" or in "bad".`;
 type Verdict = { bad: Map<number, string>; missed: string[]; wrong: boolean };
 
 const parse = (raw: string) => { try { return JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)) as Record<string, unknown>; } catch { return null; } };
@@ -430,6 +430,8 @@ export function proven(quote: string, line: string, data: string): boolean {
   if (q.length < 6) return false;
   return flat(data).includes(q) || (flat(line).includes(q) && !UNSURE.test(quote));
 }
+/** "We have no land there, all we have is in Muscat", resting on the list of everything alone: only a listing of ours can show it wrong. */
+const noneOnly = (l: Line) => l.k === "fact" && NOTHING.test(l.t) && l.s.includes("ALL") && l.s.every((id) => id === "ALL" || id === "YOU") && !/\d/.test(l.t);
 /** Reads each line next to its own sources. Null when the check could not run. */
 async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<SourcedInput, "rules" | "turns" | "latest" | "taught">, deps: Pick<SourcedDeps, "ask" | "model">, only?: Set<number>): Promise<Verdict | null> {
   const codes = [...new Set(lines.flatMap((l) => sourcesOf(l, by).map((s) => s.code)).filter((c): c is string => !!c))];
@@ -444,7 +446,7 @@ async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<Source
     const o = parse(res?.choices?.[0]?.message?.content ?? "");
     if (!Array.isArray(o?.lines) && !Array.isArray(o?.bad)) continue;
     const bad = new Map<number, string>();
-    for (const x of [...(Array.isArray(o!.lines) ? o!.lines : []), ...(Array.isArray(o!.bad) ? o!.bad.map((b) => ({ ...(typeof b === "object" ? b : { n: b }), ok: false })) : [])] as { n?: unknown; ok?: unknown; why?: unknown; quote?: unknown }[]) { const i = Number(x.n) - 1; if (x.ok === false && lines[i]?.t.trim() && (!only || only.has(i)) && ((lines[i].k !== "unknown" && lines[i].k !== "team") || proven(String(x.quote ?? ""), filled(lines[i], by), data))) bad.set(i, String(x.why ?? "not in its sources").slice(0, 160)); }
+    for (const x of [...(Array.isArray(o!.lines) ? o!.lines : []), ...(Array.isArray(o!.bad) ? o!.bad.map((b) => ({ ...(typeof b === "object" ? b : { n: b }), ok: false })) : [])] as { n?: unknown; ok?: unknown; why?: unknown; quote?: unknown }[]) { const i = Number(x.n) - 1; if (x.ok === false && lines[i]?.t.trim() && (!only || only.has(i)) && ((lines[i].k !== "unknown" && lines[i].k !== "team") || proven(String(x.quote ?? ""), filled(lines[i], by), data)) && !(noneOnly(lines[i]) && !by.has(`${/[A-Z]{2,6}-\d+/.exec(`${x.quote ?? ""} ${x.why ?? ""}`)?.[0]}.what`))) bad.set(i, String(x.why ?? "not in its sources").slice(0, 160)); }
     return { bad, missed: (Array.isArray(o!.missed) ? o!.missed : []).map((x) => String(x).slice(0, 120)).filter(Boolean).slice(0, 5), wrong: o!.wrong_subject === true };
   }
   return null;
@@ -625,7 +627,7 @@ export function asMessage(given: Line[], by: Map<string, Source>, before: string
   for (let i = kept.length - 1; i >= 0; i--) if (item(kept[i]) && !item(kept[i - 1]) && !item(kept[i + 1]) && kept.filter((t) => t.trim() === kept[i].trim()).length > 1) kept.splice(i, 1);
   if (kept.length > 1 && HELLO.test(kept[0]) && !HELLO_THEIRS.test(ask) && before.some((t) => HELLO.test(t.split("\n")[0]))) kept.splice(0, 1);
   // "They are all on this page 👇", some words, and only then the page: the page comes first.
-  for (let i = 0; i < kept.length - 1; i++) if (/👇\s*$/u.test(kept[i]) && !/https?:/.test(kept[i]) && !/https?:/.test(kept[i + 1])) { const at = kept.findIndex((t, j) => j > i + 1 && /^\s*https?:\S+\s*$/.test(t)); if (at > 0 && at - i <= 3 && !item(kept[i + 1]) && !kept.slice(i + 1, at).some((t) => !t.trim())) kept.splice(i + 1, 0, ...kept.splice(at, 1)); }
+  for (let i = 0; i < kept.length - 1; i++) if (/👇\s*$/u.test(kept[i]) && /(?:صفح|رابط|صور|فيديو|\b(?:page|link|photos?|videos?)\b)/iu.test(kept[i]) && !/https?:/.test(kept[i]) && !/https?:/.test(kept[i + 1])) { const at = kept.findIndex((t, j) => j > i + 1 && /^\s*https?:\S+\s*$/.test(t)); if (at > 0 && at - i <= 3 && !item(kept[i + 1]) && !kept.slice(i + 1, at).some((t) => !t.trim())) kept.splice(i + 1, 0, ...kept.splice(at, 1)); }
   // ("…, the nearest free times:" and under it "The nearest free times for the villa:": introduced once.)
   for (let i = 0; i < kept.length - 1; i++) { const m = /^(.*\S)\s*[،,.]\s*([^،,.\n]{8,60})[:：]\s*$/u.exec(kept[i]), w = m?.[2].match(/[\p{L}]{4,}/gu) ?? []; if (m && w.length > 1 && /[:：]\s*$/.test(kept[i + 1]) && w.filter((x) => kept[i + 1].includes(x)).length >= 2) kept[i] = `${m[1]}.`; }
   let n = 0;

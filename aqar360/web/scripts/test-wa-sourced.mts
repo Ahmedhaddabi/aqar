@@ -41,6 +41,12 @@ check("the page comes right under 'on this page 👇'; the same introduction is 
   const lost = asMessage([F("عندنا محلين في الخوض:", ["AQ-2.what", "AQ-4.what"]), F("محل، {AQ-2.price}", ["AQ-2.price"]), F("{AQ-2.link}", ["AQ-2.link"]), { t: "", k: "talk", s: [] }, F("{AQ-4.link}", ["AQ-4.link"])], two, [], ""), both = asMessage([F("محل ومساحة تجارية في الخوض", ["AQ-2.what", "AQ-4.what"]), F("{AQ-2.link}", ["AQ-2.link"]), F("{AQ-4.link}", ["AQ-4.link"])], two, [], "");
   check("a link standing alone gets its own words; two links under one line on both stay bare", /مساحة تجارية في الخوض، 2,000 ريال بالشهر\nhttps/.test(lost) && !/2,000/.test(both), `${lost} || ${both}`);
 }
+{ const all = new Map<string, Source>([["ALL", { id: "ALL", text: "These 2 are all: AQ-1 apartment in Mawaleh; AQ-6 villa in MSQ" } as Source], ["AQ-1.what", { id: "AQ-1.what", code: "AQ-1", text: "a flat" } as Source]]);
+  const read = async (t: string, bad: object) => (await judge([{ t, k: "fact", s: ["ALL"] }], all, new Set(), { rules: "", turns: [{ role: "user", content: "ارض في بركاء" }], latest: "ارض في بركاء" }, { model: "x", ask: (async () => ({ choices: [{ message: { content: JSON.stringify({ ok: [], bad: [{ n: 1, ...bad }], missed: [], wrong_subject: false }) } }] })) as never })).bad.size;
+  check("'we have none there' is refused only with a listing that shows it wrong",
+    (await read("للأسف ما عندنا حاليًا أراضي للبيع في بركاء", { why: "contradicts nothing" })) === 0 && (await read("للأسف ما عندنا شقق للإيجار", { why: "we do", quote: "AQ-1" })) === 1 && (await read("للأسف ما عندنا شقق", { why: "one is", quote: "AQ-99" })) === 0);
+  check("a list of what we have keeps each link under its own words", asMessage([{ t: "كلهم في الخوض 👇", k: "talk", s: [] }, { t: "محل تجاري 160 م²", k: "talk", s: [] }, { t: "https://aqar.test/x", k: "talk", s: [] }], new Map(), [], "").split("\n")[2] === "https://aqar.test/x");
+}
 { const REG = "إذا تبا، أسجل طلبك بميزانية 150 ونبلغك أول ما ينزل شي؟";
   check("the offer to register stands once in a message; a closing offer they just had is not said again word for word, a new question is",
     noEcho(["ما عندنا للبيع إلا فيلا وحدة، وإذا ما ناسبتك نقدر نسجل طلبك ونبلغك أول ما ينزل شي ثاني.", "قول لي ميزانيتك وأسجل طلبك عشان نبلغك."], []).join("|") === "ما عندنا للبيع إلا فيلا وحدة|قول لي ميزانيتك وأسجل طلبك عشان نبلغك."
