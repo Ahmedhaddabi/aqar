@@ -1044,6 +1044,39 @@ export async function factCheck(reply: string, sources: { data: string; rules: s
   return { text, removed, ...answers };
 }
 
+const JUDGE = `Two drafts (A and B) of one WhatsApp reply from AQAR (a real-estate agency in Oman) are ready. Choose the one to send to the customer.
+SOURCES (listings and tool results), RULES and the customer's own lines are the only truth. Judge the meaning of the customer's LATEST MESSAGE, not single words in it ("visa" to travel is not a visa card, "family visits" is not a property viewing).
+In this order:
+1. A draft that states a fact, price, rule, service, time or booking the SOURCES and RULES do not give, or that contradicts them, loses.
+2. The draft that really answers the LATEST MESSAGE, all of it, wins. If the answer is in the SOURCES or RULES, the draft that gives it beats one that says it is not mentioned. If it is not there, the draft that says so and that the team was asked beats one that talks about something else or repeats listing details.
+3. The draft that follows the RULES (rental policy, privacy, nothing promised) wins.
+4. Otherwise the shorter, more natural one.
+Answer with JSON only: {"best":"A" or "B","why":"<up to 8 words>"}`;
+
+/** How much of one reply is still in the other (0 to 1, the smaller side counts), links left out. */
+export function sameReply(a: string, b: string) {
+  const words = (t: string) => new Set(LATIN(t.replace(/https?:\S+/g, " ")).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1));
+  const x = words(a), y = words(b), both = [...x].filter((w) => y.has(w)).length;
+  return x.size && y.size ? Math.min(both / x.size, both / y.size) : 0;
+}
+
+/**
+ * A checked reply and what our word rules made of it: when they differ a lot, the better answer to the customer's message
+ * is chosen by meaning. Null when it could not be judged in time.
+ */
+export async function betterReply(a: string, b: string, src: { data: string; rules: string; chat: string; latest: string }, ask: (b: ChatRequest) => Promise<ChatResponse>, model: string, timeoutMs = 6_000): Promise<{ best: "A" | "B"; why: string } | null> {
+  const content = `SOURCES:\n${src.data.slice(0, 24_000)}\n\nRULES:\n${src.rules.slice(0, 16_000)}\n\nCHAT SO FAR:\n${src.chat.slice(-2_500)}\n\nLATEST MESSAGE: ${src.latest.slice(0, 1_500)}\n\nDRAFT A:\n${a}\n\nDRAFT B:\n${b}`;
+  const res = await Promise.race([
+    ask({ model, messages: [{ role: "system", content: JUDGE }, { role: "user", content }], max_tokens: 80, temperature: 0, response_format: { type: "json_object" }, provider: { require_parameters: false } }).catch(() => null),
+    new Promise<null>((done) => setTimeout(() => done(null), timeoutMs)),
+  ]);
+  const raw = res?.choices?.[0]?.message?.content ?? "";
+  try {
+    const o = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)) as { best?: unknown; why?: unknown };
+    return o.best === "A" || o.best === "B" ? { best: o.best, why: String(o.why ?? "").slice(0, 80) } : null;
+  } catch { return null; }
+}
+
 export type AgentDeps = {
   /** Stand-ins for WhatsApp's file download and the brochure reader, in tests. */
   download?: (mediaId: string) => Promise<{ data: Buffer; mime: string } | null>;
@@ -1068,6 +1101,8 @@ export type AgentDeps = {
   /** The fact check before sending on or off for this call (default: setting waAgentVerify, on unless set to false;
    * off when a test stands in for the model). */
   verify?: boolean;
+  /** The choice between the checked reply and what the word rules made of it, on or off (the agent lab compares). */
+  judge?: boolean;
 };
 /** A reply that talks about sending photos, in Arabic or English. */
 /** The reply says the team will be asked / will get back (so a question must reach the admin). */
@@ -2408,6 +2443,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   // The reply passed the fact check whole and answers what they wrote: the rewrites below that only guess the customer's
   // intent from words leave it alone.
   let good = false;
+  let checked: { text: string; photos: number } | null = null;
   const checkReply = async (text: string) => {
     // The full listing text from the database for every listing the reply names (the catalogue only has a shortened one).
     const named = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase())).map((l) => l.code).slice(0, 5);
@@ -2480,6 +2516,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         text = (bare.length < 5 ? `${line}\n${links.join("\n")}` : `${body}\n\n${line}`) + (tail ? `\n\n${tail}` : "");
       }
     } else if (fc) (ctx.guard ??= []).push(`fact-check ok (${Date.now() - t0} ms)`);
+    // What passed the check: the rules below may still improve it, but never replace it with a worse answer (see the end).
+    if (fc) checked = { text, photos: ctx.photos.length };
   }
 
   // A service or promise nothing backs (an ID card to bring, a financing department, 3D tours, "guaranteed"): that sentence goes.
@@ -3676,6 +3714,17 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const paras = text.split(/\n\s*\n/), c = paras.findIndex((p) => p.length < 110 && !/\n|https?:/.test(p.trim()) && /^\s*(تبا|تحب|تامر|ودك|أي وقت|اي وقت|would you|do you want|shall i|want me|which time)[^\n]*[؟?]\s*$/i.test(p));
     const after = c >= 0 ? paras.slice(c + 1) : [];
     if (after.length && after.every((p) => !/https?:|^\s*(-|•|\d+[.)])/m.test(p) && !/[؟?:]\s*$/.test(p))) text = [...paras.slice(0, c), ...after, paras[c]].join("\n\n");
+  }
+  // The rules above work on words, and words mislead: "can you arrange a visa" became the card-payment rule, "are family visits
+  // allowed" a list of viewing times. When they turned a checked reply into another one, the better answer is chosen by meaning.
+  if (v2 && checked && deps.judge !== false && text && !ctx.handedOver && !ctx.booked && !ctx.bookedAt && ctx.photos.length === checked.photos && sameReply(checked.text, text) < 0.6
+    && !madeUpFact(checked.text, factSrc()) && !(CLAIMS_BOOKING.test(checked.text) && !ctx.own!.some((v) => bookedAs(checked!.text, v.at) === "ok"))
+    && !(NAMES_TIMES.test(checked.text) && VIEWING_TALK.test(checked.text) && !ctx.used?.includes("viewing_times"))) {
+    const t1 = Date.now();
+    const pick = await betterReply(checked.text, text, { data: [catalogText, nearbyText, Object.values(catalog.texts).join("\n"), ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join("\n"),
+      rules: String(messages[0]?.content ?? "").replace(catalogText, "").replace(latestText, ""), chat: chatLog, latest: JSON.parse(theirLatest) as string }, ask, verifyModel || model);
+    if (pick) (ctx.guard ??= []).push(`${pick.best === "A" ? "checked reply kept over our rewrite" : "our rewrite kept"} (${pick.why}, ${Date.now() - t1} ms) ← ${(pick.best === "A" ? text : checked.text).slice(0, 260)}`);
+    if (pick?.best === "A") text = checked.text;
   }
   text = linkOnce(text, ctx.lastAsk ?? "", turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")));
   // An English reply that opens with an Arabic "تم —".

@@ -121,6 +121,21 @@ export async function GET(request: NextRequest) {
     }));
     return NextResponse.json({ model: q.get("model") || "(agent setting)", results });
   }
+  // ?c=hello|do you have flats?&c=…: up to 16 separate chats at once ("|" between one customer's messages), told in short.
+  // With as=admin they are admin chats; judge=0 leaves out the choice between the checked reply and our word rules.
+  const chats = q.getAll("c").slice(0, 16).map((x) => x.split("|").map((t) => t.trim().slice(0, 700)).filter(Boolean).slice(0, 6)).filter((x) => x.length);
+  if (chats.length) {
+    const admin = q.get("as") === "admin", model = q.get("model") || undefined, full = q.get("guard") === "1";
+    const told = await Promise.all(chats.map(async (list, i) => {
+      try {
+        const lines = admin ? (await runAdminConversation(list, { name: `Lab admin ${i}`, model })).map((t) => `> ${t.customer}\n${t.reply}\n   [${t.calls.map((c) => `${c.name} ${JSON.stringify(c.input)}`).join("; ").slice(0, 300)}]`)
+          : (await runConversation(list, { name: `Lab ${i}`, model, verify: true, judge: q.get("judge") !== "0" })).map((t) => { const g = (t.guard ?? []).filter((x) => full || !/^fact-check ok/.test(x));
+            return `> ${t.customer}\n${t.reply}\n   [${t.status === "sent" ? "" : `${t.status} `}${[...new Set(t.tools)].join(",")}${t.photos ? ` photos:${t.photos}` : ""} ${Math.round(t.ms / 1000)}s]${g.length ? ` {${g.map((x) => x.slice(0, 330)).join(" || ")}}` : ""}`; });
+        return `#${i + 1}\n${lines.join("\n")}`;
+      } catch (error) { return `#${i + 1} error: ${(error as Error).message.slice(0, 200)}`; }
+    }));
+    return new NextResponse(told.join("\n\n"), { headers: { "content-type": "text/plain; charset=utf-8" } });
+  }
   const messages = q.getAll("m").map((x) => x.slice(0, 500)).slice(0, 8);
   if (!messages.length) return NextResponse.json({ error: "pass one or more ?m=" }, { status: 400 });
   // ?as=admin: the same messages from the admin's number (write tools simulated, as in the admin suite).
