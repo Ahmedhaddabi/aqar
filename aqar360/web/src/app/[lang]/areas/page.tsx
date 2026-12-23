@@ -39,7 +39,7 @@ export default async function AreasPage({ params }: LangParams) {
                     {a.guide_slug && <Link className="btn secondary" href={`/${lang}/areas/${a.guide_slug}`}>{t.guide}</Link>}
                     <Link className="btn primary" href={`/${lang}/find-me-a-property?areas=${encodeURIComponent(a.id)}`}>
                       {t.searchHere}</Link>
-                    <Link className="btn secondary" href={`/${lang}/map?area=${encodeURIComponent(a.id)}`}>{dict.nav.map}</Link>
+                    <Link className="btn secondary" href={`/${lang}/map`}>{dict.nav.map}</Link>
                   </div>
                 </div>
               ))}

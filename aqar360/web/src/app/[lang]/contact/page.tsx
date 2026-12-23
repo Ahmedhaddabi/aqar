@@ -7,7 +7,7 @@ import { WaLogo } from "@/components/site/art";
 import { TrackedLink } from "@/components/TrackedLink";
 import { getDictionary } from "@/i18n/dictionaries";
 import { getContact, getJobs } from "@/lib/content";
-import { formatters } from "@/lib/format";
+import { formatters, showPhone } from "@/lib/format";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
 
@@ -42,7 +42,7 @@ export default async function ContactPage({ params }: LangParams) {
           )}
           {contact.phone && (
             <TrackedLink href={`tel:${contact.phone.replace(/\s/g, "")}`} event="call_click">
-              <div className="ic"><Icon name="phone" size={22} /></div><h3>{u.call}</h3><p dir="ltr">{contact.phone}</p>
+              <div className="ic"><Icon name="phone" size={22} /></div><h3>{u.call}</h3><p dir="ltr">{showPhone(contact.phone)}</p>
             </TrackedLink>
           )}
           {contact.email && (

@@ -47,7 +47,7 @@ export default async function PropertyEditor({ params, searchParams }: {
     <>
       <Head title={p ? <>{optionLabel(site, p.kind)} · <bdi>{p.code}</bdi></> : t.newProperty} back={<Back href="/admin/listings?tab=properties">{t.back}</Back>}>
         {isNew && <Link className="a-btn" href="/admin/listings/photos"><Ic name="camera" size={16} />{T.nav.photos}</Link>}
-        {p?.public && p.verified && <a className="a-btn" href={`/${lang}/map?listing=${encodeURIComponent(p.code)}`} target="_blank" rel="noreferrer"><Ic name="ext" size={16} />{t.viewOnSite}</a>}
+        {p?.public && p.verified && <a className="a-btn" href={`/${lang}/properties/${encodeURIComponent(p.code)}`} target="_blank" rel="noreferrer"><Ic name="ext" size={16} />{t.viewOnSite}</a>}
       </Head>
       {saved && <p className="a-ok">{t.saved}</p>}
       <ListingForm kind="property" t={t} checkText={T.errors.required}>

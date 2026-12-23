@@ -10,9 +10,10 @@ import { mapStyleUrl } from "@/lib/config";
 import type { Point } from "@/lib/content";
 import { loadMapLibre } from "@/lib/format";
 
-/** Small location map, loaded only when scrolled into view so the project page stays light. */
-export function LocationMap({ lang, point, label, loadingText }: {
-  lang: Locale; point: Point; label: string; loadingText: string;
+/** Small location map, loaded only when scrolled into view so the page stays light. `still`: a picture that opens the
+ *  full-screen map; `onMap` hands over the map so the page can draw its own zoom buttons. */
+export function LocationMap({ lang, point, label, loadingText, still, onMap }: {
+  lang: Locale; point: Point; label: string; loadingText: string; still?: boolean; onMap?: (map: import("maplibre-gl").Map) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false);
@@ -28,9 +29,11 @@ export function LocationMap({ lang, point, label, loadingText }: {
       try {
         const ml = await loadMapLibre();
         if (cancelled) return;
-        map = new ml.Map({ container: el, style: mapStyleUrl, center: point, zoom: 14.5, cooperativeGestures: true,
-          attributionControl: { compact: true } });
-        map.addControl(new ml.NavigationControl({ showCompass: false }), lang === "ar" ? "bottom-left" : "bottom-right");
+        map = new ml.Map({ container: el, style: mapStyleUrl, center: point, zoom: 14.5, cooperativeGestures: !still && !onMap,
+          interactive: !still, attributionControl: false });
+        map.addControl(new ml.AttributionControl({ compact: true }), still || onMap ? (lang === "ar" ? "bottom-right" : "bottom-left") : undefined);
+        if (onMap) onMap(map);
+        else if (!still) map.addControl(new ml.NavigationControl({ showCompass: false }), lang === "ar" ? "bottom-left" : "bottom-right");
         const pin = document.createElement("div");
         pin.className = "mpin";
         pin.innerHTML = '<span class="dot" style="background:#1020f0;box-shadow:0 0 0 18px rgba(16,32,240,.12)"></span>';
@@ -47,7 +50,7 @@ export function LocationMap({ lang, point, label, loadingText }: {
       observer.disconnect();
       map?.remove();
     };
-  }, [lang, point]);
+  }, [lang, point, still, onMap]);
 
   return (
     <div className="mapwrap">

@@ -1,15 +1,13 @@
-// Map extras (price badge, budget), calendar subscription, assignment by area, commission payouts, field photo upload.
+// Budget, calendar subscription, assignment by area, commission payouts, field photo upload.
 // Test database only; everything made here is removed. Run: npm run test:extras [-- http://localhost:3000]
 import "./test-guard.mts";
 
 import { and, eq, inArray, like } from "drizzle-orm";
 
 import { loanFor } from "@/components/Calculators";
-import { priceBadge } from "@/components/map/MapExtras";
 import { db } from "@/db";
 import { activities, commissionPayouts, contacts, invoices, payments, requests, users } from "@/db/schema";
 import { pickAgent } from "@/lib/assign";
-import type { MapListing } from "@/lib/content";
 import { calendarFor, calendarKey, toIcs } from "@/lib/ics";
 import { currentMonth, monthRange, performance } from "@/lib/performance";
 
@@ -23,14 +21,7 @@ const tag = `T${Date.now().toString(36)}`;
 const made = { users: [] as number[], contacts: [] as number[], requests: [] as number[], invoices: [] as number[] };
 
 try {
-  // ---- Price badge and budget ---------------------------------------------------------------------------------------
-  const l = (id: string, rent: number, area = "1", kind = "Apartment"): MapListing => ({ id, type: "property", kind, title: null, area, purpose: "Rent",
-    image: null, point: null, exact: false, rent_price: rent });
-  const all = [l("a", 400), l("b", 500), l("c", 600), l("me", 450), l("x", 9999, "2"), l("v", 100, "1", "Villa")];
-  const badge = priceBadge(all[3], all, "all");
-  check("450 vs typical 500 → 10% below similar", badge?.pct === -10 && badge.tone === "low", JSON.stringify(badge));
-  check("other areas and types are not compared", priceBadge(l("solo", 450, "9"), all, "all") === null);
-  check("within ±5% reads 'typical'", priceBadge({ ...all[3], rent_price: 510 }, all, "all")?.tone === "typical");
+  // ---- Budget ---------------------------------------------------------------------------------------
   const maxSale = Math.round(loanFor(800, 5.5, 25) / 0.8);
   check("800 a month buys about 162,700 (25 years, 5.5%, 20% down)", Math.abs(maxSale - 162_700) < 300, String(maxSale));
 

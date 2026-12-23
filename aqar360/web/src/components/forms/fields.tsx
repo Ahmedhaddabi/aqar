@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 type Errors = Record<string, string> | undefined;
 
 export function Field({ name, label, errors, hint, children }: {
-  name: string; label: string; errors: Errors; hint?: string; children: ReactNode;
+  name: string; label: ReactNode; errors: Errors; hint?: string; children: ReactNode;
 }) {
   const error = errors?.[name];
   return (
@@ -23,7 +23,7 @@ const describedBy = (name: string, errors: Errors, hint?: string) =>
 
 export function TextInput({ name, label, errors, hint, type = "text", required, ...rest }: {
   name: string; label: string; errors: Errors; hint?: string; type?: string; required?: boolean;
-  inputMode?: "numeric" | "decimal" | "tel" | "email" | "url"; autoComplete?: string; min?: number; dir?: string;
+  inputMode?: "numeric" | "decimal" | "tel" | "email" | "url"; autoComplete?: string; min?: number; dir?: string; placeholder?: string;
 }) {
   return (
     <Field name={name} label={label} errors={errors} hint={hint}>

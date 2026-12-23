@@ -108,7 +108,7 @@ export async function listingLabel(propertyId: number | null, unitTypeId: number
     const [proj] = p?.projectId ? await db.select().from(projects).where(eq(projects.id, p.projectId)) : [];
     const text = proj ? `${proj.nameEn} — ${p!.unitNumber ?? p!.code}` : `${p?.kind ?? ""} ${p?.code ?? ""}`.trim();
     const link = proj?.public && proj.verified ? `${siteUrl}/ar/projects/${proj.slug}`
-      : p?.public && p.verified ? `${siteUrl}/ar/map?listing=${encodeURIComponent(p.code)}` : "";
+      : p?.public && p.verified ? `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` : "";
     return { text, link };
   }
   const [t] = unitTypeId ? await db.select().from(projectUnitTypes).where(eq(projectUnitTypes.id, unitTypeId)) : [];

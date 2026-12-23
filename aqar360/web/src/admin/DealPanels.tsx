@@ -35,7 +35,7 @@ export function Suggestions({ rows, t, lang, requestId, customer, saved }: {
           {visible.map((m) => {
             const name = matchTitle(m, lang);
             const link = m.project?.public && m.project.verified ? `${customer.siteUrl}/${lang}/projects/${m.project.slug}`
-              : m.property?.public && m.property.verified ? `${customer.siteUrl}/${lang}/map?listing=${encodeURIComponent(m.property.code)}` : "";
+              : m.property?.public && m.property.verified ? `${customer.siteUrl}/${lang}/properties/${encodeURIComponent(m.property.code)}` : "";
             const share = fill(t.shareText, { name: customer.name, number: customer.number, property: name, price: money(m.match.price, lang), link });
             return (
               <li key={m.match.id} className={`m-${m.match.status}`}>

@@ -10,7 +10,7 @@ import { RialSign } from "@/components/site/art";
 import { CONTACT_SPEC, ContactAndConsent } from "./ContactAndConsent";
 import { Check, Choices, Field, SelectInput, TextArea } from "./fields";
 import { FormSuccess } from "./FormStates";
-import { Place, wilayatOf } from "./MarketForms";
+import { Place, wilayatOf } from "./Place";
 import { type Spec, useIntakeForm, usePrefill } from "./useIntakeForm";
 
 const SPEC: Spec = {
@@ -47,26 +47,22 @@ export function SearchRequestForm({ lang, dict, config }: { lang: Locale; dict: 
         <legend>{f.requirementsSection}</legend>
         <Choices name="purpose" label={f.purpose} errors={errors} required defaultValue="Buy"
           options={options.purpose.map((value) => ({ value }))} labelOf={label} />
-        <div className="fields">
+        <div className="fields three">
           <SelectInput name="property_type" label={f.propertyType} errors={errors} required options={options.property_type}
             labelOf={label} placeholder={f.select} />
-        </div>
-        <div className="fields">
-          <Place lang={lang} dict={dict} errors={errors} required={false} anyLabel={dict.site.search.anyGovernorate} />
+          <Place lang={lang} dict={dict} errors={errors} />
         </div>
         <div className="fields">
           <SelectInput name="timing" label={f.timing} errors={errors} options={options.timing} labelOf={label} placeholder={f.select} />
-          <Field name="budget_max" label={f.budgetMax.replace(/\s*\((OMR|ر\.ع)\)/, "")} errors={errors}>
-            <div className="u"><input id="budget_max" name="budget_max" type="number" inputMode="numeric" min={0} /><em><RialSign label={dict.site.card.omr} /></em></div>
+          <Field name="budget_max" label={<span className="lt">{f.budgetMax.replace(/\s*\((OMR|ر\.ع)\)/, "")} <RialSign label={dict.site.card.omr} /></span>} errors={errors}>
+            <input id="budget_max" name="budget_max" type="number" inputMode="numeric" min={0} />
           </Field>
         </div>
         <TextArea name="notes" label={f.notes} errors={errors} />
       </fieldset>
-      <ContactAndConsent lang={lang} dict={dict} config={config} errors={errors} noEmail>
-        <div className="fields">
-          <SelectInput name="preferred_channel" label={f.preferredChannel} errors={errors}
-            options={options.preferred_channel} labelOf={label} placeholder={f.select} />
-        </div>
+      <ContactAndConsent lang={lang} dict={dict} config={config} errors={errors}>
+        <SelectInput name="preferred_channel" label={f.preferredChannel} errors={errors}
+          options={options.preferred_channel} labelOf={label} placeholder={f.select} />
         <Check name="match_alerts" label={f.matchAlerts} />
       </ContactAndConsent>
       <button className="btn primary" type="submit" disabled={state.status === "submitting"}>

@@ -6,7 +6,7 @@ import { properties, propertyViews } from "@/db/schema";
 import { readJson, reject, sameOrigin } from "@/lib/request";
 import { muscatDay } from "@/lib/viewings";
 
-/** The map counts a listing view (once per visitor session, see PropertyMap) for the owner's dashboard. Public listings only. */
+/** A property page counts a view (once per visitor session, see CountView) for the owner's dashboard. Public listings only. */
 export async function POST(request: NextRequest) {
   if (!sameOrigin(request)) return reject(403, "not_permitted", "Cross-site requests are not allowed.");
   const body = await readJson(request, 1_000);

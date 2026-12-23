@@ -1,9 +1,10 @@
 import type { Metadata } from "next";
 
-import { PropertyMap } from "@/components/map/PropertyMap";
 import { home, PageHead } from "@/components/PageHead";
+import { ProjectsMap } from "@/components/site/ProjectsMap";
 import { getDictionary } from "@/i18n/dictionaries";
-import { getMapData } from "@/lib/content";
+import { getProjects, getProperties } from "@/lib/content";
+import { mapItems } from "@/lib/map-items";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
 
@@ -15,17 +16,19 @@ export async function generateMetadata({ params }: LangParams): Promise<Metadata
   return pageMetadata(lang, PATH, t.title, t.description);
 }
 
+/** The property map (approved design): a filter, the pins, and the list below. */
 export default async function MapPage({ params }: LangParams) {
   const lang = await langOf(params);
   const dict = getDictionary(lang);
   const t = dict.pages.map;
-  // Public, verified, available records only (aqar360.api.content.get_map_data); the list is server-rendered too.
-  const data = (await getMapData(lang)) ?? { areas: [], listings: [] };
+  const [projects, properties] = await Promise.all([getProjects(lang), getProperties(lang)]);
   return (
     <>
-      <PageHead lang={lang} title={t.title} summary={t.summary} compact
+      <PageHead lang={lang} title={lang === "ar" ? t.title : `${t.title}.`} summary={t.summary}
         crumbs={[home(lang, dict.nav.home), { name: t.title, path: `/${lang}${PATH}` }]} />
-      <PropertyMap lang={lang} dict={dict} data={data} />
+      <section className="sec" id="projects-map" style={{ paddingTop: 0 }}>
+        <div className="wrap"><ProjectsMap lang={lang} dict={dict} items={mapItems(lang, dict, projects, properties)} /></div>
+      </section>
     </>
   );
 }

@@ -17,46 +17,50 @@ export const CONTACT_SPEC = {
   marketing_consent: "bool", marketing_terms_version: "text",
 } as const;
 
-export function ContactAndConsent({ lang, dict, config, errors, children, noEmail, legend }: {
-  lang: Locale; dict: Dictionary; config: FormConfig; errors: Errors; children?: React.ReactNode; noEmail?: boolean; legend?: React.ReactNode;
-}) {
+/** The approved legal wordings that need a tick (Admin → Legal pages); nothing shows until one is approved (§12.1, F.4). */
+export function ApprovedTerms({ lang, dict, config, errors }: { lang: Locale; dict: Dictionary; config: FormConfig; errors: Errors }) {
   const f = dict.form;
   const { privacy_policy: privacy, marketing_consent: marketing } = config.terms;
   return (
     <>
-      <fieldset>
-        <legend>{legend ?? f.contactSection}</legend>
-        <div className="fields">
-          <TextInput name="full_name" label={f.fullName} errors={errors} required autoComplete="name" />
-          <TextInput name="phone" label={f.phone} errors={errors} required type="tel" inputMode="tel" autoComplete="tel"
-            hint={f.phoneHint} dir="ltr" />
-          {!noEmail && <TextInput name="email" label={f.email} errors={errors} type="email" autoComplete="email" hint={f.emailHint} dir="ltr" />}
-        </div>
-        <input type="hidden" name="language" value={lang} />
-      </fieldset>
-      <fieldset>
-        <legend>{f.consentSection}</legend>
-        {children}
-        {/* Marketing consent is separate from the request and only offered with approved wording (§12.1, F.4). */}
-        {marketing && (
-          <>
-            <Check name="marketing_consent" errors={errors}
-              label={<>{f.marketing} — <Link href={`/${lang}/legal/marketing-consent`}>{dict.legalNames["marketing-consent"]}</Link></>} />
-            <input type="hidden" name="marketing_terms_version" value={marketing} />
-          </>
-        )}
-        {privacy ? (
-          <>
-            <Check name="privacy_ack" required errors={errors}
-              label={<>{f.privacyAccept} — <Link href={`/${lang}/legal/privacy`}>{f.privacyLink}</Link></>} />
-            <input type="hidden" name="privacy_terms_version" value={privacy} />
-          </>
-        ) : (
-          <p className="muted">{f.privacyNotice} <Link href={`/${lang}/legal/privacy`}>{f.privacyLink}</Link>.</p>
-        )}
-        {config.captcha_required && turnstileSiteKey && <Turnstile />}
-      </fieldset>
+      {/* Marketing consent is separate from the request and only offered with approved wording. */}
+      {marketing && (
+        <>
+          <Check name="marketing_consent" errors={errors}
+            label={<>{f.marketing} — <Link href={`/${lang}/legal/marketing-consent`}>{dict.legalNames["marketing-consent"]}</Link></>} />
+          <input type="hidden" name="marketing_terms_version" value={marketing} />
+        </>
+      )}
+      {privacy && (
+        <>
+          <Check name="privacy_ack" required errors={errors}
+            label={<>{f.privacyAccept} — <Link href={`/${lang}/legal/privacy`}>{f.privacyLink}</Link></>} />
+          <input type="hidden" name="privacy_terms_version" value={privacy} />
+        </>
+      )}
     </>
+  );
+}
+
+/** Second half of the request forms (design handoff): name, mobile and email in one row, then the form's own questions and the privacy line. */
+export function ContactAndConsent({ lang, dict, config, errors, children }: {
+  lang: Locale; dict: Dictionary; config: FormConfig; errors: Errors; children?: React.ReactNode;
+}) {
+  const f = dict.form;
+  return (
+    <fieldset>
+      <legend>{f.contactSection}</legend>
+      <div className="fields three">
+        <TextInput name="full_name" label={f.fullName} errors={errors} required autoComplete="name" />
+        <TextInput name="phone" label={f.phone} errors={errors} required type="tel" inputMode="tel" autoComplete="tel" placeholder="9XXXXXXX" dir="ltr" />
+        <TextInput name="email" label={f.email} errors={errors} type="email" autoComplete="email" dir="ltr" />
+      </div>
+      <input type="hidden" name="language" value={lang} />
+      {children}
+      <ApprovedTerms lang={lang} dict={dict} config={config} errors={errors} />
+      {!config.terms.privacy_policy && <p className="fine">{f.privacyNotice} <Link className="more" href={`/${lang}/legal/privacy`}>{f.privacyLink}</Link></p>}
+      {config.captcha_required && turnstileSiteKey && <Turnstile />}
+    </fieldset>
   );
 }
 

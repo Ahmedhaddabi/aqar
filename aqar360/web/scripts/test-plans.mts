@@ -11,6 +11,7 @@ import { activities, agentQuestions, chatUsage, consents, contacts, expenses, in
   auditLog, planPrices, planReports, planTerms, properties, requests, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { recalcInvoice } from "@/lib/invoices";
+import { contentOnly, submitMarketRequest } from "@/lib/market-request";
 import { acceptOffer, addOrderCost, changeAskingPrice, confirmAvailable, countsFor, createOrder, filesOpenUntil, moveOrder, orderById, orderCalc, orderMoney, ordersOverview, renewOrder, runPlanOrders, saveDetails, sendFiles, setOrderPrice, tickTask } from "@/lib/plan-orders";
 import { addTerms, approveTerms, belowCost, calcPrice, editChannel, editFeature, editPlan, internalPlans, plansText, priceTable, publicPlans, setMoney, setPrice, termsList, undoLast } from "@/lib/plans";
 import { adminAssistant, runAdminTool } from "@/lib/wa-admin";
@@ -364,6 +365,24 @@ try {
   check("stop: quiet until the day staff chose, then again", (await later(2)).stops === 0 && (await later(6)).stops === 1);
   await tickTask(stops[0].id, true, "Tester");
   check("stop: done is done", (await later(7)).stops === 0);
+
+  // ---- "Market my property" on the website -----------------------------------------------------------------------------------
+  const web = { language: "ar", purpose: "sale", property_type: "Villa", governorate: "muscat", wilayat: "Bawshar", asking_price: 90000, duration: "1m", platforms: ["AQAR website", "Instagram"],
+    package: "basic", full_name: "Test Owner", phone: phones[0], accuracy_declaration: true };
+  const market = (more: Record<string, unknown>) => submitMarketRequest({ ...web, idempotency_key: crypto.randomUUID(), ...more });
+  const w1 = await market({});
+  const wo = w1.ok ? await byNumber(w1.data.request_number) : undefined;
+  check("website: a package and a month open a marketing order with its own page", w1.ok && /^http/.test(w1.data.order_url ?? "") && wo?.days === 30, w1);
+  check("website: the platforms and the confirmation are kept, nothing is accepted for the owner", !!wo && /إنستغرام/.test(JSON.stringify(wo)) && !wo.termsId && !/"(terms|ownership|privacy)":true/.test(JSON.stringify(wo.consents)), wo);
+  const reqOf = async (r: typeof w1) => r.ok ? (await db.select().from(requests).where(eq(requests.number, r.data.request_number)))[0] : undefined;
+  for (const [name, more, has] of [["two weeks", { duration: "2w" }, /أسبوع/], ["until it is done", { duration: "open" }, /حتى/], ["no package", { package: undefined }, /بدون/], ["photos only", { description: "تصوير فقط" }, /تصوير فقط/]] as const) {
+    const r = await market(more); const row = await reqOf(r);
+    check(`website: ${name} is a request with every choice in it`, r.ok && !r.data.order_url && !!row && has.test(JSON.stringify(row)) && /إنستغرام/.test(JSON.stringify(row)), { r, row });
+  }
+  const w6 = await market({ platforms: [] }), w7 = await market({ accuracy_declaration: false }), w8 = await market({ governorate: "" });
+  check("website: no platform, no confirmation or no governorate is refused", !w6.ok && !w7.ok && !w8.ok && !!w8.error.fields?.governorate, { w6, w7, w8 });
+  check("website: 'content only' in either language, and not in another sense", ["content only", "photos and video only", "تصوير فقط", "ابا تصوير وفيديو فقط"].every((t) => contentOnly(t))
+    && !["3 rooms only", "families only", "good content", "للعوائل فقط", "فيلا فيها تصوير حديث"].some((t) => contentOnly(t)));
 
   // ---- The admin edits a listing from WhatsApp ----
   const ctx = { contactId: admin.contactId };

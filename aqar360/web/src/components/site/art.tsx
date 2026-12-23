@@ -60,5 +60,5 @@ export function RialSign({ label = "OMR" }: { label?: string }) {
 
 /** "﷼ 1,500": the sign then the amount, kept together in either language. */
 export function Money({ amount, label }: { amount: string; label?: string }) {
-  return <span className="cur"><RialSign label={label} /><span>{amount}</span></span>;
+  return <span className="cur" dir="ltr"><RialSign label={label} /><span>{amount}</span></span>;
 }

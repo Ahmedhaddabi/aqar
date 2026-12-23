@@ -92,6 +92,12 @@ const ORDER = z.object({
   ownership_declaration: z.literal(true), privacy_accepted: z.literal(true), terms_id: z.coerce.number().int().optional(), marketing_consent: z.boolean().optional(),
   language: z.enum(["ar", "en"]).default("ar"),
 });
+/** The website form (design handoff, 23 Dec 2026) asks less: the owner reads the agreement, declares ownership and accepts the price later, on the order page. */
+const WEBSITE_ORDER = ORDER.extend({
+  asking_price: ORDER.shape.asking_price.optional(), email: z.union([z.literal(""), ORDER.shape.email]).optional(),
+  ownership_declaration: z.undefined(), privacy_accepted: z.undefined(), terms_id: z.undefined(),
+});
+export type WebsiteWishes = { governorate: string; platforms: string };
 const MSG = {
   ar: { required: "هذا الحقل مطلوب.", invalid: "يرجى مراجعة الحقول.", closed: "هذه الباقة غير متاحة حاليا.", terms: "يرجى قراءة الاتفاقية السارية والموافقة عليها.", email: "يرجى إدخال بريد إلكتروني صحيح." },
   en: { required: "This field is required.", invalid: "Please check the fields.", closed: "This package is not available right now.", terms: "Please read and accept the current agreement.", email: "Please enter a valid email." },
@@ -99,10 +105,10 @@ const MSG = {
 export type OrderResult = { order_number: string; request_number: string; stage: OrderStage; order_url: string; total: number | null; payment_url: string | null };
 
 /** The public order form (website, API). Nothing is taken from the browser about the price: it is read from the approved prices. */
-export async function createOrder(payload: Record<string, unknown>, ip?: string): Promise<{ ok: true; data: OrderResult } | { ok: false; error: IntakeError }> {
+export async function createOrder(payload: Record<string, unknown>, ip?: string, website?: WebsiteWishes): Promise<{ ok: true; data: OrderResult } | { ok: false; error: IntakeError }> {
   const lang: Lang = payload.language === "en" ? "en" : "ar";
   const m = MSG[lang];
-  const parsed = ORDER.safeParse(payload);
+  const parsed = (website ? WEBSITE_ORDER : ORDER).safeParse(payload);
   if (!parsed.success) {
     const fields: Record<string, string> = {};
     for (const i of parsed.error.issues) { const k = String(i.path[0]); fields[k] ??= k === "email" ? m.email : m.required; }
@@ -120,7 +126,7 @@ export async function createOrder(payload: Record<string, unknown>, ip?: string)
   if (!plan) return { ok: false, error: { status: 409, code: "plan_unavailable", message: m.closed } };
   const terms = await approvedTerms(d.purpose);
   // Once an agreement is in force, the exact current version must be accepted.
-  if (terms && d.terms_id !== terms.id) return { ok: false, error: { status: 400, code: "terms_required", message: m.terms, fields: { terms_id: m.terms } } };
+  if (terms && !website && d.terms_id !== terms.id) return { ok: false, error: { status: 400, code: "terms_required", message: m.terms, fields: { terms_id: m.terms } } };
 
   const place = d.location === "other" ? d.location_other! : locationName(d.location, "ar");
   const areaRows = await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr }).from(areas);
@@ -129,18 +135,19 @@ export async function createOrder(payload: Record<string, unknown>, ip?: string)
     full_name: payload.full_name, phone: payload.phone, email: d.email, language: d.language, idempotency_key: key, captcha_token: payload.captcha_token,
     source_channel: payload.source_channel, landing_page: payload.landing_page, referrer: payload.referrer, utm_source: payload.utm_source,
     utm_medium: payload.utm_medium, utm_campaign: payload.utm_campaign, utm_content: payload.utm_content,
-    request_type: d.purpose === "sale" ? "Sell" : "Let", property_type: d.property_type, governorate: "muscat", ...(area ? { area: String(area.id) } : {}),
-    location_details: place, asking_price: d.asking_price, description: d.description, accuracy_declaration: true,
+    request_type: d.purpose === "sale" ? "Sell" : "Let", property_type: d.property_type, governorate: website?.governorate ?? "muscat", ...(area ? { area: String(area.id) } : {}),
+    location_details: place, asking_price: d.asking_price, accuracy_declaration: true,
+    description: [d.description, website && `المنصات المطلوبة: ${website.platforms}`].filter(Boolean).join("\n"),
   }, ip);
   if (!sent.ok) return sent;
   const [request] = await db.select().from(requests).where(eq(requests.number, sent.data.request_number));
   const now = new Date();
   const [order] = await db.insert(planOrders).values({
     number: sql`'AQ-O-' || lpad(nextval('plan_order_number_seq')::text, 4, '0')`, contactId: request.contactId, requestId: request.id,
-    planKey: d.plan, purpose: d.purpose, days: d.days, language: d.language, termsId: terms?.id ?? null, idempotencyKey: key,
+    planKey: d.plan, purpose: d.purpose, days: d.days, language: d.language, termsId: website ? null : terms?.id ?? null, idempotencyKey: key,
     snapshot: { name: plan.name, features: plan.features, paid: names(plan.paid, d.purpose), published_on: names(plan.published_on, d.purpose), at: now.toISOString() },
-    consents: { ownership_declaration: now.toISOString(), privacy: now.toISOString(), ...(terms ? { terms: now.toISOString(), terms_version: terms.version } : {}), marketing: !!d.marketing_consent },
-    brief: { full_name: String(payload.full_name ?? "").trim(), property_type: d.property_type, location: d.location, location_name: place, asking_price: d.asking_price, description: d.description ?? "" },
+    consents: website ? { accuracy: now.toISOString() } : { ownership_declaration: now.toISOString(), privacy: now.toISOString(), ...(terms ? { terms: now.toISOString(), terms_version: terms.version } : {}), marketing: !!d.marketing_consent },
+    brief: { full_name: String(payload.full_name ?? "").trim(), property_type: d.property_type, location: d.location, location_name: place, asking_price: d.asking_price, description: d.description ?? "", ...(website ? { platforms: website.platforms } : {}) },
   }).onConflictDoNothing({ target: planOrders.idempotencyKey }).returning();
   if (!order) { // the same form sent twice at the same moment
     const [old] = await db.select().from(planOrders).where(eq(planOrders.idempotencyKey, key));
@@ -151,7 +158,7 @@ export async function createOrder(payload: Record<string, unknown>, ip?: string)
   await staff(order, "plan_order", `${plan.name} · ${d.days} · ${STAGE_NAMES.new.en}`, `plan_order:${order.id}`);
   await tellAdminToo(`طلب تسويق جديد ${order.number}: الباقة ${plan.name}، ${d.purpose === "sale" ? "بيع" : "تأجير"}، ${d.days} يوم، ${place}.`);
   const total = await publishedPrice(d.plan, d.purpose, d.days);
-  if (total != null && terms) await lockPrice(order, total);
+  if (total != null && terms && !website) await lockPrice(order, total);
   return { ok: true, data: await resultOf((await orderById(order.id))!) };
 }
 export const names = (list: { name: string; only?: PlanPurpose }[], purpose: PlanPurpose) => list.filter((c) => !c.only || c.only === purpose).map((c) => c.name);

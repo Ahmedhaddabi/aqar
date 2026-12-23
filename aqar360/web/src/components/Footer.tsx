@@ -30,7 +30,7 @@ export function Footer({ lang, dict, contact }: { lang: Locale; dict: Dictionary
             <a key={label} href={href} target="_blank" rel="noopener noreferrer" aria-label={label}><Icon name={icon} size={16} /></a>
           ))}
         </div>
-        <p>{lang === "ar" ? `حقوق النشر © ${new Date().getFullYear()} عقار – AQAR جميع الحقوق محفوظة` : `Copyright © ${new Date().getFullYear()} AQAR. All rights reserved.`}</p>
+        <p>{lang === "ar" ? `© ${new Date().getFullYear()} عقار – AQAR، جميع الحقوق محفوظة` : `Copyright © ${new Date().getFullYear()} AQAR. All rights reserved.`}</p>
       </div>
     </footer>
   );

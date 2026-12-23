@@ -17,7 +17,7 @@ const COL = { project: "#1d1d1f", sale: "#1020f0", rent: "#bf4800" } as const;
 
 /** "Where they are" (approved design): projects as named pins, properties as blue (sale) or orange (rent) dots
  *  with their price on hover; a filter above, a legend, and the list below that highlights its pin. Display only. */
-export function ProjectsMap({ lang, dict, items }: { lang: Locale; dict: Dictionary; items: MapItem[] }) {
+export function ProjectsMap({ lang, dict, items, heading }: { lang: Locale; dict: Dictionary; items: MapItem[]; heading?: boolean }) {
   const u = dict.ui;
   const box = useRef<HTMLDivElement>(null);
   const markers = useRef(new Map<string, HTMLElement>());
@@ -25,6 +25,7 @@ export function ProjectsMap({ lang, dict, items }: { lang: Locale; dict: Diction
   const [filter, setFilter] = useState<"" | MapItem["kind"]>("");
   const [all, setAll] = useState(false);
   const [ready, setReady] = useState(false);
+  const projects = items.some((i) => i.kind === "project");
   const shown = items.filter((i) => !filter || i.kind === filter);
 
   useEffect(() => {
@@ -85,13 +86,13 @@ export function ProjectsMap({ lang, dict, items }: { lang: Locale; dict: Diction
   }, [filter, items, ready]);
 
   const hl = (key: string, on: boolean) => markers.current.get(key)?.classList.toggle("hl", on);
-  const filters: ["" | MapItem["kind"], string][] = [["", u.filterAll], ["project", u.filterProjects], ["sale", u.forSale], ["rent", u.forRent]];
+  const filters: ["" | MapItem["kind"], string][] = [["", u.filterAll], ...(projects ? [["project", u.filterProjects] as ["project", string]] : []), ["sale", u.forSale], ["rent", u.forRent]];
   const list = all ? shown : shown.slice(0, 6);
 
   return (
     <>
       <div className="mhead">
-        <h2>{u.whereTitle}</h2>
+        {heading && <h2>{u.whereTitle}</h2>}
         <div className="seg" role="radiogroup">
           {filters.map(([v, label]) => (
             <button key={v || "all"} type="button" role="radio" aria-checked={filter === v} className={filter === v ? "on" : undefined}
@@ -103,7 +104,7 @@ export function ProjectsMap({ lang, dict, items }: { lang: Locale; dict: Diction
         <div ref={box} className="mlcanvas" role="region" aria-label={u.whereTitle} />
         {!ready && <p className="mstatus">{dict.pages.map.loading}</p>}
         <div className="legend" aria-hidden="true">
-          <span><i style={{ background: COL.project }} />{u.project}</span>
+          {projects && <span><i style={{ background: COL.project }} />{u.project}</span>}
           <span><i style={{ background: COL.sale }} />{u.forSale}</span>
           <span><i style={{ background: COL.rent }} />{u.forRent}</span>
         </div>

@@ -5,7 +5,7 @@ import { useState } from "react";
 
 import type { Dictionary } from "@/i18n/dictionaries";
 import type { Locale } from "@/lib/config";
-import { RialSign } from "@/components/site/art";
+import { Money, RialSign } from "@/components/site/art";
 
 type T = Dictionary["pages"]["calculators"];
 
@@ -38,10 +38,10 @@ function Field({ label, value, onChange, step = "any", suffix }: { label: string
 
 /** Three calculators as a timeline (approved design): what can I afford, the monthly mortgage, the rental yield. */
 export function Calculators({ lang, t, u }: { lang: Locale; t: T; u: Dictionary["ui"] }) {
-  const fmt = (v: number, digits = 0) => new Intl.NumberFormat(lang === "ar" ? "ar-OM" : "en-GB", { maximumFractionDigits: digits }).format(v);
-  const omrLabel = lang === "ar" ? "ريال عماني" : "Omani rial";
+  const fmt = (v: number, digits = 0) => new Intl.NumberFormat("en-GB", { maximumFractionDigits: digits }).format(v);
+  const omrLabel = lang === "ar" ? "ريال" : "OMR";
   const omr = <RialSign label={omrLabel} />;
-  const money = (v: number) => <span className="cur"><RialSign label={omrLabel} />{fmt(v)}</span>;
+  const money = (v: number) => <Money amount={fmt(v)} label={omrLabel} />;
   // Mortgage
   const [price, setPrice] = useState("120000");
   const [downPct, setDownPct] = useState("20");
@@ -67,7 +67,7 @@ export function Calculators({ lang, t, u }: { lang: Locale; t: T; u: Dictionary[
   const income2 = num(rent) * Math.max(0, 12 - Math.min(num(empty), 12)) - num(costs);
   const net = num(yPrice) ? (income2 / num(yPrice)) * 100 : 0;
   const find = (budget: number) => `/${lang}/find-me-a-property?purpose=Buy&budget_max=${Math.round(budget)}`;
-  const findText = (v: number) => t.findAt.replace("{v}", fmt(v)).replace(" OMR", lang === "ar" ? "" : " OMR");
+  const findText = (v: number) => <>{t.findAt} {money(v)}</>;
 
   const step = (n: number, title: string, lede: string, fields: React.ReactNode, result: React.ReactNode) => (
     <div className="step">
@@ -87,7 +87,7 @@ export function Calculators({ lang, t, u }: { lang: Locale; t: T; u: Dictionary[
         <Field label={t.share} value={share} onChange={setShare} suffix="%" />
         <Field label={t.savings} value={savings} onChange={setSavings} suffix={omr} />
       </>, <>
-        <small>{t.maxPrice}</small><b dir="ltr">{money(maxPrice)}</b>
+        <small>{t.maxPrice}</small><b>{money(maxPrice)}</b>
         <span>{t.maxLoan} {money(maxLoan)} · {t.payment} {money(room)}</span>
         <span className="note2">{t.usesRate.replace("{rate}", fmt(num(rate), 2)).replace("{years}", fmt(num(years)))}</span>
         <Link className="more" href={find(maxPrice)}>{findText(maxPrice)}</Link>
@@ -98,7 +98,7 @@ export function Calculators({ lang, t, u }: { lang: Locale; t: T; u: Dictionary[
         <Field label={t.rate} value={rate} onChange={setRate} suffix="%" />
         <Field label={t.years} value={years} onChange={setYears} step="1" suffix={u.years} />
       </>, <>
-        <small>{t.monthly}</small><b dir="ltr">{money(pay)}</b>
+        <small>{t.monthly}</small><b>{money(pay)}</b>
         <span>{t.loanAmount} {money(loan)} · {t.totalInterest} {money(totalInterest)}</span>
         <Link className="more" href={find(num(price))}>{findText(num(price))}</Link>
       </>)}
@@ -108,7 +108,7 @@ export function Calculators({ lang, t, u }: { lang: Locale; t: T; u: Dictionary[
         <Field label={t.costs} value={costs} onChange={setCosts} suffix={omr} />
         <Field label={t.empty} value={empty} onChange={setEmpty} step="1" suffix={u.months} />
       </>, <>
-        <small>{t.netYield}</small><b dir="ltr">{fmt(net, 1)}%</b>
+        <small>{t.netYield}</small><b>{fmt(net, 1)}%</b>
         <span>{t.grossYield} {fmt(gross, 1)}% · {t.yearlyIncome} {money(income2)}</span>
         <Link className="more" href={`/${lang}/market-my-property?request_type=Let`}>{t.letIt}</Link>
       </>)}

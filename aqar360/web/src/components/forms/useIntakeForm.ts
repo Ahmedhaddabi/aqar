@@ -6,7 +6,7 @@ import { readAttribution, sourceChannel, track } from "@/lib/analytics";
 
 export type FieldKind = "text" | "number" | "bool" | "list";
 export type Spec = Record<string, FieldKind>;
-export type Result = { request_number: string; status: string; self_service_token?: string };
+export type Result = { request_number: string; status: string; self_service_token?: string; /** a marketing order has its own page */ order_url?: string };
 type State =
   | { status: "idle" | "submitting" }
   | { status: "done"; result: Result }

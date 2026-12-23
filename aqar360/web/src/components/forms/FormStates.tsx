@@ -10,9 +10,10 @@ export function FormSuccess({ lang, dict, result }: { lang: Locale; dict: Dictio
   return (
     <div className="form-success" role="status">
       <h2>{f.successTitle}</h2>
-      <p>{f.successText}</p>
+      <p>{result.order_url ? dict.site.mk.orderText : f.successText}</p>
       <p>{f.requestNumber}: <span className="request-number">{result.request_number}</span></p>
-      <p><strong>{result.status}</strong></p>
+      {result.status && <p><strong>{result.status}</strong></p>}
+      {result.order_url && <p><a className="btn primary" href={result.order_url}>{dict.site.mk.follow}</a></p>}
       {result.self_service_token && (
         <>
           <p><Link className="btn primary" href={`/${lang}/my-request?token=${encodeURIComponent(result.self_service_token)}`}>

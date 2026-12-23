@@ -25,16 +25,14 @@ export default async function PartnersPage({ params }: LangParams) {
   return (
     <>
       <PageHead lang={lang} title={dict.ui.partnersTitle} summary={t.summary}
-        crumbs={[home(lang, dict.nav.home), { name: t.title, path: `/${lang}${PATH}` }]}>
-        <div className="chips" style={{ marginTop: 28 }}>{t.categories.map((c) => <span key={c}>{c}</span>)}</div>
-      </PageHead>
+        crumbs={[home(lang, dict.nav.home), { name: t.title, path: `/${lang}${PATH}` }]} />
+      <div className="wrap"><div className="chips">{t.categories.map((c) => <span key={c}>{c}</span>)}</div></div>
       <section className="sec">
         <div className="wrap"><div className="psteps">{t.steps.map((s, i) => <div key={s}><b>{fmt.amount(i + 1)}</b><span>{s}</span></div>)}</div></div>
       </section>
       <section className="sec" style={{ paddingTop: 0 }}>
         <div className="wrap" style={{ maxWidth: 780 }}>
-          <ApplyForm kind="supplier" lang={lang} dict={dict} captcha={captchaRequired()} />
-          <p className="fine" style={{ textAlign: "center", margin: "14px 0 0" }}>{t.notPromise}</p>
+          <ApplyForm kind="supplier" lang={lang} dict={dict} captcha={captchaRequired()} note={t.notPromise} />
         </div>
       </section>
     </>

@@ -52,3 +52,6 @@ export function loadMapLibre() {
   });
   return loading;
 }
+
+/** "99535764" reads as "9953 5764"; other shapes stay as they are written in the settings. */
+export const showPhone = (phone: string) => phone.trim().replace(/^(\d{4})(\d{4})$/, "$1 $2");

@@ -46,7 +46,7 @@ export default async function HomePage({ params }: LangParams) {
         <div className="in-h">
           <h1>{t.slogan1}<br /><span className="grad">{t.slogan2}</span></h1>
           <img className="villa" src="/img/villa.webp" width={1600} height={720} fetchPriority="high"
-            alt={lang === "ar" ? "فيلا عصرية من طابق واحد بسقف مائل وباب خشبي ومدخنة حجرية" : "A modern single-storey villa with a sloped roof, wooden door and stone chimney"} />
+            alt={lang === "ar" ? "فيلا عصرية من دور واحد بسقف مائل وباب خشب ومدخنة حجر" : "A modern single-storey villa with a sloped roof, wooden door and stone chimney"} />
           <SearchCard lang={lang} dict={dict} types={config?.options["Aqar Search Request"]?.property_type ?? []} />
         </div>
       </section>

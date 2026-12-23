@@ -70,9 +70,9 @@ export function PropertyCardLink({ lang, dict, p, only }: { lang: Locale; dict: 
 }
 
 /** Questions for one page, in the design's plus/close list. */
-export function Faq({ title, items, grey }: { title: string; items: { q: string; a: string }[]; grey?: boolean }) {
+export function Faq({ title, items, grey, flush }: { title: string; items: { q: string; a: string }[]; grey?: boolean; /** no space above */ flush?: boolean }) {
   return (
-    <section className={grey ? "sec grey" : "sec"}>
+    <section className={grey ? "sec grey" : "sec"} style={flush ? { paddingTop: 0 } : undefined}>
       <div className="wrap">
         <h2 style={{ fontSize: "clamp(28px,4vw,40px)", marginBottom: 16 }}>{title}</h2>
         <div className="faq">

@@ -1,13 +1,11 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 
 import { FormsClosed } from "@/components/forms/FormStates";
-import { MarketForms } from "@/components/forms/MarketForms";
-import { PlanForm } from "@/components/forms/PlanForm";
+import { MarketForm } from "@/components/forms/MarketForm";
 import { home, PageHead } from "@/components/PageHead";
 import { Faq } from "@/components/site/PropertyCards";
 import { getDictionary } from "@/i18n/dictionaries";
-import { getAgreement, getFormConfig, getPlans } from "@/lib/content";
+import { getFormConfig, getPlans } from "@/lib/content";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
 
@@ -19,25 +17,24 @@ export async function generateMetadata({ params }: LangParams): Promise<Metadata
   return pageMetadata(lang, PATH, dict.site.nav.market, dict.pages.marketProperty.description);
 }
 
-/** "Market my property": the marketing packages (client brief V5, set in Admin → Marketing packages). While none is public,
- *  the earlier Marketing / Content creation forms stay. */
+/** "Market my property" (design handoff): one form. The packages, their contents and any published price come from
+ *  Admin → Marketing packages; until one is public the design's own three cards show, without a price. */
 export default async function MarketPropertyPage({ params }: LangParams) {
   const lang = await langOf(params);
   const dict = getDictionary(lang);
-  const u = dict.ui;
-  const [config, plans, sale, rent] = await Promise.all([getFormConfig(lang), getPlans(lang), getAgreement("sale"), getAgreement("rent")]);
-  const brief = (a: typeof sale) => a && { id: a.id, title: a.title };
+  const [config, plans] = await Promise.all([getFormConfig(lang), getPlans(lang)]);
+  const packages = plans.length ? plans.map((p) => ({ key: p.key, name: p.name, features: p.features, prices: p.prices.map((x) => ({ purpose: x.purpose, total: x.total })) }))
+    : dict.site.market.packages.map((p) => ({ key: p.id, name: p.name, features: p.features, prices: [] }));
   return (
     <>
-      <PageHead lang={lang} title={u.marketTitle} summary={plans.length ? dict.site.market.planIntro : dict.site.mk.intro}
+      <PageHead lang={lang} title={dict.ui.marketTitle} summary={dict.site.market.planIntro}
         crumbs={[home(lang, dict.nav.home), { name: dict.site.nav.market, path: `/${lang}${PATH}` }]} />
-      <div className="wrap" id="form">
-        {!config ? <FormsClosed lang={lang} dict={dict} /> : !plans.length ? <MarketForms lang={lang} dict={dict} config={config} /> : (
-          <section className="sec" id="packages" style={{ paddingTop: "clamp(24px,4vw,40px)" }}><div className="wrap" style={{ maxWidth: 860 }}>
-            <PlanForm lang={lang} dict={dict} plans={plans} types={config.options["Aqar Opportunity Intake"].property_type.filter((x) => x !== "Project")}
-              agreements={{ sale: brief(sale), rent: brief(rent) }} captcha={config.captcha_required} /></div></section>)}
-      </div>
-      <Faq title={dict.site.faqTitle} items={plans.length ? dict.site.faq.plans : dict.site.faq.market} />
+      <section className="sec" id="form" style={{ padding: "clamp(36px,5vw,56px) 0 clamp(48px,6vw,72px)" }}>
+        <div className="wrap" style={{ maxWidth: 780 }}>
+          {config ? <MarketForm lang={lang} dict={dict} config={config} packages={packages} /> : <FormsClosed lang={lang} dict={dict} />}
+        </div>
+      </section>
+      <Faq title={dict.site.faqTitle} items={dict.site.faq.market} flush />
     </>
   );
 }
