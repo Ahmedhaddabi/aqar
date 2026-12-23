@@ -2674,14 +2674,17 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const again = (t: string) => /(رابط|لينك|الموقع|نموذج|اطلب|أطلب|اشترك|سجل|تصوير|درون|وين|\b(link|form|page|website|order|apply|where|send)\b)/i.test(latest) ? []
       : [...new Set(t.match(/https?:\S+/g) ?? [])].filter((u) => !/\/(properties|portal)\//.test(u) && u.startsWith(siteUrl) && said.join("\n").includes(u));
     // They want to see one listing, and it is clear which: its free times are read at once, so nobody waits a round for them.
-    const seeOne = (() => {
-      if (!VIEWING_ASK.test(latest) || mine.length || !functionsFor(s.mode)?.some((f) => f.function.name === "viewing_times")) return null;
+    const clearOne = (() => {
       const flat = (x: string) => x.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة(?![\p{L}])/gu, "ه"), t = flat(latest), kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])(ال)?${w}(?![\\p{L}])`, "iu").test(t))).map(([k]) => k);
       const placed = catalog.list.filter((l) => t.includes(String(l.code).toLowerCase()) || [l.area, ...(l.areaNames ?? [])].some((n) => !!n && hasPlace(t, flat(String(n).replace(/\s*\(.*\)/, "")))));
       const fit = (placed.length ? placed : catalog.list).filter((l) => !kinds.length || kinds.some((k) => typeIs(l.type, k)));
       return placed.length || kinds.length ? (fit.length === 1 ? String(fit[0].code) : null) : ctx.chatFocus && catalog.list.some((l) => String(l.code).toUpperCase() === ctx.chatFocus) ? ctx.chatFocus : null;
     })();
+    const can = (name: string) => functionsFor(s.mode)?.some((f) => f.function.name === name), seeOne = VIEWING_ASK.test(latest) && !mine.length && can("viewing_times") ? clearOne : null;
+    // ...and so are the photos they ask for (one of a list, "the cheapest": the model works out which).
+    const showOne = ctx.wantsPhotos && !SHOOT.test(latest) && can("send_photos") && !/(رقم|ثاني|ثالث|رابع|[أا]ول|[أا]رخص|[أا]غلى|[أا]كبر|كل|جميع|\d|[٠-٩]|first|second|third|cheapest|biggest|\ball\b|every|each)/i.test(latest) ? clearOne : null;
     const ready: { name: string; asked: Record<string, unknown>; out: unknown }[] = seeOne ? [{ name: "viewing_times", asked: { code: seeOne }, out: await runTool("viewing_times", { code: seeOne }, ctx).catch(() => null) }].filter((x) => Array.isArray((x.out as { times?: unknown })?.times)) : [];
+    if (showOne) { const out = await runTool("send_photos", { code: showOne }, ctx).catch(() => null); if ((out as { ok?: boolean } | null)?.ok) ready.push({ name: "send_photos", asked: { code: showOne }, out }); }
     // They said yes to being registered: done now, not asked again.
     const saved = ctx.agreedSave ? await saveFromChat(offeredSearch()) : null;
     if (saved?.ok) ready.push({ name: "save_request", asked: { search: offeredSearch().slice(0, 300) }, out: saved });
@@ -2701,7 +2704,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       // (An Arabic greeting on top of an English message: the greeting goes, not the message.)
       trim: (t) => (want !== "en" || otherScript ? t : count(t, /[A-Za-z]/g) < 3 && count(t, /[\u0600-\u06FF]/g) > 6 && !/[{]/.test(t) ? "" : t.replace(/^[\u0600-\u06FF\s،,!.🌿🙏👋]*[\u0600-\u06FF][\s،,!.🌿🙏👋]*(?=[A-Za-z])/u, "")),
       extra: (t, lines) => [
-        ...(ctx.wantsPhotos && !SHOOT.test(ctx.lastAsk ?? "") && !ctx.photos.length && !ctx.used?.includes("send_photos") && !/(أي|اي|ايش|which)[^\n]{0,30}(واحد|وحد[ةه]|من[هك]م|من[هك]ن|عقار|يهمك|تهمك|يناسبك|one|property|listing)/i.test(t) ? ["they asked for photos: call send_photos for the listing they mean (or ask which one)"] : []),
+        ...(ctx.wantsPhotos && !SHOOT.test(ctx.lastAsk ?? "") && !ctx.photos.length && !ctx.used?.includes("send_photos") && (PROMISES_PHOTOS.test(t) || !/(أي|اي|ايش|which)[^\n]{0,30}(واحد|وحد[ةه]|من[هك]م|من[هك]ن|عقار|يهمك|تهمك|يناسبك|one|property|listing)/i.test(t)) ? ["they asked for photos: call send_photos for the listing they mean (or ask which one)"] : []),
         ...(!ctx.photos.length && PROMISES_PHOTOS.test(t) && !/([؟?]|قول لي|خبرني|tell me|let me know)/i.test(t) && !SHOOT.test(ctx.lastAsk ?? "") ? ["it speaks of photos, but none were sent"] : []),
         // (The one they name by its place is named back, as what it is.)
         ...wrongPurpose(lines.flatMap((l) => l.s).join(" ")).filter((c) => { const l = catalog.list.find((x) => x.code === c); return ![l?.area, ...(l?.areaNames ?? [])].some((n) => !!n && asked.slice(-3).join("\n").toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())); }).slice(0, 2).map((c) => `they want ${wishes(asked.slice(-3).join(" ")).rent ? "to rent" : "to buy"}: ${c} is not for that, leave it out`),

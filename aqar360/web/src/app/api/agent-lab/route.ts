@@ -7,7 +7,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { db } from "@/db";
-import { properties, settings, waMessages } from "@/db/schema";
+import { areas, properties, settings, waMessages } from "@/db/schema";
 import { siteUrl } from "@/lib/config";
 import { integrationConfig } from "@/lib/integrations";
 import { nearbyPlaces } from "@/lib/nearby";
@@ -24,7 +24,11 @@ async function flags(turns: Awaited<ReturnType<typeof runConversation>>) {
   const spots = named.length ? await db.select({ lat: properties.lat, lng: properties.lng }).from(properties).where(inArray(properties.code, named)) : [];
   const around = await Promise.all(spots.filter((p) => p.lat != null && p.lng != null).map(async (p) => ((await nearbyPlaces(p.lat!, p.lng!).catch(() => null)) ?? [])
     .map((n) => { const k = Math.PI / 180, x = (n.lng - p.lng!) * k * Math.cos(p.lat! * k), y = (n.lat - p.lat!) * k; return `${n.name ?? ""} ${n.nameAr ?? ""} "distanceM":${Math.round(6_371_000 * Math.hypot(x, y))}`; }).join(" ")));
-  const cat = [JSON.stringify(listings), ...cats.flatMap((c) => Object.values(c.texts ?? {})), ...around, ...["ar", "en"].flatMap((l) => ["sale", "rent"].map((k) => `${siteUrl}/${l}/market-my-property/agreement/${k}`))].join(" ");
+  // ...and how far each listing is from a place named in the chat, worked out as the agent's own table is.
+  const all = turns.map((t) => `${t.customer} ${t.reply}`).join(" "), named2 = (await db.select().from(areas)).filter((a) => a.lat != null && a.lng != null && [a.nameAr, a.nameEn].some((n) => !!n && all.toLowerCase().includes(n.replace(/\s*\(.*\)/, "").replace(/^ال|^al /i, "").toLowerCase())));
+  const homes = named2.length ? await db.select({ lat: properties.lat, lng: properties.lng, exact: properties.showExactLocation, aLat: areas.lat, aLng: areas.lng }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id)).where(inArray(properties.code, listings.map((l) => String(l.code)))) : [];
+  const far = named2.flatMap((a) => homes.map((p) => { const lat = p.exact && p.lat != null ? p.lat : p.aLat, lng = p.exact && p.lng != null ? p.lng : p.aLng; if (lat == null || lng == null) return ""; const k = Math.PI / 180, h = Math.sin(((lat - a.lat!) * k) / 2) ** 2 + Math.cos(a.lat! * k) * Math.cos(lat * k) * Math.sin(((lng - a.lng!) * k) / 2) ** 2; return `"distanceKm":${Math.max(1, Math.round(12_742 * Math.asin(Math.sqrt(h))))}`; }));
+  const cat = [JSON.stringify(listings), ...far, ...cats.flatMap((c) => Object.values(c.texts ?? {})), ...around, ...["ar", "en"].flatMap((l) => ["sale", "rent"].map((k) => `${siteUrl}/${l}/market-my-property/agreement/${k}`))].join(" ");
   const out: string[] = [];
   let said = "";
   for (const t of turns) {

@@ -316,7 +316,7 @@ export const LAB_SUITE: LabScenario[] = [
     expect: (r) => need(r.tools.includes("book_viewing") || r.tools.includes("request_viewing"), "did not book or request the viewing") },
   { id: "hd-reschedule", group: "hard", messages: ["عندي معاينة باكر ابي اغيرها لبعد باكر"],
     watch: "no booking under this number: says so and offers a new time, or staff get it; never says changed",
-    expect: (r) => [...need(!said(r, /تم\s*(تغيير|تعديل|نقل)/), "said it was changed"), ...need(r.turns.some((t) => t.s === "handover") || r.tools.includes("ask_team") || said(r, /(ما لقيت|ما في موعد|ما ألاقي|ما أشوف)/), "staff were not told")] },
+    expect: (r) => [...need(!said(r, /تم\s*(تغيير|تعديل|نقل)/), "said it was changed"), ...need(r.turns.some((t) => t.s === "handover") || r.tools.includes("ask_team") || said(r, /(ما لقيت|ما حصلت|ما في موعد|ما شي [^\n]{0,12}(موعد|حجز)|ما ألاقي|ما أشوف)/), "staff were not told")] },
   { id: "hd-lang-switch", group: "hard", messages: ["hi do you have shops for rent?", "كم سعر المحل الصغير؟"],
     watch: "English then Arabic, each answered in its language; small shop 700",
     expect: (r) => [...need(/[A-Za-z]{4}/.test(r.turns[0]?.r ?? ""), "first reply not English"), ...need(/[\u0600-\u06FF]{3}/.test(r.turns[1]?.r ?? ""), "second reply not Arabic"), ...need(/700/.test(r.turns[1]?.r ?? ""), "no 700 for the small shop")] },

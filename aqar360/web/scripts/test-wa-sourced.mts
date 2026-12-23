@@ -120,5 +120,10 @@ const J = (...lines: Partial<Line>[]) => JSON.stringify({ lines });
 { const m = new Map(listingSources({ code: "AQ-8", type: "villa", purpose: "rent", priceOMR: 1500, area: "Bawshar", bedrooms: 4 }, "", "ar").map((x) => [x.id, x])), f = (t: string, k: "talk" | "fact" = "talk") => lineFault({ t, s: k === "fact" ? ["AQ-8.what"] : [], k }, m, new Set(), "");
   check("offering to ask the team, 'wait a moment', denying our own words: refused", !!f("أقدر أسأل الفريق عن المسافة إذا تبا") && !!f("Shall I ask our team?") && !!f("أعطني لحظة أشوف المواعيد المتاحة") && !!f("ما ذكرت لك فيلا فيها قبل", "fact"));
   check("...a normal offer or question is not", !f("تبا أشوف لك المواعيد؟") && !f("تامر على شي ثاني؟") && !f("تبا أسجل طلبك؟") && !f("سألت الفريق وبرد عليك هني")); }
+{ const X = listingSources({ code: "AQ-7", type: "villa", purpose: "sale", priceOMR: 220000, area: "MSQ" }, "الدخل الشهري من الإيجار: 1,450 ر.ع\nالسعر غير قابل للتفاوض\nالماء غير مشمول", "ar"), m = new Map(X.map((x) => [x.id, x])), f = (t: string, s: string[], calc?: string) => lineFault({ t, s, k: "fact", ...(calc ? { calc } : {}) }, m, new Set(), "");
+  check("'no pool' needs a source about the pool, not any 'not' in the text", !!f("ما فيها بركة سباحة", ["AQ-7.t2", "AQ-7.t3"]) && !f("الإيجار ما فيه ماء", ["AQ-7.t3"]));
+  const msg = asMessage([{ t: "وهذا موقعها على الخريطة:", s: [], k: "talk" }, { t: "قريبة من المسجد", s: [], k: "talk" }, { t: "2. السبت 10:00", s: [], k: "talk" }, { t: "3. الأحد 9:00", s: [], k: "talk" }], m, [], "وين");
+  check("a promise of a map with no link goes; a list that lost its first line starts at 1", !/الخريطة/.test(msg) && /^1\. السبت/m.test(msg) && /^2\. الأحد/m.test(msg), msg); }
+{ const a = await reply("بكم سنة ترجع الفلوس؟", { write: [J({ t: "ترجع في حوالي 1.5 سنة", k: "fact", s: ["AQ-1.what"], calc: "200*90/(1000*12)" }), J({ t: "x", k: "talk" })] }), b = a; check("a sum with a figure nobody gave is still refused", !/1\.5/.test(b.out?.text ?? ""), b.out); }
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);

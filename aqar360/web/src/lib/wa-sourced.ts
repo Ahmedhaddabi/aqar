@@ -117,7 +117,7 @@ export function toolSources(name: string, out: unknown, n: number, lang: "ar" | 
   }
   const { times: _t, free_by_day: _d, nearby: _n, ...rest } = o;
   const gave = Object.entries(asked ?? {}).filter(([, v]) => v !== "" && v != null && v !== true && v !== false);
-  list.push({ id: `X${n}`, text: `${name}${gave.length ? ` (asked with ${JSON.stringify(Object.fromEntries(gave)).slice(0, 600)})` : ""} answered: ${JSON.stringify(Array.isArray(out) ? out : rest).slice(0, 6_000)}` });
+  list.push({ id: `X${n}`, ...(code && name === "property_details" ? { code } : {}), text: `${name}${gave.length ? ` (asked with ${JSON.stringify(Object.fromEntries(gave)).slice(0, 600)})` : ""} answered: ${JSON.stringify(Array.isArray(out) ? out : rest).slice(0, 6_000)}` });
   // (A field of the answer named by itself, {X2.request_number}: understood, though we never ask for it.)
   if (!Array.isArray(out)) for (const [k, v] of Object.entries(rest)) if (["string", "number"].includes(typeof v) && String(v).length < 200) list.push({ id: `X${n}.${k}`, text: `${name}: ${k} ${v}`, value: String(v), quiet: true });
   return list;
@@ -138,7 +138,9 @@ The first line answers what they asked. A property's details only when they ask 
 What we don't have ([ALL]) is not offered to be looked for ("shall I find you flats for sale?"): offer to register their wish instead, once.
 Asked in general what we have: name every listing that fits what they said, none left out, each with its price and link.
 A property they name that is for sale only when they speak of rent (or the reverse): say which of the two it is, with its price, before offering anything else.
-A property that is only for some people (its "who" line) is named with that condition the first time you offer it.
+A property that is only for some people (its "who" line) is named with that condition the first time you offer it, and is not offered at all to someone who told you they are not of them (the women's room to a man or a family, the families' flat to a bachelor): say plainly that it isn't for them, and offer to register their wish.
+An advert they saw somewhere else: you can't see it, so never say it is ours, or another one. Name what we have that fits and ask if that is the one.
+property_details is only for what lies near a property; everything else about it stands above.
 Not mentioned is not "no". A source for one property says nothing about another. What seems likely, what is usual elsewhere, a reason nobody gave: leave it out.
 "We have nothing like that" rests on [ALL] or on a search result, and is only for the kind, place, budget or rooms you really checked.
 What the customer told you themselves may be repeated with "s":["YOU"].
@@ -189,17 +191,24 @@ const tidy = (lines: Line[], by: Map<string, Source>): Line[] => lines.map((l) =
   // added, and the reader then sees the line next to it.
   const own = sourcesOf({ ...l, t, s: named }, by), codes = [...new Set(own.map((x) => x.code).filter(Boolean))];
   const has = (x: Source, n: number) => numbersIn(`${x.text} ${x.value ?? ""}`).includes(n);
-  const more = codes.length === 1 && !l.calc ? numbersIn(t.replace(/^\s*[\d٠-٩]{1,2}\s*[.)-]\s+/gm, " ").replace(HOLE, " ").replace(/https?:\S+/g, " ").replace(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/g, " ")).filter((n) => !own.some((x) => has(x, n))).map((n) => [...by.values()].find((x) => x.code === codes[0] && x.id.startsWith(`${codes[0]}.`) && has(x, n))?.id).filter((x): x is string => !!x) : [];
-  return { ...l, t, s: [...new Set([...named, ...more])] };
+  const more = codes.length === 1 ? numbersIn(`${l.calc ?? ""} ${l.calc ? "" : t}`.replace(/^\s*[\d٠-٩]{1,2}\s*[.)-]\s+/gm, " ").replace(HOLE, " ").replace(/https?:\S+/g, " ").replace(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/g, " ")).filter((n) => !own.some((x) => has(x, n))).map((n) => [...by.values()].find((x) => x.code === codes[0] && x.id.startsWith(`${codes[0]}.`) && has(x, n))?.id).filter((x): x is string => !!x) : [];
+  // ("No, it isn't mentioned": the "no" goes, or it reads as an answer.)
+  return { ...l, t: NO_WORD.test(t) ? t.replace(/^\s*(?:لا|كلا|no)\s*[،,]\s*/iu, "") : t, s: [...new Set([...named, ...more])] };
 });
 const sourcesOf = (l: Line, by: Map<string, Source>) => [...new Set([...l.s, ...[...l.t.matchAll(HOLE)].map((m) => m[1])])].map((id) => by.get(id)).filter((x): x is Source => !!x);
 
 const DONE_WORDS = /(?<![\p{L}])(تم|حجزت|سجلت|سجّلت|غيرت|لغيت|ألغيت)(?![\p{L}])[^؟?]*$|\b(is|has been|have|i'?ve) (now )?(booked|registered|moved|cancelled|reserved)\b/iu;
 
 const NO_WORD = /(?<![\p{L}])ما عند(?:ي|نا)\s+(?:\S+\s+)?(?:مسافة|معلوم|تفاصيل|علم|فكرة|خبر)|(?<!(?:مثل|زي|حسب|كل|على)\s)(?:ما|مو|غير|مب)\s*(?:هو\s+|هي\s+|كان\s+)?(?:مذكور[ةه]?|يذكر|تذكر|ذاكر|ذكر)(?![\p{L}])|\b(?:not mentioned|isn'?t mentioned|aren'?t mentioned|doesn'?t (?:mention|say|state)|does not (?:mention|say|state))\b/iu;
-const OFFERS_ASK = /(?<![\p{L}])(?:أقدر|اقدر|تبا(?:ني)?|تبي(?:ني)?|تحب(?:ني)?|إذا تبا|اذا تبا)\s+(?:أ|ا)س[أا]ل(?:\s+لك)?\s+(?:ال)?فريق|\b(?:shall|should|can|could|would you like me to|want me to|I can)\s+(?:I\s+)?ask (?:the|our) team\b/iu;
+const OFFERS_ASK = /(?<![\p{L}])(?:أقدر|اقدر|تبا(?:ني)?|تبي(?:ني)?|تحب(?:ني)?|إذا تبا|اذا تبا)[،,]?\s+(?:أ|ا)س[أا]ل(?:\s+لك)?\s+(?:ال)?فريق|\b(?:shall|should|can|could|would you like me to|want me to|I can)\s+(?:I\s+)?ask (?:the|our) team\b/iu;
 const MOMENT = /(?<![\p{L}])(?:[أا]عطني|عطني|انتظر(?:ني)?|ثواني|دقيق[ةه]|لحظ[ةه])\s+(?:\S+\s+)?(?:[أا]شوف|[أا]تأكد|[أا]شيك|و[أا]شوف|و[أا]رد)|\b(?:give me a (?:moment|minute|second)|one moment|let me check and)\b/iu;
 const DENIES = /(?<![\p{L}])(?:ما|لم)\s*(?:قد\s+)?(?:ذكرت|قلت|أذكر|اذكر|أقل|كتبت|ذكرنا|قلنا)\s*(?:لك|لكم)(?![\p{L}])|\b(?:I|we) (?:didn'?t|did not|never) (?:say|mention|tell|write)\b/iu;
+/** A source that denies that very thing ("no parking", "الماء غير مشمول"), not just any "no" in a long text. */
+const saysNone = (typed: string, own: Source[]) => {
+  const at = HAS_NOT.exec(typed), what = (at ? typed.slice(at.index + at[0].length) : "").match(/[\p{L}]{3,}/gu)?.slice(0, 2).map((w) => w.replace(/^(?:وال|بال|ال)/, "").slice(0, 5)) ?? [];
+  const no = /(?:بدون|بلا|(?<![\p{L}])لا(?![\p{L}])|(?<![\p{L}])لم(?![\p{L}])|ليس|غير|(?<![\p{L}])ما(?![\p{L}])|(?<![\p{L}])مو(?![\p{L}])|\b(?:no|not|without|none)\b|n't)/iu;
+  return own.some((s) => s.text.split(/\n|\\n|•|[.،,]/).some((x) => no.test(x) && what.some((w) => x.toLowerCase().includes(w.toLowerCase()))));
+};
 const HAS_NOT = /(?<![\p{L}])(?:ما فيها|ما فيه|ما بها|ما به|ما تحتوي)(?!\s*(?:شي\s+)?(?:مشكل|تلف|داعي|مانع))(?![\p{L}])|\b(?:doesn'?t|does not) have\b|\bhas no\b/iu;
 /** What code alone can see is wrong with a line; null when nothing is. */
 export function lineFault(l: Line, by: Map<string, Source>, /** tool results that succeeded in this turn */ okTools: Set<string>, customer: string): string | null {
@@ -229,7 +238,7 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.051, Math.abs(b) * 0.02);
   for (const n of thousands(typed)) if (have.has(n * 1000)) have.add(n);
   const loose = said.filter((n) => !have.has(n) && !(!Number.isNaN(worked) && near(n, worked)) && ![...have].some((h) => !Number.isInteger(h) && near(n, h)));
-  if (l.k === "fact" && HAS_NOT.test(typed) && own.some((s) => s.code) && !own.some((s) => /(بدون|بلا|لا |لم |ليس|غير|ما |مو |ينقص|[^\p{L}](no|not|without|none)\b|n't)/iu.test(s.text))) return "says it does not have something, but no source says so: \"not mentioned\" is not \"no\"";
+  if (l.k === "fact" && HAS_NOT.test(typed) && own.some((s) => s.code) && !saysNone(typed, own)) return "says it does not have something, but no source says so: \"not mentioned\" is not \"no\"";
   return loose.length ? `the number ${loose.join(", ")} is in none of its sources` : null;
 }
 
@@ -239,6 +248,7 @@ For each line decide "ok":
 - true when everything it says about a property, price, place, person, rule, time or service is said by ITS OWN sources, in any wording or language (a translation, a synonym, a plain consequence, a sum of their numbers).
 - false when it says something its sources do not say or that they contradict; when it compares two things (cheaper per metre, bigger, closer) and a figure of either is not in its sources; when it adds a reason, a judgement ("it suits you", "a good price", "quiet") or a promise nobody gave; when it turns "not mentioned" into "no", or "for women who study or work" into "for anyone"; when it mixes up two properties; when it says there is nothing of a kind or in a place (its area OR its wilayat) while the list of all our listings has one; when it hides a condition that changes the answer.
 - A yes or a no ("نعم", "لا", "you can", "you must") to their question needs a source that says that very yes or no. "No other flat than this one" is right when the one we have is already in the chat.
+- An advert the customer saw on another site: false when the line says it is our property, or that it is a different one. We can't see it.
 - A line of kind "talk" (greeting, thanks, a question, an offer of photos, a viewing or registering a request) is true unless it slips in a fact. A question may name what was just talked about.
 - A line of kind "team" (passed on to the team) is true; the system passes it on.
 - A line of kind "unknown" (not mentioned, the team was asked) is false only when the PROPERTY'S FULL DATA or OUR RULES below do answer that very point. (How and when the team is asked is not your concern: the system does it.)
@@ -357,7 +367,11 @@ export function asMessage(lines: Line[], by: Map<string, Source>, before: string
       if (u && !added.has(c) && !later && codes[i].length === 1 && !all.includes(u) && !sent.includes(u) && l.k !== "unknown" && l.k !== "team") { out.push(u); added.add(c); }
     }
   });
-  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  // "Here it is on the map:" with nothing under it says nothing: it goes. A list that lost a line is counted again.
+  const kept = out.filter((t, i) => !(/(?:موقع|خريط|لوكيشن|رابط|\bmap\b|\blink\b|location)[^\n]*[:：👇]\s*$/iu.test(t) && !/https?:/.test(t) && !/https?:/.test(out.slice(i + 1).find((x) => x.trim()) ?? "")));
+  let n = 0;
+  const counted = kept.map((t) => { const m = /^(\s*)(\d{1,2})([.)]\s)/.exec(t); if (!m) { if (t.trim() && !/^\s*https?:/.test(t)) n = 0; return t; } n++; return `${m[1]}${n}${t.slice(m[1].length + m[2].length)}`; });
+  return counted.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /** The whole reply. Throws when the AI can't be reached (the caller then answers the way it did before). */
@@ -431,7 +445,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     return [...new Set(list.filter((l) => l.k === "fact" && !l.s.some((x) => /^R\d/.test(x)) && new Set(sourcesOf(l, by).map((s) => s.code).filter(Boolean)).size === 1 && !list.some((x) => sourcesOf(x, by).some((s) => s.id.endsWith(".who") && sourcesOf(l, by).some((y) => y.code === s.code)))).flatMap((l) => sourcesOf(l, by).filter((s) => /\.(price|link|rooms|size|rent|what|t\d+)$/.test(s.id)).map((s) => s.code)))].filter((c): c is string => !!c && by.has(`${c}.who`) && !before.includes(by.get(`${c}.link`)?.value ?? "\u0000"))
       .filter((c) => { const w = by.get(`${c}.who`)!.text; return WOMEN.test(w) ? !WOMEN.test(all) && !/(طالب[ةه]|موظف[ةه]|بنات|نساء|مستأجر[ةه]|student)/i.test(all) : !/(عوائل|عائل|عوايل|عايل|famil)/i.test(all)
         // ("How much is the flat in Mawaleh?" asks about one they know: the price is the answer.)
-        && !((input.listings.find((l) => l.code === c)?.areaNames as string[] | undefined) ?? []).some((a) => input.latest.toLowerCase().includes(a.toLowerCase())); })
+        && !((WOMEN.test(w) ? [] : input.listings.find((l) => l.code === c)?.areaNames as string[] | undefined) ?? []).some((a) => input.latest.toLowerCase().includes(a.toLowerCase())); })
   };
   /** ...is added by the system, in the listing's own words, where its price or rooms are told: no second round for it. */
   const withWhom = (list: Line[]): Line[] => {
@@ -439,7 +453,9 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     for (const c of ar || en ? unsaidWhom(list) : []) {
       const w = by.get(`${c}.who`)!.text, women = WOMEN.test(w), phrase = ar ? /\(([^()]*فقط[^()]*)\)/.exec(w)?.[1] ?? (women ? null : "للعوائل فقط") : women ? (/طالبات/.test(w) && /موظفات/.test(w) ? "for female students and working women only" : null) : "families only";
       const i = out.findIndex((l) => l.k === "fact" && sourcesOf(l, by).some((s) => s.code === c && /\.(price|rooms|size|rent|what|t\d+)$/.test(s.id)) && l.t.replace(HOLE, "").trim().length > 3 && new Set(sourcesOf(l, by).map((s) => s.code).filter(Boolean)).size === 1);
-      if (!phrase || i < 0) continue;
+      if (!phrase) continue;
+      // (No price or rooms told: a short line of its own.)
+      if (i < 0) { const at = out.findLastIndex((l) => l.k === "fact" && sourcesOf(l, by).some((s) => s.code === c)); if (at >= 0) out.splice(at + 1, 0, { t: ar ? `وللعلم، هي ${phrase}.` : `Just so you know, it's ${phrase}.`, k: "fact", s: [`${c}.who`] }); continue; }
       out[i] = { ...out[i], t: out[i].t.replace(/\s*([.،,:：👇]*)\s*$/u, (_m, end: string) => ` (${phrase})${end}`), s: [...new Set([...out[i].s, `${c}.who`])] };
     }
     return out;
