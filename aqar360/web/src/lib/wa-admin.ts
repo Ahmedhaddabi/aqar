@@ -111,7 +111,7 @@ const showDay = (at: Date) => `${new Intl.DateTimeFormat("en-GB", { weekday: "lo
 type Tool = { name: string; description: string; parameters: Record<string, unknown> };
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required });
 const TOOLS: Tool[] = [
-  { name: "show_instructions", description: "What the customer agent is told to say and never say: its main instructions (commission, contracts, cheques, pets…) and the lines added here. For 'what does the agent say about X?' read this and saved_answers.", parameters: obj({}) },
+  { name: "show_instructions", description: "What the customer agent is told to say and never say: its main instructions (commission, contracts, cheques, pets…) and the lines added here. For 'what does the agent say about X?' read this and saved_answers; for 'what did it say / what did customers ask about X?' use customer_chats with about.", parameters: obj({}) },
   { name: "add_instruction", description: "Add one rule for the customer agent. kind 'avoid' for something it must never say or do (a word, a topic, a promise); 'instruction' for how to talk or what to do.",
     parameters: obj({ kind: { type: "string", enum: ["instruction", "avoid"] }, text: { type: "string" } }, ["kind", "text"]) },
   { name: "remove_instruction", description: "Remove one numbered line (from show_instructions).",
@@ -161,8 +161,8 @@ const TOOLS: Tool[] = [
     parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
   { name: "customer_requests", description: "Open requests from customers looking for a property: how many, and who (request number, customer, type, area, budget, bedrooms). For 'how many are looking for a flat in Bausher?'. All filters optional.",
     parameters: obj({ purpose: { type: "string", enum: ["rent", "sale", "any"] }, kind: { type: "string" }, area: { type: "string" } }) },
-  { name: "customer_chats", description: "What customers wrote on WhatsApp lately and what was answered (by the agent or a colleague), newest chat first. For 'what did you tell the last customer?', 'what did Said ask?', 'show me today's chats'. customer: part of a name or phone number, only if the admin names one.",
-    parameters: obj({ customer: { type: "string" }, chats: { type: "integer", description: "how many chats, 1 to 5 (default 1)" }, today_only: { type: "boolean", description: "true for \"today's chats\": only customers who wrote today" } }) },
+  { name: "customer_chats", description: "What customers wrote on WhatsApp lately and what was answered (by the agent or a colleague), newest chat first. For 'what did you tell the last customer?', 'what did Said ask?', 'show me today's chats'. customer: part of a name or phone number, only if the admin names one. about: for 'what did the agent tell them about pets?', 'did anyone ask about the pool?': searches every customer chat for a subject.",
+    parameters: obj({ customer: { type: "string" }, about: { type: "array", items: { type: "string" }, description: "the subject as customers may write it, several words in Arabic and in English, e.g. حيوان, قطة, كلب, pet, dog, cat" }, chats: { type: "integer", description: "how many chats, 1 to 5 (default 1)" }, today_only: { type: "boolean", description: "true for \"today's chats\": only customers who wrote today" } }) },
   { name: "recent_changes", description: "The change log: what was changed in the system, when, and by whom (staff on the website admin, or by WhatsApp). For 'what changed today?', 'who changed the price?'.",
     parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
   { name: "market_prices", description: "Prices in an area from other sites (Market Radar, last 30 days) next to our own listings: count, lowest, average, highest.",
@@ -292,6 +292,27 @@ export function listingDescription(p: Described, input: Record<string, unknown>,
     }
   }
   return out;
+}
+
+/** "What did the agent say about pets?": the customers' messages on a subject, in every chat, each with what was answered. */
+async function chatsAbout(about: string[], customer: string) {
+  const words = [...new Set(about.map((w) => w.trim().replace(/[%_\\]/g, "")).filter((w) => w.length > 2))].slice(0, 10);
+  const admins = (await adminPhones()).map((a) => `+${a.phone}`), digits = customer.replace(/\D/g, "");
+  // (A short English word only as a word: "cat" is not in "location".)
+  const has = words.map((w) => (/^[a-z ]+$/i.test(w) ? sql`${waMessages.body} ~* ${`\\m${w}(s|es)?\\M`}` : ilike(waMessages.body, `%${w}%`)));
+  const asked = await db.select({ id: waMessages.id, c: waMessages.contactId, body: waMessages.body, at: waMessages.createdAt, name: contacts.name, phone: contacts.phone }).from(waMessages).innerJoin(contacts, eq(contacts.id, waMessages.contactId))
+    .where(and(eq(waMessages.direction, "in"), admins.length ? notInArray(contacts.phone, admins) : undefined, sql`${contacts.phone} not like '+96800%'`, or(...has),
+      customer ? or(ilike(contacts.name, `%${customer.replace(/[%_\\]/g, "")}%`), digits.length >= 4 ? like(contacts.phone, `%${digits}%`) : undefined) : undefined)).orderBy(desc(waMessages.id)).limit(6);
+  const found = await Promise.all(asked.map(async (m) => {
+    const next = await db.select().from(waMessages).where(and(eq(waMessages.contactId, m.c!), sql`${waMessages.id} > ${m.id}`, notInArray(waMessages.status, ["draft", "discarded"]))).orderBy(asc(waMessages.id)).limit(6);
+    const k = next.findIndex((x) => x.direction === "in"), ours = (k < 0 ? next : next.slice(0, k)).slice(0, 2);
+    return { customer: m.name, phone: m.phone, time: showDay(m.at), asked: m.body.slice(0, 300), answered: ours.map((x) => ({ from: x.bot ? "agent" : "colleague", text: x.body.slice(0, 500), ...(x.status === "failed" ? { not_delivered: true } : {}) })) };
+  }));
+  // (The team's answer often comes later, in a message of its own.)
+  const team = await db.select({ q: agentQuestions.question, a: agentQuestions.answer, status: agentQuestions.status, customer: contacts.name }).from(agentQuestions).leftJoin(contacts, eq(contacts.id, agentQuestions.contactId))
+    .where(or(...words.map((w) => (/^[a-z ]+$/i.test(w) ? sql`${agentQuestions.question} ~* ${`\\m${w}(s|es)?\\M`}` : ilike(agentQuestions.question, `%${w}%`))))).orderBy(desc(agentQuestions.id)).limit(5);
+  return { subject: words, found, questions_to_the_team: team.map((x) => ({ customer: x.customer, question: x.q.slice(0, 200), ...(x.a ? { answer_sent: x.a.slice(0, 400) } : { answer_sent: null, state: x.status === "open" ? "waiting for the admin" : x.status }) })),
+    note: found.length || team.length ? "Say who asked, when, and what was answered, exactly as written here, newest first. Nothing else was asked about it." : "No customer has written about this. Say so; what the agent is told to say is in show_instructions and saved_answers." };
 }
 
 /** The admin's photos from the last hour that no listing has used yet become this listing's photos (after the ones it has). */
@@ -675,6 +696,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     return { looking: here.length, requests: here.slice(0, 15).map(({ r, c }) => ({ number: r.number, customer: c.name, wants: `${r.propertyType ?? "any type"} (${r.subtype ?? ""})`, area: place(r), budget_max: r.budgetMax, bedrooms_from: r.bedroomsMin })),
       ...(areaId ? { also_open_to_any_area: rows.filter(({ r }) => !r.areaIds.length).length } : {}), note: "Only registered requests that are still open; people who only chatted are not counted." };
   }
+  if (name === "customer_chats" && Array.isArray(input.about) && input.about.some((w) => String(w).trim().length > 2)) return chatsAbout(input.about.map(String), String(input.customer ?? "").trim());
   if (name === "customer_chats") {
     const who = String(input.customer ?? "").trim(), digits = who.replace(/\D/g, ""), many = Math.min(5, Math.max(1, Number(input.chats) || (who ? 3 : input.today_only === true ? 5 : 1)));
     const today = input.today_only === true ? new Date(Date.parse(`${muscatDay(new Date())}T00:00:00Z`) - OFFSET) : null;
@@ -965,6 +987,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - What they ask for is already so ("الشقة رجعت فاضية" and it already shows as available): say that in one line, name the listing, change nothing. When only one of our listings is of the kind they name, it is that one: never ask which.
 - Before you say a policy, answer or refund rule is not written or not kept, look in saved_answers.
 - Several people can be admin, each from their own number. Admin numbers are added or removed only in the CRM by a signed-in manager: WhatsApp page, Agent settings, Admin WhatsApp numbers. If asked to add or remove one here, say that.
+- The agent answers every customer in the customer's own language: a fixed rule with no switch for it here or in the CRM. The company name on the website is part of its design: it can't be changed from here; the name on invoices is in the CRM, Settings. Never send the admin to a page or a setting you were not told about here.
 - The agent's fixed safety rules (no invented listings or prices, privacy, language) cannot be changed from here; say so if asked.
 - If a tool doesn't give exactly what was asked (e.g. how many customers asked about one listing), say first that you don't have that figure, then give what you do have, labelled as what it is.
 - Sending a listing to customers: if the admin names it by type or area, find its code yourself with our_listings (never ask the admin for the code), then call matching_customers straight away in the same turn (never ask whether to look for them), show the names, and only call send_listing with admin_confirmed true after the admin answers yes. Never send without that yes. The listing code is in your earlier messages: a "yes" refers to it (call matching_customers again if needed). If nobody fits, say plainly that no waiting customer matches, so nothing is sent.

@@ -3555,9 +3555,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     // ("But it has 4 bedrooms, not 5": said already, in other words.)
     const saysNot = new RegExp(`(مو|مب|مش|ليست?|ما هي|not)\\s*(?:بـ ?)?${want}(?!\\d)|(تطابق|يطابق|exact(ly)? ${want})`, "i").test(LATIN(text));
     if (v2 && text && !ctx.handedOver && want && !saysNot && !saidBefore && shown.length && shown.every((l) => Number(l.bedrooms) !== want)
-      && !/(ما عندنا|ما في|ما شي|ماشي|مافي|لا يوجد|مو متوفر|we don't have|no .{0,20}bedroom|not .{0,10}available)/i.test(text.slice(0, 160))
+      && !/(ما عندنا|ما في|ما شي|ماشي|مافي|لا يوجد|مو متوفر|we don't have|\bno(thing| .{0,20}bedroom)|not .{0,10}available)/i.test(text.slice(0, 160))
       // (Said further down in the reply, with the number: once is enough.)
-      && !new RegExp(`(ما عندنا|ما في|ما شي|ماشي|مافي|don't have|\\bno\\b)[^.\\n]{0,40}(?<!\\d)${want}\\s*(غرف|bed)`, "i").test(LATIN(text))) {
+      && !new RegExp(`(ما عندنا|ما في|ما شي|ماشي|مافي|don't have|\\bno(?:thing)?\\b)[^.\\n]{0,40}(?<!\\d)${want}\\s*(غرف|bed)`, "i").test(LATIN(text))) {
       const has = [...new Set(shown.map((l) => Number(l.bedrooms)))].sort().join(lang === "ar" ? " و" : " and ");
       text = lang === "ar" ? `ما عندنا شي بـ ${want} غرف نوم الحين. أقرب شي عندنا (${has} غرف نوم):\n\n${text}`
         : `We don't have anything with ${want} bedrooms right now. The closest we have (${has} bedrooms):\n\n${text}`;

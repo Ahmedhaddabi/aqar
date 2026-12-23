@@ -182,6 +182,13 @@ try {
     const today = await runAdminTool("numbers", { period: "today" }, actx) as { agent_replies_left_today?: number };
     check("admin reads: a listing's own text and photos, a customer's questions with their state, replies left today", one.count === 1 && typeof one.listings[0].about === "string" && typeof one.listings[0].photos === "number"
       && talks.customers === talks.chats.length && talks.questions?.find((x) => x.id === q.id)?.state === "already answered" && typeof today.agent_replies_left_today === "number", { one: one.count, talks: talks.questions, today });
+    // "What did the agent say about pets?" (23 December: only the instructions were looked at, not the chats).
+    const [p1, , p3] = await db.insert(waMessages).values([{ contactId: q.contactId!, direction: "in", phone: "+96890000999", body: `${tag} is a dog allowed?`, status: "received" }, { contactId: q.contactId!, direction: "out", phone: "+96890000999", body: "I asked the team.", status: "sent", bot: true },
+      { contactId: q.contactId!, direction: "in", phone: "+96890000999", body: `${tag} send the location`, status: "received" }]).returning();
+    const pets = await runAdminTool("customer_chats", { about: ["dog", "كلب"] }, actx) as { found: { asked: string; answered: { text: string }[] }[] };
+    const cats = await runAdminTool("customer_chats", { about: ["cat"], customer: "Salim" }, actx) as { found: { asked: string }[] };
+    check("admin reads: a subject is found in the chats with its answer; 'cat' is not in 'location'", pets.found.some((x) => x.asked.includes(tag) && x.answered[0]?.text === "I asked the team.") && !cats.found.some((x) => /location/.test(x.asked)), { pets: pets.found, cats: cats.found });
+    await db.delete(waMessages).where(and(gt(waMessages.id, p1.id - 1), eq(waMessages.contactId, q.contactId!), sql`${waMessages.id} <= ${p3.id}`));
     const none = await runAdminTool("customer_chats", { customer: "Salim", chats: 5 }, actx) as { registered_requests?: unknown };
     const [who] = await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.id, q.contactId!));
     const [rq] = await db.insert(requests).values({ number: `TEST-${tag}-REG`, kind: "search", contactId: who.id, propertyType: "Shop", subtype: "Rent" }).returning();
