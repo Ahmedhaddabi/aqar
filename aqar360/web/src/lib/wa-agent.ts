@@ -320,6 +320,17 @@ export function areasNamed<A extends { nameAr: string | null; nameEn: string | n
     // (صور is also "photos", غلا "dearness": a place only after "in", "from" or "near".)
     && (COMMON_WORD_PLACES.has(n) ? new RegExp(`(?<![\\p{L}])(في|عن|من|in|from|near)\\s+${flat(n)}(?!\\p{L})(?!\\s+ال)`, "u").test(t) : forms(n).some((f) => f.length >= 3 && hasPlace(t, f)))));
 }
+/** Where they want it, newest word first: "in Barka", then "OK, in Muscat" is no longer Barka. All of Muscat, or anywhere, is a place
+ * without areas (wide). "Or in Al Khoudh" comes on top of what they named before. */
+export function placeWanted<A extends { nameAr: string | null; nameEn: string | null; lat: number | null; lng: number | null }>(/** old to new */ texts: string[], list: A[]): { areas: A[]; wide: boolean; none: boolean } {
+  let more: A[] = [];
+  for (const t of [...texts].reverse()) {
+    const here = areasNamed(t.toLowerCase(), list);
+    if (here.length) { more = [...more, ...here.filter((a) => !more.includes(a))]; if (!/^\s*(?:[أا]و|ولا|وكذلك|وبعد|كذلك|\+|or|and|also)(?![\p{L}])/iu.test(t)) break; }
+    else if (/(?<![\p{L}])(?:(?:في|ب|داخل|كل)\s*مسقط|(?:[أا]ي|كل)\s+(?:مكان|منطق[ةه])|وين ما كان)(?![\p{L}])(?!\s*هيلز)|\b(?:in|around|all over) muscat\b(?! hills)|\banywhere\b|\bany area\b/iu.test(t)) return { areas: more, wide: !more.length, none: false };
+  }
+  return { areas: more, wide: false, none: !more.length };
+}
 /** "Viewings are from 9 am to 6 pm" gives our general viewing hours, not a free time: that range is left out before times are looked for. */
 export function withoutHours(text: string, start: number, end: number): string {
   const h = (x: number) => `${x % 12 || 12}`, W = "(?:\\s*:\\s*00)?(?:\\s*(?:am|pm|a\\.m\\.?|p\\.m\\.?|ص(?!\\p{L})|م(?!\\p{L})|(?:في\\s+)?(?:ال)?(?:صباح|صبح|مسا|مغرب|عصر|ظهر|ليل)\\S*?(?=[\\s.،,)]|$)))?";
@@ -879,16 +890,20 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
     // They registered this search in the chat a little while ago and now say more ("my budget is 300, in Al Khoudh"): it
     // goes on that request, without asking for their agreement again and without a second request.
     // (Areas we have nothing in have no id in the lists the agent sees: the one they named last is read from their words.)
-    if (ctx.v2 && !ids(input.area_ids).length) {
+    let wide = false;
+    if (ctx.v2) {
       const every = await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas);
-      input = { ...input, area_ids: ([String(input.notes ?? ""), ...(ctx.theySaid ?? [])].map((t) => areasNamed(t.toLowerCase(), every)).find((x) => x.length) ?? []).slice(0, 4).map((a) => a.id) };
+      const now = placeWanted([ctx.lastAsk ?? ""], every), given = ids(input.area_ids), was = now.none && !given.length ? placeWanted([...[...(ctx.theySaid ?? [])].reverse(), String(input.notes ?? "")], every) : now;
+      wide = was.wide;
+      // (What the model hands in stands, unless their latest message names another place.)
+      if (wide || !given.length || (now.areas.length && !every.some((g) => given.includes(g.id) && now.areas.some((a) => a.id === g.id || (!!a.nameAr && !!g.nameAr?.includes(a.nameAr)) || (!!a.nameEn && !!g.nameEn?.includes(a.nameEn)))))) input = { ...input, area_ids: was.areas.slice(0, 4).map((a) => a.id) };
     }
     const areaIds = ids(input.area_ids), wants = { budgetMax: num(input.budget_max), bedroomsMin: num(input.bedrooms), timing: typeof input.timing === "string" ? input.timing : undefined, notes: String(input.notes ?? "").trim() };
     const [mine] = ctx.v2 ? await db.select().from(requests).where(and(eq(requests.contactId, ctx.contact.id), eq(requests.kind, "search"), eq(requests.sourcePage, "whatsapp_agent"),
       inArray(requests.status, [...OPEN_STATUSES]), gte(requests.createdAt, new Date(Date.now() - 14 * 86_400_000)))).orderBy(desc(requests.id)).limit(1) : [];
     if (mine && mine.subtype === input.purpose && (mine.propertyType === input.property_type || mine.propertyType === "Other")) {
       const known = areaIds.length ? (await db.select({ id: areas.id }).from(areas).where(inArray(areas.id, areaIds))).map((a) => a.id) : [];
-      await db.update(requests).set({ propertyType: String(input.property_type), ...(known.length ? { areaIds: known } : {}), ...(wants.budgetMax ? { budgetMax: wants.budgetMax } : {}), ...(wants.bedroomsMin ? { bedroomsMin: wants.bedroomsMin } : {}),
+      await db.update(requests).set({ propertyType: String(input.property_type), ...(known.length || wide ? { areaIds: known } : {}), ...(wants.budgetMax ? { budgetMax: wants.budgetMax } : {}), ...(wants.bedroomsMin ? { bedroomsMin: wants.bedroomsMin } : {}),
         ...(wants.timing ? { timing: wants.timing } : {}), ...(wants.notes && !mine.notes.includes(wants.notes) ? { notes: `${mine.notes}${mine.notes ? "\n" : ""}${wants.notes}`.slice(0, 2000) } : {}), updatedAt: new Date() }).where(eq(requests.id, mine.id));
       await matchRequest(mine.id).catch((e) => console.error("matching failed:", (e as Error).message));
       ctx.saved = true;
@@ -1400,6 +1415,9 @@ export const onlyRegister = (ask: string, before: string[]) => /(?<![\p{L}])(?:�
 export function agreesToSave(ask: string, ourLast: string): string | null {
   const offer = ourLast.split("\n").find((x) => OFFERED_SAVE.test(x)), t = ask.trim();
   if (!offer || /[؟?]/.test(t) || t.length > 120 || !SAYS_YES.test(t) || /^اي\s+(شي|شق|فيل|واحد|وحد|عقار|مكان|منطق|سعر|محل)/.test(t) || /(شكر|مشكور|تسلم|thank|(?<![\p{L}])(لا|مو|مب|ما|بعدين|مو لازم|no|not|don'?t|later)(?![\p{L}]))/iu.test(t)) return null;
+  // ("OK, in Muscat" after "nothing in Barka, shall I register it?": they look somewhere else now, that is no yes.)
+  const other = /(?<![\p{L}])(?:في|جهة|صوب)\s+(\p{L}{3,})|\bin\s+(?!advance|touch|case|that|the\b)(\p{L}{3,})/iu.exec(t), place = other?.[1] ?? other?.[2];
+  if (place && !ourLast.toLowerCase().includes(place.toLowerCase()) && !/سج[ّ]?ل|register/iu.test(t)) return null;
   return offer;
 }
 const CLAIMS_SAVED = /(سأقوم بتسجيل|بقوم بتسجيل|راح أسجل|بسجل طلبك|بسجّل طلبك|سجلت طلبك|سجّلت طلبك|تم تسجيل|راح نسجل|بنسجل|سنسجل|نسجل طلبك|سجلنا طلبك|طلبك مسجل|(سأضيف|بضيف|راح أضيف|سوف أضيف|أضفت|ضفت|سأحفظ|حفظت)\s*(لك\s*)?طلبك|(سأخبرك|بخبرك|سأبلغك|ببلغك|راح أخبرك|راح أبلغك|بتابع لك|سأتابع)[^.\n؟?]{0,30}(يتوفر|توفر|ينزل|نزل)|(I'll|I will|we'll|we will) (let you know|notify you|tell you|message you)[^.\n?]{0,30}(available|comes up|listed)|added your request|registered your request|saved your request|I've (registered|saved)|we'll (register|save) your)/i;
@@ -2355,13 +2373,14 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   let savedWhat = "";
   const saveFromChat = async (said: string) => {
     const kinds: [RegExp, string, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "Apartment", "شقة"], [/فيل[اه]|فلل|villa/i, "Villa", "فيلا"], [/محل|shop/i, "Shop", "محل"], [/ارض|أرض|land/i, "Land", "أرض"], [/مكتب|office/i, "Office", "مكتب"], [/غرف[ةه]|room/i, "Room", "غرفة"]];
-    const places = areasNamed(said, await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas)).slice(0, 4); // (Also an area the site has nothing in today: that is why they register.)
+    const heard = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "").replace(/^🎤\s*/, "")), latest = lastIn.body.replace(/^🎤\s*/, ""), before = heard.slice(-5).filter((t) => t !== latest && said.includes(t));
+    const { areas: wanted, wide } = placeWanted([...(before.length ? before : [said]), ...(ctx.agreedSave ? [ctx.agreedSave] : []), latest], await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas)), places = wanted.slice(0, 4); // (Also an area the site has nothing in today: that is why they register.)
     const { budget, beds } = searchSaid(said), kind = kinds.find(([re]) => re.test(said)), buy = /(شراء|اشتري|أشتري|للبيع|buy|for sale)/i.test(said) || (budget ?? 0) >= 15_000;
     const r = await runTool("save_request", { ...(places.length ? { area_ids: places.map((a) => a.id) } : {}), purpose: buy ? "Buy" : "Rent", property_type: kind?.[1] ?? "Other",
       customer_agreed: true, notes: said.slice(0, 500), budget_max: budget, ...(beds && kind?.[1] !== "Room" ? { bedrooms: beds } : {}) }, ctx).catch(() => null) as { ok?: boolean; request_number?: string } | null;
     if (r?.ok && kind) savedWhat = lang === "ar"
-      ? [`${kind[2]} ${buy ? "للشراء" : "للإيجار"}${places.length ? ` في ${places.map((a) => bareArea(a.nameAr)).join(" أو ")}` : ""}`, beds && kind[1] !== "Room" ? (beds === 1 ? "غرفة نوم" : beds === 2 ? "غرفتين نوم" : `${beds} غرف نوم`) : "", budget ? `بحدود ${budget.toLocaleString("en-US")} ريال` : ""].filter(Boolean).join("، ")
-      : [`${kind[1].toLowerCase()} to ${buy ? "buy" : "rent"}${places.length ? ` in ${places.map((a) => bareArea(a.nameEn)).join(" or ")}` : ""}`, beds && kind[1] !== "Room" ? `${beds} bedroom${beds > 1 ? "s" : ""}` : "", budget ? `up to OMR ${budget.toLocaleString("en-US")}` : ""].filter(Boolean).join(", ");
+      ? [`${kind[2]} ${buy ? "للشراء" : "للإيجار"}${places.length ? ` في ${places.map((a) => bareArea(a.nameAr)).join(" أو ")}` : wide ? " في مسقط" : ""}`, beds && kind[1] !== "Room" ? (beds === 1 ? "غرفة نوم" : beds === 2 ? "غرفتين نوم" : `${beds} غرف نوم`) : "", budget ? `بحدود ${budget.toLocaleString("en-US")} ريال` : ""].filter(Boolean).join("، ")
+      : [`${kind[1].toLowerCase()} to ${buy ? "buy" : "rent"}${places.length ? ` in ${places.map((a) => bareArea(a.nameEn)).join(" or ")}` : wide ? " in Muscat" : ""}`, beds && kind[1] !== "Room" ? `${beds} bedroom${beds > 1 ? "s" : ""}` : "", budget ? `up to OMR ${budget.toLocaleString("en-US")}` : ""].filter(Boolean).join(", ");
     return r;
   };
   const savedSay = () => (lang === "ar" ? `تم، سجلت طلبك عندنا${savedWhat ? `: ${savedWhat}\n` : "، و"}نبلغك هني أول ما يتوفر شي يناسبك إن شاء الله.\nتامر على شي ثاني؟`

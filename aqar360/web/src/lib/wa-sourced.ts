@@ -212,6 +212,8 @@ export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (a
   .replace(/لل(سبت|أحد|اثنين|ثلاثاء|أربعاء|خميس|جمعة)[،,]?\s+(?=ال\1)/gu, "إلى ")
   // ("About 8% about 8%": the writer's words and the value filled in.)
   .replace(/(?<!\S)((?:\p{L}+ )?[^\s]*\d[^\s]*) \1(?!\S)/gu, "$1")
+  // ("1.8 km (about 1.8 km)": once.)
+  .replace(/(?<![\d.,])(\d[\d.,]*)\s*(\p{L}+)\s*\((?:(?:حوالي|تقريب[\p{L}\p{M}]*|about|approx\p{L}*\.?)\s*)?\1\s*\2(?:\s*تقريب[\p{L}\p{M}]*)?\)/gu, "$1 $2").replace(/والمسافة مستقيمة/g, "بخط مستقيم")
   // (Nobody says "it is 1789 metres away".)
   .replace(/^(?=[^\n]*(?:[يت]بعد|بعيد|مسافة|away|from|distance))([^\n]*?)(?<![\d,.])(\d{4,5})\s*(متر|م|metres?|meters?|m)(?![\p{L}²\d])(?!\s*(?:²|2|مربع))/gimu, (_, a: string, n: string, u: string) => `${a}${Math.round(Number(n) / 100) / 10} ${/^m/i.test(u) ? "km" : "كم"}`)
   // (The value of a price says its currency and month itself.)
