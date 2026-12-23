@@ -455,6 +455,27 @@ try {
     const left = await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.name, "Admin trial"));
     check("control: the admin tries the agent here; nothing of it stays", /كأنك عميل/.test(start) && asCustomer === "وعليكم السلام كيف ممكن أقدر أساعدك؟" && /اسولف|سولف/.test(chat2) && /خلصنا التجربة/.test(last()) && !left.length, JSON.stringify([start, asCustomer, chat2, last(), left.length]));
     await setBot({ waBotAdminRules: "" });
+    // No credit left: a rule is kept all the same, anything else says why it failed.
+    const broke = () => { throw new Error("ai_402 Insufficient credits"); };
+    await say("دايما لما احد يسألك عطية رسالة فيها كل التفاصيل عشان ما يرجع يسألك كم مرة", [broke]);
+    const keptRule = (await botSettings()).adminRules;
+    await say("كم شقة عندنا؟", [broke]);
+    check("control: without AI credit a taught rule is still kept; the rest says what is wrong", /كل التفاصيل/.test(keptRule) && /رصيد OpenRouter خلص/.test(last()), JSON.stringify([keptRule, last()]));
+    await setBot({ waBotAdminRules: "" });
+    // "Is there a video?" "Yes, I'll give you the links in a moment", then the links: to that customer, and kept as one answer.
+    const vid = await customerSays("+96890000971", "معك فيديو للغرفة ؟");
+    made.contacts.push(vid.contactId);
+    const [vq] = await db.insert(agentQuestions).values({ contactId: vid.contactId, question: "هل يوجد فيديو للغرفة؟", propertyCode: `${tag}-A1`, status: "open" }).returning();
+    const kept = async () => (await db.select().from(agentKnowledge).where(eq(agentKnowledge.active, true))).filter((k) => k.question.includes("فيديو للغرفة")).map((k) => k.answer), learnt = () => ({ text: '{"answers":true,"about":"property","question":"هل يوجد فيديو للغرفة؟","replaces":[],"also_answers":[]}' });
+    await adminMessage((await waIn(adminNumber, { type: "text", text: { body: "." } })).admin[0].contactId, (await waIn(adminNumber, { type: "text", text: { body: `#${vq.id} نعم متوفر بعطيك روابط لحظة` } })).admin[0].messageId, null, { chat: fakeAi([() => ({ text: "نعم متوفر، بعطيك الروابط لحظة" }), learnt]) });
+    const early = await kept(), note1 = last();
+    const none2 = sent.filter((x) => x.to === "96890000971").length;
+    for (const b of ["https://www.instagram.com/reel/abc1/", "الفيديو الأول", "بجمعهم لك بعدين ارسل له", "https://www.instagram.com/reel/abc2/", "الفيديو الثاني"]) await say(b, [talk]);
+    const held = last(), sentEarly = sent.filter((x) => x.to === "96890000971").length - none2;
+    await say("ارسل له", [talk]);
+    const got = sent.filter((x) => x.to === "96890000971").at(-1)?.text ?? "", whole = await kept(), links = "الفيديو الأول:\nhttps://www.instagram.com/reel/abc1/\n\nالفيديو الثاني:\nhttps://www.instagram.com/reel/abc2/";
+    check("control: promised links are gathered, go to the customer on 'ارسل له', and only the whole answer is kept", !early.length && /أرسل لي الروابط هني/.test(note1) && /2 روابط/.test(held) && !sentEarly && got === `تفضل 👇\n${links}` && /وصلت لـ/.test(last()) && whole.length === 1 && whole[0] === `نعم متوفر\n${links}`, JSON.stringify([early, note1, held, sentEarly, got, last(), whole]));
+    await db.delete(agentKnowledge).where(eq(agentKnowledge.questionId, vq.id));
     await say("خلينا ندربك شوي شوي", [talk]);
     check("control: 'let us train you' is a yes, here", /خبرني هني/.test(sent[sent.length - 1].text ?? ""), sent[sent.length - 1].text);
     await say("تجاهل هذا الطلب", [talk]);

@@ -32,7 +32,7 @@ import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
 import { aboutPlans, availabilityReply, declinesMarketing, greets, justTalks, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
 import { repeatsReply } from "./wa-agent-repeat";
-import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, dropServices, hello, ignoreThat, noManner, nonAnswer, replyFrom, spokenRule, talkStart } from "./wa-agent-truth";
+import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, dropServices, hello, gather, ignoreThat, moreComes, noManner, nonAnswer, replyFrom, saidSoFar, spokenRule, talkStart } from "./wa-agent-truth";
 import { type Listing, sourcedReply } from "./wa-sourced";
 import { plansText, publicPlans } from "./plans";
 import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords, chattyAr } from "./text";
@@ -4751,7 +4751,7 @@ async function answeredByName(q: Question) {
  * first answer goes out and the second is told so (the same person may still send a correction).
  * The answer is kept for the next customer who asks (`keep: false`: the caller decides, or it is a copy for another customer).
  */
-export async function relayAnswer(questionId: number, answer: string, by: number | null, deps: Pick<AgentDeps, "chat" | "verify"> & { fromContact?: number; keep?: boolean } = {}) {
+export async function relayAnswer(questionId: number, answer: string, by: number | null, deps: Pick<AgentDeps, "chat" | "verify"> & { fromContact?: number; keep?: boolean; /** exactly what the customer gets now, when the answer kept is longer (the links that were promised) */ told?: string } = {}) {
   const clean = answer.trim().slice(0, 2000);
   const [was] = await db.select().from(agentQuestions).where(eq(agentQuestions.id, questionId));
   // The same words sent a second time after we asked back: they mean it, so exactly those words go.
@@ -4770,7 +4770,7 @@ export async function relayAnswer(questionId: number, answer: string, by: number
     // Too late for this customer, still an answer for the next one.
     return { ok: false as const, reason: "window_closed", question: q, ...(deps.keep === false ? {} : await learnAnswer(q, clean, null, by, deps)) };
   }
-  const text = insists ? clean : await customerReply(q, clean, deps);
+  const text = deps.told ?? (insists ? clean : await customerReply(q, clean, deps)), owes = moreComes(clean);
   if (text === null) {
     // "Test", or words that do not answer the question: nothing goes to the customer, the question waits as before.
     await db.update(agentQuestions).set({ status: was.status, answer: was.status === "sent" ? was.answer : clean, answeredBy: was.answeredBy, answeredContactId: was.answeredContactId, answeredAt: was.answeredAt })
@@ -4785,13 +4785,21 @@ export async function relayAnswer(questionId: number, answer: string, by: number
     body: `➡ 🤖 (team answer #${q.id}) ${text}`.slice(0, 2000) });
   // The other admins were asked too: they hear it is done.
   if (result.ok && deps.fromContact) await tellAdmin(false, `✅ ${await adminName(deps.fromContact) || "أدمن ثاني"} جاوب على سؤال #${q.id} (${contact.name}):\n«${clean.slice(0, 300)}»`, deps.fromContact).catch(() => null);
-  const learned = deps.keep === false ? {} : await learnAnswer(q, clean, text, by, deps);
+  const learned = deps.keep === false ? {} : owes ? { note: "أرسل لي الروابط هني وأوصلها له على طول." } : await learnAnswer(deps.told ? { ...q, answer: was?.answer ?? null } : q, clean, text, by, deps);
   return result.ok ? { ok: true as const, text, question: q, contact, ...learned } : { ok: false as const, reason: result.error, question: q, ...learned };
 }
 
 /** Keeps the answer for its property and sends it to the other customers who wait with the very same question. */
 async function learnAnswer(q: Question, answer: string, told: string | null, by: number | null, deps: Pick<AgentDeps, "chat" | "verify"> & { fromContact?: number }): Promise<{ learned?: Learned; note?: string }> {
   try {
+    // (The rest of an answer that was passed on before: nothing left to judge, it is kept for its property as it is.)
+    if (told && moreComes(q.answer ?? "") && q.propertyCode && /https?:/.test(answer)) {
+      const [was] = await db.select({ question: agentKnowledge.question }).from(agentKnowledge).where(eq(agentKnowledge.questionId, q.id)).orderBy(desc(agentKnowledge.id)).limit(1);
+      const learned: Learned = { keep: "property", question: was?.question ?? q.question, replaces: [], alsoAnswers: [] };
+      await keepAnswer({ scope: "property", propertyCode: q.propertyCode, question: learned.question, answer, questionId: q.id, by });
+      await db.update(agentQuestions).set({ scope: "property" }).where(eq(agentQuestions.id, q.id));
+      return { learned, note: keptNote(learned, q.propertyCode, answer) };
+    }
     const [s, ai, saved, waiting] = await Promise.all([botSettings(), integrationConfig("openrouter"), savedAnswers(), waitingLike(q)]);
     const model = s.model || ai?.model || "";
     const ask = deps.chat ?? (ai ? (body: ChatRequest) => openRouterChat(ai.apiKey, body) : null);
@@ -4895,10 +4903,27 @@ async function adminTurnAs(contactId: number, m: typeof waMessages.$inferSelect,
   if (replyTo) [q] = await db.select().from(agentQuestions).where(sql`${replyTo} = any(string_to_array(${agentQuestions.adminWaId}, ' '))`);
   const tagged = text.match(/^#\s*(\d+)\s*[:\-–]?\s*/);
   if (!q && tagged) { [q] = await db.select().from(agentQuestions).where(eq(agentQuestions.id, Number(tagged[1]))); text = text.slice(tagged[0].length).trim(); }
+  // The links they said were coming ("نعم متوفر، بعطيك الروابط لحظة"): gathered here, one by one with their labels, and sent to the
+  // customer who waits when they say "ارسل له".
+  if (!q && text) {
+    const [owed] = await db.select().from(agentQuestions).where(and(eq(agentQuestions.status, "sent"), eq(agentQuestions.answeredContactId, contactId), gte(agentQuestions.answeredAt, new Date(Date.now() - 2 * 3_600_000)))).orderBy(desc(agentQuestions.answeredAt)).limit(1);
+    if (owed?.answer && owed.answeredAt && moreComes(owed.answer)) {
+      const told = await db.select({ body: waMessages.body }).from(waMessages).where(and(eq(waMessages.contactId, contactId), eq(waMessages.direction, "in"), gt(waMessages.createdAt, owed.answeredAt), lt(waMessages.id, m.id + 1))).orderBy(asc(waMessages.id)).limit(40);
+      const step = gather(told.map((x) => x.body.replace(/^🎤\s*/, "").trim()));
+      const [who] = await db.select({ name: contacts.name }).from(contacts).where(eq(contacts.id, owed.contactId));
+      if (step.now === "hold") return { status: "assistant" as const, reply: await say(`${step.links.length > 1 ? `وصلني، صاروا ${step.links.length} روابط 👍` : step.links.length ? "وصلني الرابط 👍" : "تمام، على راحتك 👍"}\nلما تخلص اكتب «ارسل له» وأوصلها لـ ${who?.name || "العميل"}.`), done: [] as string[] };
+      if (step.now === "send") {
+        const ar = ((await botState(owed.contactId)).language ?? languageOf(owed.question)) === "ar", list = step.links.map((l) => (l.label ? `${l.label}:\n${l.url}` : l.url)).join("\n\n");
+        const sent = await relayAnswer(owed.id, `${saidSoFar(owed.answer)}\n${list}`.trim(), null, { chat: deps.chat, fromContact: contactId, told: `${ar ? "تفضل 👇" : "Here you go 👇"}\n${list}` });
+        await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", owed.id, { text: list.slice(0, 300) });
+        if (sent.ok) return { status: "sent" as const, reply: await say(`✅ وصلت لـ ${sent.contact.name}:\n${list}${sent.note ? `\n\n${sent.note}` : ""}`) };
+      }
+    }
+  }
   // Anything else: the control assistant (change the agent's instructions, move viewings, close times…), if AI is connected.
   if (!q && text) {
     const { adminAssistant, WRITES } = await import("./wa-admin");
-    const done = await adminAssistant(contactId, text, deps).catch((error) => { console.error("admin assistant:", (error as Error).message); return { reply: "تعذر تنفيذ الطلب الآن (خطأ في الذكاء الاصطناعي). حاول مرة أخرى بعد قليل.", done: [] as string[] }; });
+    const done = await adminAssistant(contactId, text, deps).catch((error) => { console.error("admin assistant:", (error as Error).message); return { reply: /^ai_402\b/.test((error as Error).message) ? "ما نفذت طلبك: رصيد OpenRouter خلص، والوكيل ما يقدر يرد على العملاء بعد. اشحنه من هني وأرسل طلبك مرة ثانية:\nhttps://openrouter.ai/settings/credits" : "ما قدرت أنفذ طلبك الحين، الذكاء الاصطناعي ما رد علي. أرسله مرة ثانية بعد شوي.", done: [] as string[] }; });
     if (done) {
       // "Ignore that" came while this was being worked out, and nothing was changed: no reply to the slip.
       const [next] = await db.select({ body: waMessages.body }).from(waMessages).where(and(eq(waMessages.contactId, contactId), eq(waMessages.direction, "in"), gt(waMessages.id, m.id))).orderBy(asc(waMessages.id)).limit(1);

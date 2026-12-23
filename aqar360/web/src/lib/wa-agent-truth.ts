@@ -36,14 +36,14 @@ export const spokenRule = (rule: string) => (/["«“]|(?<![\p{L}])[وف]?(قو�
  * The admin teaches the agent: "اللي يسألك عن الشقق ترسل له الشقق", "المفروض تعرض له كل المعروض", "أول شي خليك لطيف في ردك".
  * That is a rule to keep, however it is worded; a question ("ليش ما تعرض له؟") is none.
  */
-const DOES = "(?:تعرض|ترسل|تطرش|تعطي|توفر|تقول|تقوله|ترد|تجاوب|توضح|تخبر|تسأل|تسوي|تذكر|تكتب|تحط|تنصح|تقترح|ترحب|تكلم|تتكلم|تعامل|[أا]?عرض|[أا]?رسل|طرش|[أا]?عط|وف[ّ]?ر|قول|قوله|رد|جاوب|وض[ّ]?ح|خب[ّ]?ر|[اأ]?سأل|رح[ّ]?ب|يعرض|يرسل|يعطي|يقول|يرد|يجاوب|يخبر|يسأل|يوضح)(?:ه|ها|هم|لهم|له|لها)?";
+const DOES = "(?:تعرض|ترسل|تطرش|تعطي|توفر|تقول|تقوله|ترد|تجاوب|توضح|تخبر|تسأل|تسوي|تذكر|تكتب|تحط|تنصح|تقترح|ترحب|تكلم|تتكلم|تعامل|[أا]?عرض|[أا]?رسل|طرش|[أا]?عطي?[ةه]?|وف[ّ]?ر|قول|قوله|رد|جاوب|وض[ّ]?ح|خب[ّ]?ر|[اأ]?سأل|رح[ّ]?ب|يعرض|يرسل|يعطي|يقول|يرد|يجاوب|يخبر|يسأل|يوضح)(?:ه|ها|هم|لهم|له|لها)?";
 const TEACHES = [
   new RegExp(`(?<![\\p{L}])[وف]?(?:[إا]?ل+ي|والس|من|[إا]ذا|لو|لما|كل من|[أا]ي (?:حد|[أا]حد|عميل|زبون|شخص|واحد)|(?:ال)?عميل|(?:ال)?زبون|حد|[أا]حد)\\s+(?:(?:حد|[أا]حد|عميل|زبون|واحد|شخص|ال(?:عميل|زبون))\\s+)?(?:يس[أا]ل|س[أا]ل|يكلم|كلم|يقول|قال|يطلب|طلب|يبا|يبغى|يبي|يريد|يدور|يسلم|سلم|يستفسر|استفسر|يتواصل|تواصل)(?:ك|وك|كم)?(?![\\p{L}])[^\\n]{0,80}?(?<![\\p{L}])[وف]?${DOES}(?![\\p{L}])`, "iu"),
   new RegExp(`(?<![\\p{L}])(?:المفروض|لازم|دايم[اًا]*|دائم[اًا]*|من اليوم|من الحين)\\s+[^\\n]{0,60}?(?<![\\p{L}])${DOES}(?![\\p{L}])`, "iu"),
   /(?<![\p{L}])(خل(ي|ّي)?ك|خلك|كن|صير)\s+(لطيف|ودي|محترم|مختصر|واضح|رسمي|طبيعي|مؤدب|مهذب|صبور|سريع|دقيق|أهدى|حلو)/iu,
   /\b(when|whenever|if)\s+(some(one|body)|any(one|body)|a (customer|client)|they|customers?|clients?)\s+(asks?|says?|wants?|greets?|messages?|writes?)\b[^\n]{0,80}\b(show|send|tell|give|say|offer|reply|answer|ask)\b/iu,
 ];
-export const teaches = (text: string) => !/[؟?]|(?<![\p{L}])(ليش|هل|متى|كم)(?![\p{L}])|\bwhy\b/iu.test(text) && !/^\s*لو سمحت/u.test(text) && TEACHES.some((re) => re.test(text));
+export const teaches = (text: string) => !/[؟?]|(?<![\p{L}])(ليش|هل|متى|كم(?! مر[ةه]))(?![\p{L}])|\bwhy\b/iu.test(text) && !/^\s*لو سمحت/u.test(text) && TEACHES.some((re) => re.test(text));
 /** "خلينا ندربك شوي شوي", "ما يصير أخبرك هنا وأنته تعدل؟": wants to train the agent in this chat. The answer is yes. */
 export const wantsToTrain = (text: string) => text.length < 90 && !teaches(text) && /((?<![\p{L}])(ن|[أا])(درب|علم)(ك|ه|كم)(?![\p{L}])|(?<![\p{L}])(تدريب|تعليم)(ك|ه)?(?![\p{L}])|([أا]خبرك|[أا]قول لك|[أا]قولك|[أا]علمك|[أا]كتب لك)[^\n]{0,20}(هنا|هني)[^\n]{0,25}(تعدل|تتعدل|تغير|تتغير|تحفظ|تسوي)|\b(train|teach|coach) (you|the agent)\b)/iu.test(text);
 /** "تجاهل هذا الطلب": the message before it was a slip. */
@@ -129,6 +129,32 @@ export function takenOut(rules: string[], text: string): { line: number; was: st
     return { line: i + 1, was: l, now: `${l.slice(0, at)}${l.slice(at + said.length)}`.replace(/ {2,}/g, " ").replace(/\s+(["»”،.])/gu, "$1").trim() };
   }
   return null;
+}
+
+/** "نعم متوفر، بعطيك الروابط لحظة": an answer whose main part still has to come. Passed on, never kept as the answer for others. */
+export const moreComes = (t: string) => /(?<![\p{L}])(لحظ[ةه]|ثواني|ثانية|دقيق[ةه]|دقايق|شوي و)(?![\p{L}])|(?<![\p{L}])(?:ب|س|راح |الحين )?[أا]?(?:عطي|رسل|طرش|جيب|دور|حول)(?:ك|كم|ه|ها|هم)?(?: ?(?:لك|لكم|له|لها))?\s+(?:\S+\s+)?(?:ال)?(?:رابط|روابط|فيديو|صور[ةه]?|ملف|لوكيشن|موقع|تفاصيل)|\b(?:one|a) (?:moment|minute|second)\b|\bI(?:'ll| will) (?:send|get|share)\b/iu.test(t) && !/https?:/.test(t);
+/** The part of such an answer that already says something ("نعم متوفر"). */
+export const saidSoFar = (t: string) => t.split(/[،,.\n]|\s+(?=(?:ب|س)?[أا]?(?:عطي|رسل|طرش)(?:ك|كم)?(?![\p{L}]))/u).map((x) => x.trim()).filter((x) => x && !moreComes(x) && !/^(?:ب|س)?[أا]?(?:عطي|رسل|طرش)/u.test(x)).join("، ");
+
+const SEND_NOW = /^[\s\p{P}\p{S}]*(?:(?:خلاص|تمام|زين|طيب|يلا|الحين|ايه|إيه|ايوه|نعم|ok|yes)[\s،,.]*)*(?:[أا]رسل|رسل|طرش|وص[ّ]?ل|[أا]عط|عط|حو[ّ]?ل|send)(?:ه|ها|هم|هن|لهم|ي)?(?: ?(?:له|لها|لهم|اياهم|إياهم|للعميل|للزبون|الحين|كلهم|الروابط|الرابط|الفيديوهات|them|it|to (?:him|her|them|the customer)|now))*[\s\p{P}\p{S}]*$/iu;
+/** What the admin wrote since they promised links: the links with their labels, and what the last message asks for. */
+export function gather(told: string[]): { links: { url: string; label: string }[]; now: "hold" | "send" | null } {
+  const links: { url: string; label: string }[] = [], LINK = /https?:\/\/\S+/g;
+  let now: "hold" | "send" | null = null, open = false;
+  for (const t of told) {
+    const urls = t.match(LINK) ?? [], words = t.replace(LINK, " ").replace(/\s+/g, " ").replace(/^[\s:،.\-–👇]+|[\s:،.\-–👇]+$/gu, "").trim();
+    now = null;
+    if (urls.length) {
+      if (/AQ-\d/i.test(words)) { open = false; continue; }
+      for (const url of urls) if (!links.some((l) => l.url === url)) links.push({ url, label: urls.length === 1 && words.length <= 60 ? words : "" });
+      now = "hold"; open = true;
+    } else if (SEND_NOW.test(t)) { if (links.length) now = "send"; open = false; }
+    // "I'll gather them, then send them to him."
+    else if (/(?<![\p{L}])(?:ب|راح |س)?[أان]?جم[ّ]?ع(?:هم|ها|ه)?(?![\p{L}])/u.test(t) && t.length < 60) now = "hold";
+    // A few words right after a link name it: "الفيديو الأول".
+    else if (open && links.length && !links.at(-1)!.label && words.length <= 40 && !/[؟?]/.test(t) && /(فيديو|رابط|صور|مقطع|جول[ةه]|[أا]ول|ثاني|ثالث|رابع|غرف|صال|مطبخ|حمام|video|photo|link|tour|first|second|third)/iu.test(words)) { links.at(-1)!.label = words; now = "hold"; open = false; }
+  }
+  return { links, now };
 }
 
 type Row = { id: number; direction: "in" | "out"; body: string; userId: number | null; bot: boolean };

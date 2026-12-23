@@ -1142,7 +1142,13 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
   const taken = offerTaken(text, lastBotText);
   let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false, told = false, emptied = false, undoPushed = false, restAsked = false, viewingFixed = false, viewingsSeen = "", looked = false, counted = false;
   for (let step = 0; step < (sourcedOn ? 11 : 8); step++) {
-    const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: mustUse ? "required" : "auto", max_tokens: 2500 /* thinking counts too: with 800 some replies came back empty */, temperature: 0.2, provider: { require_parameters: true } });
+    const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: mustUse ? "required" : "auto", max_tokens: 2500 /* thinking counts too: with 800 some replies came back empty */, temperature: 0.2, provider: { require_parameters: true } }).catch((e: Error) => e);
+    // No answer from the AI (no credit left, a provider down): a rule they teach needs none, it is kept in their own words.
+    if (res instanceof Error) {
+      const kept = taught && !calls_made.some((c) => WRITES.includes(c.name)) ? await keepTaught() : null;
+      if (kept) return kept;
+      throw res;
+    }
     mustUse = false;
     const msg = res.choices?.[0]?.message;
     // The model sometimes writes its tool call as text (DeepSeek markup or JSON): run it as a real call.
