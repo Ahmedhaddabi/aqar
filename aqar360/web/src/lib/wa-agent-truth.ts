@@ -344,9 +344,10 @@ export function photosOnPage(text: string, lang: "ar" | "en", pages: string[]): 
     const rest = l.split(/(?<=[.!؟?👇👆])\s*/u).filter((x) => x.trim() && !HERE.test(x)).join(" ").trim();
     return rest && /\p{L}/u.test(rest) ? [rest] : [];
   });
-  const said = kept.some((l) => (/صور/.test(l) && /(رابط|صفح)/.test(l)) || (/\b(photos?|pictures?)\b/i.test(l) && /\b(page|link)\b/i.test(l)));
+  const says = (l: string) => (/صور/.test(l) && /(رابط|صفح)/.test(l)) || (/\b(photos?|pictures?)\b/i.test(l) && /\b(page|link)\b/i.test(l)), said = kept.some(says);
   const has = pages.filter((p) => kept.some((l) => l.includes(p)));
-  if (said && has.length === pages.length) return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  // ("All its photos are on this page 👇" with the link forgotten: it goes under that line, and nothing is said twice.)
+  if (said) return kept.flatMap((l, i) => (i === kept.findIndex(says) ? [l, ...pages.filter((p) => !has.includes(p))] : [l])).join("\n").replace(/\n{3,}/g, "\n\n").trim();
   const facts = kept.some((l) => /\p{L}/u.test(l.replace(/https?:\S+/g, "")) && !ends(l) && l.replace(/https?:\S+/g, "").trim().length > 25);
   const name = what || (lang === "ar" ? "العقار" : pages.length > 1 ? "each one" : "the property");
   const same = facts && has.length === pages.length;

@@ -89,7 +89,7 @@ export function listingSources(l: Listing, text: string, lang: "ar" | "en"): Sou
   const map = String(l.exactLocation ?? "");
   put("map", /^https?:/.test(map) ? "exact spot: shared, the link is the value" : "exact spot: not shared, only the area. The pin on its page is the middle of the area (approximate), NOT the property: never say the property is there. The team sends the exact place once a viewing is booked", /^https?:/.test(map) ? map : undefined);
   if (l.link) put("link", "its page on our website", String(l.link));
-  ((l.videosAndPosts as string[]) ?? []).forEach((u, i) => put(`post${i + 1}`, `${/\/(?:reel|tv|shorts)\/|youtu/.test(u) ? "a video of it" : "an Instagram post about it (photos or a video)"}, also shown on its page; for whoever asks for a video of it`, u));
+  ((l.videosAndPosts as string[]) ?? []).forEach((u, i) => put(`post${i + 1}`, `${/\/(?:reel|tv|shorts)\/|youtu/.test(u) ? "a video of it" : "an Instagram post about it (photos or a video)"}, also shown on its page; for whoever asks for a video of it. It is no 3D or virtual tour: who asks for one is told that none is mentioned, and the team is asked`, u));
   const lines = [...new Set((text || String(l.about ?? "")).split(/\n| • /).map((x) => x.replace(/\s+/g, " ").trim()).filter((x) => /[\p{L}\d]/u.test(x)))].slice(0, 80);
   lines.forEach((x, i) => put(`t${i + 1}`, `its text says: ${x}`));
   ((l.teamAnswers as { question: string; answer: string }[]) ?? []).forEach((a, i) => put(`a${i + 1}`, `our team answered "${a.question}": ${a.answer}`));
@@ -153,7 +153,7 @@ They only ask to be registered: do it and say in one or two lines that it is don
 Angry, or calling us names: stay kind, never ask why they say so; show what we really have.
 A day for a viewing is only named after viewing_times gave it.
 property_details is only for what lies near a property; everything else about it stands above.
-Not mentioned is not "no". A source for one property says nothing about another. What seems likely, what is usual elsewhere, a reason nobody gave: leave it out.
+Not mentioned is not "no". A source for one property says nothing about another. What seems likely, what is usual elsewhere, a reason nobody gave: leave it out. They heard another figure somewhere: say what ours is, never where theirs may come from.
 "We have nothing like that" rests on [ALL] or on a search result, and is only for the kind, place, budget or rooms you really checked.
 What the customer told you themselves may be repeated with "s":["YOU"].
 Be quick: what stands above needs no tool, whatever our rules say about searching first (searching, asking the team and saving their wishes are done by the system). Every tool call makes them wait. When their latest message tells what they look for, put it beside the lines and the system keeps it: "save":{"purpose":"rent" or "buy","property_type":"…","budget_max":…,"bedrooms":…,"notes":"…"} (only what they said).`;
@@ -196,6 +196,8 @@ export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (a
   // ("Shall you arrange a viewing for you?": we do. "Sorry, I mean the flat": the customer meant it.)
   .replace(/(?<![\p{L}])(تبا|تبي|تحب|ولا|أو|او) ترتب (?=لك)/gu, "$1 نرتب ").replace(/(معذرة|آسف|العفو)([^\n\p{L}]{1,4})[أا]قصد(?= ال)/gu, "$1$2تقصد")
   .replace(/لل(سبت|أحد|اثنين|ثلاثاء|أربعاء|خميس|جمعة)[،,]?\s+(?=ال\1)/gu, "إلى ")
+  // ("About 8% about 8%": the writer's words and the value filled in.)
+  .replace(/(?<!\S)((?:\p{L}+ )?[^\s]*\d[^\s]*) \1(?!\S)/gu, "$1")
   // (The value of a price says its currency and month itself.)
   .replace(/^(\s*)(نعم|أكيد|yes)[\s،,]+\2(?![\p{L}])/iu, "$1$2").replace(/\bOMR\s+(?=OMR\b)/g, "").replace(/(?<![\p{L}])((?:ال|يوم ال)?(?:السبت|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|الجمعة)|Saturday|Sunday|Monday|Tuesday|Wednesday|Thursday|Friday)[،,]?\s+\1(?![\p{L}])/gu, "$1").replace(/((?:ريال|ر\.ع\.?)(?: عماني)? (?:بالشهر|شهري[اًا]*|في الشهر))(?:\s+(?:ريال|ر\.ع\.?)(?: عماني)?)?(?:\s+(?:بالشهر|شهري[اًا]*|في الشهر))?/g, "$1").replace(/ريال ريال/g, "ريال").replace(/(per month)(\s*(per month|a month|\/ ?month|monthly))+/gi, "$1");
 /** Ids as the writer meant them: a bare listing code is that listing, a value written in braces or named as the source is the one that has it. */
@@ -234,8 +236,24 @@ const USUAL = /(?<![\p{L}])(?:[أا]حيان[اًا]*|عاد[ةه]ً?|بالعا
 /** "A colleague will write to you here": true only when somebody was told. */
 const WILL_CONTACT = /(?<![\p{L}])(?:ال)?(?:زميل[\p{L}]*|فريق[\p{L}]*|موظف[\p{L}]*|حد|[أا]حد|شخص)\s+(?:\S+\s+){0,2}?(?:ب|س|راح\s+|بي)?ي?(?:وصل|رد|تواصل|كلم|راسل|تصل|جاوب|خبر|رجع)[\p{L}]*|\b(?:colleague|team|someone|agent)\b[^\n.?]{0,20}\b(?:will|'ll|is going to)\s+(?:\w+\s+)?(?:contact|reply|reach|call|message|write|get back|be in touch|answer)\b/iu;
 /** "We have no instalments", "there is no commission": a no about a service or a fee that somebody must have written. */
-const SERVICE = "تقسيط|[أا]قساط|تمويل|قر[وض]ض?|ضمان|خصم|خصومات|تخفيض|فر[وع]ع?|تنظيف|ت[أا]مين|رسوم|عمول|ضريب|instal|financ|mortgage|loan|discount|branch|cleaning|insurance|warrant|fee|commission|deposit|tax";
-const NO_SERVICE = new RegExp(`(?<![\\p{L}])(?:ما شي|ماشي|ما عندنا|ما في|مافي|ما فيه|لا يوجد|لا توجد|ما نوفر|ما نقدم|بدون)(?:\\s+[\\p{L}]+){0,3}?\\s+(?:ال|أو |و)?(${SERVICE})|\\b(?:don'?t (?:have|offer|provide|charge)|do not (?:have|offer|provide|charge)|there(?:'s| is| are) no|no)\\s+(?:\\w+\\s+){0,2}?(${SERVICE})`, "iu");
+const SERVICE = "جول[ةه]|تقسيط|[أا]قساط|تمويل|قر[وض]ض?|ضمان|خصم|خصومات|تخفيض|فر[وع]ع?|تنظيف|ت[أا]مين|رسوم|عمول|ضريب|instal|financ|mortgage|loan|tour|discount|branch|cleaning|insurance|warrant|fee|commission|deposit|tax";
+const NO_SERVICE = new RegExp(`(?<![\\p{L}])(?:ما شي|ماشي|ما عندنا|ما عندي|ما في|مافي|ما فيه|لا يوجد|لا توجد|ما نوفر|ما نقدم|بدون)(?:\\s+[\\p{L}]+){0,3}?\\s+(?:ال|أو |و)?(${SERVICE})|\\b(?:don'?t (?:have|offer|provide|charge)|do not (?:have|offer|provide|charge)|there(?:'s| is| are) no|no)\\s+(?:\\w+\\s+){0,2}?(${SERVICE})`, "iu");
+/** What a home has or is like, in both languages: said of a property only when its own data has the word ("it is a shared room" was in none). */
+const FEATURES: RegExp[] = [/مشترك|\bshared\b/iu, /خصوصي[ةه]|\bprivacy\b/iu, /هاد(?:ي|ئ)|هدوء|\b(?:quiet|calm|peaceful)\b/iu, /[إا]طلال|تطل(?![\p{L}])|\b(?:sea|mountain|city) views?\b/iu, /بناء جديد|بناي[ةه] جديد|جديد[ةه] البناء|\b(?:brand[- ]new|newly built)\b/iu,
+  /مشمس|\b(?:sunny|bright)\b/iu, /بلكون|شرف[ةه]|\bbalcon/iu, /حديق|\bgardens?\b/iu, /مسبح|برك[ةه]|بركة|\bpool\b/iu, /مصعد|لفت(?![\p{L}])|\b(?:lift|elevator)\b/iu, /مواقف|موقف|كراج|\b(?:parking|garage)\b/iu, /(?<![\p{L}])(?:ال)?جيم(?![\p{L}])|نادي رياضي|\bgym\b/iu,
+  /تكييف|مكيف|\bair[- ]condition|\bA\/?C\b/iu, /مخزن|مخازن|مستودع|\bstor(?:e ?room|age)/iu, /غرف[ةه] (?:خادم|عامل|سائق)|\b(?:maid|driver)'?s? room/iu, /ماستر|\bmaster\b/iu, /مجلس|\bmajlis\b/iu, /حراس[ةه]|حارس|كاميرات|\b(?:guard|cameras?)\b/iu];
+/** "300 m² of land" where its source calls the 300 built-up: each size keeps the name its source gives it. */
+const LAND = /[أا]رض|قطع[ةه]|\b(?:land|plot)\b/iu, BUILT = /بناء|مبني|\bbuilt/iu;
+const wrongSize = (typed: string, own: Source[]) => {
+  for (const part of typed.split(/[،,؛;.\n]|\s(?=و\p{L})|\band\b/u)) {
+    const n = /(\d[\d,]*)\s*(?:م²|م2|متر|m²|m2|sq)/iu.exec(LATIN_DIGITS(part)), land = LAND.test(part), built = BUILT.test(part);
+    if (!n || land === built) continue;
+    const named = own.flatMap((s) => s.text.split(/\||•|\n/)).filter((x) => numbersIn(x).includes(Number(n[1].replace(/,/g, ""))) && (LAND.test(x) || BUILT.test(x)));
+    if (named.length && !named.some((x) => (land ? LAND : BUILT).test(x.replace(/\(never the land size\)/, "")))) return n[1];
+  }
+  return null;
+};
+const DENIED = /(?<![\p{L}])(?:ما|مو|مب|غير|بدون|لا|ليس|بلا)(?![\p{L}])|\b(?:not?|without|none)\b|n't/iu;
 /** "Yes, it can be fitted": there is none now, so it is no yes. */
 const YES_LATER = /^\s*(?:[^\n،,]{0,40}[،,]\s*(?:and\s+)?)?(?:نعم|[أا]يو[اه]|إيوا|[أا]كيد|yes)(?![\p{L}])[^\n]*(?:يمكن\s+(?:تركيب|إضافة|اضافة)|(?:can|could) be (?:added|installed|fitted))/iu;
 /** What code alone can see is wrong with a line; null when nothing is. */
@@ -256,6 +274,14 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (l.k !== "unknown" && l.k !== "team" && USUAL.test(typed) && !/[؟?]/.test(typed) && !own.some((s) => USUAL.test(s.text) || s.id === "YOU")) return "says what is usual or happens sometimes, and no source says that: it is a guess, leave it out";
   const none = l.k === "unknown" || l.k === "team" || /[؟?]/.test(typed) ? null : NO_SERVICE.exec(typed), service = none && (none[1] ?? none[2]).replace(/^[أا]/, "").slice(0, 4).toLowerCase();
   if (service && !own.some((s) => `${s.text} ${s.value ?? ""}`.toLowerCase().includes(service))) return "says we have none of it, but no source speaks of it: \"not mentioned\" is not \"no\"; make it \"unknown\" with its topic if they asked, else leave it out";
+  const size = wrongSize(typed, own);
+  if (size) return `calls ${size} m² ${LAND.test(typed) ? "land, but its source says built-up" : "built-up, but its source says land"}`;
+  // (Every source of the listings the line is about counts, also one it forgot to name.)
+  if ((l.k === "fact" || l.k === "talk") && !/[؟?]/.test(typed) && !DENIED.test(typed)) {
+    const about = new Set(own.map((s) => s.code).filter(Boolean)), all = about.size ? [...by.values()].filter((s) => (own.includes(s) || about.has(s.code)) && !/\.(?:map|link|photos|post\d)$/.test(s.id)).map((s) => s.text).join("\n") : "";
+    const extra = all ? FEATURES.map((f) => (f.test(all) ? null : f.exec(typed)?.[0])).find(Boolean) : null;
+    if (extra) return `says "${extra}" of it, which is nowhere in its data: leave it out`;
+  }
   if (YES_LATER.test(typed)) return "says yes to something that is not there now and can only be added: say it has none now, but one can be added";
   if (OFFERS_ASK.test(typed)) return "offers to ask the team: don't offer, ask. Say it isn't mentioned and that you've asked them (kind \"unknown\" with its topic)";
   if (MOMENT.test(typed)) return "tells them to wait while you look: look it up now with the tool, or leave the line out";
@@ -426,9 +452,11 @@ export function resultSources(name: string, out: unknown, n: number): Source[] {
 }
 export { linesOf, show };
 
+/** What is asked, short and without our own codes. */
+const named = (t: string) => t.replace(/\s*[([]?\b[A-Z]{2,6}-\d+\b[)\]]?/g, "").replace(/[؟?.:]+\s*$/, "").trim();
 const ASKED: Record<"ar" | "en", (topic: string) => string> = {
-  ar: (t) => `${t ? `بالنسبة لـ${t}: ` : ""}ما عندي معلومة مؤكدة، فسألت الفريق وبرد عليك هني إن شاء الله.`,
-  en: (t) => `${t ? `About ${t}: ` : ""}I don't have confirmed information, so I've asked the team and will reply to you here.`,
+  ar: (t) => `ما عندي معلومة مؤكدة${named(t) ? ` عن ${named(t)}` : ""}، فسألت الفريق وبرد عليك هني إن شاء الله.`,
+  en: (t) => `I don't have confirmed information${named(t) ? ` about ${named(t)}` : " on that"}, so I've asked the team and will reply to you here.`,
 };
 
 /** A line that is only a greeting. */
@@ -454,6 +482,12 @@ export function asMessage(lines: Line[], by: Map<string, Source>, before: string
     // "This is its place on the map" goes with the map link, also when the writer forgot it.
     for (const s of sourcesOf(l, by)) if (/\.map$/.test(s.id) && s.value && !all.includes(s.value) && !out.includes(s.value) && (!sent.includes(s.value) || /موقع|مكان|وين|خريط|لوكيشن|\b(?:map|location|where)\b/iu.test(ask))) out.push(s.value);
   });
+  // Its viewing times are told, but the page of the property they are for was never sent: under the line that names them.
+  if (!codes.flat().length) {
+    const at = lines.findIndex((l) => sourcesOf(l, by).some((s) => /^[VD]\d/.test(s.id) && s.code)), c = at < 0 ? undefined : sourcesOf(lines[at], by).find((s) => s.code)!.code, u = c && linkOf(c);
+    const line = u ? out.findIndex((t) => t && t === filled(lines[at], by).replace(/[ \t]+/g, " ").trim()) : -1;
+    if (u && line >= 0 && !all.includes(u) && !sent.includes(u)) out.splice(/^\s*(?:\d{1,2}[.)]\s*)?\{/.test(lines[at].t) ? line : line + 1, 0, u);
+  }
   // "Here it is on the map:" with nothing under it says nothing: it goes. A list that lost a line is counted again.
   const kept = out.filter((t, i) => !(/(?:موقع|خريط|لوكيشن|رابط|\bmap\b|\blink\b|location)[^\n]*[:：👇]\s*$/iu.test(t) && !/https?:/.test(t) && !/https?:/.test(out.slice(i + 1).find((x) => x.trim()) ?? "")));
   // A line of a list standing alone that comes again in the list itself; a greeting they already had.
@@ -560,7 +594,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
       }
       // (No price or rooms told: a short line of its own.)
       if (i < 0) { const at = out.findLastIndex((l) => l.k === "fact" && sourcesOf(l, by).some((s) => s.code === c)); if (at >= 0) out.splice(at + 1, 0, { t: ar ? `وللعلم، هي ${phrase}.` : `Just so you know, it's ${phrase}.`, k: "fact", s: [`${c}.who`] }); continue; }
-      out[i] = { ...out[i], t: out[i].t.replace(/\s*([.،,:：👇]*)\s*$/u, (_m, end: string) => ` (${phrase})${end}`), s: [...new Set([...out[i].s, `${c}.who`])] };
+      out[i] = { ...out[i], t: out[i].t.replace(/\s*([.،,:：👇]*)((?:\s*(?:\{[A-Z]+-\w+\.link\}|https?:\/\/\S+))?)\s*$/u, (_m, end: string, page: string) => ` (${phrase})${end}${page}`), s: [...new Set([...out[i].s, `${c}.who`])] };
     }
     return out;
   };

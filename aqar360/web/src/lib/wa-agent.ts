@@ -2756,7 +2756,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const saved = ctx.agreedSave ? await saveFromChat(offeredSearch()) : null;
     if (saved?.ok) ready.push({ name: "save_request", asked: { search: offeredSearch().slice(0, 300) }, out: saved });
     const bookedSay = () => (ctx.bookedAt ? new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(ctx.bookedAt) : "");
-    const done = await sourcedReply({ lang, ready, taught: s.adminRules.split("\n").map(spokenRule).filter(Boolean), rules: sys.replace(MANNER_RULES, ""), listings: catalog.list as unknown as Listing[], complete: !catalog.more, texts: catalog.texts, nearby: nearbyText,
+    const done = await sourcedReply({ lang: /[ٹڈڑےںھہ]/.test(latest) ? "en" : lang, ready, // (Urdu is written in Arabic letters, but "ريال بالشهر" is no Urdu.)
+      taught: s.adminRules.split("\n").map(spokenRule).filter(Boolean), rules: sys.replace(MANNER_RULES, ""), listings: catalog.list as unknown as Listing[], complete: !catalog.more, texts: catalog.texts, nearby: nearbyText,
       guide: [context, ...catalogText.split("\n").filter((x) => !x.startsWith('{"code"')), notForText, leftOutText].filter((x) => x.trim()).join("\n"),
       viewings: ctx.own ?? [], team: history.filter((m) => isTeam(m) && m.body.trim()).map((m) => m.body.trim()), turns: safeTurns.map((x) => ({ role: x.role, content: String(x.content ?? "") })), latest: JSON.parse(theirLatest) as string }, {
       ask, model, tools: [...(functionsFor(s.mode) ?? []), ...(mine.length ? [CANCEL_VIEWING] : [])], callInText: (t) => toolCallInText(t, 0),
