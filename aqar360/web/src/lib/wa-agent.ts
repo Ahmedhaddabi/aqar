@@ -1940,12 +1940,13 @@ const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة
 /** Plain facts of a listing, and the words for them in a reply and in a listing's text. */
 const TOLD_TOPICS: RegExp[] = [/(?<![\p{L}])(ال)?(طوابق|طابق|[أا]دوار|دورين)(?![\p{L}])|\b(floors?|storeys?|stories)\b/iu, /غسيل|laundry/i, /(غرف[ةه]\s*)ملابس|dressing/i, /شرف[ةه]|شرفات|بلكون|balcon/i, /مسبح|برك[ةه](?!\S)|\bpool/i, /حديق|garden/i, /مصعد|\blift\b|elevator/i,
   /مواقف|موقف سيار|parking/i, /تكييف|مكيف|air.?con/i, /كاميرات|camera/i, /[إا]نتركم|intercom/i, /مخزن|مخازن|store ?room/i, /مساح[ةه] الأرض|land (area|size)/i];
+const SAYS_NOT = new RegExp(`${NOT_MENTIONED.source}|(?<![\\p{L}])(?:ما|مو|مب|ولا (?:وحد[ةه]|واحد)[^.؟\\n]{0,14})\\s*مكتوب|neither[^.\\n]{0,40}(?:says|mentions|states)`, "iu");
 /** "The number of floors isn't mentioned" while the listing says "5 floors": the lines it does have. Its amount, price or date may still be missing. */
 export function saidMissing(reply: string, about: string): string[] {
   const lines = about.split(/[•\n|]/).map((x) => x.trim()).filter(Boolean), out = new Set<string>();
   // (Only the part of the sentence that denies: "it has a pool, but the garden isn't mentioned".)
   for (const x of noLinks(reply).split(/\n|(?<=[.!؟?])\s+|[،,;]\s*(?=(?:بس|لكن|و(?:لا|ما|بس|لكن))(?![\p{L}])|but\b|and\b)/u)) {
-    const no = x.search(new RegExp(NOT_MENTIONED.source, "iu"));
+    const no = x.search(SAYS_NOT);
     const nor = no < 0 && /^(?:ولا|nor)\s+(?:مذكور|mentioned)/i.test(x.trim());
     if ((no < 0 && !nor) || /(قيم[ةه]|سعر|مبلغ|تكلف|رسوم|عمق|حجم|نوع|متى|تاريخ|amount|price|cost|fee|depth|how (deep|big|much)|what kind|when)/i.test(x)) continue;
     for (const t of TOLD_TOPICS) {
@@ -2733,8 +2734,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         // Says something isn't mentioned that the listing does say: once more, with the listing's own lines.
         const oneCode = [...new Set(catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase())).map((l) => l.code))];
         // (Several listings: only a denial about all of them, "neither listing mentions the floors", not one that names its listing.)
-        const unnamed = oneCode.length < 2 ? text : text.split("\n").map((ln) => ln.split(/(?<=[.!؟?])\s+/).filter((x) => /(إعلانين|اعلانين|الإعلانات|الاعلانات|إعلاناتنا|\b(both|neither|either|any of)\b)/iu.test(x)).join(" ")).join("\n");
-        const told = v2 && !missAsk && step < 5 && oneCode.length && oneCode.length <= 3 && NOT_MENTIONED.test(unnamed) ? oneCode.flatMap((c) => saidMissing(unnamed, String(catalog.texts[c] ?? "")).map((x) => `${c}: ${x}`)) : [];
+        const unnamed = oneCode.length < 2 ? text : text.split("\n").map((ln) => ln.split(/(?<=[.!؟?])\s+/).filter((x) => /(إعلانين|اعلانين|الإعلانات|الاعلانات|إعلاناتنا|ولا (وحد[ةه]|واحد)|\b(both|neither|either|any of)\b)/iu.test(x)).join(" ")).join("\n");
+        const told = v2 && !missAsk && step < 5 && oneCode.length && oneCode.length <= 3 && SAYS_NOT.test(unnamed) ? oneCode.flatMap((c) => saidMissing(unnamed, String(catalog.texts[c] ?? "")).map((x) => `${c}: ${x}`)) : [];
         if (told.length) {
           missAsk = true;
           (ctx.guard ??= []).push(`said not mentioned, it is (${told.join("; ")}) ← ${text.slice(0, 160)}`);
@@ -3360,7 +3361,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     if (hadOne) text = lang === "ar" ? "حاضر، وصلت طلبك للفريق وبيتواصلون معك هني بخصوص الموعد قريب إن شاء الله." : "Sure, I've passed this to the team; they'll contact you here about the viewing shortly.";
   }
   // A price offer ("can I get it for 1000?", "تنزل لي؟"): give the listed price, pass the offer to the team; nothing else.
-  const offerAt = Number(LATIN(ctx.lastAsk ?? "").match(/(?:\bfor|\bat|(?:^|\s)بـ?|بس|يصير|يمشي|تمشي|take|do|يقبل|تقبلون|يرضى|يوافق على|يوافق|accept|اعطيك|أعطيك|اعطيكم|أعطيكم|بعطيك|ادفع|أدفع|بدفع|ندفع|i'?ll pay|i can pay|i will pay|i offer|my offer is|give you)\s*(\d{2,7})/i)?.[1]);
+  const offerAt = Number(LATIN(ctx.lastAsk ?? "").replace(/\b\w+-[A-Z]?\d+\b/gi, " ").match(/(?:\bfor|\bat|(?:^|\s)بـ?|بس|يصير|يمشي|تمشي|take|do|يقبل|تقبلون|يرضى|يوافق على|يوافق|accept|اعطيك|أعطيك|اعطيكم|أعطيكم|بعطيك|ادفع|أدفع|بدفع|ندفع|i'?ll pay|i can pay|i will pay|i offer|my offer is|give you)\s*(\d{2,7})/i)?.[1]);
   // "تنزلونها لـ 150؟": a number after لـ/إلى is an offer only next to a "lower it" word.
   const offerTo = Number(LATIN(ctx.lastAsk ?? "").match(/(?:^|\s)(?:لـ?|الى|إلى|to)\s*(\d{2,7})/i)?.[1]);
   // (The reply already gives the price and the team has the offer: nothing to rewrite.)
@@ -4171,7 +4172,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   }
   // The team was already asked (ask_team ran), but the reply only offers to ask ("تبا أسألهم؟"): say it was asked.
   if (text && ctx.used?.includes("ask_team") && !ctx.handedOver) {
-    const OFFER = /(تبا(ني)?\s*(أ|ا)سأل|تبغى\s*(أ|ا)سأل|تبيني\s*(أ|ا)سأل|(أقدر|اقدر|ممكن|بقدر)\s*(أ|ا|ن)?(تأكد|سأل|تحقق)[^.؟?\n]{0,25}(الفريق|فريق)|(shall|should|can|may) I (ask|check with)[^.?\n]{0,15}team|want me to (ask|check)|I can (ask|check with) the team)/i;
+    const OFFER = /((?:إذا|اذا|لو)\s*(?:تحب|تبا|حاب|تبغى)\s*(?:أ|ا|ن)سأل|تبا(ني)?\s*(أ|ا)سأل|تبغى\s*(أ|ا)سأل|تبيني\s*(أ|ا)سأل|(أقدر|اقدر|ممكن|بقدر)\s*(أ|ا|ن)?(تأكد|سأل|تحقق)[^.؟?\n]{0,25}(الفريق|فريق)|(shall|should|can|may) I (ask|check with)[^.?\n]{0,15}team|want me to (ask|check)|I can (ask|check with) the team)/i;
     if (OFFER.test(text)) {
       const kept = text.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => !OFFER.test(x) && !/^\s*(تبا\s*(أ|ا)سألهم|shall I\b)[^\n]{0,20}[؟?]\s*$/i.test(x)).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
       const asked = lang === "ar" ? "سألت الفريق، وبيردون عليك هني إن شاء الله." : "I've asked the team and will reply here.";

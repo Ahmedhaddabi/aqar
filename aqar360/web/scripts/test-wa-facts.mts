@@ -89,6 +89,7 @@ check("kinds in words", kindInWords("viewing of the Commercial in Al Khoudh") ==
 {
   const V = "• مساحة الأرض: 300 م² | مساحة البناء: 550 م² | 5 طوابق\n• غرفة غسيل مستقلة\n• بركة خاصة وحديقتان\n• مواقف خاصة مزودة بشتر\n• الكهرباء على المستأجر";
   check("'floors not mentioned' while the listing says 5 floors", saidMissing("بس ما مذكور فيها غرفة خدامة، ولا مذكور عدد الطوابق. أتأكد لك من الفريق.", V).join().includes("5 طوابق"), saidMissing("بس ما مذكور فيها غرفة خدامة، ولا مذكور عدد الطوابق. أتأكد لك من الفريق.", V));
+  check("'neither listing says two floors' while one says 5", saidMissing("ولا وحدة منهم مكتوب في إعلانها إنها دورين أو فيها غرفة خدامة.", V).join().includes("5 طوابق"));
   check("what really is missing stays missing", !saidMissing("ما مذكور فيها غرفة خدامة", V).length && !saidMissing("الإعلان ما يذكر عمق المسبح", V).length && !saidMissing("عدد المواقف ما مذكور", V).length && !saidMissing("فيها بركة خاصة، بس المصعد مو مذكور", V).length && !saidMissing("الإعلان ما يذكر قيمة الكهرباء", V).length, [saidMissing("عدد المواقف ما مذكور", V), saidMissing("فيها بركة خاصة، بس المصعد مو مذكور", V)]);
 }
 check("'وسالنا الفريق' says the team was asked, so it is", ASKED_TEAM.test("وسالنا الفريق بخصوص موضوع الأرض وأرد عليك هنا") && ASKED_TEAM.test("رفعت طلبك للفريق") && !ASKED_TEAM.test("السعر يحدده الفريق حسب العقار"));

@@ -5,7 +5,7 @@
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, like, lt, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, agentQuestions, areas, chatUsage, contacts, images, marketListings, matches, OPEN_STATUSES, properties, propertyViews, requests, settings, waMessages } from "@/db/schema";
+import { activities, agentQuestions, areas, chatUsage, contacts, images, marketListings, matches, OPEN_STATUSES, properties, propertyViews, requests, settings, waMessages, wilayats } from "@/db/schema";
 
 import { financeSummary } from "@/admin/money";
 
@@ -171,7 +171,7 @@ const TOOLS: Tool[] = [
     parameters: obj({ customer: { type: "string" }, about: { type: "array", items: { type: "string" }, description: "the subject as customers may write it, several words in Arabic and in English, e.g. حيوان, قطة, كلب, pet, dog, cat" }, chats: { type: "integer", description: "how many chats, 1 to 5 (default 1)" }, today_only: { type: "boolean", description: "true for \"today's chats\": only customers who wrote today" } }) },
   { name: "recent_changes", description: "The change log: what was changed in the system, when, and by whom (staff on the website admin, or by WhatsApp). For 'what changed today?', 'who changed the price?'.",
     parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
-  { name: "market_prices", description: "Prices in an area from other sites (Market Radar, last 30 days) next to our own listings: count, lowest, average, highest.",
+  { name: "market_prices", description: "Prices in an area from other sites (Market Radar, last 30 days) next to our own listings: count, lowest, average, highest, and the price per square metre where the size is known.",
     parameters: obj({ area: { type: "string" }, purpose: { type: "string", enum: ["rent", "sale"] }, kind: { type: "string" }, bedrooms: { type: "integer" } }, ["area", "purpose"]) },
   { name: "saved_answers", description: "What the team already answered and the customer agent uses again (pets, water and electricity, who may buy…), for one listing or all. Not shown on the website.",
     parameters: obj({ code: { type: "string" } }) },
@@ -771,21 +771,26 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       ...(byPeople.length > 15 || next ? { more: "older ones are on the page" } : {}), page: `${siteUrl}/admin/log`, note: byPeople.length ? "Say who changed what, from what to what. The log also holds listings added, edited or removed: if one asked about is not here, it was added before this period; say that, never that the log does not record it." : "Nobody changed anything in this period." };
   }
   if (name === "market_prices") {
-    const areaRows = await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr }).from(areas);
+    const areaRows = await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr, wilayatId: areas.wilayatId }).from(areas);
     const areaId = await areaForText(String(input.area ?? ""), areaRows, guessArea);
     if (!areaId) return { error: "area not recognised" };
+    // "Bawshar" is a whole wilayat (with Al Bayda, Al Ghubrah, Al Qurum…): every area in it counts.
+    const [one] = await db.select().from(areas).where(eq(areas.id, areaId)), [w] = one?.wilayatId ? await db.select().from(wilayats).where(eq(wilayats.id, one.wilayatId)) : [];
+    const areaIds = w && (w.nameEn === one.nameEn || w.nameAr === one.nameAr) ? areaRows.filter((x) => x.wilayatId === w.id).map((x) => x.id) : [areaId];
     const purpose = input.purpose === "sale" ? "sale" : "rent";
     const kind = kindKey(input.kind) || null;
     const beds = Number.isInteger(input.bedrooms) ? Number(input.bedrooms) : null;
-    const outside = (await db.select().from(marketListings).where(and(eq(marketListings.areaId, areaId), eq(marketListings.purpose, purpose),
+    const outside = (await db.select().from(marketListings).where(and(inArray(marketListings.areaId, areaIds), eq(marketListings.purpose, purpose),
       gte(marketListings.lastSeenAt, new Date(Date.now() - 30 * 86_400_000)))))
-      .filter((l) => (!kind || kindMatches(`${l.kind ?? ""} ${l.title ?? ""}`, kind)) && (beds === null || l.bedrooms === beds)).map((l) => Number(l.price)).filter((x) => x > 0);
-    const ours = (await db.select().from(properties).where(and(eq(properties.areaId, areaId), eq(properties.status, "available"), eq(properties.public, true))))
+      .filter((l) => (!kind || kindMatches(`${l.kind ?? ""} ${l.title ?? ""}`, kind)) && (beds === null || l.bedrooms === beds)).map((l) => ({ price: Number(l.price), size: Number(l.sizeSqm) })).filter((x) => x.price > 0);
+    const ours = (await db.select().from(properties).where(and(inArray(properties.areaId, areaIds), eq(properties.status, "available"), eq(properties.public, true))))
       .filter((p) => (purpose === "rent" ? p.purpose !== "sale" : p.purpose !== "rent") && (!kind || kindMatches(p.kind, kind)) && (beds === null || p.bedrooms === beds))
-      .map((p) => Number(purpose === "rent" ? p.rentPrice : p.salePrice)).filter((x) => x > 0);
-    const sum = (xs: number[]) => xs.length ? { count: xs.length, lowest: Math.min(...xs), average: Math.round(xs.reduce((a, b) => a + b, 0) / xs.length), highest: Math.max(...xs) } : { count: 0 };
+      .map((p) => ({ code: p.code, area: areaRows.find((x) => x.id === p.areaId)?.nameEn, price: Number(purpose === "rent" ? p.rentPrice : p.salePrice), size: Number(p.sizeSqm) })).filter((x) => x.price > 0);
+    // Price for each square metre, where the size is known.
+    const metre = (xs: { price: number; size: number }[]) => { const m = xs.filter((x) => x.size > 0).map((x) => Math.round((x.price / x.size) * 100) / 100).sort((a, b) => a - b); return m.length ? { price_per_m2: m.length === 1 ? m[0] : `${m[0]} to ${m.at(-1)}`, sizes_known_for: m.length } : { price_per_m2: "sizes not known" }; };
+    const sum = (rows: { price: number; size: number }[]) => { const xs = rows.map((x) => x.price); return xs.length ? { ...metre(rows), count: xs.length, lowest: Math.min(...xs), average: Math.round(xs.reduce((a, b) => a + b, 0) / xs.length), highest: Math.max(...xs) } : { count: 0 }; };
     const [a] = await db.select().from(areas).where(eq(areas.id, areaId));
-    return { area: a?.nameEn, purpose, other_sites: sum(outside), ours: sum(ours), note: "OMR; rent per month. Other sites' ads are not verified." };
+    return { area: a?.nameEn, ...(areaIds.length > 1 ? { covers: `all of ${a?.nameEn}: ${areaRows.filter((x) => areaIds.includes(x.id)).map((x) => x.nameEn).join(", ")}` } : {}), purpose, other_sites: sum(outside), ours: sum(ours), ...(ours.length ? { our_listings: ours.slice(0, 8).map((x) => ({ ...x, ...metre([x]), size: x.size || undefined })) } : {}), note: "OMR; rent per month. Other sites' ads are not verified." };
   }
   if (name === "saved_answers") {
     const all = await savedAnswers(), code = String(input.code ?? "").trim().toUpperCase();

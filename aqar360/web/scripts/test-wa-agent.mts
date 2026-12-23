@@ -472,6 +472,13 @@ try {
   check("numbers: counts come back", typeof nums.new_requests === "number");
   const mp = await runAdminTool("market_prices", { area: "Qurum", purpose: "rent" }, actx) as { other_sites?: unknown; error?: string };
   check("market prices: answered for an area", !!mp.other_sites, JSON.stringify(mp));
+  // A wilayat's name covers its areas (Al Qurum is in Bawshar), and the price per square metre is worked out.
+  const [vq] = await db.select().from(properties).where(eq(properties.code, `${tag}-V1`));
+  const [inBawshar] = await db.select({ id: areas.id }).from(areas).where(eq(areas.nameEn, "Al Qurum"));
+  await db.update(properties).set({ areaId: inBawshar.id }).where(eq(properties.id, vq.id));
+  const mpw = await runAdminTool("market_prices", { area: "Bawshar", purpose: "sale" }, actx) as { covers?: string; our_listings?: { code: string; price_per_m2?: number }[] };
+  await db.update(properties).set({ areaId: vq.areaId }).where(eq(properties.id, vq.id));
+  check("market prices: a wilayat covers its areas, with the price per m²", /Qurum/.test(mpw.covers ?? "") && !!mpw.our_listings?.some((x) => x.code === `${tag}-V1` && x.price_per_m2 === Math.round(Number(vq.salePrice) / Number(vq.sizeSqm) * 100) / 100), JSON.stringify(mpw));
   // Said "I changed the price" without calling the tool: nudged once; still no tool = the admin is told it was not done.
   const fake1 = await say("غير ايجار شقة الموالح الى 220", [() => ({ tools: [{ name: "our_listings", input: { purpose: "rent" } }] }),
     () => ({ text: "غيرت سعر إيجار شقة الموالح إلى ٢٢٠ ريال." }), () => ({ text: "غيرت سعر إيجار شقة الموالح إلى ٢٢٠ ريال." })]);
