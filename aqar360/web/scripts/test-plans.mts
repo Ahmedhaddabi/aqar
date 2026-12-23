@@ -307,6 +307,9 @@ try {
   check("agent: an answered or refused question does not go to the team", (await openQs()) === q0 && !/TEAM/.test(full.text) && !/asked the team/.test(inside.text), { full, inside });
   const now = await publicPlans("ar");
   check("guard: the right number on the wrong package", !!planReplyFault("الباقة المتقدمة للبيع 30 يوم 350 ريال", { ask: "", said: "", plans: now, orders: [] }) && !planReplyFault("الباقة الأساسية للبيع 30 يوم 350 ريال", { ask: "", said: "", plans: now, orders: [] }));
+  const plain = { ask: "", said: "", plans: now, orders: [] }, offered = plansText(now, "ar", "https://x"), offeredEn = plansText(now, "en", "https://x");
+  check("agent knows the form's own choices: periods, platforms, content only", /أسبوعان/.test(offered) && /حتى البيع/.test(offered) && /واتساب/.test(offered) && /تصوير فقط/.test(offered) && /2 weeks/.test(offeredEn) && /content only/.test(offeredEn), offered.slice(-600));
+  check("guard: the form's two weeks and platforms are fine, another package's platform is not", !planReplyFault("تقدر تختار أسبوعين (14 يوم) في النموذج، وتختار تيك توك وواتساب بس", plain) && !planReplyFault("You can pick TikTok in the form.", plain) && !!planReplyFault("الباقة الأساسية تشمل جوجل", plain));
   check("guard: percentages and periods we do not publish", !!planReplyFault("نسبتنا 10% من السعر", { ask: "", said: "", plans: now, orders: [] }) && !!planReplyFault("نجهز الفيديو خلال 5 يوم", { ask: "", said: "", plans: now, orders: [] }));
 
   // ---- Still available? -------------------------------------------------------------------------------------------------------------

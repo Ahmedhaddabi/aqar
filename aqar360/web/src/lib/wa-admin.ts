@@ -147,7 +147,7 @@ async function tellCustomer(row: NonNullable<Awaited<ReturnType<typeof viewingRo
   return result.ok ? "customer told on WhatsApp" : `could not message the customer (${result.error})`;
 }
 
-type AdminCtx = { contactId: number; /** what the admin wrote (this message and the last few), to check a new text is really theirs */ said?: string; /** package changes made in one message are undone together */ batch?: string; download?: (mediaId: string) => Promise<{ data: Buffer; mime: string } | null> };
+type AdminCtx = { contactId: number; /** the language the admin writes in: names and links of listings follow it */ lang?: "ar" | "en"; /** what the admin wrote (this message and the last few), to check a new text is really theirs */ said?: string; /** package changes made in one message are undone together */ batch?: string; download?: (mediaId: string) => Promise<{ data: Buffer; mime: string } | null> };
 
 /** Open requests that fit a listing (the matcher's suggestions), with the customer, for the admin's yes/no. */
 async function fitting(propertyId: number) {
@@ -485,9 +485,9 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const pics = await db.select({ id: images.ownerId, n: sql<number>`count(*)::int` }).from(images).where(eq(images.ownerType, "property")).groupBy(images.ownerId);
     // (A few listings: with their own text, where the rent a villa for sale brings in, the plot or the year stand.)
     const about = (p: typeof properties.$inferSelect) => (list.length <= 3 ? { about: htmlToText(p.descriptionAr || p.descriptionEn || "").slice(0, 1500) } : {});
-    return { count: list.length, ...(list.length > 3 ? { note: "Details such as plot size, what the rent includes or the income of a rented villa are in a listing's own text: ask again with its code to read it." } : {}), listings: list.slice(0, 40).map(({ p, a }) => ({ ...about(p), photos: pics.find((x) => x.id === p.id)?.n ?? 0, code: p.code, type: p.kind, area: a?.nameAr ?? a?.nameEn ?? "", purpose: p.purpose,
+    return { count: list.length, ...(list.length > 3 ? { note: "Details such as plot size, what the rent includes or the income of a rented villa are in a listing's own text: ask again with its code to read it." } : {}), listings: list.slice(0, 40).map(({ p, a }) => ({ ...about(p), photos: pics.find((x) => x.id === p.id)?.n ?? 0, code: p.code, type: p.kind, area: (ctx.lang === "en" ? a?.nameEn ?? a?.nameAr : a?.nameAr ?? a?.nameEn) ?? "", purpose: p.purpose,
       rent: p.rentPrice ? Number(p.rentPrice) : null, sale: p.salePrice ? Number(p.salePrice) : null, bedrooms: p.bedrooms, sizeSqm: p.sizeSqm, status: p.status, public: p.public,
-      link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` })), ...(list.length > 40 ? { more: list.length - 40 } : {}) };
+      link: `${siteUrl}/${ctx.lang ?? "ar"}/properties/${encodeURIComponent(p.code)}` })), ...(list.length > 40 ? { more: list.length - 40 } : {}) };
   }
   if (name === "numbers") {
     const days = input.period === "month" ? 30 : input.period === "week" ? 7 : 0;
@@ -745,7 +745,7 @@ export function doneText(calls: { name: string; input: Record<string, unknown> }
 
 export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"]; /** the agent lab: try another model */ model?: string;
   /** The agent lab: runs tool calls instead of runAdminTool (so changes can be simulated). */
-  tool?: (name: string, input: Record<string, unknown>, said?: string) => Promise<unknown> } = {}) {
+  tool?: (name: string, input: Record<string, unknown>, said?: string, lang?: "ar" | "en") => Promise<unknown> } = {}) {
   const s = await botSettings();
   const ai = await integrationConfig("openrouter");
   const model = deps.model || s.model || ai?.model || "";
@@ -1043,7 +1043,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         ? { error: "Not saved: keep only what the admin states in this message, in their own words. If they asked something, answer them (saved_answers shows what is kept)." }
         : call.function.name === "answer_question" && fromAdmin < 0.3
         ? { error: "Not sent: the admin did not write this answer. Never answer a customer by yourself; only pass on the admin's own words when the admin is answering that question." }
-        : await (deps.tool ? deps.tool(call.function.name, input, said) : runAdminTool(call.function.name, input, { contactId, download: deps.download, batch, said })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
+        : await (deps.tool ? deps.tool(call.function.name, input, said, lang) : runAdminTool(call.function.name, input, { contactId, lang, download: deps.download, batch, said })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
       done.push(call.function.name);
       if (call.function.name === "list_viewings") viewingsSeen = ((out as { viewings?: { id: number; time: string; customer: string; property: string }[] })?.viewings ?? []).slice(0, 8).map((v) => `#${v.id} ${v.time} ${v.customer} ${v.property}`).join("; ");
       if (/^(move|cancel)_viewing$/.test(call.function.name)) viewingsSeen = "";

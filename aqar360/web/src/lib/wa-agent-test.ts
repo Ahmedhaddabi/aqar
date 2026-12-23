@@ -161,10 +161,10 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
     gone.add(row.id);
     return { ok: true, simulated: true, removed: `${row.question} ← ${row.answer}` };
   };
-  const tool = async (name: string, input: Record<string, unknown>, said?: string) => name === "saved_answers" ? answers(input)
+  const tool = async (name: string, input: Record<string, unknown>, said?: string, lang?: "ar" | "en") => name === "saved_answers" ? answers(input)
     : name === "forget_answer" ? forget(input)
     : ADMIN_READS.has(name)
-    ? runAdminTool(name, input, { contactId: c.id })
+    ? runAdminTool(name, input, { contactId: c.id, lang })
     : name === "send_listing" && input.admin_confirmed !== true ? { error: "ask the admin to confirm the list first" }
     : typeof input.code === "string" && !(name === "save_answer" && /^all$/i.test(input.code)) && !(await db.select({ id: properties.id }).from(properties).where(sql`upper(${properties.code}) = upper(${input.code})`)).length
       ? { error: `No listing with code "${input.code}". Find the code with our_listings first.` }

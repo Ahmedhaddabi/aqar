@@ -1685,6 +1685,14 @@ try {
       return { ...out, t: out.text ?? "", id: last.contactId };
     };
     const url = (c: string, l = "ar") => `${siteUrl}/${l}/properties/${tag}-${c}`;
+    // A yes that names something else is not a yes to the photos we offered. (Numbers of their own: the tests below name theirs.)
+    k = 600;
+    const offer = `Apartment, OMR 380 a month:\n${url("A1", "en")}\n\nWant more details or photos?`;
+    const pics = () => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1`, count: 1 } }] });
+    const reg = await chat([offer], "ok register my request", [pics, () => ({ text: "Sure, tell me your budget and I'll register it." })]);
+    const yesPics = await chat([offer], "ok please", [pics, () => ({ text: `Here are the photos 👇\n${url("A1", "en")}` })]);
+    check("'ok register my request' gets no photos, 'ok please' does", !reg.photos && !!yesPics.photos, { reg: [reg.photos, reg.t], yes: [yesPics.photos, yesPics.t] });
+    k = 0;
     // "٣" after a list with a size bullet above the times booked the wrong one.
     const free = (await runTool("viewing_times", { code: `${tag}-A2`, all: true }, { ...ctx, v2: true, lang: "ar" }) as { times: { time: string; say: string }[] }).times;
     const three = [free[1], free[4], free[9]];

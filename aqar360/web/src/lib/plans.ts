@@ -4,6 +4,7 @@
 // features, visible platforms and approved (published) totals, nothing else. Production prices, supplier fees, the
 // exchange rate, percentages and notes are read only by the admin pages and the admin's own WhatsApp chat.
 // Every change goes through a function here, is written to plan_changes with the values before and after, and can be undone.
+import { getDictionary } from "@/i18n/dictionaries";
 import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 
 import { db } from "@/db";
@@ -450,6 +451,17 @@ export async function undoLast(who: Who, by?: string): Promise<{ ok: true; undon
 // ---- Plans in words, for the customer agent ------------------------------------------------------------------------
 export const PLANS_PATH = "/market-my-property";
 /** What the customer agent knows about the packages: exactly the public view, as short lines. Empty when no package is public. */
+/** What the "Market my property" form lets an owner choose, and what its page answers: true for the agent too. */
+function formText(lang: Lang) {
+  const ar = lang === "ar", mk = getDictionary(lang).site, list = (x: string[]) => x.join(ar ? "، " : ", ");
+  return [
+    `${ar ? "المدة في النموذج يختارها المالك" : "In the form the owner chooses the period"}: ${list(mk.mk.durations.map((d) => d[1]))}. ${ar
+      ? "غير الشهر والشهرين والثلاثة (مثل أسبوعين أو حتى البيع) يدرسها الفريق ويرد بالعرض والسعر" : "Anything but 1, 2 or 3 months (two weeks, until done) is studied by the team, who come back with the offer and price"}`,
+    `${ar ? "والمنصات يختارها المالك من النموذج، وحدة أو أكثر" : "In the form the owner ticks the platforms they want, one or more"}: ${list(mk.mk.platforms.map((p) => p[1]))}`,
+    `${ar ? "الباقة في النموذج اختيارية" : "Choosing a package in the form is optional"}`,
+    ...mk.faq.market.map((f) => `- ${f.q} ${f.a}`),
+  ];
+}
 export function plansText(plans: PublicPlan[], lang: Lang, site: string) {
   if (!plans.length) return "";
   const ar = lang === "ar";
@@ -463,6 +475,7 @@ export function plansText(plans: PublicPlan[], lang: Lang, site: string) {
       p.prices.length ? `- ${ar ? "السعر النهائي" : "Final price"}: ${p.prices.map((x) => `${P[x.purpose]} ${x.days} ${ar ? "يوم" : "days"} = ${x.total} ${ar ? "ر.ع" : "OMR"}`).join(ar ? "، " : ", ")}`
         : `- ${ar ? "السعر: غير معلن بعد، يحدده الفريق حسب العقار" : "Price: not announced yet, the team confirms it for the property"}`].join("\n")),
     ar ? "وين: عقارات محافظة مسقط فقط" : "Where: properties in Muscat Governorate only",
-    `${ar ? "مدة التسويق" : "Period"}: 30 / 60 / 90 ${ar ? "يوم" : "days"}. ${ar ? "الطلب من هنا" : "Order here"}: ${site}/${lang}${PLANS_PATH}`,
+    `${ar ? "مدد الباقات اللي لها سعر" : "Periods the packages are priced for"}: 30 / 60 / 90 ${ar ? "يوم" : "days"}. ${ar ? "الطلب من هنا" : "Order here"}: ${site}/${lang}${PLANS_PATH}`,
+    ...formText(lang),
   ].join("\n");
 }

@@ -8,6 +8,7 @@
 // A question it cannot answer goes to the admin (ask_team): in the admin page and on the admin's own WhatsApp. The admin's
 // answer is rewritten in the customer's language and sent to them, and kept for that property so the next customer who asks
 // gets it at once (lib/wa-agent-memory.ts). The admin may then say 2 (true for all properties) or 3 (do not keep it).
+import { getDictionary } from "@/i18n/dictionaries";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
@@ -858,7 +859,7 @@ export const DEFAULT_INSTRUCTIONS = `من نحن:
 - التأكيد برسالة واتساب ليس تأكيدًا: «شكرًا لك، نرجو تأكيد الموعد بالاتصال على 93331177.» لا تذكر الإلغاء أبدًا. لا تخلط بين حجز المعاينة وحجز العقار.
 
 التجاري والملاك والمستأجرون:
-- أي استفسار تجاري: اسأل عن النشاط أولًا إن لم يذكره. لا تعمم موافقة نشاط من محل لآخر؛ إذا لا يوجد جواب معتمد لنفس العقار والنشاط اسأل الفريق. طلبات تعديل الواجهة أو التقسيم: اجمع التفاصيل ثم اسأل الفريق، ولا توافق بنفسك.
+- أي استفسار تجاري: اسأل عن النشاط أولًا إن لم يذكره. إذا نص العقار نفسه يذكر النشاط أو أقرب نوع له (حلاق ← صالون، مطبخ أكل ← مطعم) فقل ما يذكره الإعلان، واسأل الفريق فقط عما لا يذكره. لا تعمم موافقة نشاط من محل لآخر؛ إذا لا يوجد جواب معتمد لنفس العقار والنشاط اسأل الفريق. طلبات تعديل الواجهة أو التقسيم: اجمع التفاصيل ثم اسأل الفريق، ولا توافق بنفسك.
 - مالك يريد تسويق عقاره: أرسل رابط النموذج فقط: ${siteUrl}/ar/market-my-property (بالإنجليزية: ${siteUrl}/en/market-my-property)، والفريق يدرس الطلب دون وعد بالقبول.
 - مستأجر حالي (صيانة، عقد، دفعة): اسأل عن اسم العقار ورقم الوحدة، ثم حوّل للفريق. لا تتولى الصيانة أو الدفع.
 
@@ -2133,7 +2134,9 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // ("Photos of the kitchen" → we ask which one → "the villa for rent": the photos are still what they want.)
   const askedBefore = ctx.theySaid[1] ?? "", namesOne = Object.values(KIND_ASK).flat().some((w) => (ctx.lastAsk ?? "").toLowerCase().includes(w)) || /\b[A-Z]{2,}-\d+\b/i.test(ctx.lastAsk ?? "");
   const saysWhich = ASKS_PHOTOS.test(askedBefore) && namesOne && !/[؟?]/.test(ctx.lastAsk ?? "") && (ctx.lastAsk ?? "").trim().split(/\s+/).length <= 7 && !okThenAsks && !NO_PHOTOS.test(ctx.lastAsk ?? "");
-  ctx.wantsPhotos = ASKS_PHOTOS.test(ctx.lastAsk ?? "") || saysWhich || (!okThenAsks && !onlyThanks && !dropsIt(ctx.lastAsk ?? "") && !NO_PHOTOS.test(ctx.lastAsk ?? "") && YES_WORD.test(ctx.lastAsk ?? "") && ctx.weSaid.split(/\n|(?<=[.!])\s+/).some((x) => /[؟?]/.test(x) && PHOTO_WORD.test(x)));
+  // ("Want details or photos?" → "ok register my request" / "تمام احجز لي": the yes is to something else they name.)
+  const yesToOther = /(?<![\p{L}])(register|request|book|viewing|visit|call me|remind|notify|location|سج[ّ]?ل(ني|وني|لي)?|طلبي|[اأ]?حجز(لي|ي)?|معاين[ةه]|موعد|بلغ(ني|وني)|خبر(ني|وني)|اتصل(وا)?|كلم(ني|وني)|اللوكيشن|لوكيشن|الموقع)(?![\p{L}])/iu.test(ctx.lastAsk ?? "");
+  ctx.wantsPhotos = ASKS_PHOTOS.test(ctx.lastAsk ?? "") || saysWhich || (!okThenAsks && !onlyThanks && !dropsIt(ctx.lastAsk ?? "") && !NO_PHOTOS.test(ctx.lastAsk ?? "") && YES_WORD.test(ctx.lastAsk ?? "") && !yesToOther && ctx.weSaid.split(/\n|(?<=[.!])\s+/).some((x) => /[؟?]/.test(x) && PHOTO_WORD.test(x)));
   // Our last list of several listings, in its order: "الأولى" / "the second one" means that line.
   const lastList = (() => {
     for (const x of [...turns].reverse().filter((t) => t.role === "assistant").slice(0, 3)) {
@@ -2181,7 +2184,7 @@ If the message asks several things, answer each one briefly.`;
   const placeNames = !v2 ? [] : (await db.select({ ar: areas.nameAr, en: areas.nameEn }).from(areas))
     .map((a) => [a.ar, a.en].filter((x): x is string => !!x).map((x) => x.replace(/\s*\(.*\)\s*/g, "").trim()).filter((x) => x.length >= 3))
     .filter((n) => n.length && !n.some((x) => COMMON_WORD_PLACES.has(x)));
-  const places = placeNames.flat();
+  const places = placeNames.flat(), siteFaq = getDictionary(lang).site.faq;
   // Who the customer said they are (a man, a single man, a family): listings that exclude them are known up front.
   {
     const who = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" ");
@@ -2207,7 +2210,10 @@ Never guess why something went wrong (nobody answered, someone did not come): sa
 Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
 Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool or a DISTANCES line gave the distance and it is under about 5 km; else give the distance alone.
 Address the customer in the masculine/neutral form (تبا، قول لي) unless they say they are a woman; never switch to feminine forms on your own.
-Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby"; "walking distance" only for a place marked walkable there. Give a map link only where exactLocation is a link.${plans.length ? `
+Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby"; "walking distance" only for a place marked walkable there. Give a map link only where exactLocation is a link.
+
+WHAT OUR WEBSITE ANSWERS (the same for you, in your own words, when they ask):
+${[...siteFaq.find.slice(0, 2), ...siteFaq.projects].map((f) => `- ${f.q} ${f.a}`).join("\n")}${plans.length ? `
 
 MARKETING PACKAGES for owners who want AQAR to market their property (mention only if they ask; use only this; never discuss our costs or how a price is made up):
 ${plansText(plans, lang, siteUrl)}` : ""}`;
