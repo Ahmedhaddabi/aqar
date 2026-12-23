@@ -66,8 +66,11 @@ export function linkOnce(text: string, ask: string, before: string[], page = PLA
     if (words.length <= 60 && !/\d/.test(words)) { if (keep) lines[i] = keep; else gone.add(i); }
     else if (/(?<![\p{L}])(هنا|هني|هالرابط|here|this link|the link)[^\p{L}]*$/iu.test(words)) lines[i] = words.replace(/\s*(من\s+)?(?<![\p{L}])(هنا|هني|هالرابط|here|this link|the link)[^\p{L}]*$/iu, (/[\u0600-\u06FF]/.test(words) ? " من الرابط اللي أرسلته لك." : " at the link I sent you."));
     else lines[i] = l.replace(/[\s:：(]*https?:\S+[)]?/g, "").trimEnd().replace(/\s*[:：]$/, ".");
-    if (!words && i > 0 && /[:：]\s*$/.test(lines[i - 1]) && lines[i - 1].trim().length <= 60) gone.add(i - 1);
-    else if (!words && i > 0) lines[i - 1] = lines[i - 1].replace(/\s*[:：]\s*$/, "."); // nothing follows the colon any more
+    // (The line that led to the link, over any empty line between them.)
+    let lead = i - 1;
+    while (lead > 0 && !lines[lead].trim()) lead--;
+    if (!words && lead >= 0 && /[:：]\s*$/.test(lines[lead]) && lines[lead].trim().length <= 60) gone.add(lead);
+    else if (!words && lead >= 0) lines[lead] = lines[lead].replace(/\s*[:：]\s*$/, "."); // nothing follows the colon any more
     if (!words) gone.add(i);
   });
   const out = lines.filter((_, i) => !gone.has(i)).join("\n").replace(/\n{3,}/g, "\n\n").trim();

@@ -12,7 +12,7 @@ import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { omaniWords } from "@/lib/text";
 import { linkOnce } from "@/lib/wa-agent-plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { adminMessage, agentReply, relayAnswer, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns, viewingWish } from "@/lib/wa-agent";
+import { adminMessage, agentReply, relayAnswer, customerReply, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns, viewingWish } from "@/lib/wa-agent";
 import { asActor } from "@/lib/actor";
 import { siteUrl } from "@/lib/config";
 import { runPlanTool } from "@/lib/wa-admin-plans";
@@ -1558,6 +1558,10 @@ try {
     check("the admin's 'Test' answers nothing: nothing is sent, the question waits", !r1.ok && r1.reason === "unclear" && sent.length === n0 && (await now()).status === "open", JSON.stringify(r1));
     const r2 = await relayAnswer(q.id, "توجد التفاصيل", null, { chat: fakeAi([() => ({ text: "NO_ANSWER" })]) });
     check("words that don't answer the question: nothing is sent", !r2.ok && r2.reason === "unclear" && sent.length === n0, JSON.stringify(r2));
+    // The admin's Arabic answer to an English question: missed at first, translated, then it reaches the customer.
+    const asked: string[] = [];
+    const across = await customerReply({ id: 0, contactId: a.contactId, question: "Does it have a pool?", propertyCode: null }, "لا ما فيها مسبح", { chat: fakeAi([(req) => { asked.push(JSON.stringify(req)); return { text: "NO_ANSWER" }; }, (req) => { asked.push(JSON.stringify(req)); return { text: "No, it has no pool" }; }, (req) => { asked.push(JSON.stringify(req)); return { text: "No, it doesn't have a pool." }; }]) });
+    check("an Arabic answer reaches an English-speaking customer", across === "No, it doesn't have a pool." && asked.length === 3 && asked[2].includes("No, it has no pool"), JSON.stringify({ across, n: asked.length }));
     const r3 = await relayAnswer(q.id, "ask the building guard", null, { chat: fakeAi([() => ({ text: "Unfortunately pets are not allowed, and there is a 50 OMR fee." }), () => ({ text: "Please ask the building guard about pets." })]) });
     check("what the AI adds to the admin's answer is sent back once", r3.ok && r3.text === "Please ask the building guard about pets.", JSON.stringify(r3));
     await db.update(agentQuestions).set({ status: "open", answer: "Test" }).where(eq(agentQuestions.id, q.id));

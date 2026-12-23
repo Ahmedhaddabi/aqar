@@ -82,7 +82,7 @@ export async function GET(request: NextRequest) {
   // ?relay=<the team's answer>&question=: how an admin's answer would reach the customer (nothing is saved or sent).
   if (q.get("relay") !== null) {
     const question = (q.get("question") ?? "").slice(0, 500);
-    const reply = await customerReply({ id: 0, contactId: 0, question, propertyCode: q.get("code") }, (q.get("relay") ?? "").slice(0, 500), {});
+    const reply = await customerReply({ id: 0, contactId: 0, question, propertyCode: q.get("code") }, (q.get("relay") ?? "").slice(0, 500), { model: q.get("model") ?? undefined });
     return NextResponse.json({ question, team: q.get("relay"), reply: reply ?? "(nothing sent: the admin is asked for the answer)" });
   }
   // ?suite=omani|arabic|english|other|break|all or ?ids=a,b: the built-in conversations, side by side.

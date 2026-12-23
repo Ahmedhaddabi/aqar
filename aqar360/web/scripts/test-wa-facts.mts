@@ -30,6 +30,7 @@ check("'للخوض' counts as asking about الخوض", k1 === null, String(k1))
 const FL = [{ code: "AQ-1001", type: "Apartment", purpose: "rent (OMR per month)", area: "الموالح", priceOMR: 200, bedrooms: 2, furnished: "Unfurnished" }, { code: "AQ-1003", type: "Room", purpose: "rent", area: "الخوض", priceOMR: 175, furnished: "Furnished" }];
 const none = (t: string) => madeUpFact(t, { tools: "200 175", said: "", customer: "furnished 2 bed flat?", rules: "", listings: FL as never });
 check("a true 'no furnished 2-bedroom apartments' is fine", none("Currently, there are no furnished 2-bedroom apartments available for rent.") === null, String(none("Currently, there are no furnished 2-bedroom apartments available for rent.")));
+check("'nothing but this one flat' says what we have", !none("حاليًا ما شي غير شقة وحدة للإيجار عندنا، وهي في الموالح") && !none("We have no apartments other than this one."), String(none("حاليًا ما شي غير شقة وحدة للإيجار عندنا، وهي في الموالح")));
 check("a false 'no unfurnished apartments' is caught", none("We have no unfurnished apartments right now.") === "nothing-type apartment", String(none("We have no unfurnished apartments right now.")));
 check("a true 'no 3-bedroom apartments' is fine", none("We have no 3-bedroom apartments right now.") === null);
 check("a false 'no 2-bedroom apartments' is caught", none("We have no 2-bedroom apartments right now.") === "nothing-type apartment");

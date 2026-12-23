@@ -1130,10 +1130,12 @@ export const forWhatsApp = (t: string) => t
   .replace(/^[ \t]*\([^()\n]{3,140}\)[ \t]*$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
 
 /** A reply saying a viewing is booked or confirmed. */
-const CLAIMS_BOOKING = /((?<![\p{L}])تم\s*(حجز|تسجيل|تأكيد|تحديد|تثبيت)\s*(موعد|المعاينة|الزيارة|زيارة|الحجز)|(?<![\p{L}])تم\s*الحجز|(حجزت|حجزنا|ثبتنا|ثبّتنا|ثبت|أكدنا|اكدنا|سجلنا|سجلت)\s*(لك\s*)?(ال)?(موعد|معاين|زيار|حجز)|حجزت\s*لك|حجزنا\s*لك|حجزتلك|موعدك\s*(مؤكد|محجوز|يوم|الساعة|باكر|بكرة)|الموعد\s*(محجوز|مؤكد|تأكد)|\b(is|been|have|has|I've|I have)\s+(now\s+)?(booked|scheduled|confirmed)\b|\bbooked (it|your|a|the|you)\b|booking (is )?confirmed|viewing is (now )?(confirmed|scheduled|set))/iu;
+const CLAIMS_BOOKING = /((?<![\p{L}])تم\s*(حجز|تسجيل|تأكيد|تحديد|تثبيت)\s*(موعد|المعاينة|الزيارة|زيارة|الحجز)|(?<![\p{L}])تم\s*الحجز|(?<![\p{L}])[وف]?(حجزت|حجزنا|ثبتنا|ثبّتنا|ثبت|أكدنا|اكدنا|سجلنا|سجلت)\s*(لك\s*)?(ال)?(موعد|معاين|زيار|حجز)|حجزت\s*لك|حجزنا\s*لك|حجزتلك|موعدك\s*(مؤكد|محجوز|يوم|الساعة|باكر|بكرة)|الموعد\s*(محجوز|مؤكد|تأكد)|\b(is|been|have|has|I've|I have)\s+(now\s+)?(booked|scheduled|confirmed)\b|\bbooked (it|your|a|the|you)\b|booking (is )?confirmed|viewing is (now )?(confirmed|scheduled|set))/iu;
 /** Play-acting a search or a check instead of calling a tool: "(جاري البحث…)", "(searching…)". */
 /** "لحظة، سأتحقق…", "خليني أشوف لك", "let me check": says it is checking, without having checked. */
 const SAYS_CHECKING = /(?<![\p{L}])و?(أتأكد|اتأكد|بتأكد|سأتأكد|أشيك|بشيك|لحظة|جاري|سأتحقق|بتحقق|أتحقق|اتحقق|سأبحث|ببحث|أبحث لك|ابحث لك|أبحث عن|ابحث عن|بحث عن|بدور لك|أدور لك|خليني أشوف|خلني أشوف|بشوف لك|أشوف لك|بجيب لك|سأجلب|let me (check|look|search|see)|I('ll| will) (check|look|search))/iu;
+/** "Nothing but this one": what follows is what we do have. */
+const ONLY = /(?<![\p{L}])(غير(?!\s*مؤثث|\s*مفروش)|إلا|الا|سوى)(?![\p{L}])|\b(except|other than|besides|apart from|but)\b/iu;
 const ASKS_THEM = /(?<![\p{L}])و?(قول|قل|قولي|خبرني|عطني|اعطني)(?![\p{L}])|tell me|let me know/iu;
 const ACTS_OUT = /(\((جاري|بعد\s|لحظة|تم\s|searching|checking|after|booking|booked|confirmed|one moment)[^)]{0,40}\)|^\s*(one moment|just a moment|لحظة واحدة|لحظة من فضلك)[^\n]{0,20}$)/im;
 /** Talk about a viewing or an appointment. */
@@ -1292,7 +1294,9 @@ function crossCheck(reply: string, listings: ListingFacts[], places: string[], t
     if (ls.length !== 1) continue;
     const l = ls[0];
     if (introPlaces.length && !introPlaces.some((p) => inArea(l, p)) && !placesIn(b).length) return `${l.code} is not in ${introPlaces[0]}`;
-    for (const p of placesIn(b)) if (!inArea(l, p) && !places.some((q) => q !== p && q.includes(p) && inArea(l, q))) return `${l.code} placed in ${p}`;
+    // ("ولا شي شقة في الغبرة. الشقة الوحيدة في الموالح…": a place named only to say we have nothing there places nothing.)
+    const offered = b.split(/\n|(?<=[.!؟?،,])\s+/).filter((sen) => !/(ما شي|ماشي|ولا شي|ما عندنا|ما في(?![\p{L}])|لا يوجد|لا توجد|\bno\b|don't have|do not have|nothing)/iu.test(sen) || ONLY.test(sen)).join("\n");
+    for (const p of placesIn(offered)) if (!inArea(l, p) && !places.some((q) => q !== p && q.includes(p) && inArea(l, q))) return `${l.code} placed in ${p}`;
     const prices = [l.priceOMR, l.alsoForRentOMR, (l as { pricePerSqm?: number | null }).pricePerSqm].filter((x): x is number => typeof x === "number").map((x) => String(Math.round(x * 1000) / 1000));
     for (const x of b.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial|RO\b)/gi)) {
       const n = x[1].replace(/[,٬]/g, "").replace(/\.0+$/, "");
@@ -1340,7 +1344,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     for (const names of src.placeNames ?? []) {
       if (!names.some((n) => hasPlace(m[0].toLowerCase(), n.toLowerCase()))) continue;
       // "Nothing other than this one in P" says what we do have there.
-      if (/(?<![\p{L}])(غير|إلا|الا|سوى)(?![\p{L}])|\b(except|other than|besides|apart from|but)\b/iu.test(m[0])) continue;
+      if (ONLY.test(m[0])) continue;
       // (Voice notes and typing swap close letters: "الكرم" / "الغرم" is Qurum.)
       if (!names.some((n) => hasPlace(LATIN(src.customer).toLowerCase(), n.toLowerCase()) || hasPlace(soundsLike(LATIN(src.customer).toLowerCase()), soundsLike(n.toLowerCase())))) return `nothing-in ${names[0]} (customer asked elsewhere)`;
     }
@@ -1395,7 +1399,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     const TYPES: [RegExp, string][] = [[/شق[ةه]|شقق|flats?|apartments?/i, "apartment"], [/فيل[اه]|فلل|villas?/i, "villa"], [/محل|محلات|shops?/i, "shop"], [/غرف[ةه]?|rooms?/i, "room"]];
     for (const m of text.matchAll(/(لا يوجد|لا توجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|ليس لدينا|no|don't have|do not have)\s([^.\n،,؟?]{0,40})/gi)) {
       const t = TYPES.find(([re]) => re.test(m[2]));
-      if (!t || /(في|بـ?\s*\d|in\s|under|below|بأقل|اقل|أقل|ميزاني|budget|حدود)/i.test(m[2])) continue;
+      if (!t || ONLY.test(m[2]) || /(في|بـ?\s*\d|in\s|under|below|بأقل|اقل|أقل|ميزاني|budget|حدود)/i.test(m[2])) continue;
       // ("We don't have 10 villas" says how many, not that there is none.)
       if (/^\s*\d+\s+(?!(غرف|bed|bd))/i.test(LATIN(m[2]))) continue;
       const rentW = /(إيجار|ايجار|rent)/i.test(m[2]), saleW = /(بيع|sale|buy)/i.test(m[2]);
@@ -1418,7 +1422,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
       const no = sent.match(/(?:لا يوجد|لا توجد|ما عندنا|ماعندنا|ما شي|ما في|مافي|ليس لدينا|don'?t have|do not have|\bno\b)\s([^\n،,؛;]{0,60})/i);
       const yes = no ? null : sent.match(/^\s*(?:نعم|أيوه|ايوه|أكيد|اكيد|هلا|yes|sure|of course)?[\s،,!]*(?:عندنا|لدينا|تتوفر لدينا|we have|we've got)\s+(?:some |بعض )?([^\n،,؛;]{0,30})/i);
       const type = TYPES.find(([re]) => re.test((no ?? yes)?.[1].split(/\s+/).slice(0, no ? 8 : 2).join(" ") ?? ""));
-      if (!type) continue;
+      if (!type || (no && ONLY.test(no[1]))) continue;
       if (yes) { if (!src.listings.some((l) => isType(l, type[1])) && !new RegExp(`"type":"[^"]*${type[1]}`, "i").test(src.tools)) return `we-have ${type[1]}`; continue; }
       if (/(عوائل|عائل|famil|عزاب|bachelor|pool|برك|مسبح|cheap|رخص|sea|بحر|أكبر|اكبر|bigger|other|another|ثاني|غيرها|غير هذ|تناسب|مناسب|match|suit|ميزاني|budget|مفروش|مؤثث|furnished|أقل|اقل)/i.test(no![1])) continue;
       const rentW = /(إيجار|ايجار|\brent)/i.test(no![1]), saleW = /(بيع|\bsale\b|\bbuy)/i.test(no![1]);
@@ -3697,11 +3701,11 @@ async function pingAdmin(q: Question, contact: typeof contacts.$inferSelect, dry
 }
 
 /** The team's answer, written as a short WhatsApp reply in the customer's language (or as given, if the AI is not reachable). */
-export async function customerReply(q: Pick<Question, "id" | "contactId" | "question" | "propertyCode">, answer: string, deps: Pick<AgentDeps, "chat" | "verify">): Promise<string | null> {
+export async function customerReply(q: Pick<Question, "id" | "contactId" | "question" | "propertyCode">, answer: string, deps: Pick<AgentDeps, "chat" | "verify"> & { model?: string }): Promise<string | null> {
   if (nonAnswer(answer)) return null;
   const s = await botSettings();
   const ai = await integrationConfig("openrouter");
-  const model = s.model || ai?.model || "";
+  const model = deps.model || s.model || ai?.model || "";
   if ((!ai && !deps.chat) || !model) return answer;
   const recent = (await db.select().from(waMessages).where(and(eq(waMessages.contactId, q.contactId), eq(waMessages.direction, "in")))
     .orderBy(desc(waMessages.id)).limit(3)).reverse().map((m) => m.body).join("\n");
@@ -3712,10 +3716,22 @@ export async function customerReply(q: Pick<Question, "id" | "contactId" | "ques
   const messages: ChatMessage[] = [
     { role: "system", content: "You write AQAR's WhatsApp replies. The team answered a customer's question. Write the reply to the customer: short, warm and clear, in the same language as the customer's messages (Omani dialect if Arabic, as an Omani colleague would write on WhatsApp). Give only what the team's answer says; add nothing, promise nothing, leave out internal notes. If the team's words do not answer the question (a test, a greeting, \"we have the details\" without the details), reply with exactly NO_ANSWER and nothing else: never work out an answer yourself. Reply with the message text only." },
     { role: "user", content: `Customer's recent messages:\n${recent}\n\nTheir question: ${q.question}${q.propertyCode ? ` (property ${q.propertyCode})` : ""}\n\nThe team's answer: ${answer}\n\n${lingo ? `Write the reply in ${lingo}, whatever language the team wrote in.` : "Write the reply in the customer's language, whatever language the team wrote in."}` }];
+  // The team wrote in another language than the customer's ("ما فيها مسبح" to "does it have a pool?").
+  let otherLanguage = !!lingo && (languageOf(answer) === "ar") !== (lingo !== "English");
   try {
     for (let i = 0; i < 2; i++) {
       const text = ((await ask({ model, max_tokens: 600, temperature: 0.3, provider: { require_parameters: false }, messages })).choices?.[0]?.message?.content ?? "").trim();
-      if (/NO_ANSWER/i.test(text)) return null;
+      if (/NO_ANSWER/i.test(text)) {
+        // A model may miss that words in another language do answer: translated first, then judged once more.
+        if (!otherLanguage) return null;
+        otherLanguage = false;
+        const same = ((await ask({ model, max_tokens: 600, temperature: 0, provider: { require_parameters: false }, messages: [
+          { role: "system", content: `Translate the message into ${lingo}, word for word. Add nothing, explain nothing. Reply with the translation only.` }, { role: "user", content: answer }] })).choices?.[0]?.message?.content ?? "").trim();
+        if (!same) return null;
+        messages[1].content = String(messages[1].content).replace(`The team's answer: ${answer}`, () => `The team's answer: ${same}`);
+        i--;
+        continue;
+      }
       if (!text) return answer;
       // The reply may say what the team said and nothing else: compared in code, then by the fact check.
       let added = addedToAnswer(text, answer, `${q.question} ${q.propertyCode ?? ""}`);
