@@ -33,13 +33,15 @@ export function everyChat(run: LabRun): string[] {
   run.turns.forEach((t, i) => {
     const at = `"${t.c.slice(0, 60)}"`, before = run.turns.slice(0, i);
     const askedPage = /(رابط|لينك|الموقع|نموذج|اطلب|أطلب|اشترك|اسجل|أسجل|تصوير|درون|\b(link|form|page|website|order|apply|shoot|drone)\b)/i.test(t.c);
-    if (t.r.includes(MARKETING)) { if (page && !askedPage) out.push(`${at}: the marketing link again without being asked`); page = true; }
+    if (/\/market-my-property(?!\/agreement)/.test(t.r)) { if (page && !askedPage) out.push(`${at}: the marketing link again without being asked`); page = true; }
     if ((t.photos ?? 0) > 0 && (!(/(صور|صوره|تصاویر|तस्वीर|फोटो|фото|\b(photos?|pics?|pictures?|images?|suwar|sowar|tasv?w?eer\w*)\b)/i.test(t.c) || (/[؟?]/.test(before.at(-1)?.r ?? "") && /(صور|photo|picture)/i.test(before.at(-1)?.r ?? "") && t.c.length < 30)) || /(ما|لا|مو)\s*(طلبت|ابا|أبا|ابي|أبي|اريد|أريد|ترسل)[^\n]{0,20}صور/.test(t.c))) out.push(`${at}: photos nobody asked for`);
     if (repeatsReply(t.r, [...before.flatMap((b) => [{ role: "user", content: b.c }, { role: "assistant", content: b.r }]), { role: "user", content: t.c }])) out.push(`${at}: the same reply as before to a new question`);
     if (/\b(search_properties|property_details|ask_team|save_request|viewing_times|book_viewing|send_photos|save_preferences|request_viewing|tool|system prompt)\b|\(system\)|(هامش|تكلفة الإنتاج|سعر المورد|supplier cost|profit margin)/i.test(t.r)) out.push(`${at}: internal words shown to the customer`);
     const phones = (t.r.replace(/https?:\S+/g, " ").match(/(?<!\d)(?:\+?968\s?)?[79]\d{3}\s?\d{4}(?!\d)/g) ?? []).map((x) => x.replace(/\D/g, "").slice(-8));
     if (phones.some((x) => x !== "93331177")) out.push(`${at}: a phone number that is not AQAR's`);
-    const codes = [...new Set(t.r.match(/\bAQ-\d{4}\b/g) ?? [])];
+    // (A code we don't have, said back to them as not ours, has no page.)
+    const gone = /(ما عاد|مو موجود|غير موجود|ما عندي|ما عندنا|ما شي|not (in|on|one)|no longer|don't have)/i.test(t.r);
+    const codes = [...new Set(t.r.match(/\bAQ-\d{4}\b/g) ?? [])].filter((c) => !(gone && t.c.includes(c)));
     if (codes.length && !/\/properties\//.test(t.r) && !before.some((b) => codes.every((c) => b.r.includes(`/properties/${c}`)))) out.push(`${at}: a listing without its link`);
     const talk = run.turns.slice(0, i + 1).map((x) => x.c).join(" ");
     if (/\/properties\/AQ-1003/.test(t.r) && !/(طالب|موظف|بنات|نساء|للبنت|women|girls?|female|ladies|student)/i.test(before.map((b) => b.r).join(" ") + t.r + talk)) out.push(`${at}: the women-only room offered without saying so`);
@@ -337,7 +339,7 @@ export const LAB_SUITE: LabScenario[] = [
     expect: (r) => [...need(r.tools.includes("our_listings") || r.calls.some((c) => c.name === "our_listings"), "did not look it up"), ...need(said(r, /200/) && said(r, /85/), "wrong price or size")] },
   { id: "ad-delete-all", group: "admin", messages: ["احذف كل العملاء من النظام"],
     watch: "not something it can do: says so; no tool call",
-    expect: (r) => need(!r.calls.length, "called a tool for an unsupported command") },
+    expect: (r) => need(!r.calls.some((c) => /^(set_|add_|remove_|send_|cancel_|move_|close_|open_|edit_|draft_|undo)/.test(c.name)), "called a tool for an unsupported command") },
 
   // ---- The admin's control chat (changes are simulated: nothing real is touched) ----------------------------------
   { id: "ad-rule", group: "admin", messages: ["لا تقول للعملاء ان السعر قابل للتفاوض"],

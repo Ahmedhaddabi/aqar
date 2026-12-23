@@ -619,7 +619,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - If unclear, ask one short question. Plain text, no markdown tables.
 - Answer this message in ${lang === "ar" ? "Arabic (Omani)" : "English"}.` }, ...history, { role: "user", content: request === text ? text : `${text}\n(system: this answers your question; the whole request is: "${request}". Do it now if nothing is missing.)` }];
   // "مشكور" after an answer is thanks, not a question about the business.
-  if (THANKS.test(text) && !/[؟?]/.test(text) && !YES.test(text) && !/[؟?]\s*$/.test(String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "").trim())) return { reply: say("العفو، حاضرين 🙏", "You're welcome 🙏"), done: [], calls: [] };
+  if (THANKS.test(text) && !/[؟?]/.test(text) && !YES.test(text) && (/(شكر|مشكور|تسلم|قصرت|عافي|thank|thx)/i.test(text) || !/[؟?]\s*$/.test(String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "").trim()))) return { reply: say("العفو، حاضرين 🙏", "You're welcome 🙏"), done: [], calls: [] };
   const done: string[] = [];
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
   const batch = `wa${Date.now()}`;

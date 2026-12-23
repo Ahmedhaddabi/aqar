@@ -332,7 +332,7 @@ try {
     const f1 = await turn({ type: "text", text: { body: "عندي استفسارات في ملف واحد إذا رفعت لك الملف بتجاوبني على جميع الاستفسارات" } });
     check("'questions in a file': says files can't be opened, no villa", /ما أقدر أفتح الملفات/.test(f1.text ?? "") && !/properties/.test(f1.text ?? ""), JSON.stringify(f1));
     const f2 = await turn({ type: "document", document: { id: "doc-q", filename: "questions.pdf", mime_type: "application/pdf" } });
-    check("the file itself: the same", /ما أقدر أفتح الملفات/.test(f2.text ?? ""), JSON.stringify(f2));
+    check("the file itself: said again in other words, asks for the questions as text", /ما أقدر أشوف اللي فيه/.test(f2.text ?? "") && f2.text !== f1.text, JSON.stringify(f2));
     const f3 = await turn({ type: "text", text: { body: "ما طلبت اشوف صور أنا لحين اسولف معك" } });
     check("'I'm only chatting': an apology, no listing, no photos", /السموحة/.test(f3.text ?? "") && !/properties/.test(f3.text ?? "") && !f3.photos, JSON.stringify(f3));
     const f4 = await turn({ type: "text", text: { body: "عندي سؤال" } });
@@ -366,7 +366,7 @@ try {
   check("batches: next batch without repeats, says when there are more", page1.moreAvailable && page1.listings.length === 2 && page2.listings.length === 1
     && !page2.listings.some((l) => page1.listings.some((x) => x.code === l.code)) && !page2.moreAvailable, JSON.stringify([page1, page2]));
   const big = await runTool("search_properties", { purpose: "rent", limit: 10 }, vctx) as { listings: unknown[] };
-  check("batches: at most 5 at a time", big.listings.length <= 5);
+  check("batches: eight or fewer come whole, more come five at a time", big.listings.length <= 8 && (!(big as { moreAvailable?: boolean }).moreAvailable || big.listings.length === 5));
   check("tools: ask_team offered", reqV.tools.some((f) => f.function.name === "ask_team"));
 
   // The admin's own WhatsApp: writes first (opens the 24-hour window), gets the question, answers by replying.
@@ -866,7 +866,7 @@ try {
   const commAsk = await customerSays(phone5, "كم عمولتكم على الايجار؟");
   const cmOut = await agentReply(commAsk.contactId, commAsk.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "العمولة عندنا نص شهر من الإيجار." })]) });
   const cmText = cmOut.text ?? JSON.stringify(cmOut);
-  check("commission: no figure, the team is asked", /وصلته للفريق/.test(cmText) && !/نص شهر/.test(cmText), cmText);
+  check("commission: no figure, the team is asked", /العمولة، فسألت الفريق/.test(cmText) && !/نص شهر/.test(cmText), cmText);
   const dep = await customerSays(phone5, "كم التأمين لشقة الخوض؟");
   const depOut = await agentReply(dep.contactId, dep.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "التأمين شهر واحد مقدم." })]) });
   const depText = depOut.text ?? JSON.stringify(depOut);
@@ -925,7 +925,7 @@ try {
   check("drone shoot: the services form, no booking claimed", /market-my-property/.test(drOut.text ?? "") && !/تم حجز/.test(drOut.text ?? ""), drOut.text);
   const dr2 = await customerSays("+96890000131", "اكد لي الحجز");
   const dr2Out = await agentReply(dr2.contactId, dr2.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "عفواً، ما قدرت أسجل طلبك الحين. قول لي موافق عشان أسجله." })]) });
-  check("'confirm it' after the form: the team confirms, the form again", /market-my-property/.test(dr2Out.text ?? "") && /الفريق/.test(dr2Out.text ?? "") && !/ما قدرت أسجل/.test(dr2Out.text ?? ""), dr2Out.text);
+  check("'confirm it' after the form: the team confirms, the link is not sent twice", !/market-my-property/.test(dr2Out.text ?? "") && /الفريق/.test(dr2Out.text ?? "") && !/ما قدرت أسجل/.test(dr2Out.text ?? ""), dr2Out.text);
   {
     const sc = await customerSays("+96890000136", `مسموح القطط في ${tag}-A1؟`);
     made.contacts.push(sc.contactId);
@@ -1289,7 +1289,7 @@ try {
     const fe = await customerSays("+96890000112", `هل في رسوم صيانة على ${tag}-V1؟ وكم رسوم التسجيل؟`);
     made.contacts.push(fe.contactId);
     const feOut = await agentReply(fe.contactId, fe.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-V1` } }] }), () => ({ text: `ما عليها رسوم صيانة ولا خدمات.\n\nرسوم التسجيل في الإسكان تختلف، اسأل محامي.\n\nhttp://localhost:3000/ar/properties/${tag}-V1` })]) });
-    check("maintenance / registration fees: no invented 'no fees', the team answers", /وصلته للفريق/.test(feOut.text ?? "") && !/ما عليها رسوم|محامي/.test(feOut.text ?? ""), feOut.text);
+    check("maintenance / registration fees: no invented 'no fees', the team answers", /الرسوم، فسألت الفريق/.test(feOut.text ?? "") && !/ما عليها رسوم|محامي/.test(feOut.text ?? ""), feOut.text);
   }
   {
     const tr = await customerSays("+96890000113", `${tag}-A1 اقدر اسكن 6 شهور بس؟`);
@@ -1624,6 +1624,31 @@ try {
     // Arabic in Latin letters.
     const az = await chat([], "salam, 3ndkm sha8a lil ijar?", [() => ({ text: `هلا والله، عندنا شقة بـ 380 ريال بالشهر.\n${url("A1")}` })]);
     check("Arabic written in English letters is answered in Arabic", /هلا/.test(az.t) && (await botState(az.id)).language === "ar", az.t);
+    // "How many rooms?" asks about the villa in front of us, not for a room to rent.
+    const rm = await chat([`فيلا للبيع بـ 180,000 ريال\n${url("V1")}`], "كم عدد الغرف؟", [() => ({ text: "الفيلا فيها 5 غرف نوم. تحب أرتب لك معاينة؟" })]);
+    check("'how many rooms?' adds no other listing", !/(^|\n)- /.test(rm.t) && !/هذا اللي عندنا/.test(rm.t), JSON.stringify({ t: rm.t, g: rm.guard }));
+    // Their wish repeated in "we have nothing at that price" says nothing about a listing.
+    const all = await chat([], "ابا شقة 150 شامل الماء والكهرباء", [() => ({ tools: [{ name: "search_properties", input: { purpose: "rent", max_price: 150 } }] }), () => ({ text: `ما شي حاليًا شقة بـ 150 شاملة الماء والكهرباء.\n\nأقرب خيار عندنا شقة بـ 380 ريال بالشهر:\n${url("A1")}` })]);
+    check("'nothing at 150 with bills included' stays, the bills go to the team", /ما شي حاليًا شقة بـ 150/.test(all.t) && /380/.test(all.t) && /الفريق/.test(all.t), JSON.stringify({ t: all.t, g: all.guard }));
+    // Booked, then "OK, book it" with nothing from the model.
+    const b1 = await chat([list], "٣", [() => ({ text: "تمام" })]);
+    const b2 = await customerSays(`+9689000${String(3100 + k - 1)}`, "تمام احجزه");
+    const b3 = await agentReply(b2.contactId, b2.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "" })]) });
+    check("'OK, book it' after the booking: the booking said again", /محجوز لك/.test(b3.text ?? "") && (await mine(b1.id)).length === 1, JSON.stringify({ t: b3.text, g: b3.guard }));
+    await db.delete(activities).where(and(eq(activities.contactId, b1.id), eq(activities.type, "viewing")));
+    // Codes named as examples get no pile of links; a closing question stays last.
+    const ex = await chat([], "سجل لي معاينة", [() => ({ text: `أي عقار تقصد؟ مثلاً ${tag}-A1 أو ${tag}-A2` })]);
+    check("codes given as examples: no pile of links", (ex.t.match(/\/properties\//g) ?? []).length <= 1, JSON.stringify({ t: ex.t, g: ex.guard }));
+    const dep = await chat([`شقة بـ 380 ريال\n${url("A1")}`], "كم مدة العقد وكم التأمين؟", [() => ({ text: "العقد سنة كاملة.\n\nالتأمين 200 ريال.\n\nتامر على شي ثاني؟" })]);
+    check("'anything else?' is never above another line", !/تامر على شي ثاني؟\s*\n\s*\S/.test(dep.t) && !/200/.test(dep.t), JSON.stringify({ t: dep.t, g: dep.guard }));
+    // Who a listing is for: said once, beside its link, not when the description above already says it.
+    const [a1] = await db.select().from(properties).where(eq(properties.code, `${tag}-A1`));
+    await db.update(properties).set({ descriptionAr: `${a1.descriptionAr ?? ""}\nللعوائل فقط.` }).where(eq(properties.id, a1.id));
+    const fam = await chat([], `تفاصيل ${tag}-A1`, [() => ({ text: `هذي شقة (للعوائل فقط):\n- غرفتين نوم\n- صالة\n- مطبخ\n- مواقف\nالإيجار 380 ريال بالشهر\n${url("A1")}` })]);
+    const fam2 = await chat([], `كم مساحة ${tag}-A1؟`, [() => ({ text: `هلا، الشقة ${tag}-A1 مساحتها 120 م² بـ 380 ريال.\n${url("A1")}` })]);
+    await db.update(properties).set({ descriptionAr: a1.descriptionAr }).where(eq(properties.id, a1.id));
+    check("'families only' is not said twice", (fam.t.match(/للعوائل/g) ?? []).length === 1, JSON.stringify({ t: fam.t, g: fam.guard }));
+    check("'families only' comes after the greeting, beside the link", /للعوائل/.test(fam2.t) && /^هلا/.test(fam2.t), JSON.stringify({ t: fam2.t, g: fam2.guard }));
   }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })

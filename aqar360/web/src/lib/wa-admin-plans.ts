@@ -50,7 +50,7 @@ export function fullPriceOrder(text: string) {
 }
 
 /** The admin is talking about the packages (not about a listing). */
-export const PLAN_TALK = /(باق[ةه]|الباقات|باقات|(ال)?(أساسي|اساسي)[ةه]|(ال)?متقدم[ةه]|(ال)?احترافي[ةه]|بريميوم|بيسك|ادفانس|أدفانس|\b(plans?|packages?|basic|advanced|premium)\b|AQ-O-?\d)/i;
+export const PLAN_TALK = /(باق[ةه]|الباقات|باقات|(?<!(?:قواعد|تعليمات|شروط|معلومات|قوانين)\s+(?:ال)?)(ال)?(أساسي|اساسي)[ةه]|(ال)?متقدم[ةه]|(ال)?احترافي[ةه]|بريميوم|بيسك|ادفانس|أدفانس|\b(plans?|packages?|basic|advanced|premium)\b|AQ-O-?\d)/i;
 const PLAN_AREA = new RegExp(`${PLAN_TALK.source}|(منص[ةه]|منصات|سناب|يوتيوب|جوجل|قوقل|السوق المفتوح|عمان ريل|تيك توك|دوبيزل|لينكد|انستا|إنستا|فيسبوك|تكلف|تكاليف|رسوم|دولار|نسبة الإدارة|نسبة الادارة|سعر الإنتاج|سعر الانتاج|طلب)|\\b(platforms?|snap(chat)?|youtube|google|opensooq|oman ?real|tiktok|dubizzle|linkedin|instagram|facebook|costs?|fees?|usd|dollar|management|production|orders?)\\b`, "i");
 const PLAN_VERB = /(غي[ّ]?ر|عد[ّ]?ل|خل|حط|نز[ّ]?ل|ارفع|رفع|زيد|زو[ّ]?د|نق[ّ]?ص|قل[ّ]?ل|خف[ّ]?ض|انشر|نشر|ينشر|تنشر|اعرض|يظهر|تظهر|اظهر|أظهر|بي[ّ]?ن|اخف|أخف|خف[يِ]|شيل|احذف|امسح|ضيف|أضف|اضف|بد[ّ]?ل|سم[ّ]?|رج[ّ]?ع|تراجع|الغ|ألغ|شغ[ّ]?ل|وق[ّ]?ف|أوقف|اوقف|انقل|ابدأ|ابدا|ابدي|كن?سل|سو[ّ]?|اعتمد|استخدم|صار|يصير|\b(change|set|make|update|raise|lower|increase|decrease|publish|unpublish|show|hide|add|remove|delete|rename|call|undo|revert|cancel|start|stop|move|use|put)\b)/i;
 /** "سعر الأساسية 300": a bare statement with the new number is a change; a question never is. */

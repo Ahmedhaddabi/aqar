@@ -89,7 +89,7 @@ export const arabizi = (text: string) => {
   if (/[\u0600-\u06FF]/.test(text)) return false;
   const words = text.toLowerCase().replace(/https?:\S+/g, " ").match(/[a-z0-9']+/g) ?? [];
   const EN = /^(the|is|are|do|does|you|your|have|what|how|much|for|with|please|want|need|looking|can|any|and|this|that|in|to|of|it|my|we|i'm|there|price|available|when|where|thanks|thank|hello)$/;
-  const AR = /^(salam|salaam|assalam|alaikum|alaykum|3laikum|3alaikum|marhaba|mar7aba|hala|wallah|walla|shu|shoo|aish|eish|esh|wesh|kam|kaam|bkam|bikam|abi|aba|abgha|abgy|abghi|abaa|areed|ureed|uriid|law|samaht|samahti|zayn|zain|zein|tamam|tmam|shukran|mashkoor|na3am|aywa|aiwa|la2|sha8a|sha2a|shaqa|shaqqa|sha9a|sheqa|shiqqa|villat|mahal|ma7al|ghurfa|gurfa|ijar|eejar|lil|lel|fi|fee|feeh|fih|fiha|3ndkm|3ndkum|3andkum|andkum|3indkum|3endkom|indkum|mawjood|mawjud|mojood|bas|bass|kaif|kef|keef|halak|7alak|ween|wain|wayn|mata|suwar|sowar|mumkin|momkin|inshallah|insha|allah|al|el|hadha|hathi|hadhi|alyoum|alyawm|bukra|bacher|baker|3la|3an|min|wa|ana|enta|inta|akhi|okhoy)$/;
+  const AR = /^(salam|salaam|assalam|alaikum|alaykum|3laikum|3alaikum|marhaba|mar7aba|hala|wallah|walla|shu|shoo|aish|eish|esh|wesh|kam|kaam|bkam|bikam|abi|aba|abgha|abgy|abghi|abaa|areed|ureed|uriid|law|samaht|samahti|zayn|zain|zein|tamam|tmam|shukran|mashkoor|na3am|aywa|aiwa|la2|yani|ya'ni|ya3ni|arsil|arsel|ersel|irsil|arsili|sha8a|sha2a|shaqa|shaqqa|sha9a|sheqa|shiqqa|villat|mahal|ma7al|ghurfa|gurfa|ijar|eejar|lil|lel|fi|fee|feeh|fih|fiha|3ndkm|3ndkum|3andkum|andkum|3indkum|3endkom|indkum|mawjood|mawjud|mojood|bas|bass|kaif|kef|keef|halak|7alak|ween|wain|wayn|mata|suwar|sowar|mumkin|momkin|inshallah|insha|allah|al|el|hadha|hathi|hadhi|alyoum|alyawm|bukra|bacher|baker|3la|3an|min|wa|ana|enta|inta|akhi|okhoy)$/;
   const ar = words.filter((w) => AR.test(w) || /[a-z][235679][a-z]|^[23579][a-z]{2,}|[a-z]{2,}[37]$/.test(w) && !/^(\d+(st|nd|rd|th|am|pm|k|m|bed|bhk|br|sqm|m2)|mp3|m2|wifi\d?)$/.test(w)).length;
   const en = words.filter((w) => EN.test(w)).length;
   return ar >= 2 && ar > en || (ar >= 1 && en === 0 && words.length <= 2 && words.some((w) => /^(salam|salaam|marhaba|shukran|tamam|zayn|zain|aywa|na3am|hala)$/.test(w)));
@@ -384,8 +384,10 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         ...(num(input.min_bedrooms) !== undefined ? [gte(properties.bedrooms, num(input.min_bedrooms)!)] : []),
         ...(num(input.max_bedrooms) !== undefined ? [lte(properties.bedrooms, num(input.max_bedrooms)!)] : []),
         ...(input.furnished === true ? [sql`lower(coalesce(${properties.furnished}, '')) in ('furnished', 'yes', 'fully furnished', 'semi furnished', 'semi-furnished')`] : [])))
-      .orderBy(order).limit(Math.min(num(input.limit) ?? 5, 5) + 1).offset(Math.max(Math.floor(num(input.skip) ?? 0), 0));
-    const page = rows.slice(0, Math.min(num(input.limit) ?? 5, 5));
+      .orderBy(order).limit(9).offset(Math.max(Math.floor(num(input.skip) ?? 0), 0));
+    // Five at a time; eight or fewer in all come together, so nothing is left as "and one more".
+    const upTo = Math.min(num(input.limit) ?? 5, 5);
+    const page = rows.length <= 8 && upTo === 5 ? rows : rows.slice(0, upTo);
     // No area named and nothing within the budget: the same kind up to 30% over it is worth saying, as over the budget.
     if (!page.length && !areaIds.length && maxP !== undefined && !num(input.skip)) {
       const over = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
@@ -1326,6 +1328,8 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     const m = part.match(AMENITY);
     // A synonym in the source counts (the listing says بركة, the reply says مسبح).
     const syn = AMENITY_SYN.find(([ask]) => ask.test(m?.[1] ?? ""));
+    // ("Nothing at 150 with water and electricity": the customer's own wish, said back as not available.)
+    if (m && NONE_SUCH.test(part) && (syn ? syn[0].test(src.customer) : src.customer.includes(m[1]))) continue;
     if (m && !UNKNOWN_FRAME.test(part) && !/[؟?]\s*$/.test(part.trim()) && !new RegExp(m[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(`${src.tools} ${src.said}`)
       && !(syn && syn[1].test(`${src.tools} ${src.said}`))) return `amenity ${m[1]}`;
   }
@@ -1471,9 +1475,11 @@ const NEAR_TALK = /(قريب[ةه]?\s+(?:من|على|ع)(?![\p{L}])(?!\s*(?:ال
 const LANDMARK_TALK = /(بجانب|جنب\s|مقابل|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|next to|walking distance|opposite|\bmall\b|supermarket|hypermarket)/i;
 /** Formal Arabic (MSA) phrasing that an Omani agent would not text. */
 const FORMAL_AR = /(يمكنني|نأسف|يا عزيزي|عزيزي العميل|يمكنك|هل تحتاج|هل تود|الاطلاع على|كيف يمكن|هل لديك|هل تفضل|هل ترغب|هل تبحث|أخبرني|اخبرني بما|سأعرض|سأقوم|بخصوص|لدينا عدة|إليك|يسعدني|بكل سرور|يرجى|نحن هنا|سوء فهم|إذا كان لديك|شكرًا لصبرك|هذه صور|يمكنك|هل يمكن|إخباري|ترغب|الخاصة بها|المتاحة لدينا|سيتم|تم إرسال|بمجرد|إذا كنت|هذه بعض|تريد|لم تذكر|لم يتم|عذرًا،|المتوفرة لدينا|هذه الشقق|أي منهم تريد|هل يناسبك|هذه المواعيد)/;
+/** "We have no flat at 150 with bills included": about what we don't have, not about a listing we name. */
+const NONE_SUCH = /(?<![\p{L}])(?:ما شي|ماشي|ما عندنا|ماعندنا|ما في|مافي|ما لقيت|ما يتوفر|ما متوفر|لا يوجد|ما موجود)\s+(?:(?:عندنا|عندي|حاليًا|حالياً|حاليا|الحين|للأسف|أي|اي|شي)\s+){0,3}(?:شق|فيل|فل[ةه]|محل|غرف[ةه]? (?:لل|ب)|بيت|مكتب|[أا]رض|عقار|خيار|عرض)|(?:don'?t have|do not have|have no|there(?:'s| is) no)\s+(?:(?:a|an|any)\s+)?(?:[\w-]+\s+)?(?:flat|apartment|villa|shop|room for|house|office|land|propert|option|listing)|\bnothing\s+(?:available|at|within|under|for)\b/iu;
 const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة|pool/i, /مسبح|حمام سباحة|بركة|pool/i], [/حديق|garden/i, /حديق|garden/i], [/موقف|مواقف|باركنق|parking/i, /موقف|مواقف|parking/i],
   [/تكييف|مكيف|(?<![a-z\d])a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
-  [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/مطبخ|kitchen/i, /مطبخ|kitchen/i], [/مشترك|\bshared\b|\bsharing\b/i, /مشترك|shared|sharing|private (room|bath)|غرف[ةه] خاص|حمام خاص|دورة مياه خاص/i], [/بلكون|شرف[ةه]|balcony/i, /بلكون|شرف[ةه]|balcony/i], [/كهرب|electric/i, /كهرب|electric/i], [/مياه|الماء|water/i, /مياه|الماء|water/i],
+  [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/مطبخ|kitchen/i, /مطبخ|kitchen/i], [/مشترك|\bshared\b|\bsharing\b/i, /مشترك|shared|sharing|private (room|bath)|غرف[ةه] خاص|حمام خاص|دورة مياه خاص/i], [/بلكون|شرف[ةه]|balcony/i, /بلكون|شرف[ةه]|balcony/i], [/كهرب|electric/i, /كهرب|electric/i], [/(?<!دور(?:ة|ات|تين|تي|ه) (?:ال)?)(?:مياه|الماء|water)/i, /(?<!دور(?:ة|ات|تين|تي|ه) (?:ال)?)(?:مياه|الماء|water)/i],
   [/كم عمر|عمر (ال)?(بنا|مبنى|المبنى|بيت|فيلا|فله|عمار|شق)|متى (انبن|بني|تبن)|how old|year built|when was it built|age of the/i, /عمر (ال)?(بنا|مبنى)|سنة البناء|بني عام|بناء جديد|جديد[ةه]? (البناء|بالكامل)|built in|year built|years? old|brand new|newly built|new build/i]];
 /** How a feature asked about is named in a note ("the building's age", not "old"). */
 const featureName = (word: string, lang: string) => /(\bold\b|\bage\b|built|عمر|انبن|بني|تبن)/i.test(word) ? (lang === "ar" ? "عمر المبنى" : "the building's age")
@@ -1749,6 +1755,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // A file, or "can you answer a file of questions?": said plainly, whatever the chat was about before.
   const toldFiles = /(ما أقدر أفتح الملفات|can't open files)/i.test(String(rows.filter((m) => m.direction === "out" && m.status !== "draft" && m.status !== "discarded").at(-1)?.body ?? ""));
   if (since.length && (since.every((m) => /^\[file\]/.test(m.body)) || (!toldFiles && FILE_TALK.test(lastIn.body) && !PROPERTY_TALK.test(lastIn.body)))) {
+    if (toldFiles) return finish(lang === "ar" ? "وصلني الملف، بس ما أقدر أشوف اللي فيه 🙏 اكتب لي أسئلتك هني وأجاوبك عليها وحدة وحدة." : "I got the file, but I can't see what's in it 🙏 Type your questions here and I'll answer them one by one.");
     return finish(lang === "ar" ? "ما أقدر أفتح الملفات هني 🙏 بس اكتب لي استفساراتك، ولو كلها في رسالة وحدة، وبجاوبك عليها." : "I can't open files here 🙏 But type your questions, even all in one message, and I'll answer them.");
   }
   // Registers the customer's search from what they wrote (when the model said or was asked to, but never called the tool).
@@ -1840,7 +1847,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // (lib/wa-agent-plans.ts). Everything below is about listings.
   const [plans, orders] = await Promise.all([publicPlans(lang).catch(() => []), ownOrders(contactId).catch(() => [])]);
   const now = deps.now ?? new Date();
-  const context = `This chat: customer "${contact.name}". Reply in the language of their latest message (Arabic, English or any other language they use). Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
+  const context = `This chat: customer "${contact.name}". ${arabizi(latest) ? "Their latest message is Arabic typed in Latin letters: reply in Omani Arabic, in Arabic script, never in English." : "Reply in the language of their latest message (Arabic, English or any other language they use)."} Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
 Saved preferences: ${JSON.stringify(state.preferences)}.
 Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}.
 Their viewings in our calendar (the only bookings that exist): ${ctx.own!.length ? `${ctx.own!.map((v) => `${v.code} ${v.say}`).join("; ")}. These stand: never say such a time is not free, never offer it as a new choice.` : "none. If they speak of a viewing they already booked, say kindly that you find no booking under this number and offer to book one now; never confirm it."}${lastList.length ? `
@@ -1906,7 +1913,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       .where(and(...listed(), inArray(sql`upper(${properties.code})`, older)))).map(({ p, a }) => `${JSON.stringify(summary(p, a, lang, purposeOf(p)))} ${htmlToText(p.descriptionAr ?? "")} ${htmlToText(p.descriptionEn ?? "")}`) : [];
     // (A chat that changed language: the same listing's link is on the other language's site.)
     const real = [...[...catalogText.matchAll(/\/properties\/([\w-]+)/g)].map((m) => m[1]), ...extra.flatMap((x) => x.match(/"code":"([^"]+)"/)?.[1] ?? [])];
-    const backing = [catalogText, nearbyText, Object.values(catalog.texts).join("\n"), ...extra, JSON.stringify(orders), ...confirmed,
+    const backing = [["ar", "en"].flatMap((l) => ["sale", "rent"].map((k) => `${siteUrl}/${l}/market-my-property/agreement/${k}`)).join("\n"), catalogText, nearbyText, Object.values(catalog.texts).join("\n"), ...extra, JSON.stringify(orders), ...confirmed,
       ...[...new Set(real)].flatMap((c) => ["ar", "en"].map((l) => `${siteUrl}/${l}/properties/${c}`))].join("\n");
     const portal = `${siteUrl}/portal/`;
     const cleaned = cleanHistory(rows, (t) => madeUpFact(t.split(/(?=https?:)/).map((x) => (x.startsWith(portal) ? x.replace(/^\S+/, "") : x)).join(""),
@@ -2381,11 +2388,21 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   // They no longer want the viewing: with one in the calendar the team is told; without one the model's own words stand.
   // Never new times to someone who just said no.
   const noViewing = NO_VIEWING.test(ctx.lastAsk ?? "") && !/(موعد (ثاني|غير)|وقت (ثاني|غير)|يوم ثاني|غير(ه|ها)(?![\p{L}])|another (time|day)|different (time|day)|instead)/iu.test(ctx.lastAsk ?? "");
-  if (v2 && text && noViewing && !ctx.handedOver && ctx.own!.length && !ctx.used?.includes("ask_team")) {
-    await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: ctx.own![0].code,
+  if (v2 && text && noViewing && !ctx.handedOver && ctx.own!.length && !(ctx.used?.includes("ask_team") && /(معاين|موعد|viewing|appointment)/i.test(text))) {
+    if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: ctx.own![0].code,
       summary: `العميل ما عاد يبا المعاينة: ${ctx.own!.map((v) => `${v.code} ${v.say}`).join("، ")} (أُرسل تلقائيًا).` }, ctx).catch(() => null);
     (ctx.guard ??= []).push(`viewing no longer wanted, team told ← ${text.slice(0, 100)}`);
     text = lang === "ar" ? "ولا يهمك 👍 بلغت الفريق إنك ما عاد تبا المعاينة. ومتى ما حبيت تشوف شي ثاني أنا حاضر." : "No problem 👍 I've told the team you no longer want the viewing. If you'd like to see something else, I'm here.";
+  }
+  // "OK, book it" after it was booked: the booking stands, said once more in one line.
+  const bookAgain = !ctx.booked && !ctx.handedOver && !noViewing && /^[^\p{L}]*((تمام|اوكي|أوكي|زين|طيب|نعم|ايه|إيه|ok(ay)?|yes|great)[\s،,.!]*)*(احجز(ه|ها|لي|وه)?|أكد(ه|ها)?|اكد(ه|ها)?|ثبت(ه|ها)?|book it|confirm( it)?)( لي)?[^\p{L}]*$/iu.test(ctx.lastAsk ?? "")
+    ? ctx.own!.find((v) => bookedAs(lastOurs, v.at) === "ok") : undefined;
+  if (v2 && bookAgain) {
+    const l = catalog.list.find((x) => x.code === bookAgain.code);
+    ctx.photos = [];
+    (ctx.guard ??= []).push(`already booked, said again ← ${text.slice(0, 80)}`);
+    text = lang === "ar" ? `الموعد محجوز لك 👍 معاينة ${l ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : bookAgain.code}، ${bookAgain.say}.`
+      : `It's already booked for you 👍 ${l ? `The ${l.type}${l.area ? ` in ${l.area}` : ""}` : bookAgain.code}, ${bookAgain.say}.`;
   }
   // "When is my viewing?": from the calendar, never a list of new times.
   const asksOwn = /(متى|وين|كم|ايش|شو|when|what time|where)[^\n]{0,25}(موعدي|معاينتي|حجزي|موعد(نا)?(?![\p{L}])|my (viewing|appointment|booking|visit))|(موعدي|معاينتي|حجزي)[^\n]{0,20}(متى|الساع|مؤكد|ثابت)|(is|confirm) my (viewing|appointment|booking)/iu.test(ctx.lastAsk ?? "");
@@ -2459,10 +2476,15 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const beyond = !!wd && wdDate > lastDay;
         const only = beyond || /((?<![\p{L}])(الا|إلا)(?![\p{L}])|بس |فقط|ما يناسبني غير|\bonly\b|\bjust\b|الساع[ةه]\s*\d|\bat \d)/iu.test(LATIN(ask));
         const q = only ? await runTool("request_viewing", { code, preferred_time: ask.slice(0, 200) }, ctx).catch(() => null) as { ok?: boolean } | null : null;
+        // The time they want is taken: the same day's nearest free ones go with it.
+        const dayKey = wd ? wdDate : rel >= 0 ? new Date(todayM.getTime() + rel * 86_400_000).toISOString().slice(0, 10) : "";
+        const sameDay = beyond || !dayKey ? [] : r.times.map((t) => ({ t, d: muscat(t) })).filter((x) => x.d?.toISOString().slice(0, 10) === dayKey)
+          .sort((x, y) => (hr >= 0 ? Math.abs(x.d!.getUTCHours() - hr) - Math.abs(y.d!.getUTCHours() - hr) : 0) || x.d!.getTime() - y.d!.getTime()).slice(0, 3).sort((x, y) => x.d!.getTime() - y.d!.getTime()).map((x) => `- ${x.t.say}`);
+        const alsoFree = !sameDay.length ? "" : lang === "ar" ? `\n\nوالفاضي بنفس اليوم:\n${sameDay.join("\n")}\n\nإذا يناسبك واحد منها قول لي وأحجزه لك الحين.` : `\n\nFree on the same day:\n${sameDay.join("\n")}\n\nIf one of these suits you, tell me and I'll book it now.`;
         if (q?.ok && beyond) text = lang === "ar" ? `أرسلت طلب معاينتك ${when} للفريق بالوقت اللي تباه، وبيأكدون لك الموعد هني إن شاء الله.`
           : `I've sent your viewing request for ${when} at the time you want to the team; they'll confirm it with you here.`;
-        else if (q?.ok) text = lang === "ar" ? `${when} ما عندي وقت فاضي في التقويم، فأرسلت طلب معاينة بهالوقت للفريق، وبيأكدون لك الموعد هني إن شاء الله.`
-          : `There's no free calendar time ${when}, so I've sent a viewing request for that time to the team; they'll confirm with you here.`;
+        else if (q?.ok) text = lang === "ar" ? `${when} ما عندي وقت فاضي في التقويم، فأرسلت طلب معاينة بهالوقت للفريق، وبيأكدون لك الموعد هني إن شاء الله.${alsoFree}`
+          : `There's no free calendar time ${when}, so I've sent a viewing request for that time to the team; they'll confirm with you here.${alsoFree}`;
         else if (!/((ما (عندنا|عندي|في|فيه|شي)|ماشي|مافي) (أي |اي )?(مواعيد|موعد|وقت|أوقات|اوقات)|لا يوجد موعد|مو متاح|غير متاح|مافي وقت|not available|no (free )?(slots?|times?)|isn'?t free|fully booked)/i.test(text))
           text = lang === "ar" ? `${when} ما عندي وقت فاضي للمعاينة. هذي أقرب المواعيد، وإذا تبا ${when} بالذات قول لي الساعة وأرسلها للفريق يأكدونها.\n\n${text}`
             : `There's no free viewing time ${when}. These are the nearest ones; if you want ${when} specifically, tell me the hour and I'll send it to the team to confirm.\n\n${text}`;
@@ -2513,7 +2535,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     && !/market-my-property/.test(text) && !/\/properties\//.test(lastOurs)) {
     const form = `${siteUrl}/${lang}/market-my-property`;
     if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 300), summary: "العميل يبا يثبت طلب خدمة تسويق/تصوير (أُرسل تلقائيًا)." }, ctx).catch(() => null);
-    text = lang === "ar" ? `ما أقدر أثبت الموعد من هني، الفريق هو اللي يثبته معك. عبّي الطلب من هالرابط وبلغت الفريق، وبيتواصلون معك هني:\n${form}`
+    text = lastOurs.includes(form) ? (lang === "ar" ? "ما أقدر أثبت الموعد من هني، الفريق هو اللي يثبته معك. بلغتهم بطلبك، وبيتواصلون معك هني. وإذا ما عبّيت النموذج، عبّيه من الرابط اللي أرسلته لك."
+      : "I can't fix the time here; the team confirms it with you. I've told them about your request and they'll contact you here. If you haven't filled in the form yet, please use the link I sent.")
+      : lang === "ar" ? `ما أقدر أثبت الموعد من هني، الفريق هو اللي يثبته معك. عبّي الطلب من هالرابط وبلغت الفريق، وبيتواصلون معك هني:\n${form}`
       : `I can't confirm it from here; the team confirms the time with you. Fill in the request at this link; I've told the team and they'll contact you here:\n${form}`;
   }
   // The customer asked to be registered / told later, and the model never called save_request: register it now.
@@ -2624,7 +2648,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     // Not when the question was passed to the team (a pets/rules question about one listing), and not when a place was
     // named (that listing, or "nothing in Sohar", is answered by the place checks).
     const namedPlace = places.some((p) => p.length >= 3 && (hasPlace(ask, p.toLowerCase()) || hasPlace(ask, p.toLowerCase().replace(/^(al[- ]|ال)/, ""))));
-    if (fits.length && /[؟?]/.test(text) && !ASKS_TEAM(text) && !ctx.used?.includes("ask_team") && !namedPlace) {
+    const countsRooms = /(كم|عدد)\s*(عدد\s*)?(فيها\s*|فيه\s*)?(من\s*)?(ال)?(غرف|حمام|دور)|how many (bed|bath)?rooms?|number of (bed|bath)?rooms?/i.test(ask);
+    const saysNone = good && NONE_SUCH.test(text);
+    if (fits.length && !countsRooms && !saysNone && /[؟?]/.test(text) && !ASKS_TEAM(text) && !ctx.used?.includes("ask_team") && !namedPlace) {
       const lines = fits.slice(0, 5).map((l) => {
         const rent = l.purpose.startsWith("rent"), price = Number(l.priceOMR ?? 0).toLocaleString("en-US");
         return lang === "ar" ? `- ${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type} ${rent ? "للإيجار" : "للبيع"}${l.area ? ` في ${l.area}` : ""} بـ ${price} ريال${rent ? " بالشهر" : ""}:\n${l.link}`
@@ -2727,7 +2753,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const l = catalog.list.find((x) => x.code === code);
     const amAbout = l ? await aboutOf(l) : "";
     const line = l ? amAbout.split(/[•\n.|]/).map((x) => x.trim()).find((x) => amenity[1].test(x)) : undefined;
-    const bare = text.replace(/https?:\S+/g, "");
+    // ("Nothing at 150 with water and electricity included" repeats their wish: it says nothing about this listing.)
+    const bare = text.replace(/https?:\S+/g, "").split(/\n|(?<=[.!؟?])\s+/).filter((x) => !(NONE_SUCH.test(x) && amenity[1].test(x))).join("\n");
+    const denied = bare.replace(/\s/g, "").length < text.replace(/https?:\S+/g, "").replace(/\s/g, "").length;
     const what = l ? (lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`) : "";
     // (Also when the reply says the listing doesn't mention it, though it does.)
     const saysMissing = /(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t (mention|say)|isn'?t (mentioned|listed))/i.test(bare);
@@ -2756,8 +2784,10 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const said = [...new Set(AMENITY_SYN.filter(([a, src]) => a.test(ctx.lastAsk ?? "") && src.test(amAbout))
         .map(([, src]) => amAbout.split(/[•\n.|]/).map((x) => x.trim()).find((x) => src.test(x))).filter((x): x is string => !!x))];
       const has = said.length ? (lang === "ar" ? `مذكور في الإعلان: ${said.join("، ")}.\n` : `The listing says: ${said.join("; ")}.\n`) : "";
-      text = lang === "ar" ? `${has}إعلان ${what} ما يذكر ${/^إذا/.test(named) ? "" : "شي عن "}${named}، فسألت الفريق وبرد عليك هني أول ما يردون.\n${l.link}`
+      const note = lang === "ar" ? `${has}إعلان ${what} ما يذكر ${/^إذا/.test(named) ? "" : "شي عن "}${named}، فسألت الفريق وبرد عليك هني أول ما يردون.\n${l.link}`
         : `${has}The listing for ${what} doesn't mention ${words.length === 1 && !/^(the|whether) /.test(named) ? `a ${named}` : named}, so I've asked the team and will reply here as soon as they answer.\n${l.link}`;
+      // The rest of the reply answers their message: the note goes under it, not in its place.
+      text = denied && !amenity[1].test(bare) ? `${text}\n\n${text.includes(String(l.link)) ? note.replace(`\n${l.link}`, "") : note}` : note;
     }
   }
   // Several features asked at once ("furnished? electricity included?"): each one the listing doesn't mention is not
@@ -2774,7 +2804,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const words: string[] = [];
       for (const [askRe, srcRe] of missing) {
         const before = text;
-        text = text.split("\n").map((line) => line.split(/(?<=[.!؟?;])\s+/).filter((x) => /\/properties\//.test(x) || /(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t mention|isn'?t (mentioned|listed)|not in the listing|سألت|أسأل|اسأل|ask(ed)? the team)/i.test(x) || !(srcRe.test(x) || askRe.test(x))).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+        text = text.split("\n").map((line) => line.split(/(?<=[.!؟?;])\s+/).filter((x) => /\/properties\//.test(x) || NONE_SUCH.test(x) || /(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t mention|isn'?t (mentioned|listed)|not in the listing|سألت|أسأل|اسأل|ask(ed)? the team)/i.test(x) || !(srcRe.test(x) || askRe.test(x))).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
         if (text !== before) words.push(askWord(ctx.lastAsk ?? "", askRe));
       }
       // Once one was invented, every feature asked that the listing doesn't mention is named in the note.
@@ -2995,8 +3025,11 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     if (!/(عمول|commission|تمويل|financing|mortgage|رسوم|fee)/i.test(known)) {
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500),
         summary: "سؤال العميل عن العمولة / الرسوم / التمويل (أُرسل تلقائيًا)." }, ctx).catch(() => null);
-      const rest = text.split(/\n\s*\n/).filter((p) => !MONEY_Q.test(p) && !/%|نسبة|بنك|bank|rate|التمويل|الفايدة|رسوم|صيان|الإسكان|الاسكان|محامي|fee|lawyer/i.test(p) && /\/properties\//.test(p)).join("\n\n");
-      const line = lang === "ar" ? "سؤالك عن هالشي وصلته للفريق، وبيردون عليك هني إن شاء الله." : "I've passed your question to the team; they'll reply here shortly.";
+      const rest = text.split(/\n\s*\n/).filter((p) => !MONEY_Q.test(p) && !/%|نسبة|بنك|bank|rate|التمويل|الفايدة|رسوم|صيان|الإسكان|الاسكان|محامي|fee|lawyer/i.test(p) && /\/properties\//.test(p) && PROPERTY_TALK.test(ctx.lastAsk ?? "")).join("\n\n");
+      const askM = ctx.lastAsk ?? "";
+      const [topicAr, topicEn] = /(تمويل|قرض|فائدة|فايدة|mortgage|\bloan|interest rate|financing)/i.test(askM) ? ["التمويل", "financing"] : /(تقسيط|أقساط|اقساط|installment)/i.test(askM) ? ["التقسيط", "instalments"]
+        : /(عمول|السمسر|commission|agency fee|broker)/i.test(askM) ? ["العمولة", "the commission"] : /(ضريب|\btax)/i.test(askM) ? ["الضريبة", "tax"] : ["الرسوم", "the fees"];
+      const line = lang === "ar" ? `ما عندي معلومة مؤكدة عن ${topicAr}، فسألت الفريق وبرد عليك هني أول ما يردون.` : `I don't have confirmed information about ${topicEn}, so I've asked the team and will reply here as soon as they answer.`;
       text = rest ? `${line}\n\n${rest}` : line;
     }
   }
@@ -3173,12 +3206,15 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const only = audienceOf(about, l.type), forWomen = only === "women", forFamilies = only === "families";
       if (!forWomen && !forFamilies) continue;
       const lines = text.split("\n");
-      const at = lines.findIndex((ln) => ln.toUpperCase().includes(String(l.code).toUpperCase()));
+      const linkAt = lines.findIndex((ln) => ln.includes(`/properties/${l.code}`));
+      const at = linkAt >= 0 ? linkAt : lines.findIndex((ln) => ln.toUpperCase().includes(String(l.code).toUpperCase()));
       if (at < 0) continue;
-      const near = lines.slice(Math.max(0, at - 4), at + 2).join(" ");
+      // The listing's whole block: from the listing before it (or the top) to two lines under its link.
+      const prevAt = lines.slice(0, at).findLastIndex((ln) => /\/properties\//.test(ln));
+      const near = lines.slice(prevAt + 1, Math.max(at, lines.findIndex((ln) => ln.includes(`/properties/${l.code}`))) + 3).join(" ");
       // A code only mentioned ("our codes are AQ-1001 to AQ-1006") offers nothing.
       if (!text.includes(`/properties/${l.code}`) && !(l.priceOMR && LATIN(near).replace(/[,٬]/g, "").includes(String(l.priceOMR)))) continue;
-      if (forWomen ? /(طالبات|موظفات|بنات|نساء|حريم|women|female|ladies|girls)/i.test(near) : /(عوائل|عائلات|عائل[ةه]|عايل[ةه]|famil)/i.test(near)) continue;
+      if (forWomen ? /(طالبات|موظفات|بنات|نساء|حريم|women|female|ladies|girls|خواتین|महिला|लड़कि|женщин)/i.test(near) : /(عوائل|عائلات|عائل[ةه]|عايل[ةه]|famil|فیملی|خاندان|परिवार|फैमिली|сем)/i.test(near)) continue;
       const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `The ${l.type}${l.area ? ` in ${l.area}` : ""}`;
       const say = lang === "ar" ? `${what} ${forWomen ? "للطالبات والموظفات بس" : "للعوائل بس"}.` : `${what} is ${forWomen ? "for women only (students and employees)" : "for families only"}.`;
       // Said once in this chat is enough: not again under every later reply that links it.
@@ -3275,7 +3311,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const at = lines.findIndex((x) => new RegExp(`(?<![\\w-])${l.code}(?![\\w-])`, "i").test(x)
         || (!!l.priceOMR && new RegExp(`(^|[^\\d.])${l.priceOMR}(?![\\d])`).test(flat(x)) && kindW.some((w) => flat(x).includes(w))
           && [l.area, ...(l.areaNames ?? [])].some((a) => !!a && hasPlace(flat(x), String(a).replace(/\s*\(.*\)/, "").trim().toLowerCase()))));
-      if (at < 0) continue;
+      // (Several codes in one line, only as examples to choose from: no pile of links under it.)
+      if (at < 0 || (catalog.list.filter((x) => lines[at].toUpperCase().includes(String(x.code).toUpperCase())).length > 1 && !(l.priceOMR && flat(lines[at]).includes(String(l.priceOMR))))) continue;
       lines.splice(at + 1, 0, String(l.link));
       text = lines.join("\n");
       (ctx.guard ??= []).push(`link added (${l.code})`);
@@ -3324,6 +3361,11 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     ctx.photos = [];
     text = /(ما طلبت|ما قلت|didn'?t|not what)/i.test(ctx.lastAsk ?? "") ? (lang === "ar" ? "السموحة منك 🙏 خذ راحتك، اسألني عن اللي تباه وأنا معك." : "Sorry about that 🙏 Take your time, and ask me anything you like.")
       : lang === "ar" ? "أكيد، تفضل اسأل، أنا معك 😊" : "Of course, go ahead and ask 😊";
+  }
+  // "Anything else?" closes the reply: a note added after it goes above it.
+  if (v2) {
+    const paras = text.split(/\n\s*\n/), c = paras.findIndex((p) => /^\s*(تامر على شي|تامر شي|تبا شي ثاني|anything else)[^\n]{0,30}[؟?]\s*$/i.test(p));
+    if (c >= 0 && c < paras.length - 1) text = [...paras.slice(0, c), ...paras.slice(c + 1), ...(/[؟?]\s*$/.test(paras.at(-1)!) ? [] : [paras[c]])].join("\n\n");
   }
   text = linkOnce(text, ctx.lastAsk ?? "", turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")));
   text = fixWeekdays(greetingFirst(omaniWords(forWhatsApp(text))));

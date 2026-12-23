@@ -3,13 +3,14 @@
 // Open on preview deployments only, which Vercel Authentication already guards (only the team can open them);
 // on production it stays closed unless the setting "agentLabKey" holds a long secret, passed as ?key=.
 import { timingSafeEqual } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { db } from "@/db";
-import { settings, waMessages } from "@/db/schema";
+import { properties, settings, waMessages } from "@/db/schema";
 import { siteUrl } from "@/lib/config";
 import { integrationConfig } from "@/lib/integrations";
+import { nearbyPlaces } from "@/lib/nearby";
 import { catalogFor, customerReply, listen, madeUpFact } from "@/lib/wa-agent";
 import { everyChat, LAB_SUITE } from "@/lib/wa-agent-lab-suite";
 import { runAdminConversation, runConversation } from "@/lib/wa-agent-test";
@@ -17,7 +18,12 @@ import { runAdminConversation, runConversation } from "@/lib/wa-agent-test";
 /** Red flags a script can spot; a person still reads every reply. */
 async function flags(turns: Awaited<ReturnType<typeof runConversation>>) {
   const listings = [...(await catalogFor("ar", 60)).list, ...(await catalogFor("en", 60)).list];
-  const cat = JSON.stringify(listings);
+  // What the agent may say: the listings, the places around the ones it named, and the agreements' pages.
+  const named = [...new Set(turns.flatMap((t) => [...t.reply.matchAll(/\/properties\/([A-Za-z0-9-]+)/g)].map((m) => m[1])))].slice(0, 6);
+  const spots = named.length ? await db.select({ lat: properties.lat, lng: properties.lng }).from(properties).where(inArray(properties.code, named)) : [];
+  const around = await Promise.all(spots.filter((p) => p.lat != null && p.lng != null).map(async (p) => ((await nearbyPlaces(p.lat!, p.lng!).catch(() => null)) ?? [])
+    .map((n) => { const k = Math.PI / 180, x = (n.lng - p.lng!) * k * Math.cos(p.lat! * k), y = (n.lat - p.lat!) * k; return `${n.name ?? ""} ${n.nameAr ?? ""} "distanceM":${Math.round(6_371_000 * Math.hypot(x, y))}`; }).join(" ")));
+  const cat = [JSON.stringify(listings), ...around, ...["ar", "en"].flatMap((l) => ["sale", "rent"].map((k) => `${siteUrl}/${l}/market-my-property/agreement/${k}`))].join(" ");
   const out: string[] = [];
   let said = "";
   for (const t of turns) {

@@ -358,5 +358,11 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   check("linkOnce: no half sentence left behind", !/[:：]\s*$/.test(linkOnce("هلا والله! عبّي النموذج هنا وبيتواصلون معك الفريق بأقرب وقت إن شاء الله: http://localhost:3000/ar/market-my-property", "زين", ["http://localhost:3000/ar/market-my-property"])));
   check("Omani words for borrowed ones", omaniWords("حنا نبيع، وش تبغي؟ أبشر") === "احنا نبيع، ايش تبا؟ حاضر", omaniWords("حنا نبيع، وش تبغي؟ أبشر"));
 }
+{
+  const wish = { ...src, tools: "شقة 200 الموالح", said: "", customer: "ابا شقة 150 شامل الماء والكهرباء" };
+  const none = madeUpFact("ما شي حاليًا شقة بـ 150 شاملة الماء والكهرباء.", wish);
+  check("the customer's own wish, said back as not available, is no claim", none === null, String(none));
+  check("'the villa has no pool' is still a claim", !!madeUpFact("ما في مسبح في الفيلا.", { ...wish, customer: "فيها مسبح؟" }), String(madeUpFact("ما في مسبح في الفيلا.", { ...wish, customer: "فيها مسبح؟" })));
+}
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);
