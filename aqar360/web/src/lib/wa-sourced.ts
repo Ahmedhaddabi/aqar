@@ -270,6 +270,21 @@ const wrongSize = (typed: string, own: Source[]) => {
   }
   return null;
 };
+/** "The cheapest we have" beside a cheaper one; "bigger", "cheaper per m²" where one of the two has no stated size. */
+const CHEAPEST = /(?<!ثاني\s)(?<![\p{L}])(?:و|ف)?[أا]رخص\s+(شي|شيء|واحد[ةه]?|خيار|عقار|[إا]يجار|سعر|سكن|بيت|غرف[ةه]|شق[ةه]|فيلا|محل|مكتب|[أا]رض)(?![\p{L}])((?:\s+\S+){0,2})|\b(?<!second[- ])cheapest(?:\s+(room|flat|apartment|villa|shop|office|land|\w+))?((?:\s+\S+){0,2})/iu;
+const BIGGER = /(?<![\p{L}])(?:و|ف)?[أا](?:كبر|صغر|وسع)(?![\p{L}])|\b(?:bigger|larger|smaller|more spacious)\b/iu, PER_METRE = /\bper (?:m²|m2|sqm|square met)|(?:لل|بال|سعر ال)متر(?![\p{L}])/iu;
+const falseCompare = (typed: string, own: Source[], by: Map<string, Source>): string | null => {
+  const codes = [...new Set(own.map((s) => s.code).filter((c): c is string => !!c))], sized = (c: string) => !by.has(`${c}.size`) || !!by.get(`${c}.size`)!.value;
+  const without = (PER_METRE.test(typed) && codes.length) || (BIGGER.test(typed) && codes.length > 1) ? codes.find((c) => !sized(c)) : undefined;
+  if (without) return `compares sizes, but the size of ${without} is not stated: leave the comparison out`;
+  const m = CHEAPEST.exec(typed), word = (m?.[1] ?? m?.[3] ?? "").toLowerCase().replace("flat", "apartment").replace(/ه$/, "ة"), after = `${m?.[3] ?? ""} ${m?.[2] ?? m?.[4] ?? ""}`;
+  if (!m || codes.length !== 1 || /(?<![\p{L}])(?:في|بـ?ال|لل(?:عوائل|عائل|شراء)|لك(?:م)?|يناسب[\p{L}]*|بعد[\p{L}]*)(?![\p{L}])|\b(?:in|for (?:a )?(?:famil|you|m[ae]n)|that|after)/iu.test(after)) return null;
+  const price = (c: string) => { const t = by.get(`${c}.price`)?.text ?? "", n = /OMR ([\d.]+)/.exec(t); return n ? { n: Number(n[1]), rent: /\(rent\)/.test(t) } : null; };
+  const head = (c: string) => (by.get(`${c}.what`)?.text ?? "").split(", area")[0].toLowerCase(), mine = price(codes[0]);
+  const all = [...new Set([...by.values()].filter((s) => /\.price$/.test(s.id)).map((s) => s.code!))], ofKind = word ? all.filter((c) => head(c).includes(word)) : [];
+  const less = mine && (ofKind.length ? ofKind : all).find((c) => { const p = price(c); return !!p && p.rent === mine.rent && p.n < mine.n; });
+  return less ? `calls it the cheapest, but ${less} costs less: say the cheapest of what (the cheapest flat, the cheapest for families), or leave it out` : null;
+};
 /** "All of them are empty and ready": available is all we know, not that somebody can sleep there tonight. */
 const READY = /(?<![\p{L}])(?:فاضي[ةه]|شاغر[ةه]?)(?![\p{L}])|(?<![\p{L}])جاهز[ةه]?\s+(?:لل(?:سكن|تسليم|انتقال)|تسكن|من الحين)|(?<![\p{L}])(?:و?كلها|و?هي|الشق[ةه]|الغرف[ةه]|الفيلا)\s+(?:\S+\s+){0,2}?و?جاهز[ةه]|\b(?:vacant|move-in ready|ready to move|ready for (?:you|tonight|moving))\b/iu;
 /** "Maybe they mean another property": what somebody else meant, thought up. (That a code may be wrong is a question back.) */
@@ -299,6 +314,8 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (service && !own.some((s) => `${s.text} ${s.value ?? ""}`.toLowerCase().includes(service))) return "says we have none of it, but no source speaks of it: \"not mentioned\" is not \"no\"; make it \"unknown\" with its topic if they asked, else leave it out";
   if (l.k !== "unknown" && l.k !== "team" && MAYBE.test(typed) && !/[؟?]/.test(typed) && !/(كود|رمز|رابط|\b(?:code|link|typo)\b)/iu.test(typed) && !own.some((s) => MAYBE.test(s.text))) return "guesses what somebody meant or what may be: say only what is known";
   if (l.k !== "unknown" && l.k !== "team" && READY.test(typed) && !/[؟?]|موعد|مواعيد|وقت|[أا]وقات|\b(?:time|slot|viewing)s?\b/iu.test(typed) && !own.some((s) => READY.test(s.text))) return "says it is empty or ready to move into: all we know is that it is available, say that";
+  const compared = l.k === "unknown" || l.k === "team" || /[؟?]/.test(typed) ? null : falseCompare(typed, own, by);
+  if (compared) return compared;
   if (OUR_WAY.test(typed)) return "tells them how we do things inside (photos not sent as images): just give the page with the photos, warmly";
   const claim = l.k === "unknown" || l.k === "team" ? null : unbackedService(typed, own.map((s) => `${s.text} ${s.value ?? ""}`).join("\n"), "en");
   if (claim) return `speaks of ${claim}, and no source does, whatever an earlier message of ours said: make it "unknown" with its topic if they asked, else leave it out`;
