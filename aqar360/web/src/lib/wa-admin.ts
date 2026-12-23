@@ -9,12 +9,13 @@ import { activities, agentQuestions, areas, chatUsage, contacts, images, marketL
 
 import { guessArea } from "./agent-web";
 import { actor, asActor } from "./actor";
-import { audit, auditChange } from "./auth";
+import { audit, auditChange, settingsNow } from "./auth";
 import { siteUrl } from "./config";
 import { matchSupply } from "./matching";
 import { sendMessage } from "./messages";
 import { areaForText } from "./oman-places";
 import { portalLink } from "./doc-link";
+import { siteContact } from "./public-data";
 import { uploadImage } from "./storage";
 import { integrationConfig } from "./integrations";
 import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBlock, viewingRules } from "./viewings";
@@ -27,6 +28,17 @@ import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, lastOth
 import { adminPhones, downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
 const OFFSET = 4 * 3_600_000;
+/** The contact details on the website, and the setting that holds each. */
+const CONTACT_KEYS: Record<string, string> = { phone: "contactPhone", whatsapp: "contactWhatsapp", email: "contactEmail", instagram: "instagramUrl", facebook: "facebookUrl", threads: "threadsUrl" };
+/** A new contact detail is the admin's own (its digits or text are in their words); taking one off needs an order to remove. Admins' own numbers live only in the CRM. */
+export function contactNotSaid(input: Record<string, unknown>, said: string, request: string): string | null {
+  const value = latinDigits(String(input.value ?? "")).trim(), words = latinDigits(said);
+  if (/(?<![\p{L}])(ال)?([اأ]دمن|مدير|مشرف)(?![\p{L}])|\badmins?\b/iu.test(request) && !/(موقع|website|site\b|عملاء|customers?)/i.test(request)) return "the admin is talking about an admin's number. Those are added or removed only in the CRM (WhatsApp page, Agent settings); say that";
+  if (!value) return /(شيل|[اأ]زل|[اأ]زيل|احذف|حذف|امسح|[اأ]خف|بدون|remove|delete|hide|take\s.{0,30}(off|down)|no longer)/i.test(request) ? null : "no new value was given. Ask for it";
+  const flat = (t: string) => t.toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
+  const digits = value.replace(/\D/g, "").replace(/^(00)?968(?=\d{8}$)/, "");
+  return (/^\+?[\d\s-]+$/.test(value) ? words.replace(/(?<=\d)[\s-]+(?=\d)/g, "").includes(digits) : words.toLowerCase().includes(flat(value))) ? null : "that value is not in the admin's message. Use exactly what they wrote, or ask";
+}
 const MAX_RULES = 30;
 const MAX_RULE = 220;
 /** Rules that would loosen the facts or safety rules (Arabic or English). */
@@ -122,6 +134,9 @@ const TOOLS: Tool[] = [
     parameters: obj({ code: { type: "string" } }) },
   { name: "save_answer", description: "Keep a fact for the customer agent that is not in the listing's public text and that the admin tells you ('pets are allowed in the Bawshar villa', 'the villa has no pool, tell whoever asks'): saved in the back end only, used when a customer asks. Give the listing's code; 'all' for the company itself, the marketing packages, refunds and general policies, or when the admin says it holds for every property. The same question again replaces the old answer.",
     parameters: obj({ code: { type: "string" }, question: { type: "string", description: "the question a customer would ask, short, in the admin's language" }, answer: { type: "string", description: "the admin's own words" }, replaces: { type: "array", items: { type: "integer" }, description: "ids of kept answers this one takes the place of" } }, ["code", "question", "answer"]) },
+  { name: "website_contact", description: "The contact details the website shows now: phone, WhatsApp, email, Instagram, Facebook, Threads.", parameters: obj({}) },
+  { name: "set_website_contact", description: "Change or take off a contact detail shown on the website (and given by the customer agent). value exactly as the admin wrote it; \"\" to take it off the site.",
+    parameters: obj({ field: { type: "string", enum: Object.keys(CONTACT_KEYS) }, value: { type: "string" } }, ["field", "value"]) },
   { name: "forget_answer", description: "Stop using a kept answer (id from saved_answers).", parameters: obj({ answer_id: { type: "integer" } }, ["answer_id"]) },
   { name: "answer_question", description: "Send the admin's answer to a customer's waiting question (ids in the context).",
     parameters: obj({ question_id: { type: "integer" }, answer: { type: "string" } }, ["question_id", "answer"]) },
@@ -147,6 +162,14 @@ async function tellCustomer(row: NonNullable<Awaited<ReturnType<typeof viewingRo
   return result.ok ? "customer told on WhatsApp" : `could not message the customer (${result.error})`;
 }
 
+/** What the website's contact page and buttons show, by the setting that holds it. */
+export const contactValue = (field: string, raw: string): string | null => {
+  if (!raw) return field === "whatsapp" ? null : field === "phone" || field === "email" ? "-" : "";
+  if (field === "phone" || field === "whatsapp") return /^\+?[\d\s-]+$/.test(raw) && /^\d{8,15}$/.test(raw.replace(/\D/g, "")) ? raw.replace(/[\s-]/g, "") : null;
+  if (field === "email") return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw) ? raw : null;
+  const link = /^https?:\/\//.test(raw) ? raw.replace(/^http:/, "https:") : `https://${raw}`;
+  return new RegExp(`^https://([\\w-]+\\.)*${field}\\.(com|net)/[^\\s]+$`, "i").test(link) ? link : null;
+};
 type AdminCtx = { contactId: number; /** the language the admin writes in: names and links of listings follow it */ lang?: "ar" | "en"; /** what the admin wrote (this message and the last few), to check a new text is really theirs */ said?: string; /** package changes made in one message are undone together */ batch?: string; download?: (mediaId: string) => Promise<{ data: Buffer; mime: string } | null> };
 
 /** Open requests that fit a listing (the matcher's suggestions), with the customer, for the admin's yes/no. */
@@ -168,7 +191,7 @@ function kindKey(v: unknown) {
 const kindMatches = (text: string, kind: string) => text.toLowerCase().includes(kind) || kindKey(text) === kind;
 
 /** Tools that only read. Every other tool is a change and always ends in the change log. */
-export const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices", "customer_requests", "recent_changes", "saved_answers", "customer_chats"]);
+export const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices", "customer_requests", "recent_changes", "saved_answers", "customer_chats", "website_contact"]);
 
 /** The new price of a listing from the admin's order: a full price, or raised/lowered by an amount or percent. A price far from the old one is asked about first. */
 export function listingPrice(p: { rentPrice: number | null; salePrice: number | null; purpose: string }, input: Record<string, unknown>): { rentPrice?: number; salePrice?: number } | { error: string } {
@@ -595,6 +618,21 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const row = await keepAnswer({ scope: everyone ? "all" : "property", propertyCode: p?.code ?? null, question, answer, replaces: before.map((a) => a.id) });
     return { ok: true, id: row.id, for: p?.code ?? "all properties", question, saved_exactly: answer, note: "Kept in the back end only; customers get it when they ask. It is not on the website." };
   }
+  if (name === "website_contact") {
+    const c = await siteContact();
+    return Object.fromEntries(Object.keys(CONTACT_KEYS).map((k) => [k, c[k as keyof typeof c] || "not shown"]));
+  }
+  if (name === "set_website_contact") {
+    const field = String(input.field ?? ""), key = CONTACT_KEYS[field], raw = latinDigits(String(input.value ?? "")).trim();
+    const value = key && contactValue(field, raw);
+    if (!key) return { error: "Only phone, whatsapp, email, instagram, facebook or threads." };
+    if (value === null || value === undefined) return { error: raw ? `Not changed: that is not a complete ${field}. Ask the admin to write it in full (a phone with its 8 digits, a link starting with https://).` : "Not changed: the WhatsApp number can't be taken off, the site's main button needs one. It can be changed to another number." };
+    const rows = [{ key, value }], had = await settingsNow(rows);
+    await db.insert(settings).values(rows).onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });
+    await auditChange("settings_saved", "settings", null, had.before, had.after);
+    await refreshSite();
+    return { ok: true, field, now: value === "-" ? "not shown on the website" : value, was: had.before[key] || "not set" };
+  }
   if (name === "forget_answer") {
     const gone = await forgetAnswer(Number(input.answer_id));
     return gone ? { ok: true, removed: `${gone.question} ← ${gone.answer}` } : { error: "No kept answer with that id (see saved_answers)." };
@@ -631,6 +669,8 @@ export function plainWords(reply: string): string {
 }
 
 /** What the admin's own message must say before each write tool may run (Arabic/Gulf and English). */
+/** One order for every listing ("زيد سعر كل العقارات 5%"): each of them is changed, not only the first three. */
+const EVERY_LISTING = /(?<![\p{L}])(كل|جميع|كافة)\s+(ال)?(عقار|[اأإ]علان|عروض|قوائم|[اأ]سعار|[اإ]يجار|شقق|فلل|محلات)|\b(all|every|each)\s+(of\s+)?(the\s+|our\s+|my\s+)?(listing|propert|price|rent|flat|apartment|villa|shop)|\bevery ?thing\b/iu;
 const WRITE_INTENT: Record<string, RegExp> = {
   set_listing_price: /(سعر|ايجار|إيجار|بيع|ريال|خصم|نزل|ارفع|price|rent|\d)/i,
   set_listing_status: /(محجوز|حجز|عربون|reserv|مؤجر|مأجر|تأجر|انأجر|استأجر|انباع|مباع|بيع|تباع|متاح|متوفر|رجع|اخف|أخف|وقف الإعلان|نشر|انشر|rented|sold|available|publish|hide|status)/i,
@@ -644,6 +684,7 @@ const WRITE_INTENT: Record<string, RegExp> = {
   set_viewing_hours: /(ساعات|ساعة|الساعه|من\s*\d|الى\s*\d|إلى\s*\d|hours|from\s*\d|to\s*\d)/i,
   move_viewing: /(خل[ّ]?(ي|ها|ه)|انقل|نقل|غير|غيّر|أجل|اجل|قدم|بدل|move|reschedule|change|postpone)/i,
   cancel_viewing: /(الغ|ألغ|إلغ|كنسل|شيل|احذف|cancel|delete|remove)/i,
+  set_website_contact: /(رقم|هاتف|تلفون|تليفون|واتس|[اإأ]يميل|بريد|انست|إنست|فيس|ثريد|حساب|رابط|phone|number|whats|e-?mail|insta|face|thread|contact|link)/i,
   save_answer: /\p{L}{2}/u, // (what is saved is checked to be the admin's own words, below)
   forget_answer: /(احذف|حذف|شيل|امسح|الغ|ألغ|انس|لا تحفظ|ما تحفظ|remove|delete|forget)/i,
   send_listing: /(ارسل|أرسل|ارسله|أرسله|ابعث|send)/i,
@@ -684,7 +725,7 @@ export const CLOCK_RULE = (t: string) => /((لا|ما)\s*[تي]رد|وقف (ال
   && /(الساع[ةه]\s*\d|(بعد|قبل|من)\s*(ال)?(ساع[ةه]\s*)?[\d٠-٩]{1,2}(?!\s*(ر|عق|سؤ|رس))|بالليل|الليل|منتصف الليل|\b(after|before|from)\s+\d{1,2}\b|\d\s*(am|pm)\b|at night|midnight)/iu.test(t);
 export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || WRITE_INTENT[tool].test(request)
   || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
-export const WRITES = ["set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
+export const WRITES = ["set_website_contact", "set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
 const ASKS = /([؟?]|(?<![\p{L}])[وف]?(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
 const NO = /^\s*(لا|لأ|خلاص|مو الحين|no|nope|never mind|leave it)(?![\p{L}])/iu;
 const NEW_ASK = /^\s*(ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|اعرض|وريني|ارسل|أرسل|عطني|أعطني|اعطني|i want|i need|show|send|give|list)(?![\p{L}])/iu;
@@ -733,6 +774,7 @@ export function doneText(calls: { name: string; input: Record<string, unknown> }
     if (name === "edit_listing") return ar ? `تعدل إعلان ${code}` : `the listing ${code} was edited`;
     if (name === "add_instruction") return ar ? "انضافت القاعدة" : "the rule was added";
     if (name === "remove_instruction") return ar ? "انشالت القاعدة" : "the rule was removed";
+    if (name === "set_website_contact") return ar ? "تغيرت بيانات التواصل في الموقع" : "the website's contact details were changed";
     if (name === "save_answer") return ar ? "انحفظ الجواب للعملاء اللي يسألون" : "the answer is kept for customers who ask";
     if (name === "forget_answer") return ar ? "انشال الجواب المحفوظ" : "the kept answer was removed";
     if (name === "cancel_viewing") return ar ? "التغت المعاينة" : "the viewing was cancelled";
@@ -774,6 +816,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - A fact about a property for customers who ask, that is not for the public listing (pets, bills, who may rent or buy, how to pay…): save_answer. To change the public listing text itself they say so ("in the description", "on the site"): edit_listing.
 - An explanation written as if to a customer ("هلا أخ أحمد، ما نرجع مبلغ الباقة…") when no waiting question fits it, or a fact the agent should tell ("tell them all our flats have AC"): it is an answer for customers, not an order and not a rule. Keep it with save_answer in the admin's own words${answeredLately.length ? ` (answered in the last day, for the question's wording: ${answeredLately.map((q) => `"${q.question.slice(0, 120)}"${q.code ? ` (${q.code})` : ""}`).join(" | ")})` : ""}.
 - If the message looks like an answer to a waiting customer question, use answer_question. Waiting questions: ${open.length ? open.map((q) => `#${q.id}: ${q.question.slice(0, 120)}${q.code ? ` (${q.code})` : ""}`).join(" | ") : "none"}.
+- The phone, WhatsApp, email and social links on the website: set_website_contact (website_contact shows them). Do it only when they say what to change; then tell them what the site shows now.
+- Before you say a policy, answer or refund rule is not written or not kept, look in saved_answers.
 - Several people can be admin, each from their own number. Admin numbers are added or removed only in the CRM by a signed-in manager: WhatsApp page, Agent settings, Admin WhatsApp numbers. If asked to add or remove one here, say that.
 - The agent's fixed safety rules (no invented listings or prices, privacy, language) cannot be changed from here; say so if asked.
 - If a tool doesn't give exactly what was asked (e.g. how many customers asked about one listing), say first that you don't have that figure, then give what you do have, labelled as what it is.
@@ -995,7 +1039,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       const asked = WRITE_INTENT[call.function.name];
       const planWrite = PLAN_WRITES.includes(call.function.name);
       const unasked = planWrite ? !planWriteAsked(call.function.name, request, lastBotText) : !writeAsked(call.function.name, request) && !(call.function.name === "send_listing" && YES.test(text));
-      const tooMany = planWrite ? calls_made.filter((c) => PLAN_WRITES.includes(c.name)).length >= 12 : !!asked && !unasked && calls_made.filter((c) => WRITE_INTENT[c.name]).length >= 3;
+      const tooMany = planWrite ? calls_made.filter((c) => PLAN_WRITES.includes(c.name)).length >= 12 : !!asked && !unasked && calls_made.filter((c) => WRITE_INTENT[c.name]).length >= (EVERY_LISTING.test(request) && /^set_listing_(price|status)$/.test(call.function.name) ? 40 : 3);
       // "Change the Basic package price": never a listing's price; and package numbers are the admin's own, never worked out by the model.
       const wrongKind = call.function.name === "set_listing_price" && PLAN_TALK.test(request) && !/AQ-\d/i.test(request);
       const notSaid = planWrite || call.function.name === "edit_listing" ? numbersNotSaid(input, [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? ""))].join(" ")) : [];
@@ -1035,6 +1079,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         ? { error: "Not saved: a rule can't make the agent stop at certain hours every day; it answers day and night. What you can do: switch it off now until a time (set_agent with until), and it comes back by itself. Tell the admin that plainly and offer it; don't switch it off unless they say so." }
         : (wrongVisit = await wrongViewing(call.function.name, input, text, now))
         ? { error: wrongVisit }
+        : call.function.name === "set_website_contact" && contactNotSaid(input, [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).slice(-3)].join(" "), request)
+        ? { error: `Not done, nothing was changed: ${contactNotSaid(input, [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).slice(-3)].join(" "), request)}.` }
         : langRule
         ? { error: "Not saved: the agent always replies in each customer's own language (a fixed rule), so a rule can't force one language. Tell the admin that in their language (Omani style), and that nothing was saved." }
         : fakeDeal

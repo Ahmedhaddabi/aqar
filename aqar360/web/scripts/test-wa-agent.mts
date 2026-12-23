@@ -1692,6 +1692,9 @@ try {
     const reg = await chat([offer], "ok register my request", [pics, () => ({ text: "Sure, tell me your budget and I'll register it." })]);
     const yesPics = await chat([offer], "ok please", [pics, () => ({ text: `Here are the photos 👇\n${url("A1", "en")}` })]);
     check("'ok register my request' gets no photos, 'ok please' does", !reg.photos && !!yesPics.photos, { reg: [reg.photos, reg.t], yes: [yesPics.photos, yesPics.t] });
+    // Free times looked up, then no words at all: the times are the answer, for the right listing.
+    const mute = await chat([], `Can I view ${tag}-A2 this week?`, [() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), () => ({ text: "" }), () => ({ text: "" })]);
+    check("free times looked up and an empty reply: the free times are sent", /^1\. .*\n2\. /m.test(mute.t) && mute.t.includes(url("A2", "en")), mute.t);
     k = 0;
     // "٣" after a list with a size bullet above the times booked the wrong one.
     const free = (await runTool("viewing_times", { code: `${tag}-A2`, all: true }, { ...ctx, v2: true, lang: "ar" }) as { times: { time: string; say: string }[] }).times;

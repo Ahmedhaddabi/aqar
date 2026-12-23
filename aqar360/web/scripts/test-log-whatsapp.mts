@@ -10,7 +10,8 @@ import { changeLog, type LogRow } from "@/lib/change-log";
 import { createOrder } from "@/lib/plan-orders";
 import { internalPlans } from "@/lib/plans";
 import { adminMessage, type ChatResponse } from "@/lib/wa-agent";
-import { adminAssistant, runAdminTool, WRITES, wrongViewing } from "@/lib/wa-admin";
+import { siteContact } from "@/lib/public-data";
+import { adminAssistant, contactNotSaid, runAdminTool, WRITES, wrongViewing } from "@/lib/wa-admin";
 import { handleWebhook } from "@/lib/whatsapp";
 
 let failures = 0;
@@ -69,6 +70,7 @@ try {
 
   // The agent: tone, never-say, removing a rule, on and off
   await change("خل الوكيل يتكلم بأسلوب مختصر", { name: "add_instruction", input: { kind: "instruction", text: "تكلم بأسلوب مختصر" } }, (r) => text(r, "تكلم بأسلوب مختصر"));
+  await change("غير رقم الهاتف في الموقع الى 9000 0001", { name: "set_website_contact", input: { field: "phone", value: "90000001" } }, (r) => text(r, "90000001"));
   await change("لا تذكر المسبح للعملاء", { name: "add_instruction", input: { kind: "avoid", text: "لا تذكر المسبح" } }, (r) => text(r, "لا تذكر المسبح"));
   await change("شيل القاعدة رقم 1", { name: "remove_instruction", input: { kind: "instruction", line: 1 } }, (r) => text(r, "تكلم بأسلوب مختصر"));
   await change("وقف الوكيل", { name: "set_agent", input: { on: false } }, (r) => has(r, "نعم", "لا"));
@@ -110,6 +112,30 @@ try {
       chat: (async () => ({ choices: [{ message: k++ ? { content: "تم، أرسلت له: جرب مرة ثانية." } : { content: null, tool_calls: [{ id: "a", type: "function", function: { name: "answer_question", arguments: JSON.stringify({ question_id: q2.id, answer: "جرب مرة ثانية" }) } }] } }] })) as never });
     check("an answered question is not called waiting", /أرسلت له/.test(out?.reply ?? "") && !/ينتظر/.test(out?.reply ?? ""), out);
     await db.delete(agentQuestions).where(eq(agentQuestions.id, q2.id));
+  }
+  {
+    // One order for every listing changes each of them; an order about one listing still can't run away with the rest.
+    const six = async (ask: string) => {
+      const ran: string[] = []; let k = 0;
+      await adminAssistant(cust, ask, { tool: async (_n, i) => { ran.push(String(i.code)); return { ok: true, code: i.code }; },
+        chat: (async () => ({ choices: [{ message: k++ ? { content: "تم." } : { content: null, tool_calls: [1, 2, 3, 4, 5, 6].map((n) => ({ id: `p${n}`, type: "function", function: { name: "set_listing_price", arguments: JSON.stringify({ code: `ZZ-${n}`, change_pct: 5 }) } })) } }] })) as never });
+      return ran.length;
+    };
+    const counts = [await six("زيد سعر كل العقارات 5%"), await six("raise all our listings by 5%"), await six("زيد سعر الشقة 5%")];
+    check("'every listing 5% up' reaches all six, one listing's order does not", counts[0] === 6 && counts[1] === 6 && counts[2] <= 3, counts);
+  }
+  {
+    // The website's contact details by WhatsApp: changed, taken off, logged, and only from the admin's own words.
+    const keys = ["contactPhone", "contactEmail", "contactWhatsapp"], was = await db.select().from(settings).where(inArray(settings.key, keys));
+    const actx = { contactId: cust } as never, set = (field: string, value: string) => runAdminTool("set_website_contact", { field, value }, actx) as Promise<{ ok?: boolean; error?: string }>;
+    const a = await set("phone", "٩٠٠٠ ٠٠٠١"), shown = await siteContact();
+    const off = await set("phone", ""), hidden = await siteContact(), log = (await db.select().from(auditLog).orderBy(desc(auditLog.id)).limit(1))[0];
+    const bad = [await set("phone", "2400"), await set("whatsapp", ""), await set("instagram", "javascript:alert(1)"), await set("instagram", "https://evil.com/instagram.com/x")];
+    check("contact details: changed and taken off the website, in the log; half a number or a wrong link is refused", !!a.ok && shown.phone === "90000001" && !!off.ok && hidden.phone === "" && log.action === "settings_saved" && bad.every((x) => !!x.error), { a, shown, off, hidden, bad });
+    await db.delete(settings).where(inArray(settings.key, keys)); if (was.length) await db.insert(settings).values(was);
+    await db.delete(auditLog).where(gt(auditLog.id, mark));   // (called without an admin: not a line of theirs)
+    check("contact details: only what the admin wrote, never an admin's own number", !contactNotSaid({ field: "phone", value: "90000001" }, "غير رقم الموقع ٩٠٠٠٠٠٠١", "غير رقم الموقع ٩٠٠٠٠٠٠١") && !contactNotSaid({ field: "phone", value: "" }, "", "شيل رقم الهاتف من الموقع")
+      && !!contactNotSaid({ field: "phone", value: "" }, "", "غير رقم الهاتف") && !!contactNotSaid({ field: "phone", value: "90000002" }, "غير الرقم 90000001", "غير الرقم 90000001") && !!contactNotSaid({ field: "phone", value: "90000001" }, "", "اضف رقم ادمن جديد 90000001"), "");
   }
   {
     const actx = { contactId: cust } as never;

@@ -272,10 +272,12 @@ export async function listJobs(lang: Locale): Promise<Job[]> {
 /** Contact buttons: Admin → Settings first, then the server's NEXT_PUBLIC_* values. */
 export async function siteContact() {
   const rows = await db.select().from(settings).where(inArray(settings.key, ["contactPhone", "contactWhatsapp", "contactEmail", "instagramUrl", "facebookUrl", "threadsUrl"]));
+  // "-" = taken off the site on purpose (by WhatsApp); empty = the server's own value.
+  const off = (key: string) => String(rows.find((r) => r.key === key)?.value ?? "").trim() === "-";
   const get = (key: string) => String(rows.find((r) => r.key === key)?.value ?? "").trim();
   const link = (key: string) => (/^https:\/\/\S+$/.test(get(key)) ? get(key) : ""); // social links: https only
   // wa.me needs the full international number: an 8-digit Omani number gets 968 in front.
   const wa = (get("contactWhatsapp").replace(/[^\d]/g, "") || envContact.whatsapp).replace(/^00/, "");
-  return { phone: get("contactPhone") || envContact.phone, whatsapp: /^\d{8}$/.test(wa) ? `968${wa}` : wa,
-    email: get("contactEmail") || envContact.email, instagram: link("instagramUrl"), facebook: link("facebookUrl"), threads: link("threadsUrl") };
+  return { phone: off("contactPhone") ? "" : get("contactPhone") || envContact.phone, whatsapp: /^\d{8}$/.test(wa) ? `968${wa}` : wa,
+    email: off("contactEmail") ? "" : get("contactEmail") || envContact.email, instagram: link("instagramUrl"), facebook: link("facebookUrl"), threads: link("threadsUrl") };
 }

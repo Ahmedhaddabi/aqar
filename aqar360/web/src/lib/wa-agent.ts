@@ -2925,6 +2925,19 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       }
     }
   }
+  // Free times were looked up but no words came: the times themselves are the answer, never a card of some other listing.
+  if (v2 && !text.trim() && !ctx.handedOver && !ctx.booked && ctx.focus && ctx.used?.includes("viewing_times")) {
+    const l = catalog.list.find((x) => String(x.code).toUpperCase() === ctx.focus), wish = viewingWish(ctx.lastAsk ?? "");
+    const r = l ? await runTool("viewing_times", { code: l.code, all: true }, ctx).catch(() => null) as { times?: { say: string; time?: string }[] } | null : null;
+    const wished = (wish.rel >= 0 || wish.wd || wish.pm || wish.am || wish.hr >= 0) ? r?.times?.filter(wish.fits) ?? [] : [];
+    const show = (wished.length ? wished : r?.times ?? []).slice(0, 3);
+    if (l && show.length) {
+      (ctx.guard ??= []).push("no words after the free times: written from the calendar");
+      const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${String(l.type ?? "").toLowerCase()}${l.area ? ` in ${l.area}` : ""}`;
+      text = show.length === 1 ? (lang === "ar" ? `${show[0].say} فاضي لمعاينة ${what}. أحجزه لك؟\n${l.link}` : `${show[0].say} is free for viewing ${what}. Shall I book it for you?\n${l.link}`)
+        : (lang === "ar" ? `المواعيد الفاضية لمعاينة ${what}:` : `Free times to view ${what}:`) + `\n${show.map((t, i) => `${i + 1}. ${t.say}`).join("\n")}\n${l.link}\n\n${lang === "ar" ? "أي وقت يناسبك؟" : "Which one suits you?"}`;
+    }
+  }
   // The model listed viewing times itself, but the customer asked for a day / part of day none of them is on
   // ("tomorrow afternoon", "only Friday morning"): say so plainly first; when only that day suits, the team gets a request.
   if (v2 && text && !ctx.handedOver && !ctx.booked && ctx.used?.includes("viewing_times") && !ctx.used?.includes("request_viewing") && !ctx.used?.includes("book_viewing")) {
@@ -3415,7 +3428,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const shown = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()) && l.bedrooms != null);
     const saidBefore = !!want && (new RegExp(`(بـ ?${want} غرف|${want} bedrooms)`).test(lastOurs) || (ask !== LATIN(ctx.lastAsk ?? "") && /(غرف|bedroom)/i.test(lastOurs)));
     if (v2 && text && !ctx.handedOver && want && !saidBefore && shown.length && shown.every((l) => Number(l.bedrooms) !== want)
-      && !/(ما عندنا|ما في|ما شي|ماشي|مافي|لا يوجد|مو متوفر|we don't have|no .{0,20}bedroom|not .{0,10}available)/i.test(text.slice(0, 160))) {
+      && !/(ما عندنا|ما في|ما شي|ماشي|مافي|لا يوجد|مو متوفر|we don't have|no .{0,20}bedroom|not .{0,10}available)/i.test(text.slice(0, 160))
+      // (Said further down in the reply, with the number: once is enough.)
+      && !new RegExp(`(ما عندنا|ما في|ما شي|ماشي|مافي|don't have|\\bno\\b)[^.\\n]{0,40}(?<!\\d)${want}\\s*(غرف|bed)`, "i").test(LATIN(text))) {
       const has = [...new Set(shown.map((l) => Number(l.bedrooms)))].sort().join(lang === "ar" ? " و" : " and ");
       text = lang === "ar" ? `ما عندنا شي بـ ${want} غرف نوم الحين. أقرب شي عندنا (${has} غرف نوم):\n\n${text}`
         : `We don't have anything with ${want} bedrooms right now. The closest we have (${has} bedrooms):\n\n${text}`;
