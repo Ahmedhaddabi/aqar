@@ -361,10 +361,10 @@ export function whichVisit(lines: Line[], by: Map<string, Source>, turns: { cont
 }
 /** A short answer to our own question ("for rent", "Al Khoudh") brings no reason to send the very same listings once more. */
 export function sameAgain(lines: Line[], by: Map<string, Source>, turns: { role: string; content: string }[], latest: string) {
-  const last = turns.findLast((t) => t.role === "assistant")?.content ?? "", had = new Set([...last.matchAll(/\/properties\/([A-Za-z0-9-]+)/g)].map((m) => m[1].toUpperCase()));
+  const last = turns.filter((t) => t.role === "assistant").slice(-2).map((t) => t.content).join("\n"), had = new Set([...last.matchAll(/\/properties\/([A-Za-z0-9-]+)/g)].map((m) => m[1].toUpperCase()));
   if (had.size < 2 || latest.trim().split(/\s+/).length > 3 || /[؟?]/.test(latest) || /(?<![\p{L}])(?:كل|كلها|كلهم|[أا]?عرض\S*|عطني\S*|عطيني|[أا]?رسل\S*|رابط|روابط|صور\S*|تفاصيل|مر[ةه]|ثاني[ةه]?|ايش|ويش|شو|وش)(?![\p{L}])|\b(?:all|list|show|send|links?|photos?|again|details|which|what)\b/iu.test(latest)) return [];
   const now = new Set(lines.filter((l) => l.k === "fact").flatMap((l) => sourcesOf(l, by).filter((s) => /\.(price|link)$/.test(s.id)).map((s) => s.code!.toUpperCase())));
-  return now.size >= 2 && [...now].every((c) => had.has(c)) ? ["your last message already showed these very listings: don't send them again; say in one line what their answer means for them, then the next step"] : [];
+  return now.size >= 2 && [...now].every((c) => had.has(c)) ? ["your last messages already showed these very listings: don't send them again; say in one line what their answer means for them, then the next step"] : [];
 }
 /** A draft judged: what code sees, then what the reader sees. One reading can be wrong as well: a line it refuses is read once more
  * on its own, and only two refusals count. */
@@ -439,7 +439,7 @@ export function asMessage(lines: Line[], by: Map<string, Source>, before: string
   const out: string[] = [], sent = before.join("\n"), last = before.at(-1) ?? "", wantsLink = /(رابط|لينك|الموقع|تفاصيل|link|url|website|details)/i.test(ask);
   const linkOf = (c: string) => by.get(`${c}.link`)?.value;
   // (Named by its code is spoken of too, whatever the line rests on: its viewing times, our rule on offers.)
-  const codes = lines.map((l) => [...new Set([...(l.s.some((x) => /^R\d/.test(x)) ? [] : sourcesOf(l, by).filter((s) => /\.(what|who|price|rent|rooms|size|link|t\d+)$/.test(s.id)).map((s) => s.code!)), ...[...filled(l, by).matchAll(/\b[A-Z]{2,6}-\d+\b/g)].map((m) => m[0]).filter((c) => by.has(`${c}.link`))])]);
+  const codes = lines.map((l) => (l.k === "unknown" || l.k === "team") ? [] : [...new Set([...(l.s.some((x) => /^R\d/.test(x)) ? [] : sourcesOf(l, by).filter((s) => /\.(what|who|price|rent|rooms|size|link|t\d+)$/.test(s.id)).map((s) => s.code!)), ...[...filled(l, by).matchAll(/\b[A-Z]{2,6}-\d+\b/g)].map((m) => m[0]).filter((c) => by.has(`${c}.link`))])]);
   const all = lines.map((l) => filled(l, by)).join("\n"), many = new Set(codes.flat()).size > 1;
   const added = new Set<string>();
   lines.forEach((l, i) => {
