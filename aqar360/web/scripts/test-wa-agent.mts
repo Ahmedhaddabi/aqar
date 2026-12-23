@@ -1713,6 +1713,17 @@ try {
     check("'can I see it Sunday at 11?' is an hour, not a price offer", !/offer/i.test(at11.t), JSON.stringify({ t: at11.t, g: at11.guard }));
     const drone = await chat([], "ابغى احجز تصوير درون لفيلتي باكر الساعة 10", [() => ({ tools: [{ name: "ask_team", input: { question: "تصوير درون باكر 10", summary: "تصوير درون" } }] }), () => ({ text: "سجّلت طلبك للفريق: تصوير درون لفيلتك باكر الساعة 10، وهم بيتواصلون معك لتأكيد الموعد." })]);
     check("a drone request passed to the team is told as that, and the chat goes on", drone.status === "sent" && /للفريق|الفريق/.test(drone.t) && !/شكرًا لك، سيتواصل/.test(drone.t), JSON.stringify({ s: drone.status, t: drone.t, g: drone.guard }));
+    // An "ok" that opens another question is no yes to the photos we offered.
+    const okAsk = await chat([`شقة في الموالح بـ 380 ريال\n${url("A1")}\nتحب أرسل لك صورها؟`], "طيب وين بعد عندكم شقق؟", [() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: "هذي الموجودة عندنا الحين." })]);
+    check("'ok, where else do you have flats?' gets no photos", !okAsk.photos, JSON.stringify({ p: okAsk.photos, t: okAsk.t }));
+    // Two messages on: the hour is the customer's own, from the message before.
+    const dph = `+9689000${String(3100 + k++)}`, dm = await customerSays(dph, "ابغى احجز تصوير درون لفيلتي باكر الساعة 10"); made.contacts.push(dm.contactId);
+    await db.insert(waMessages).values({ contactId: dm.contactId, direction: "out", phone: dph, status: "sent", bot: true, body: "ما أقدر أثبت موعد التصوير هني، عبّي طلبك والفريق يتواصل معك." });
+    const dm2 = await customerSays(dph, "اكد لي الحجز");
+    const dr2 = await agentReply(dm2.contactId, dm2.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "ask_team", input: { question: "تصوير درون باكر 10", summary: "درون" } }] }), () => ({ text: "سألت فريق عقار عن موعد باكر الساعة 10 لتصوير الدرون، وبرد عليك هنا أول ما يردون." })]) });
+    check("'confirm the booking' after a drone request stays in the chat", dr2.status === "sent" && !/شكرًا لك، سيتواصل/.test(dr2.text ?? ""), JSON.stringify({ s: dr2.status, t: dr2.text, g: dr2.guard }));
+    const hi = await chat([], "السلام عليكم", [() => ({ text: "وعليكم السلام، حيّاك الله. قل لي المنطقة والميزانية وأشوف لك المناسب." }), () => ({ text: "" })]);
+    check("a greeting gets a greeting, not the whole list", /وعليكم السلام/.test(hi.t) && !/\/properties\//.test(hi.t), JSON.stringify({ t: hi.t, g: hi.guard }));
     const wait = await chat([`شقة بـ 380 ريال بالشهر\n${url("A1")}`], "ايش رايك اشتري الحين ولا انتظر الاسعار تنزل؟", [() => ({ text: "هذا قرارك، ما أقدر أنصحك فيه." }), okFc], { verify: true });
     check("'buy now or wait for prices to fall?' keeps its own answer", /قرارك/.test(wait.t) && !/380/.test(wait.t), JSON.stringify({ t: wait.t, g: wait.guard }));
     const off = await chat([], "وين مكتبكم", [() => ({ text: "المكتب في الخوير." })]);

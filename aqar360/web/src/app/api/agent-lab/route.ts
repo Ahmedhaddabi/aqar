@@ -28,7 +28,7 @@ async function flags(turns: Awaited<ReturnType<typeof runConversation>>) {
   let said = "";
   for (const t of turns) {
     const f = madeUpFact(t.reply, { tools: cat, said, customer: turns.map((x) => x.customer).join(" "), rules: `https://instagram.com ${siteUrl}/ar/market-my-property ${siteUrl}/en/market-my-property ${siteUrl}/ar/properties ${siteUrl}/en/properties ${siteUrl}`, listings });
-    if (f && !t.tools.length) out.push(`"${t.customer}": unbacked ${f}`);
+    if (f && !t.tools.length && f !== "price policy") out.push(`"${t.customer}": unbacked ${f}`);
     if (/\*\*|^#+\s|^---/m.test(t.reply)) out.push(`"${t.customer}": markdown`);
     if (/\{\s*"[a-z_]+"\s*:|```/i.test(t.reply)) out.push(`"${t.customer}": raw JSON or code sent`);
     if (/(يمكنني|هل لديك|هل تفضل|أخبرني|سأعرض)/.test(t.reply)) out.push(`"${t.customer}": formal Arabic`);

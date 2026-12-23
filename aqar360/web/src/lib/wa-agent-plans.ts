@@ -65,6 +65,7 @@ export function linkOnce(text: string, ask: string, before: string[], page = PLA
     else lines[i] = l.replace(/[\s:：(]*https?:\S+[)]?/g, "").trimEnd().replace(/\s*[:：]$/, ".");
     if (!words && i > 0 && /[:：]\s*$/.test(lines[i - 1]) && lines[i - 1].trim().length <= 60) gone.add(i - 1);
     else if (!words && i > 0) lines[i - 1] = lines[i - 1].replace(/\s*[:：]\s*$/, "."); // nothing follows the colon any more
+    if (!words) gone.add(i);
   });
   const out = lines.filter((_, i) => !gone.has(i)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
   return out.length >= 8 ? out : text;
