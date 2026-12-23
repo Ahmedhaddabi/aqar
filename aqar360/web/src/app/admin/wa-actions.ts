@@ -92,7 +92,7 @@ export async function saveAgentSettings(form: FormData) {
   // The default text is not stored, so later improvements to it reach admins who never changed it.
   const clean = (v: string) => v.replace(/\r\n/g, "\n").trim();
   const own = form.get("reset") === "on" || clean(parsed.data.instructions) === clean(DEFAULT_INSTRUCTIONS) ? "" : clean(parsed.data.instructions);
-  const rows = [{ key: "waBotEnabled", value: form.get("enabled") === "on" }, { key: "waBotMode", value: parsed.data.mode },
+  const rows = [{ key: "waBotEnabled", value: form.get("enabled") === "on" }, ...((await botSettings()).offUntil && form.get("enabled") !== "on" ? [] : [{ key: "waBotOffUntil", value: "" }]), { key: "waBotMode", value: parsed.data.mode },
     { key: "waBotHours", value: parsed.data.hours }, { key: "waBotDailyCap", value: parsed.data.dailyCap }, { key: "waBotDelay", value: parsed.data.delay }, { key: "waBotModel", value: parsed.data.model },
     { key: "waBotInstructions", value: own }, { key: "waBotAvoid", value: clean(parsed.data.avoid) }, { key: "waBotAdminRules", value: clean(parsed.data.adminRules) },
     { key: "waAdminPhone", value: adminLines(admins) }, { key: "waBotVoiceModel", value: parsed.data.voiceModel },

@@ -37,19 +37,21 @@ import { adminPhones, downloadMedia, recordOut, sendImage, sendText, showTyping,
 
 // ---- Settings -------------------------------------------------------------------------------------------------------
 export const BOT_KEYS = ["waBotEnabled", "waBotMode", "waBotHours", "waBotDailyCap", "waBotDelay", "waBotModel", "waBotInstructions", "waBotAvoid",
-  "waAdminPhone", "waBotVoiceModel", "waReportTime", "waBotAdminRules"] as const;
+  "waAdminPhone", "waBotVoiceModel", "waReportTime", "waBotAdminRules", "waBotOffUntil"] as const;
 /** Voice notes: the admin's model if set, else whichever OpenRouter models can listen to audio today (models get retired). */
 export const DEFAULT_VOICE_MODEL = "";
 export type BotMode = "auto" | "approve";
 export type BotHours = "always" | "after_hours";
-export type BotSettings = { enabled: boolean; mode: BotMode; hours: BotHours; dailyCap: number; /** Seconds to wait before answering (several quick messages get one reply). */ delay: number; model: string; instructions: string; avoid: string;
+export type BotSettings = { enabled: boolean; /** Paused by an admin for a while: when it comes back on by itself. */ offUntil: Date | null; mode: BotMode; hours: BotHours; dailyCap: number; /** Seconds to wait before answering (several quick messages get one reply). */ delay: number; model: string; instructions: string; avoid: string;
   /** Small rules the admin added from WhatsApp, one per line (on top of the instructions, never replacing them). */ adminRules: string;
   customInstructions: boolean; /** the people who run the agent from their own WhatsApp */ admins: WaAdmin[]; voiceModel: string; /** "HH:MM" Muscat time for the daily report, or "" for no report. */ reportTime: string };
 
 export async function botSettings(): Promise<BotSettings> {
   const rows = await db.select().from(settings).where(inArray(settings.key, [...BOT_KEYS]));
   const get = (k: string) => rows.find((r) => r.key === k)?.value;
-  return { enabled: get("waBotEnabled") === true, mode: get("waBotMode") === "auto" ? "auto" : "approve",
+  // "Stop the agent for an hour": off, and on again by itself when the time is over.
+  const until = new Date(String(get("waBotOffUntil") || "")), timed = get("waBotEnabled") !== true && !Number.isNaN(until.getTime());
+  return { enabled: get("waBotEnabled") === true || (timed && until.getTime() <= Date.now()), offUntil: timed && until.getTime() > Date.now() ? until : null, mode: get("waBotMode") === "auto" ? "auto" : "approve",
     hours: get("waBotHours") === "after_hours" ? "after_hours" : "always", dailyCap: Number(get("waBotDailyCap")) || 200,
     delay: Number.isFinite(Number(get("waBotDelay"))) && get("waBotDelay") !== undefined ? Math.min(Math.max(Number(get("waBotDelay")), 0), 60) : 2,
     model: String(get("waBotModel") ?? "").trim(), instructions: String(get("waBotInstructions") ?? "").trim() || DEFAULT_INSTRUCTIONS,
@@ -983,7 +985,7 @@ In the CHAT only the Customer's lines, "AQAR team (confirmed)" lines, and viewin
 Supported means stated there, in any language or wording, or a direct consequence of it (e.g. "it won't suit you" for a single man when the listing is for families only; "unfurnished" when the data says Unfurnished).
 Always fine (never list them): greetings, thanks, questions to the customer, offers (photos, viewing, registering a request), saying we will ask the team or get back, saying the listing or data does not mention something, repeating what the customer said, listing links.
 Same meaning counts as supported: other wording, another language, synonyms (land = plot, AC = air conditioning, flat = apartment, pool = بركة/مسبح), rounding, and a list line that repeats a fact of the listing being discussed.
-Mark a sentence unsupported only when you searched the sources and that fact is absent or contradicted. A likely or common-sense guess is unsupported. So is a reason nobody gave: why a price is what it is ("because of the pool", "that's what pushes the rent up"), why the owner decided something, why nobody answered the phone or came ("the line was busy"); and "it suits you / them" when the listing does not say who it is for. Example: the listing says nothing about electricity, the reply says "electricity is not included" -> unsupported.
+Mark a sentence unsupported only when you searched the sources and that fact is absent or contradicted. A likely or common-sense guess is unsupported. So is a reason nobody gave: why a price is what it is ("because of the pool", "that's what pushes the rent up"), why the owner decided something, why nobody answered the phone or came ("the line was busy"); and "it suits you / them" when the listing does not say who it is for. A policy in the RULES may be given as the reason ("we keep owners' details private, everything goes through us"): that is supported. Example: the listing says nothing about electricity, the reply says "electricity is not included" -> unsupported.
 Second, decide "answers": does the reply as a whole deal with the customer's LATEST MESSAGE? true when it answers it, does what was asked, honestly says we don't have it / it isn't mentioned / the team was asked, or asks back one sensible question needed for it. false only when it ignores what they wrote, answers an older question, talks about a property they did not mean, or leaves out most of what they asked. When unsure, true.
 Answer with JSON only: {"unsupported":[{"n":<sentence number>,"topic":"<2 to 5 words naming what was claimed, in the reply's language>"}],"answers":true} and an empty list when every fact is supported.`;
 
@@ -2086,6 +2088,7 @@ A listing's "teamAnswers" are what AQAR's team already answered about it: facts 
 Every listing here is available now: rented and sold ones are taken off. "Is it still available / empty / فاضية / موجودة؟" → yes, it is available now (never ask_team for that). When they can move in is not known unless the listing says so.
 "Why this price / why so expensive / ليش غالي": you do not know why the owner set it. Say in one line that the owner sets the price, then what the listing offers, as facts and not as the reason.
 Who a home suits: only what its "about" says. When it says nothing about bachelors, pets or companies, say it isn't mentioned and ask_team; never "it could suit you".
+They ask about one property: answer about that one; do not add another listing unless they ask for more or this one does not fit them.
 They ask for photos or details of "the flat / the kitchen" and no property was named in the chat: ask which one, do not pick one.
 Never guess why something went wrong (nobody answered, someone did not come): say sorry, and pass it on.
 Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
@@ -3607,7 +3610,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       if (at < 0) continue;
       // The listing's whole block: from the listing before it (or the top) to two lines under its link.
       const prevAt = lines.slice(0, at).findLastIndex((ln) => /\/properties\//.test(ln));
-      const near = lines.slice(prevAt + 1, Math.max(at, lines.findIndex((ln) => ln.includes(`/properties/${l.code}`))) + 3).join(" ");
+      // (The only listing in the reply: anywhere in it counts, or the condition is said twice.)
+      const alone = new Set([...text.matchAll(/\/properties\/([\w-]+)/g)].map((m) => m[1].toUpperCase())).size <= 1;
+      const near = alone ? text : lines.slice(prevAt + 1, Math.max(at, lines.findIndex((ln) => ln.includes(`/properties/${l.code}`))) + 3).join(" ");
       // A code only mentioned ("our codes are AQ-1001 to AQ-1006") offers nothing.
       if (!text.includes(`/properties/${l.code}`) && !(l.priceOMR && LATIN(near).replace(/[,٬]/g, "").includes(String(l.priceOMR)))) continue;
       if (forWomen ? /(طالبات|موظفات|بنات|نساء|حريم|women|female|ladies|girls|خواتین|महिला|लड़कि|женщин)/i.test(near) : /(عوائل|عائلات|عائل[ةه]|عايل[ةه]|famil|فیملی|خاندان|परिवार|फैमिली|сем)/i.test(near)) continue;

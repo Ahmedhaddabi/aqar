@@ -101,7 +101,7 @@ export function numbersNotSaid(input: Record<string, unknown>, said: string) {
 }
 
 /** An order to change something, whatever it is about: the message starts with the verb ("غير…", "شيل…", "change…"), and is no question. */
-const ORDER = /^\s*((لو سمحت|من فضلك|ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|بس|و|please|can you|i want( you)? to)\s+)*(غي[ّ]?ر|تغي[ّ]?ر|عد[ّ]?ل|تعد[ّ]?ل|خل[ّ]?ي?(?![\p{L}])|خل[ّ]?(ها|ه)(?![\p{L}])|اكتب|حط|شيل|احذف|امسح|ضيف|أضف|اضف|بد[ّ]?ل|ارفع|نز[ّ]?ل|زيد|نق[ّ]?ص|سكر|اقفل|افتح|انقل|الغ|ألغ|وق[ّ]?ف|أوقف|اوقف|شغ[ّ]?ل|اخف|أخف|انشر|سم[ّ]?[يه]?(?![\p{L}])|change|set|make|update|add|remove|delete|rename|raise|lower|move|cancel|close|hide|publish|turn|stop)(?<![A-Za-z](?=[A-Za-z]))/iu;
+const ORDER = /^\s*((لو سمحت|من فضلك|ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|بس|و|please|can you|i want( you)? to)\s+)*(غي[ّ]?ر|تغي[ّ]?ر|عد[ّ]?ل|تعد[ّ]?ل|خل[ّ]?ي?(?![\p{L}])|خل[ّ]?(ها|ه)(?![\p{L}])|اكتب|حط|شيل|احذف|امسح|ضيف|أضف|اضف|[اأ]ضيف|[اأ]نز[ّ]?ل|[اأ]غي[ّ]?ر|[اأ]عد[ّ]?ل|[اأ]حذف|بد[ّ]?ل|ارفع|نز[ّ]?ل|زيد|نق[ّ]?ص|سكر|اقفل|افتح|انقل|الغ|ألغ|وق[ّ]?ف|أوقف|اوقف|شغ[ّ]?ل|اخف|أخف|انشر|سم[ّ]?[يه]?(?![\p{L}])|change|set|make|update|add|remove|delete|rename|raise|lower|move|cancel|close|hide|publish|turn|stop)(?<![A-Za-z](?=[A-Za-z]))/iu;
 /** "شقة الموالح تأجرت", "the shop is rented": news about a listing is an order to mark it. */
 const NOW_GONE = /(?<![\p{L}])(تأجر|تاجر|انأجر|انباع|تباع)(ت|وا)?(?![\p{L}])|\b(is|was|got|has been|been) (now )?(rented|sold)\b/iu;
 export const orderGiven = (text: string) => (ORDER.test(text) || NOW_GONE.test(text)) && !QUESTION.test(text);

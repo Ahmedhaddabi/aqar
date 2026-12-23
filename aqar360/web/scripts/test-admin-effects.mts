@@ -9,7 +9,7 @@ import { marketingPlans, planChanges, planPrices, properties, settings } from "@
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { publicPlans } from "@/lib/plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { adminAssistant, runAdminTool } from "@/lib/wa-admin";
+import { adminAssistant, minutesSaid, runAdminTool, wholeRequest } from "@/lib/wa-admin";
 import { botSettings, catalogFor, runTool, systemPrompt } from "@/lib/wa-agent";
 
 let failures = 0;
@@ -103,6 +103,15 @@ try {
   check("a removed rule is gone", !(await systemPrompt(await botSettings())).includes("لا تقول للزباين حبيبي"));
   await admin("set_agent", { on: false });
   check("agent off", (await botSettings()).enabled === false);
+  const hour = await admin("set_agent", { on: false, minutes: 60 }) as { back_on_by_itself_at?: string };
+  const paused = await botSettings();
+  check("stopped for an hour: off now, with the time it comes back", !paused.enabled && !!paused.offUntil && Math.abs(paused.offUntil.getTime() - Date.now() - 3_600_000) < 60_000 && !!hour.back_on_by_itself_at, hour);
+  await db.update(settings).set({ value: new Date(Date.now() - 1000).toISOString() }).where(eq(settings.key, "waBotOffUntil"));
+  check("the hour is over: on again by itself", (await botSettings()).enabled === true);
+  check("how long is read from the words, a clock time is not a length", minutesSaid("وقف الوكيل ساعة") === 60 && minutesSaid("وقفه ساعتين") === 120 && minutesSaid("stop the agent for 2 hours") === 120 && minutesSaid("نص ساعة") === 30
+    && minutesSaid("وقف الوكيل ٣ ساعات") === 180 && minutesSaid("وقفه الساعة 5") === null && minutesSaid("وقف الوكيل") === null);
+  check("details we asked for belong to the order", wholeRequest("شقة في العذيبة غرفتين ايجار 350 مفروشة", [{ role: "user", content: "ابا اضيف عقار جديد" }, { role: "assistant", content: "حياك، جاهز. أرسل لي الصور مع التفاصيل: نوع العقار، السعر، المنطقة." }]).includes("اضيف عقار")
+    && wholeRequest("كم طلب عندنا", [{ role: "user", content: "ابا اضيف عقار جديد" }, { role: "assistant", content: "أرسل لي التفاصيل" }]) === "كم طلب عندنا");
   await admin("set_agent", { on: true });
   check("agent on again", (await botSettings()).enabled === true);
 

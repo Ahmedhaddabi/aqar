@@ -8,6 +8,7 @@ import { ModelPicker } from "@/admin/ModelPicker";
 import { requireApp } from "@/lib/auth";
 import { integrationConfig, openRouterModels } from "@/lib/integrations";
 import { botSettings, draftsWaiting, openQuestions } from "@/lib/wa-agent";
+import { muscatTime } from "@/lib/viewings";
 import { conversations, MAX_ADMINS, waReady } from "@/lib/whatsapp";
 
 import { saveAgentSettings } from "../../wa-actions";
@@ -25,7 +26,7 @@ export default async function WhatsAppInbox({ searchParams }: { searchParams: Pr
   return (
     <>
       <header className="a-head"><h1>{t.title}</h1><p className="a-muted">{t.intro}</p>
-        <p><span className={`a-tag${bot.enabled ? "" : " a-saved"}`}>{bot.enabled ? `${t.agentStatusOn} · ${bot.mode === "auto" ? t.modeAuto : t.modeApprove}` : t.agentStatusOff}</span>{" "}
+        <p><span className={`a-tag${bot.enabled ? "" : " a-saved"}`}>{bot.enabled ? `${t.agentStatusOn} · ${bot.mode === "auto" ? t.modeAuto : t.modeApprove}` : `${t.agentStatusOff}${bot.offUntil ? ` → ${muscatTime(bot.offUntil)}` : ""}`}</span>{" "}
           <Link className="a-btn" href="/admin/whatsapp/questions">{t.questions}{waiting > 0 && <span className="a-badge-inline">{waiting}</span>}</Link>{" "}
           {canSet && <Link className="a-btn" href="/admin/whatsapp/test">Test the agent</Link>}</p>
       </header>

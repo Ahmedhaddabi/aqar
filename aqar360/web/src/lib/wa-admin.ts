@@ -40,6 +40,29 @@ export function muscatMoment(text: string): Date | null {
   const at = new Date(`${m[1]}T${m[2].padStart(2, "0")}:${m[3]}:00Z`).getTime() - OFFSET;
   return Number.isNaN(at) ? null : new Date(at);
 }
+/** "وقف الوكيل ساعة", "for 2 hours", "نص ساعة": how long, in minutes. A clock time ("الساعة 5") is not a length. */
+export function minutesSaid(text: string): number | null {
+  const t = latinDigits(text).toLowerCase();
+  const n = (w: string) => (w ? ({ "ثلاث": 3, "أربع": 4, "اربع": 4, "خمس": 5, "ست": 6, "two": 2, "three": 3, "four": 4 } as Record<string, number>)[w] ?? Number(w) : 1);
+  const at = (re: RegExp) => re.exec(t);
+  if (/(?<![\p{L}])(نص|نصف)\s*ساع[ةه]|half an? hour/u.test(t)) return 30;
+  if (/(?<![\p{L}])ربع ساع[ةه]|quarter of an hour/u.test(t)) return 15;
+  if (/(?<![\p{L}])ساعتين(?![\p{L}])/u.test(t)) return 120;
+  if (/(?<![\p{L}])يومين(?![\p{L}])/u.test(t)) return 2880;
+  let m = at(/(\d+|ثلاث|أربع|اربع|خمس|ست|two|three|four)\s*(ساعات|ساع[ةه]|hours?|hrs?)(?![\p{L}])/u);
+  if (m) return n(m[1]) * 60;
+  m = at(/(\d+)\s*(دقيق[ةه]|دقايق|دقائق|min(ute)?s?)(?![\p{L}])/u);
+  if (m) return n(m[1]);
+  if (/(?<![\p{L}])ساع[ةه](?!\s*\d)(?![\p{L}])|\b(an|one) hour\b/u.test(t)) return 60;
+  return /(?<![\p{L}])لمد[ةه] يوم(?![\p{L}])|\bfor (a|one) day\b/u.test(t) ? 1440 : null;
+}
+/** When a pause ends: what the model read, else the admin's own words ("ساعة"). Null: until someone turns it on. */
+export function pauseEnd(input: Record<string, unknown>, said: string, now = new Date()): Date | null {
+  const until = input.until ? muscatMoment(String(input.until)) : null;
+  const min = Number(input.minutes) > 0 ? Number(input.minutes) : until ? null : minutesSaid(said);
+  const end = until && until > now ? until : min ? new Date(now.getTime() + min * 60_000) : null;
+  return end && end > now && end.getTime() - now.getTime() <= 31 * 86_400_000 ? end : null;
+}
 const show = (at: Date) => `${muscatDay(at)} ${muscatTime(at)}`;
 /** For the assistant: the weekday is given, so it never works one out itself. */
 const showDay = (at: Date) => `${new Intl.DateTimeFormat("en-GB", { weekday: "long", timeZone: "Asia/Muscat" }).format(at)} ${show(at)}`;
@@ -64,7 +87,7 @@ const TOOLS: Tool[] = [
   { name: "reopen_times", description: "Reopen one closed time by its number from list_closed_times.", parameters: obj({ number: { type: "integer" } }, ["number"]) },
   { name: "set_viewing_hours", description: "Normal viewing hours: start and end hour (0-24) and the days (0 Sunday … 6 Saturday). Give only what changes.",
     parameters: obj({ start: { type: "integer" }, end: { type: "integer" }, days: { type: "array", items: { type: "integer" } } }) },
-  { name: "set_agent", description: "Switch the customer agent on or off for all chats.", parameters: obj({ on: { type: "boolean" } }, ["on"]) },
+  { name: "set_agent", description: "Switch the customer agent on or off for all chats. Off for a while (\"for an hour\", \"until 5pm\"): give minutes or until, and it comes back on by itself.", parameters: obj({ on: { type: "boolean" }, minutes: { type: "number", description: "off for this many minutes" }, until: { type: "string", description: "off until this Muscat time, YYYY-MM-DD HH:MM" } }, ["on"]) },
   { name: "set_listing_status", description: "Mark one of our listings (by code, e.g. AQ-1003) available, reserved, rented, sold or hidden. The agent stops offering it at once.",
     parameters: obj({ code: { type: "string" }, status: { type: "string", enum: ["available", "reserved", "rented", "sold", "hidden"] } }, ["code", "status"]) },
   { name: "set_listing_price", description: "Change a listing's monthly rent and/or sale price in OMR. rent_price / sale_price are the NEW full price ('make it 220'). To raise or lower it by an amount or percent ('lower it by 10', 'نزل السعر عشرة ريال', 'زيد 5%') give change_by or change_pct instead (negative to lower) and the system works out the new price. Customers whose requests now fit are listed.",
@@ -344,9 +367,11 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     return { ok: true, hours: `${r.start}:00–${r.end}:00`, days: r.days };
   }
   if (name === "set_agent") {
+    const back = input.on === true ? null : pauseEnd(input, ctx.said ?? "");
     await put("waBotEnabled", input.on === true);
-    await audit("wa_admin_agent_switched", "setting", null, { before: { waBotEnabled: s.enabled }, after: { waBotEnabled: input.on === true } });
-    return { ok: true, on: input.on === true };
+    await put("waBotOffUntil", back ? back.toISOString() : "");
+    await audit("wa_admin_agent_switched", "setting", null, { before: { waBotEnabled: s.enabled }, after: { waBotEnabled: input.on === true, ...(back ? { waBotOffUntil: show(back) } : {}) } });
+    return { ok: true, on: input.on === true, ...(back ? { back_on_by_itself_at: showDay(back) } : input.on === true ? {} : { note: "Off until an admin turns it on again." }) };
   }
   if (name === "set_listing_status" || name === "set_listing_price" || name === "edit_listing" || name === "matching_customers" || name === "send_listing") {
     const code = String(input.code ?? "").trim().toUpperCase();
@@ -462,11 +487,13 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const today = new Date(Date.parse(`${muscatDay(new Date())}T00:00:00Z`) - OFFSET);
     const from = new Date(today.getTime() - days * 86_400_000);
     const n = sql<number>`count(*)::int`;
+    const admins = (await adminPhones()).map((a) => `+${a.phone}`);   // the admins' own chats are no customers
     const [[reqs], [rentReqs], [viewings], [chats], [waiting], [listings]] = await Promise.all([
       db.select({ n }).from(requests).where(gte(requests.createdAt, from)),
       db.select({ n }).from(requests).where(and(gte(requests.createdAt, from), eq(requests.subtype, "Rent"))),
       db.select({ n }).from(activities).where(and(eq(activities.type, "viewing"), gte(activities.dueAt, from), lt(activities.dueAt, new Date(today.getTime() + 86_400_000)))),
-      db.select({ n: sql<number>`count(distinct ${waMessages.contactId})::int` }).from(waMessages).where(and(eq(waMessages.direction, "in"), gte(waMessages.createdAt, from))),
+      db.select({ n: sql<number>`count(distinct ${waMessages.contactId})::int` }).from(waMessages).innerJoin(contacts, eq(contacts.id, waMessages.contactId))
+        .where(and(eq(waMessages.direction, "in"), gte(waMessages.createdAt, from), sql`${contacts.phone} not like '+96800%'`, admins.length ? notInArray(contacts.phone, admins) : undefined)),
       db.select({ n }).from(agentQuestions).where(eq(agentQuestions.status, "open")),
       db.select({ n }).from(properties).where(and(eq(properties.public, true), eq(properties.status, "available"))),
     ]);
@@ -619,11 +646,12 @@ const NEW_ASK = /^\s*(ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أ�
  * The whole request: "غير سعر الباقة الأساسية إلى 400" → we ask "للبيع أو للإيجار؟" → "للبيع 60 يوم". A short answer to our
  * question belongs to the order it completes, so every check below reads them together.
  */
+const ASKED_BACK = /[؟?]|(?<![\p{L}])([أا]رسل|عط[ي]?ن[اي]|[أا]عطن[اي]|[أا]كتب|قول|خبرن[اي])\s*(لي|لنا)?(?![\p{L}])|\b(send|give|tell) me\b/iu;
 export function wholeRequest(text: string, history: { role: string; content?: unknown }[]) {
   const parts = [text];
   for (let i = history.length - 1; i > 0 && parts.length < 4; i -= 2) {
     const ours = history[i], theirs = history[i - 1], now = parts[0];
-    if (ours.role !== "assistant" || theirs.role !== "user" || !/[؟?]/.test(String(ours.content ?? ""))) break;
+    if (ours.role !== "assistant" || theirs.role !== "user" || !ASKED_BACK.test(String(ours.content ?? ""))) break;
     if (now.length > 60 || ASKS.test(now) || NO.test(now) || orderGiven(now) || NEW_ASK.test(now)) break;
     parts.unshift(String(theirs.content ?? ""));
   }
