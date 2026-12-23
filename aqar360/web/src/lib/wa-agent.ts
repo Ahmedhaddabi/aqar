@@ -420,6 +420,9 @@ const FAR_KM = 100;
 /** The day, part of day or hour the customer asked to see a place ("السبت الساعة 4", "tomorrow afternoon"), and whether a free time fits it. */
 /** They want the viewing they have at another time. */
 const MOVES = /(غي[ّ]?ر|بد[ّ]?ل|[اأ]ج[ّ]?ل|قد[ّ]?م|انقل|حو[ّ]?ل|خل[ّ]?[يو]?(ه|ها)|\b(change|move|reschedul|postpone|make it|instead|shift)\w*)/iu;
+/** "Are you a bot?", "أنت شخص ولا؟": the question whether a person answers them. */
+export const asksIfBot = (ask: string) => /(?<![\p{L}])([أإا]نت|انتو|[أإا]نتم|معي|معاي|وياي|[أا]كلم|يكلمني)\s*(الحين\s*)?(شخص|انسان|إنسان|بشر|روبوت|بوت|آلي|الي|ذكاء|حقيقي)(?![\p{L}])|\b(are you|is this|am i (talking|speaking|chatting) (to|with)) (a |an )?(real |live |actual )?(human|person|bot|chat ?bot|robot|ai|machine|automated|real)\b/iu.test(ask);
+const SAYS_BOT = /(مساعد|رد|نظام)\s*[^\n]{0,12}(آلي|الي|ذكي)|روبوت|بوت|ذكاء (ا|إ)صطناعي|(مو|لست|ما ?ني|مش|مب)\s*(شخص|انسان|إنسان|بشر)|\b(automated|bot|robot|ai|virtual|not a (real )?(person|human))\b/iu;
 export function viewingWish(ask: string, /** the viewing they have: "Monday, same time" takes its hour, and so does a new day with no hour */ own?: Date) {
   const night = /(الليل[ةه]|هالليل[ةه]|tonight)/i.test(ask);
   const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ask) ? 1 : night || /(اليوم|today)/i.test(ask) ? 0 : -1;
@@ -434,7 +437,9 @@ export function viewingWish(ask: string, /** the viewing they have: "Monday, sam
   // ("الساعة تسع", "خليها عشر": voice notes write the hour as a word.)
   const HOUR: [string, number][] = [["احدعش|حدعش|احدى عشر|أحد عشر", 11], ["اثنعش|اثنا عشر|ثنعش|اثنى عشر", 12], ["وحد[ةه]|واحد[ةه]", 1], ["ثنتين|(?<!ال)اثنين", 2], ["ثلاث[ةه]?", 3], ["[اأ]ربع[ةه]?", 4], ["خمس[ةه]?", 5], ["ست[ةه]?", 6], ["سبع[ةه]?", 7], ["ثمان[يةه]*", 8], ["تسع[ةه]?", 9], ["عشر[ةه]?", 10]];
   const L = HOUR.reduce((t, [w, n]) => t.replace(new RegExp(`((?:الساع[ةه]|خلها|خليها|خلّيها|خله|خليه)\\s+(?:على\\s+)?)(?:ال)?(?:${w})(?![\\p{L}])`, "u"), `$1${n}`), LATIN(ask));
-  const hm = L.match(/(?:الساع[ةه]|خلها|خليها|خلّيها|خله|خليه|\bat|\bmake it)\s*(?:على\s+|at\s+)?(\d{1,2})(?![\d.])(?!\s*(?:غرف|ريال|شهر|omr|month|bed))/i) ?? L.match(/(?<![\d:.])(\d{1,2})(?::\d{2})?\s*(?:العصر|المغرب|الظهر|الصبح|صباح|مساء|بالليل|pm\b|am\b)/i);
+  const hm = L.match(/(?:الساع[ةه]|خلها|خليها|خلّيها|خله|خليه|\bat|\bmake it)\s*(?:على\s+|at\s+)?(\d{1,2})(?![\d.])(?!\s*(?:غرف|ريال|شهر|omr|month|bed))/i) ?? L.match(/(?<![\d:.])(\d{1,2})(?::\d{2})?\s*(?:العصر|المغرب|الظهر|الصبح|صباح|مساء|بالليل|pm\b|am\b)/i)
+    // "غير الوقت الى 5", "move the viewing to 5" (not "to 28 December", "to 5 bedrooms").
+    ?? L.match(/(?:وقت|موعد|معاين[ةه]|\btime|\bviewing|\bappointment|\bit)[^\d\n]{0,16}?(?:الى|إلى|على|\bto)\s*(\d{1,2})(?![\d./-])(?!\s*(?:st|nd|rd|th|غرف|ريال|شهر|يوم|يناير|فبراير|مارس|[أا]بريل|مايو|يونيو|يوليو|[أا]غسطس|سبتمبر|[أا]كتوبر|نوفمبر|ديسمبر|omr|month|bed|day|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))/i);
   const hr = hm ? ((Number(hm[1]) <= 7 || pm) && !am && Number(hm[1]) < 12 ? Number(hm[1]) + 12 : Number(hm[1]))
     : own && !pm && !am && (rel >= 0 || wd || /نفس (ال)?(وقت|ساع[ةه]|موعد)|same (time|hour)/i.test(ask)) ? new Date(own.getTime() + 4 * 3_600_000).getUTCHours() : -1;
   const day0 = new Date(Date.now() + 4 * 3_600_000 + Math.max(rel, 0) * 86_400_000).toISOString().slice(0, 10);
@@ -713,9 +718,19 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const slotsAll = days.flatMap((d) => d.slots);
     // ("Can I move it to Monday, same time?", "خليها الاثنين": a new day keeps the hour of the viewing they have.)
     const wish0 = viewingWish(ctx.theySaid?.[0] ?? "", mineNow.length === 1 && MOVES.test(ctx.theySaid?.[0] ?? "") ? mineNow[0].at : undefined);
-    const old = ctx.v2 && mineNow.length === 1 && mineNow[0].id && wish0.hr >= 0 && !wish0.fits({ time: mineNow[0].at.toISOString() }) ? mineNow[0] : undefined;
-    let moveTo: Date | undefined;
-    if (old) {
+    // Asked for in words the code does not read: the free time the model understood, if its hour is a number they wrote.
+    const heard = ctx.v2 && mineNow.length === 1 && mineNow[0].id && !wish0.any && MOVES.test(ctx.theySaid?.[0] ?? "") ? (() => {
+      const w = /^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})/.exec(String(input.time ?? "").trim());
+      const at = [new Date(String(input.time ?? "")).getTime(), w ? new Date(`${w[1]}T${w[2].padStart(2, "0")}:${w[3]}:00+04:00`).getTime() : NaN];
+      const nums: string[] = LATIN(ctx.theySaid?.[0] ?? "").match(/\d+/g) ?? [];
+      return slotsAll.find((t) => at.includes(t.getTime()) && t.getTime() !== mineNow[0].at.getTime() && nums.includes(String((new Date(t.getTime() + 4 * 3_600_000).getUTCHours() + 11) % 12 + 1)));
+    })() : undefined;
+    // Another time wanted, and none we can be sure of: never "it is booked at four" about the old one.
+    if (!heard && ctx.v2 && ctx.theySaid?.[0] && mineNow.length === 1 && mineNow[0].id && !wish0.any && MOVES.test(ctx.theySaid[0]) && /\d/.test(LATIN(ctx.theySaid[0]))) return { ok: false,
+      error: `Not changed: the new time is not clear or not free. Their viewing stands as it is (${mineNow[0].say}). Say that plainly and ask which day and hour they want instead.` };
+    const old = heard ? mineNow[0] : ctx.v2 && mineNow.length === 1 && mineNow[0].id && wish0.hr >= 0 && !wish0.fits({ time: mineNow[0].at.toISOString() }) ? mineNow[0] : undefined;
+    let moveTo: Date | undefined = heard;
+    if (old && !heard) {
       const dayOf = (t: Date) => muscatDay(t);
       const fit = slotsAll.filter((t) => wish0.fits({ time: t.toISOString() }) && (wish0.wd || wish0.rel >= 0 || dayOf(t) === dayOf(old.at)));
       moveTo = fit[0];
@@ -3838,7 +3853,15 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if (v2 && text.trim()) text = dropStrayLinks(rightLinks(text, catalog.list as never), catalog.list) || text;
   // A listing described (its price and area, or its code) without its page, though they never got it: the link goes under that line.
   if (v2 && text && !ctx.handedOver) {
-    for (const l of catalog.list) {
+    // (Two in one line: their links go in the order they are named there.)
+    const named = (l: { code?: unknown; priceOMR?: unknown }) => {
+      const t = LATIN(text).replace(/[,٬](?=\d{3})/g, "");
+      const i = l.priceOMR ? t.search(new RegExp(`(?<![\\d.])${l.priceOMR}(?!\\d)`)) : -1;
+      return i < 0 ? Infinity : i;
+    };
+    const inOrder = catalog.list.map((l) => ({ l, i: named(l) })).sort((a, b) => (a.i === b.i ? 0 : a.i - b.i)).map((x) => x.l);
+    const added = new Set<string>();
+    for (const l of inOrder) {
       if (text.includes(`/properties/${l.code}`) || turns.some((x) => x.role === "assistant" && String(x.content ?? "").includes(`/properties/${l.code}`))) continue;
       const lines = text.split("\n");
       const flat = (x: string) => LATIN(x).replace(/[,٬](?=\d{3})/g, "").toLowerCase();
@@ -3849,10 +3872,18 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
           && [l.area, ...(l.areaNames ?? [])].some((a) => !!a && hasPlace(flat(over(i)), String(a).replace(/\s*\(.*\)/, "").trim().toLowerCase()))));
       // (Several codes in one line, only as examples to choose from: no pile of links under it.)
       if (at < 0 || (catalog.list.filter((x) => lines[at].toUpperCase().includes(String(x.code).toUpperCase())).length > 1 && !(l.priceOMR && flat(lines[at]).includes(String(l.priceOMR))))) continue;
-      lines.splice(at + 1, 0, String(l.link));
+      let to = at + 1;
+      while (added.has(lines[to]?.trim())) to++;
+      lines.splice(to, 0, String(l.link));
+      added.add(String(l.link).trim());
       text = lines.join("\n");
       (ctx.guard ??= []).push(`link added (${l.code})`);
     }
+  }
+  // "Are you a bot?" gets a plain yes, never a way around it.
+  if (v2 && text.trim() && asksIfBot(ctx.lastAsk ?? "") && !SAYS_BOT.test(text)) {
+    text = `${lang === "ar" ? "أنا مساعد آلي تابع لعقار، مو شخص." : "Yes, I'm AQAR's automated assistant, not a person."}\n\n${text}`;
+    (ctx.guard ??= []).push("said it is a bot");
   }
   // The customer told us who they are (single man, man) and a listing we offer excludes them: say so plainly first.
   if (v2 && text.trim()) {

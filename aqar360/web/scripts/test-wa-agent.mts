@@ -1798,6 +1798,10 @@ try {
     await db.delete(activities).where(and(eq(activities.contactId, b1.id), eq(activities.type, "viewing")));
     // Codes named as examples get no pile of links; a closing question stays last.
     const ex = await chat([], "سجل لي معاينة", [() => ({ text: `أي عقار تقصد؟ مثلاً ${tag}-A1 أو ${tag}-A2` })]);
+    // Two flats in one line: their links in the order they are named (23 December: the other way round).
+    const inLine = await chat([], "ابا شقة للايجار في الخوض", [() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: "عندنا في الخوض تجربة شقة بـ 380 ريال بالشهر، وشقة ثانية بـ 300 ريال بالشهر." })]);
+    const twoAt = ["A1", "A3"].map((x) => inLine.t.indexOf(url(x)));
+    check("two in one line: links in the order they are named", twoAt.every((i) => i > 0) && twoAt[0] < twoAt[1], JSON.stringify({ t: inLine.t, g: inLine.guard }));
     check("codes given as examples: no pile of links", (ex.t.match(/\/properties\//g) ?? []).length <= 1, JSON.stringify({ t: ex.t, g: ex.guard }));
     const dep = await chat([`شقة بـ 380 ريال\n${url("A1")}`], "كم مدة العقد وكم التأمين؟", [() => ({ text: "العقد سنة كاملة.\n\nالتأمين 200 ريال.\n\nتامر على شي ثاني؟" })]);
     check("'anything else?' is never above another line", !/تامر على شي ثاني؟\s*\n\s*\S/.test(dep.t) && !/200/.test(dep.t), JSON.stringify({ t: dep.t, g: dep.guard }));
@@ -1865,6 +1869,8 @@ try {
     check("'cancel the viewing' with none booked: said so, nobody is called", /ما في موعد محجوز/.test(none.t) && none.status === "sent", JSON.stringify({ t: none.t, s: none.status }));
     check("'بسأتأكد' reads 'بتأكد', 'بسألهم' stays", omaniWords("بسأتأكد من الفريق وبسأرد عليك، وبسألهم اليوم") === "بتأكد من الفريق وبرد عليك، وبسألهم اليوم", omaniWords("بسأتأكد من الفريق وبسأرد عليك، وبسألهم اليوم"));
     check("'المحل تجاري … لـمطعم' reads right", omaniWords("المحل تجاري في الخوض ما يصلح لـمطعم") === "المحل التجاري في الخوض ما يصلح لمطعم");
+    const bot = await chat([], "are you a bot?", [() => ({ text: "I'm AQAR's WhatsApp assistant. Are you looking to rent or buy?" })]);
+    check("'are you a bot?' gets a plain yes", /automated assistant, not a person/.test(bot.t), JSON.stringify({ t: bot.t, g: bot.guard }));
     // "لا خليها عشر": the viewing they have moves; one stays, at the new time.
     check("hours in words, as voice notes write them", viewingWish("طيب بشوفها الساعة تسع").hr === 9 && viewingWish("لا خليها عشر احسن").hr === 10 && viewingWish("make it 11").hr === 11 && viewingWish("خليها 3 غرف").hr < 0);
     const mus = (iso: string) => new Date(new Date(iso).getTime() + 4 * 3_600_000);
@@ -1875,6 +1881,15 @@ try {
     const mvo = await agentReply(mvm.contactId, mvm.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A2`, time: later.time, customer_agreed: true } }] }), () => ({ text: "تم." })]) });
     const mvs = await mine(mv.id);
     check("'no, make it ten' moves the viewing: one booking, the new time, and the reply says it", mvs.length === 1 && mvs[0].dueAt?.toISOString() === later.time && (mvo.text ?? "").includes(later.say), JSON.stringify({ t: mvo.text, n: mvs.map((x) => x.dueAt), want: later, g: mvo.guard }));
+    // "Change the time to 9" moves it back; "swap it for half past, or 6"-like words the code can't read never say the old time is booked.
+    const mv9 = await customerSays(`+9689000${String(3100 + k - 1)}`, "غير الوقت الى 9");
+    const mv9o = await agentReply(mv9.contactId, mv9.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A2`, time: nine.time, customer_agreed: true } }] }), () => ({ text: "تم." })]) });
+    const mv9s = await mine(mv.id);
+    check("'change the time to 9' moves it on the same day", mv9s.length === 1 && mv9s[0].dueAt?.toISOString() === nine.time && (mv9o.text ?? "").includes(nine.say), JSON.stringify({ t: mv9o.text, n: mv9s.map((x) => x.dueAt), want: nine, g: mv9o.guard }));
+    const mvx = await customerSays(`+9689000${String(3100 + k - 1)}`, "بدلها 10 احسن لي");
+    const mvxo = await agentReply(mvx.contactId, mvx.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A2`, time: later.time, customer_agreed: true } }] }), () => ({ text: "تم." })]) });
+    const mvxs = await mine(mv.id);
+    check("words the code does not read: the time the model understood, with the hour they wrote", mvxs.length === 1 && mvxs[0].dueAt?.toISOString() === later.time && (mvxo.text ?? "").includes(later.say), JSON.stringify({ t: mvxo.text, n: mvxs.map((x) => x.dueAt), want: later, g: mvxo.guard }));
     // "Can I change it to Monday, same time?": the day named, the hour they have, even when the model writes its call as text.
     const DAYS_AR = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
     const other = free.find((t) => mus(t.time).getUTCHours() === 10 && mus(t.time).getUTCDay() !== mus(later.time).getUTCDay())!;

@@ -3,7 +3,7 @@ import { askedNotChecked, fixWeekdays, masculine, omaniWords } from "@/lib/text"
 import { CLOCK_RULE, ONE_LISTING, listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { cancelsViewing, KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
+import { asksIfBot, cancelsViewing, KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -49,6 +49,11 @@ check("'Sunday 5 المغرب' is 17:00", eve.fits(at("2026-12-27T17:00")) && !e
 { const mine = new Date("2026-12-27T10:00:00+04:00"); // a Sunday
   check("a new day keeps the hour of the viewing they have; an hour they name wins", viewingWish("ممكن اغيره للاثنين نفس الوقت", mine).hr === 10 && viewingWish("السبت بدل الاحد", mine).wd?.[1] === 6 && viewingWish("خليها الاثنين الساعة 4", mine).hr === 16
     && viewingWish("خليها الاثنين العصر", mine).hr === -1 && viewingWish("ممكن الاثنين").hr === -1); }
+// 23 December: "change the time to 5" for a viewing at 4 was answered "booked at 4".
+check("'change the time to 5' is five o'clock; a date or a number of rooms is not", ["غير الوقت الى 5", "ممكن تغير الموعد الى ٥ بدل ٤", "change the time to 5", "can you move it to 5 please"].every((t) => viewingWish(t).hr === 17)
+  && ["move it to 28 December", "غير الموعد الى 5 يناير", "change it to 3 bedrooms", "ابا اغير الموعد"].every((t) => viewingWish(t).hr < 0), ["غير الوقت الى 5", "ممكن تغير الموعد الى ٥ بدل ٤", "change the time to 5", "can you move it to 5 please", "move it to 28 December", "غير الموعد الى 5 يناير", "change it to 3 bedrooms"].map((t) => viewingWish(t).hr));
+check("'are you a bot?' is that question; 'are you open?' and 'is this real estate?' are not", ["are you a bot?", "am I talking to a real person", "يعني أنت شخص ولا ويش وضعك ؟", "انت روبوت؟"].every(asksIfBot)
+  && !["are you open on Friday", "is this apartment real", "من أنت ؟", "انت موجود؟", "كم شخص يسكن"].some(asksIfBot));
 check("'خليها الاثنين' is Monday, not two o'clock", viewingWish("خليها الاثنين").hr === -1 && viewingWish("خليها الاثنين").wd?.[1] === 1 && viewingWish("خليها ثنتين").hr === 14);
 check("'I've checked with our team, will reply once I hear back' reads 'asked'", askedNotChecked("I've checked with our team on that and will reply here once I hear back.") === "I've asked our team about that and will reply here once I hear back."
   && askedNotChecked("I've checked with our team: pets are allowed.") === "I've checked with our team: pets are allowed.");

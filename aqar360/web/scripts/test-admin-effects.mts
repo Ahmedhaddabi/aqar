@@ -48,6 +48,10 @@ try {
   check("a price ten times too low is not taken on the model's own 'confirmed'", (await customer())?.priceOMR === 369, await customer());
   const thanks = await said([{ tool: "numbers", input: { period: "today" } }], "مشكور ما قصرت");
   check("thanks gets thanks, no figures", !!thanks && !thanks.done.length && !/\d/.test(thanks.reply), thanks);
+  // 23 December: "tell all customers we're closed on Thursday" was answered with "which listing shall I check?".
+  const news = await said([], "ارسل رسالة لكل الزباين انا مسكرين الخميس"), ads = await said([], "ارسل كل العقارات لكل الارقام اللي عندنا");
+  check("news for everybody is not answered with a listing", /أسكر مواعيد/.test(String(news?.reply)) && !/أي عقار/.test(String(news?.reply)), news?.reply);
+  check("... listings for everybody still are", /أي عقار/.test(String(ads?.reply)), ads?.reply);
   // Two orders in one message, the model stops after the first: it is asked for the rest.
   let asked2 = 0;
   const both = await adminAssistant(0, `نزل سعر ${code} 10 وخله محجوز`, { chat: (async (b: { messages: { role: string; content?: unknown }[] }) => {
