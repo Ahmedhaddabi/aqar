@@ -106,6 +106,8 @@ export const endsTrial = (t: string) => /^[\s\p{P}\p{S}]*(?:خلاص|خلصنا|
 /** Said about the agent's replies, not to it as a customer: "ما تقول كذا", "شيل القاعدة", "غير طريقتك". */
 /** "الرسالة ما مرتبة", "ردك طويل": they don't like how a reply looks or sounds. */
 export const dislikes = (t: string) => t.length < 90 && !/[؟?]/.test(t) && /(?<![\p{L}])(?:ال)?(?:رسال[ةه]|رد|ردود|جواب|كلام|[أا]سلوب|ترتيب|تنسيق)(?:ك|ه)?\s+(?:(?:ما|مو|مب|موب|غير)\s*(?:هو |هي )?(?:مرتب|منظم|منسق|واضح|زين|حلو|مفهوم|كامل|لطيف|مضبوط|صح|عجب)|(?:طويل|قصير|ناشف|جاف|بارد|ملخبط|معقد|عشوائي|ناقص|رسمي))/iu.test(t);
+/** "اعمل فيها شوية ايموجي، حط المواصفات في بولت بوينتس": how a message should look. */
+export const wantsLook = (t: string) => /(?<![\p{L}])(?:ال)?(?:[إا]يموجي(?:ز)?|سمايل(?:ات)?|بولت|نقاط|نقط|رموز)(?![\p{L}])|\b(?:emojis?|bullets?|bullet points)\b/iu.test(t) && !/[؟?]/.test(t);
 /** Said about the agent's replies, not to it as a customer. */
 export const corrects = (t: string) => teaches(t) || dislikes(t) || /(?<![\p{L}])(?:ما|لا)\s+(?:تقول|تقوله|تكتب|ترد|ترسل|تطرش|تذكر|تعرض|تسأل|تكرر|تطول)(?:ه|ها|له|لهم)?(?![\p{L}])|(?<![\p{L}])(?:شيل|احذف|امسح|عدل|غي[ّ]?ر|بد[ّ]?ل|زيد|ضيف|[أا]ضف)(?:ها|ه)?\s+(?:ال)?(?:قاعد|رد|كلم|جمل|تحي|طريق|[أا]سلوب)|(?<![\p{L}])(?:القاعد[ةه]|القواعد|ردك|ردودك|[أا]سلوبك|جوابك|كلامك)(?![\p{L}])|\b(?:don'?t|never|stop) (?:say|saying|write|send|mention|ask|repeat)|\b(?:the|your) (?:rules?|reply|replies|tone)\b/iu.test(t);
 
