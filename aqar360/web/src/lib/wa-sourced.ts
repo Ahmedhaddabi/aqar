@@ -389,11 +389,11 @@ const HELLO_THEIRS = /(سلام|مرحبا|هلا|صباح|مساء|\b(?:hi|hell
 export function asMessage(lines: Line[], by: Map<string, Source>, before: string[], ask: string): string {
   const out: string[] = [], sent = before.join("\n"), last = before.at(-1) ?? "", wantsLink = /(رابط|لينك|الموقع|تفاصيل|link|url|website|details)/i.test(ask);
   const linkOf = (c: string) => by.get(`${c}.link`)?.value;
-  const codes = lines.map((l) => l.s.some((x) => /^R\d/.test(x)) ? [] : [...new Set(sourcesOf(l, by).filter((s) => /\.(what|price|rent|rooms|size|link|t\d+)$/.test(s.id)).map((s) => s.code!))]);
+  const codes = lines.map((l) => l.s.some((x) => /^R\d/.test(x)) ? [] : [...new Set(sourcesOf(l, by).filter((s) => /\.(what|who|price|rent|rooms|size|link|t\d+)$/.test(s.id)).map((s) => s.code!))]);
   const all = lines.map((l) => filled(l, by)).join("\n"), many = new Set(codes.flat()).size > 1;
   const added = new Set<string>();
   lines.forEach((l, i) => {
-    let t = filled(l, by).replace(/[ \t]+/g, " ").trim();
+    let t = filled(l, by).replace(/[ \t]+/g, " ").replace(/(?<![\p{L}])(حوالي|تقريبًا|تقريبا|about|around|approximately) \1(?![\p{L}])/giu, "$1").trim();
     // (Sent in our last message already, and nobody asks for it: once is enough. A list of several keeps its links.)
     for (const c of codes[i]) { const u = linkOf(c); if (u && !many && !wantsLink && last.includes(u) && t.includes(u)) t = t.replace(u, "").replace(/[^\n]{0,25}[:：]\s*$/, (x) => (/(رابط|تفاصيل|link|here|details)/i.test(x) ? "" : x)).trim(); }
     if (t || !l.t.trim()) out.push(t);
