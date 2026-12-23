@@ -649,6 +649,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
   const batch = `wa${Date.now()}`;
   const lastBotText = String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
+  const NEG = /(لا |ما |مب |لاتقول|ممنوع|تجنب|don'?t|do not|never|avoid|stop)/i;
   let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false, told = false, emptied = false, undoPushed = false, restAsked = false, viewingFixed = false, viewingsSeen = "", looked = false, counted = false;
   for (let step = 0; step < 8; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: mustUse ? "required" : "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
@@ -794,9 +795,11 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) Your reply names listings, prices, sizes, rooms or links that no tool returned, so they are not real. Call our_listings (or the right tool) and answer only from its result, or say you do not have that information." });
         continue;
       }
+      // (Asked for in words but never tried as a rule: the same plain answer, not "nothing confirmed about that".)
+      if (invented && /(خصم|تخفيض|عرض خاص|مجان|discount|% ?off|\d+\s*%|free)/i.test(text) && !NEG.test(text) && /(الوكيل|للعملاء|العملاء|قول|agent|customers|tell|say)/i.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) dealRefused = true;
       if (dealRefused && !calls_made.some((c) => c.name === "add_instruction")) reply = say("ما أقدر أحفظ هالقاعدة: الوكيل ما يقول عن خصم أو عرض مو موجود في الإعلانات، لأنه بيكون كلام غير صحيح. إذا في خصم فعلًا، غيّر سعر العقار نفسه (مثلًا: «غير سعر AQ-1001 إلى 180») ويطلع للعملاء بالسعر الجديد. ما انحفظ شي.",
         "I can't save that rule: the agent never mentions a discount the listings don't have. If there really is one, change the listing's own price (e.g. \"change the price of AQ-1001 to 180\") and customers get the new price. Nothing was saved.");
-      if (invented) reply = say("ما عندي معلومة مؤكدة عن هذا من النظام. اكتب لي طلبك بشكل أوضح، أو جرّب: «اعرض العقارات المتاحة».", "I have nothing confirmed about that in the system. Tell me a bit more, or try \"show the available listings\".");
+      else if (invented) reply = say("ما عندي معلومة مؤكدة عن هذا من النظام. اكتب لي طلبك بشكل أوضح، أو جرّب: «اعرض العقارات المتاحة».", "I have nothing confirmed about that in the system. Tell me a bit more, or try \"show the available listings\".");
       // Keep the listing code in the reply so the next message ("yes, send it") still knows which listing it was.
       const codes = [...new Set(calls_made.map((c) => c.input.code).filter((c): c is string => typeof c === "string" && /^AQ-\d+$/i.test(c)).map((c) => c.toUpperCase()))]
         .filter((c) => !reply.toUpperCase().includes(c));
@@ -826,7 +829,6 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       const fromAdmin = ansWords.length ? ansWords.filter((w) => words(text).includes(w)).length / ansWords.length : 1;
       // A rule may not make the agent announce a discount, offer or percentage the listings don't have (the admin
       // changes the listing price for that). "Don't mention discounts" is fine.
-      const NEG = /(لا |ما |مب |لاتقول|ممنوع|تجنب|don'?t|do not|never|avoid|stop)/i;
       const fakeDeal = call.function.name === "add_instruction" && /(خصم|تخفيض|عرض خاص|مجان|discount|% ?off|\d+\s*%|free)/i.test(text) && !NEG.test(text);
       // A rule forcing one language on every customer ("يرد بالانجليزي بس"): the agent always answers in the customer's language.
       const LANG_RULE = /((بال)?(انجليزي|إنجليزي|انقليزي|عربي)[^.\n]{0,6}(بس|فقط))|(only|just) (in )?(english|arabic)|(english|arabic) only|(reply|respond|answer|talk)[^.\n]{0,20}in (english|arabic)\b/i;
@@ -852,7 +854,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         }
       }
       // A listing's new price is the admin's own number (or worked out by the system from it), never the model's.
-      const mine = saidNumbers([text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).slice(-3)].join(" "));
+      const mine = saidNumbers([text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).slice(-3)].join(" ")
+        .replace(/(?<![A-Za-z\d])[A-Za-z][A-Za-z\d]*-[A-Za-z]*\d+/g, " ")); // (the digits of a listing's code are not a price)
       const priceNotSaid = call.function.name === "set_listing_price" ? ["rent_price", "sale_price", "change_by", "change_pct"].map((k) => input[k]).filter((v): v is number => typeof v === "number" && v !== 0
         && !mine.some((n) => [n, n * 1000].some((x) => Math.abs(x - Math.abs(v)) < 0.0005))) : [];
       // A rule is kept in the admin's own words, so they recognise it in the list.

@@ -98,7 +98,7 @@ export async function GET(request: NextRequest) {
           return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, calls: t.calls })) };
         }
         const turns = await runConversation(sc.messages, { history: sc.history, model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
-        const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, s: t.status, photos: t.photos })), tools: turns.flatMap((t) => t.tools), calls: [] };
+        const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))), tools: t.tools, s: t.status, photos: t.photos })), tools: turns.flatMap((t) => t.tools), calls: [] };
         const failed = [...(sc.expect?.(run) ?? []), ...everyChat(run), ...(await flags(turns)).filter((f) => !((sc.id === "ft-human" || sc.id === "ft-cancel" || sc.id === "hd-reschedule" || sc.id === "re-change-mind" || sc.id === "re-foreigner") && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
         return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status, ...(t.guard?.length ? { stopped: t.guard } : {}) })) };
       } catch (error) { return { id: sc.id, error: (error as Error).message.slice(0, 300) }; }

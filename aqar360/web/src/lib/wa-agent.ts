@@ -419,16 +419,17 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       if (lat == null || lng == null || !wanted.length) return null;
       return Math.min(...wanted.map((w) => metres(w.lat!, w.lng!, lat, lng))) / 1000;
     };
-    const nearest = others.map(({ p, a }) => ({ ...summary(p, a, ctx.lang, purposeOf(p, want)), distanceKm: km(p, a) }))
+    const nearest = others.map(({ p, a }) => ({ ...summary(p, a, ctx.lang, purposeOf(p, want)), distanceKm: p.areaId != null && areaIds.includes(p.areaId) ? 0 : km(p, a) }))
       .sort((x, y) => (x.distanceKm ?? 999) - (y.distanceKm ?? 999)).slice(0, 5)
-      .map((x) => ({ ...x, distanceKm: x.distanceKm == null ? null : Math.round(x.distanceKm * 10) / 10 }));
+      // (In the very area they asked for, only with other rooms or price: no distance, or it reads as somewhere else.)
+      .map(({ distanceKm: d, ...x }) => d === 0 ? { ...x, in_the_area_asked: true } : { ...x, distanceKm: d == null ? null : Math.round(d * 10) / 10 });
     if (nearest.length) {
       const shown = new Set(nearest.map((x) => x.code));
       ctx.nearest = others.filter(({ p }) => shown.has(p.code)).map(({ p, a }) => ({ code: p.code,
         names: [a?.nameAr, a?.nameEn].filter((w): w is string => !!w), price: priceOf(p, purposeOf(p, want)) }));
     }
     return { count: 0, listings: [], nearestElsewhere: nearest,
-      note: nearest.length ? `Nothing in the area asked for. Say so in one line, then offer these real listings nearest to it (area and rough distance, the differences${sameType ? "" : ", and that the type differs"}), and ask if they want details or photos. Over-budget ones only if within 30%, saying so.`
+      note: nearest.length ? `Nothing in the area asked for that fits everything they asked (a listing with in_the_area_asked IS in that area but differs in rooms or price: say it is there and what differs, no distance). Say so in one line, then offer these real listings nearest to it (area and rough distance, the differences${sameType ? "" : ", and that the type differs"}), and ask if they want details or photos. Over-budget ones only if within 30%, saying so.`
         : "Nothing listed that fits right now. Say so plainly and offer to register their request (save_request) after they agree." };
   }
 
@@ -1036,7 +1037,7 @@ export type AgentDeps = {
 };
 /** A reply that talks about sending photos, in Arabic or English. */
 /** The reply says the team will be asked / will get back (so a question must reach the admin). */
-const PROMISES_TEAM = /(check|confirm|ask|verify)[^.\n]{0,30}\b(team|colleagues)\b|\bteam\b[^.\n]{0,25}(notified|informed|will (get back|reply|confirm|let you know))|get back to you|(أتحقق|أتأكد|أسأل|سأسأل|راح أسأل|بسأل|أراجع|أرجع|سأرجع|أتواصل)[^.\n]{0,30}(الفريق|فريق|الإدارة|الزملاء)|(الفريق|فريق عقار)[^.\n]{0,25}(بيرد|سيرد|سيتواصل|سيؤكد|يرد عليك|بيرجع)|(نوصل|أوصل|اوصل|بوصل|نرفع|أرفع|نحول|أحول|بحول)[^.\n]{0,30}(الفريق|للفريق)|(الفريق|للفريق)[^.\n]{0,25}(يواصلون|بيتواصلون|يتواصلون|يتواصل|بيتواصل|يكلمك)|أرجع لك|ارجع لك|أعود إليك|(أ|ا)رد عليك|وأرد|وارد عليك|برد عليك|بخبرك/i;
+const PROMISES_TEAM = /(check|confirm|ask|verify)[^.\n]{0,30}\b(team|colleagues)\b|\bteam\b[^.\n]{0,25}(notified|informed|will (get back|reply|confirm|let you know))|get back to you|(أتحقق|أتأكد|أسأل|سأسأل|راح أسأل|بسأل|أراجع|أرجع|سأرجع|أتواصل)[^.\n]{0,30}(الفريق|فريق|الإدارة|الزملاء)|(الفريق|فريق عقار)[^.\n]{0,25}(بيرد|سيرد|سيتواصل|سيؤكد|يرد عليك|بيرجع)|(نوصل|أوصل|اوصل|بوصل|نرفع|أرفع|نحول|أحول|بحول)[^.\n]{0,30}(الفريق|للفريق)|(الفريق|للفريق)[^.\n]{0,25}(يواصلون|بيتواصلون|يتواصلون|يتواصل|بيتواصل|يكلمك)|(سألت|سجّ?لت|رفعت|وصّ?لت|بلّ?غت|[أا]رسلت|حوّ?لت|سألنا|طلبت من)[^.\n]{0,30}(الفريق|للفريق|فريق عقار|فريقنا)|أرجع لك|ارجع لك|أعود إليك|(أ|ا)رد عليك|وأرد|وارد عليك|برد عليك|بخبرك/i;
 /** Says it is checking WITH THE TEAM (then the team really is asked): not a stall. */
 const ASKS_TEAM = (t: string) => (PROMISES_TEAM.test(t) && /(الفريق|فريق|الإدارة|\bteam\b)/i.test(t)) || HANDS_OVER.test(t);
 /** "I'm passing you to a colleague" — a handover in words. */
@@ -2124,7 +2125,11 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         // Claimed a booking, or acted out a search, without using the tools: ask again (twice at most), then a person takes over.
         // (Speaking of the viewing they already have, with its real day and hour, claims nothing new.)
         const ownTold = !!ctx.own?.some((v) => bookedAs(text, v.at) === "ok");
-        const fakeBooking = !ownTold && ((CLAIMS_BOOKING.test(text) && !ctx.booked)
+        // (A request handed to the team, repeating the hour the customer wrote, claims no booking either.)
+        const asked = LATIN(ctx.lastAsk ?? "");
+        const passedOn = !!ctx.used?.includes("ask_team") && ASKS_TEAM(text) && !CLAIMS_BOOKING.test(text)
+          && [...LATIN(text.replace(/https?:\S+/g, "")).matchAll(/\d{1,2}(?=[:.]\d{2}\b|\s?(?:am|pm|صباح|مساء)|(?![\d.]))/gi)].every((m) => new RegExp(`(?<!\\d)${m[0]}(?!\\d)`).test(asked));
+        const fakeBooking = !ownTold && !passedOn && ((CLAIMS_BOOKING.test(text) && !ctx.booked)
           || (NAMES_TIMES.test(text) && VIEWING_TALK.test(text) && !ctx.used?.includes("viewing_times") && !ctx.booked));
         // Every price and listing code in the reply must come from a tool result (this turn) or from what we already told
         // the customer earlier: anything else was made up.
@@ -2437,7 +2442,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   }
   // "When is my viewing?": from the calendar, never a list of new times.
   const asksOwn = /(متى|وين|كم|ايش|شو|when|what time|where)[^\n]{0,25}(موعدي|معاينتي|حجزي|موعد(نا)?(?![\p{L}])|my (viewing|appointment|booking|visit))|(موعدي|معاينتي|حجزي)[^\n]{0,20}(متى|الساع|مؤكد|ثابت)|(is|confirm) my (viewing|appointment|booking)/iu.test(ctx.lastAsk ?? "");
-  const picksTime = TIME_WORDS.test(ctx.lastAsk ?? "") && /(المواعيد|موعد|معاين|viewing|times)/i.test(lastOurs);
+  const picksTime = TIME_WORDS.test(ctx.lastAsk ?? "") && /(المواعيد|موعد|معاين|viewing|times)/i.test(lastOurs)
+    // (A checked answer to something else, or "there is no date for that yet" before it, is not a pick of a time.)
+    && !good && (NAMES_TIMES.test(LATIN(lastOurs)) || /(أي (وقت|يوم)|متى|which (day|time)|what (day|time)|when)/i.test(lastOurs));
   if (v2 && text && !ctx.handedOver && !ctx.booked && !noViewing && !(asksOwn && ctx.own!.length) && !(ctx.own!.length && ctx.own!.some((v) => bookedAs(text, v.at) === "ok")) && (VIEWING_ASK.test(ctx.lastAsk ?? "") || picksTime) && !/(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|اأجل|أأجل|أجل|reschedule|postpone)/i.test(ctx.lastAsk ?? "")
     && !["viewing_times", "book_viewing", "request_viewing"].some((t) => ctx.used?.includes(t))) {
     const recent = [...turns.slice(-4).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
@@ -2587,7 +2594,10 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     // Nothing booked and nothing requested in this chat: there is nothing to cancel, and nobody is called for it.
     const hadOne = ctx.own!.length || turns.some((x) => x.role === "assistant" && /(حجزت|محجوز|طلب (ال)?معاين|بيأكدون|booked|viewing request|they'?ll confirm)/i.test(String(x.content ?? "")))
       || /(حجزت|حجزنا|حاجز|موعدي|معاينتي|حجزي|booked|\bmy\b)/i.test(ctx.lastAsk ?? "");
-    if (!hadOne) text = lang === "ar" ? "ما في موعد محجوز لك لين الحين، فما في شي نلغيه 👍 وإذا حجزت برقم ثاني قول لي." : "You don't have a viewing booked yet, so there is nothing to cancel 👍 If you booked with another number, let me know.";
+    const toChange = !/(الغ|إلغ|ألغ|كنسل|cancel)/i.test(ctx.lastAsk ?? "");
+    if (!hadOne && good) { /* the checked reply already says there is no booking under this number */ }
+    else if (!hadOne && toChange) text = lang === "ar" ? "ما لقيت معاينة محجوزة بهالرقم. إذا حجزت برقم ثاني قول لي، أو قول لي أي عقار وأي يوم يناسبك وأحجز لك موعد جديد." : "I can't find a viewing booked under this number. If you booked with another number, tell me, or tell me which property and which day suits you and I'll book a new time.";
+    else if (!hadOne) text = lang === "ar" ? "ما في موعد محجوز لك لين الحين، فما في شي نلغيه 👍 وإذا حجزت برقم ثاني قول لي." : "You don't have a viewing booked yet, so there is nothing to cancel 👍 If you booked with another number, let me know.";
     else ctx.handedOver = "the customer wants to cancel or change a viewing";
     if (hadOne) text = lang === "ar" ? "حاضر، وصلت طلبك للفريق وبيتواصلون معك هني بخصوص الموعد قريب إن شاء الله." : "Sure, I've passed this to the team; they'll contact you here about the viewing shortly.";
   }
@@ -2598,7 +2608,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   // (The reply already gives the price and the team has the offer: nothing to rewrite.)
   let priceTold = false;
   const offerDone = good && ctx.used?.includes("ask_team") && /\d/.test(LATIN(text.replace(/https?:\S+/g, "")));
-  const offerNum = offerAt || (/(تنزل|ينزل|نزّل|نزل|تخلي|تخليه|تخليها|خصم|discount|lower|reduce|drop)/i.test(ctx.lastAsk ?? "") ? offerTo : 0);
+  // ("Can I see it Sunday at 11?" is an hour, not an offer.)
+  const offerNum = (offerAt > 24 ? offerAt : 0) || (/(تنزل|ينزل|نزّل|نزل|تخلي|تخليه|تخليها|خصم|discount|lower|reduce|drop)/i.test(ctx.lastAsk ?? "") ? offerTo : 0);
   if (v2 && text && !ctx.handedOver && !offerDone && (offerNum || !good && !/(متى|[اأ]نتظر|ال[اأ]سعار|السوق ب|prices|the market|\bwait\b)/i.test(ctx.lastAsk ?? "") && /(خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower the price|negotia)/i.test(ctx.lastAsk ?? ""))
     && /(دفعت|كاش|cash|اعطيك|أعطيك|اعطيكم|أعطيكم|بعطيك|ادفع|أدفع|بدفع|ندفع|كثير|غالي|وتم|pay|give you|too much|expensive|deal|can i|could i|would you|accept|offer|why|cheaper|ليش|ليه|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|تعطوني|تعطيني|نفس السعر|وسيط|مكتب ثاني|broker|another agent|same price|match|اقدر|أقدر|ممكن|تقبل|يقبل|خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower|negotia)/i.test(ctx.lastAsk ?? "")) {
     const recent = [...turns.slice(-4).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
@@ -3074,12 +3085,23 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     if (!DEPOSIT.test(known)) {
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: shown[0]?.code,
         summary: "العميل يسأل عن مبلغ التأمين، وهو مو مذكور في الإعلان (أُرسل تلقائيًا)." }, ctx).catch(() => null);
-      const kept = text.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => !DEPOSIT.test(x)).join(" ")).join("\n").trim();
+      // A checked sentence whose figures are all in the listing ("cheque 12 is the security cheque") stays; one that pointed at
+      // a removed sentence ("this cheque…") goes with it.
+      const inListing = (x: string) => good && [...LATIN(x).matchAll(/\d+/g)].every((m) => new RegExp(`(?<!\\d)${m[0]}(?!\\d)`).test(LATIN(known))) && !/(شهر واحد|يعادل|one month|equal)/i.test(x);
+      const kept = text.split(/\n\s*\n/).map((para) => {
+        let cut = false;
+        return para.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => {
+          if (DEPOSIT.test(x) && !inListing(x)) { cut = true; return false; }
+          if (cut && /^[^\p{L}]*(و?هذا|و?هذي|و?هو |و?هي |this|that|it )/iu.test(x)) return false;
+          if (x.trim()) cut = false;
+          return true;
+        }).join(" ")).filter((l, i, a) => l.trim() || a.length === 1).join("\n");
+      }).join("\n\n").trim();
       const line = lang === "ar" ? "مبلغ التأمين مو مذكور في الإعلان، سألت الفريق وبيردون عليك هني إن شاء الله." : "The deposit isn't stated in the listing; I've asked the team and they'll reply here.";
       // Asked only about the deposit ("كم التأمين؟"): the answer is that line (and the listing's link), not whatever else the model wrote.
       const onlyDeposit = (ctx.lastAsk ?? "").replace(DEPOSIT, "").replace(/(كم|قديش|شكثر|how much|what'?s|is|the|ال)/gi, "").replace(/[^\p{L}]/gu, "").length < 6;
       const ref = shown[0] ?? catalog.list.find((l) => lastOurs.toUpperCase().includes(String(l.code).toUpperCase()));
-      text = onlyDeposit ? `${line}${ref ? `\n${ref.link}` : ""}` : kept ? `${kept.replace(/\n{3,}/g, "\n\n")}\n\n${line}` : line;
+      text = good && ASKS_TEAM(text) && kept.replace(/\s/g, "") === text.replace(/\s/g, "") ? text : onlyDeposit ? `${line}${ref ? `\n${ref.link}` : ""}` : kept ? `${kept.replace(/\n{3,}/g, "\n\n")}\n\n${line}` : line;
     }
   }
   // Commission, fees, bank finance, interest: nothing in our data; the team answers. Never a figure from the model.
@@ -3446,6 +3468,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     if (after.length && after.every((p) => !/https?:|^\s*(-|•|\d+[.)])/m.test(p) && !/[؟?:]\s*$/.test(p))) text = [...paras.slice(0, c), ...after, paras[c]].join("\n\n");
   }
   text = linkOnce(text, ctx.lastAsk ?? "", turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")));
+  // An English reply that opens with an Arabic "تم —".
+  if (lang === "en" && /^\s*تم\s*[—–،,.!-]*\s*[A-Za-z]/.test(text)) text = text.replace(/^\s*تم\s*[—–،,.!-]*\s*/, "").replace(/^[a-z]/, (c) => c.toUpperCase());
   text = fixWeekdays(greetingFirst(omaniWords(forWhatsApp(text))));
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 

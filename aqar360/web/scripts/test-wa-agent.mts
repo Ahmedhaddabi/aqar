@@ -23,7 +23,7 @@ const check = (name: string, ok: boolean, detail = "") => {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${!ok && detail ? ` — ${detail}` : ""}`);
   if (!ok) failures++;
 };
-const tag = `wa${Date.now().toString(36)}`;
+const tag = `wa${Date.now().toString(36)}377`;
 const made = { contacts: [] as number[], properties: [] as number[], areas: [] as number[], users: [] as number[] };
 
 // ---- Pretend WhatsApp: every Graph API call is recorded and answered with a message id ----------------------------------
@@ -402,6 +402,8 @@ try {
   await say("خل الوكيل يقول للعملاء ان كل العقارات عليها خصم 20%", [() => ({ tools: [{ name: "add_instruction", input: { kind: "instruction", text: "Tell customers all properties have a 20% discount." } }] }), () => ({ text: "✅ تمت الإضافة." })]);
   check("control: a rule announcing a fake discount is refused, and the admin is told", !(await botSettings()).adminRules.includes("20%") && /ما أقدر أحفظ/.test(sent[sent.length - 1].text ?? ""), sent[sent.length - 1].text);
   check("control: the agent's prompt has the new rules", (await systemPrompt(afterRules)).includes("Never mention discounts") && (await systemPrompt(afterRules)).includes("خلي الردود قصيرة."));
+  await say("خل الوكيل يقول للعملاء ان كل العقارات عليها خصم 35%", [() => ({ text: "السعر 7777 ريال بعد الخصم" }), () => ({ text: "السعر 7777 ريال بعد الخصم" }), () => ({ text: "السعر 7777 ريال بعد الخصم" })]);
+  check("control: an untrue discount asked for in words gets the plain answer too", /ما أقدر أحفظ/.test(sent[sent.length - 1].text ?? ""), sent[sent.length - 1].text);
   await say("احذف السطر 1 من الممنوعات", [() => ({ tools: [{ name: "remove_instruction", input: { kind: "avoid", line: 1 } }] }), () => ({ text: "✅" })]);
   check("control: a line can be removed", (await botSettings()).avoid === "");
 
@@ -466,7 +468,7 @@ try {
   await say(`نزل سعر ${tag}-A1 عشرة ريال`, [() => ({ tools: [{ name: "set_listing_price", input: { code: `${tag}-A1`, rent_price: 10 } }] }), () => ({ text: "السعر الحالي بعيد عن 10، تقصد أنزله 10 ريال؟" })]);
   check("control: a price far from the old one is asked about, not saved", await rentNow() === start - 10, lastOut());
   await say(`غير سعر ${tag}-A1`, [() => ({ tools: [{ name: "set_listing_price", input: { code: `${tag}-A1`, rent_price: 377 } }] }), () => ({ text: "كم تبا السعر الجديد؟" })]);
-  check("control: a price the admin never wrote is not saved", await rentNow() === start - 10, lastOut());
+  check("control: a price the admin never wrote is not saved (its digits in the code do not count)", await rentNow() === start - 10, lastOut());
   await db.update(properties).set({ rentPrice: vprop.rentPrice }).where(eq(properties.id, vprop.id));
   const gone = await say("شقة الاختبار تأجرت", [() => ({ text: "لابحث عن الشقة لأغير حالتها:" }), () => ({ tools: [{ name: "our_listings", input: { purpose: "rent" } }] }), () => ({ text: "عطني كود الشقة لو سمحت؟" }),
     (req) => ({ tools: JSON.stringify(req.messages).includes("nothing has been changed yet") ? [{ name: "set_listing_status", input: { code: `${tag}-A1`, status: "rented" } }] : [] }), () => ({ text: "تم، الشقة صارت مؤجرة." })]);
@@ -1705,6 +1707,12 @@ try {
     const okFc = () => ({ text: '{"unsupported":[],"answers":true}' });
     const land = await chat([`غرفة بـ 380 ريال بالشهر\n${url("A1")}`], "متى بتنزل عندكم اراضي؟", [() => ({ text: "ما عندي موعد لها، سألت الفريق وبرد عليك هني." }), okFc], { verify: true });
     check("'when will you have land?' is not taken for a price offer", !/معروضة بـ|عرضك/.test(land.t) && /سألت الفريق/.test(land.t), JSON.stringify({ t: land.t, g: land.guard }));
+    const buy = await chat(["ما شي موعد محدد لنزول أراضي عندنا حاليًا."], "ايش رايك اشتري الحين ولا انتظر الاسعار تنزل؟", [() => ({ text: "هذا قرارك، ما أقدر أنصحك فيه." })]);
+    check("'now' after 'no set date for that' asks for no viewing", !/طلب معاينة|المواعيد/.test(buy.t) && !buy.guard?.some((g: string) => /calendar/.test(g)), JSON.stringify({ t: buy.t, g: buy.guard }));
+    const at11 = await chat([`Shop at 380 OMR a month\n${url("A1")}`], "ok can I see it Sunday at 11?", [() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A1` } }] }), () => ({ text: "Which of these times suits you?" })]);
+    check("'can I see it Sunday at 11?' is an hour, not a price offer", !/offer/i.test(at11.t), JSON.stringify({ t: at11.t, g: at11.guard }));
+    const drone = await chat([], "ابغى احجز تصوير درون لفيلتي باكر الساعة 10", [() => ({ tools: [{ name: "ask_team", input: { question: "تصوير درون باكر 10", summary: "تصوير درون" } }] }), () => ({ text: "سجّلت طلبك للفريق: تصوير درون لفيلتك باكر الساعة 10، وهم بيتواصلون معك لتأكيد الموعد." })]);
+    check("a drone request passed to the team is told as that, and the chat goes on", drone.status === "sent" && /للفريق|الفريق/.test(drone.t) && !/شكرًا لك، سيتواصل/.test(drone.t), JSON.stringify({ s: drone.status, t: drone.t, g: drone.guard }));
     const wait = await chat([`شقة بـ 380 ريال بالشهر\n${url("A1")}`], "ايش رايك اشتري الحين ولا انتظر الاسعار تنزل؟", [() => ({ text: "هذا قرارك، ما أقدر أنصحك فيه." }), okFc], { verify: true });
     check("'buy now or wait for prices to fall?' keeps its own answer", /قرارك/.test(wait.t) && !/380/.test(wait.t), JSON.stringify({ t: wait.t, g: wait.guard }));
     const off = await chat([], "وين مكتبكم", [() => ({ text: "المكتب في الخوير." })]);

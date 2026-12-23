@@ -1,7 +1,7 @@
 // Test scenarios for the WhatsApp agent with the REAL AI model and the live listings, sending nothing on WhatsApp:
 // each scenario is a pretend customer (a temporary contact, deleted afterwards) whose messages go through the agent in
 // dry-run mode, and each reply is checked against AQAR's rules. Run from Admin → WhatsApp → Test the agent.
-import { and, eq, inArray, like, sql } from "drizzle-orm";
+import { and, eq, inArray, like, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { activities, agentQuestions, auditLog, contacts, notifications, properties, requests as crmRequests, settings, waBot, waMessages } from "@/db/schema";
@@ -98,6 +98,7 @@ export async function runConversation(messages: string[], opts: { /** what was s
     }
     return turns;
   } finally {
+    await cleanLog(c.id);
     await db.delete(notifications).where(like(notifications.href, `/admin/whatsapp/${c.id}%`));
     const qs = await db.select({ id: agentQuestions.id }).from(agentQuestions).where(eq(agentQuestions.contactId, c.id));
     for (const x of qs) await db.delete(notifications).where(like(notifications.key, `wa_q:${x.id}:%`));
@@ -109,9 +110,17 @@ export async function runConversation(messages: string[], opts: { /** what was s
     await db.delete(crmRequests).where(eq(crmRequests.contactId, c.id));
     await db.delete(waBot).where(eq(waBot.contactId, c.id));
     await db.delete(waMessages).where(eq(waMessages.contactId, c.id));
-    await db.delete(auditLog).where(and(eq(auditLog.entity, "contact"), eq(auditLog.entityId, String(c.id)))); // a test chat is not a change anyone made
     await db.delete(contacts).where(eq(contacts.id, c.id));
   }
+}
+
+/** A test chat is not a change anyone made: its lines in the change log go too (its requests and viewings are named there by id). */
+async function cleanLog(contactId: number) {
+  const reqs = (await db.select({ id: crmRequests.id }).from(crmRequests).where(eq(crmRequests.contactId, contactId))).map((x) => String(x.id));
+  const acts = (await db.select({ id: activities.id }).from(activities).where(eq(activities.contactId, contactId))).map((x) => String(x.id));
+  await db.delete(auditLog).where(or(and(eq(auditLog.entity, "contact"), eq(auditLog.entityId, String(contactId))),
+    reqs.length ? and(eq(auditLog.entity, "request"), inArray(auditLog.entityId, reqs)) : undefined,
+    acts.length ? inArray(sql<string>`${auditLog.data}->>'activityId'`, acts) : undefined));
 }
 
 /** The admin's control chat with the real model; changes (rules, prices, calendar, sending) are simulated, never made. */
@@ -151,8 +160,8 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
     }
     return turns;
   } finally {
+    await cleanLog(c.id);
     await db.delete(waMessages).where(eq(waMessages.contactId, c.id));
-    await db.delete(auditLog).where(and(eq(auditLog.entity, "contact"), eq(auditLog.entityId, String(c.id)))); // a test chat is not a change anyone made
     await db.delete(contacts).where(eq(contacts.id, c.id));
   }
 }
@@ -191,13 +200,13 @@ async function runOne(sc: Scenario, n: number, chat?: AgentDeps["chat"]): Promis
   } catch (error) {
     return { id: sc.id, title: sc.title, turns, checks: [], ok: false, error: (error as Error).message.slice(0, 300) };
   } finally {
+    await cleanLog(c.id);
     await db.delete(notifications).where(like(notifications.href, `/admin/whatsapp/${c.id}%`));
     const qs = await db.select({ id: agentQuestions.id }).from(agentQuestions).where(eq(agentQuestions.contactId, c.id));
     for (const x of qs) await db.delete(notifications).where(like(notifications.key, `wa_q:${x.id}:%`));
     await db.delete(activities).where(eq(activities.contactId, c.id));
     await db.delete(waBot).where(eq(waBot.contactId, c.id));
     await db.delete(waMessages).where(eq(waMessages.contactId, c.id));
-    await db.delete(auditLog).where(and(eq(auditLog.entity, "contact"), eq(auditLog.entityId, String(c.id)))); // a test chat is not a change anyone made
     await db.delete(contacts).where(eq(contacts.id, c.id));
   }
 }
