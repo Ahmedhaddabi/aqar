@@ -52,6 +52,9 @@ check("'Sunday 5 المغرب' is 17:00", eve.fits(at("2026-12-27T17:00")) && !e
 // 23 December: "change the time to 5" for a viewing at 4 was answered "booked at 4".
 check("'change the time to 5' is five o'clock; a date or a number of rooms is not", ["غير الوقت الى 5", "ممكن تغير الموعد الى ٥ بدل ٤", "change the time to 5", "can you move it to 5 please"].every((t) => viewingWish(t).hr === 17)
   && ["move it to 28 December", "غير الموعد الى 5 يناير", "change it to 3 bedrooms", "ابا اغير الموعد"].every((t) => viewingWish(t).hr < 0), ["غير الوقت الى 5", "ممكن تغير الموعد الى ٥ بدل ٤", "change the time to 5", "can you move it to 5 please", "move it to 28 December", "غير الموعد الى 5 يناير", "change it to 3 bedrooms"].map((t) => viewingWish(t).hr));
+// 23 December: "can I see the flat and the room on the same day" was answered "nothing is free today".
+check("'the same day' is not today", viewingWish("ممكن اشوف الشقة والغرفة بنفس اليوم").rel === -1 && viewingWish("can I see both on the same day").rel === -1 && viewingWish("اليوم الثاني يناسبني").rel === -1 && viewingWish("ابا اشوفها اليوم").rel === 0 && viewingWish("today please").rel === 0);
+check("نجوف is said نشوف, تجويف and الجوف stay", omaniWords("ونجوف لك حل") === "ونشوف لك حل" && omaniWords("في الجوف تجويف") === "في الجوف تجويف", omaniWords("ونجوف لك حل"));
 check("'are you a bot?' is that question; 'are you open?' and 'is this real estate?' are not", ["are you a bot?", "am I talking to a real person", "يعني أنت شخص ولا ويش وضعك ؟", "انت روبوت؟"].every(asksIfBot)
   && !["are you open on Friday", "is this apartment real", "من أنت ؟", "انت موجود؟", "كم شخص يسكن"].some(asksIfBot));
 check("'خليها الاثنين' is Monday, not two o'clock", viewingWish("خليها الاثنين").hr === -1 && viewingWish("خليها الاثنين").wd?.[1] === 1 && viewingWish("خليها ثنتين").hr === 14);

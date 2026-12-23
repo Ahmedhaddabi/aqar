@@ -19,7 +19,7 @@ import { siteContact } from "./public-data";
 import { uploadImage } from "./storage";
 import { integrationConfig } from "./integrations";
 import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBlock, viewingRules } from "./viewings";
-import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, leaveNote, madeUpFact, openRouterChat, relayAnswer, toolCallInText, withoutFault } from "./wa-agent";
+import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, leaveNote, madeUpFact, openRouterChat, relayAnswer, setPaused, toolCallInText, withoutFault } from "./wa-agent";
 import { forgetAnswer, fullAnswer, keepAnswer, savedAnswers } from "./wa-agent-memory";
 import { refreshSite } from "./plans";
 import { changeLog } from "./change-log";
@@ -126,6 +126,8 @@ const TOOLS: Tool[] = [
     parameters: obj({ customer: { type: "string" }, code: { type: "string" }, time: { type: "string", description: "YYYY-MM-DD HH:MM" }, tell_customer: { type: "boolean" } }, ["customer", "code", "time"]) },
   { name: "message_customer", description: "Send one customer a WhatsApp message the admin dictates ('tell Ahmed the flat is still available', 'خبر سالم …'). Not for a waiting question of theirs (answer_question), a booking (book_viewing, move_viewing) or a listing sent to all who match (send_listing).",
     parameters: obj({ customer: { type: "string", description: "their name as saved, or phone number" }, text: { type: "string", description: "the message to the customer in the admin's meaning and nothing added, in the language the customer writes in" } }, ["customer", "text"]) },
+  { name: "pause_customer", description: "Stop the customer agent in ONE customer's chat (a person of the team answers them), or start it again there. For 'stop answering Ahmed', 'خل محادثة سالم علي أنا'. All chats: set_agent.",
+    parameters: obj({ customer: { type: "string", description: "their name as saved, or phone number" }, agent_answers: { type: "boolean", description: "false = stop in this chat, true = start again" } }, ["customer", "agent_answers"]) },
   { name: "close_times", description: "Stop anyone booking viewings between two times (Muscat, 'YYYY-MM-DD HH:MM'). Existing viewings in that time are listed, not cancelled. For one property only ('close the flat's viewings tomorrow') give its code; without code it is every property.",
     parameters: obj({ code: { type: "string", description: "only when the admin means one property: its code, e.g. AQ-1001" }, from: { type: "string" }, to: { type: "string" }, note: { type: "string" } }, ["from", "to"]) },
   { name: "list_closed_times", description: "The normal viewing hours and days, and the times closed for booking, numbered.", parameters: obj({}) },
@@ -454,6 +456,18 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     if (!result.ok) return { error: `Not sent: WhatsApp refused it (${result.error}).` };
     await audit("wa_admin_customer_messaged", "contact", chat.id, { customer: c.name, text: text.slice(0, 300) });
     return { ok: true, customer: c.name, sent_exactly: text };
+  }
+  if (name === "pause_customer") {
+    const people = await customersNamed(String(input.customer ?? "").trim()), answers = input.agent_answers === true;
+    if (typeof input.agent_answers !== "boolean") return { error: "Not changed: say whether the agent should stop or answer in that chat." };
+    if (!people.length) return { error: `Not changed: no customer saved as "${String(input.customer ?? "")}". A name may be saved in other letters (احمد = Ahmed): try that once, else ask the admin for the customer's phone number.` };
+    if (people.length > 1) return { error: "Not changed: several customers have that name. Ask the admin which one.", customers: people.map((c) => ({ name: c.name, phone: c.phone })) };
+    // (One person can be saved twice under one number: every chat of theirs.)
+    const same = people[0].phone ? await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.phone, people[0].phone)) : [];
+    if (!same.length) return { error: `Not changed: no phone number is saved for ${people[0].name}.` };
+    for (const c of same) await setPaused(c.id, !answers, answers ? null : "staff_paused");
+    await audit(answers ? "wa_admin_chat_resumed" : "wa_admin_chat_paused", "contact", same[0].id, { customer: people[0].name });
+    return { ok: true, customer: people[0].name, agent_in_this_chat: answers ? "answers again" : "stopped until the admin starts it again; new messages there wait for a person", other_chats: "as before" };
   }
   if (name === "move_viewing") {
     const row = await viewingRow(Number(input.viewing_id));
@@ -835,9 +849,10 @@ const WRITE_INTENT: Record<string, RegExp> = {
   add_photos: /(صور|تصوير|photo|pic|image)/i,
   edit_photos: /(صور|غلاف|photo|pic|image|cover)/i,
   create_listing: /(جديد|جديدة|ضيف|أضف|اضف|نزل|سجل|عقار|إعلان|اعلان|new|add|draft|listing)/i,
-  add_instruction: /(قول|تقول|يقول|قل|لا تذكر|ما تذكر|تذكر|خل الوكيل|خلي الوكيل|قاعدة|قاعده|اسلوب|أسلوب|ممنوع|تكلم|يتكلم|رد|يرد|رسمي|مختصر|كن|خلك|rule|say|mention|tell|speak|tone|reply|never|always|avoid|don'?t)/i,
+  add_instruction: /([أا]حفظ|يخبر|قول|تقول|يقول|قل|لا تذكر|ما تذكر|تذكر|خل الوكيل|خلي الوكيل|قاعدة|قاعده|اسلوب|أسلوب|ممنوع|تكلم|يتكلم|رد|يرد|رسمي|مختصر|كن|خلك|rule|say|mention|tell|speak|tone|reply|never|always|avoid|don'?t)/i,
   remove_instruction: /(احذف|حذف|شيل|امسح|الغ|ألغ|remove|delete)/i,
   set_agent: /(وقف|أوقف|اوقف|شغل|شغّل|طف|اطفي|سكر الوكيل|الوكيل|البوت|stop|start|pause|resume|turn|\bon\b|\boff\b|agent|bot)/i,
+  pause_customer: /(وق[ّ]?ف|[أا]وقف|شغ[ّ]?ل|رج[ّ]?ع|خل[ّ]?|لا ترد|ما ترد|لا يرد|ما يرد|يرد|\b(stop|pause|resume|start|don'?t|let|leave|agent|answer)\b)/iu,
   close_times: /(وق[ّ]?ف|أوقف|اوقف|stop|pause|سكر|اقفل|أقفل|قفل|اغلق|أغلق|سد|لا تسمح|ما تسمح|ما ابا حجز|block|close|no booking)/i,
   reopen_times: /(افتح|فتح|رجع|الغ|ألغ|open|reopen|unblock)/i,
   set_viewing_hours: /(ساعات|ساعة|الساعه|من\s*\d|الى\s*\d|إلى\s*\d|hours|from\s*\d|to\s*\d)/i,
@@ -866,7 +881,7 @@ function daysNamed(text: string, now = new Date()): ((due: Date) => boolean)[] {
   const wd = (d: Date) => new Date(d.getTime() + OFFSET).getUTCDay();
   const DAYS = [/(ال[أا]حد|\bsunday)/i, /(ال[إا]ثنين|\bmonday)/i, /(الثلاثاء|\btuesday)/i, /(ال[أا]ربعاء|\bwednesday)/i, /(الخميس|\bthursday)/i, /(الجمع[ةه]|\bfriday)/i, /(السبت|\bsaturday)/i];
   return [...DAYS.flatMap((re, i) => (re.test(text) ? [(due: Date) => wd(due) === i] : [])),
-    ...(/(?<![\p{L}])(اليوم|today|tonight)(?![\p{L}])/iu.test(text) ? [(due: Date) => muscatDay(due) === muscatDay(now)] : []),
+    ...(/(?<![\p{L}])(?<!(نفس|same)\s)(اليوم|today|tonight)(?![\p{L}])/iu.test(text) ? [(due: Date) => muscatDay(due) === muscatDay(now)] : []),
     ...(/(?<![\p{L}])(بكر[ةه]|باكر|tomorrow)(?![\p{L}])/iu.test(text) ? [(due: Date) => muscatDay(due) === muscatDay(new Date(now.getTime() + 86_400_000))] : [])];
 }
 /** "Cancel Saturday's viewing" while the only viewing is on Thursday: that one is not what they meant. Gives what to say instead. */
@@ -885,7 +900,7 @@ export const CLOCK_RULE = (t: string) => /((لا|ما)\s*[تي]رد|وقف (ال
   && /(الساع[ةه]\s*\d|(بعد|قبل|من)\s*(ال)?(ساع[ةه]\s*)?[\d٠-٩]{1,2}(?!\s*(ر|عق|سؤ|رس))|بالليل|الليل|منتصف الليل|\b(after|before|from)\s+\d{1,2}\b|\d\s*(am|pm)\b|at night|midnight)/iu.test(t);
 export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || WRITE_INTENT[tool].test(request)
   || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
-export const WRITES = ["message_customer", "book_viewing", "add_photos", "edit_photos", "set_website_contact", "set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
+export const WRITES = ["message_customer", "pause_customer", "book_viewing", "add_photos", "edit_photos", "set_website_contact", "set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
 const ASKS = /([؟?]|^\s*[اأ]ي\s+(ال)?(عقار|[اأإ]علان|شق|فيل|محل|غرف|واحد|وحد|باق|عميل|زبون|يوم)|(?<![\p{L}])[وف]?(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
 const NO = /^\s*(لا|لأ|خلاص|مو الحين|no|nope|never mind|leave it)(?![\p{L}])/iu;
 const NEW_ASK = /^\s*(ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|اعرض|وريني|ارسل|أرسل|عطني|أعطني|اعطني|i want|i need|show|send|give|list)(?![\p{L}])/iu;
@@ -917,6 +932,22 @@ export function adminLang(text: string, history: { role: string; content?: unkno
 const SMALL_TALK = /^[\s\p{P}\p{Emoji}]*((السلام عليكم|سلام|وعليكم السلام|هلا( والله)?|مرحبا|اهلا|أهلا|صباح (الخير|النور)|مساء (الخير|النور)|كيف (الحال|حالك)|شكرا|شكرًا|مشكور|تسلم|يعطيك العافية|الله يعافيك|اوكي|أوكي|تمام|زين|ممتاز|نعم|ايه|إيه|اي|لا|لأ|خلاص|hi|hello|hey|good (morning|evening|afternoon)|thanks?( you)?|ok(ay)?|great|perfect|yes|no|nope)[\s\p{P}\p{Emoji}]*)+$/iu;
 const latinDigits = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 const YES = /^(\s*)(اي|إي|ايه|إيه|ايوه|أيوه|نعم|اوكي|أوكي|تمام|يلا|اوك|ok|okay|yes|yep|sure|go ahead|صح|أكيد|اكيد|مؤكد)(?![\p{L}])/iu;
+/** "اي" to our own offer ("تبا أسكر الخميس؟"): what we offered is what they order. The offer is the line that asks. */
+export const offerTaken = (text: string, lastBot: string) => (YES.test(text) && text.trim().length <= 30 && !NO.test(text.replace(YES, "")) ? lastBot.split("\n").filter((l) => /[؟?]/.test(l)).at(-1) ?? "" : "");
+/** An answer with no subject ("جاوب العميل نعم مسموح"): the question is not in it, so it must be one we just showed them. */
+export function answersNothingNamed(text: string, question: string, context: string) {
+  const rest = text.replace(/(?<![\p{L}])[وف]?([أا]?جاوب|[أا]?رد|قول|خبر|بلغ)(ه|ها|هم|له|لها|لهم|وا)?(?![\p{L}])|(?<![\p{L}])(ال|لل)?(عميل|زبون|عليه|على|حق|إن[هاه]?|ان[هاه]?)(?![\p{L}])|\b(tell|answer|reply|to|the|customer|client|him|her|them|that|it'?s|is)\b/giu, " ")
+    .replace(/(?<![\p{L}])(نعم|[إا]ي|[إا]يه|لا|[أا]كيد|مسموح[ةه]?|ممنوع[ةه]?|عادي|ممكن|يصير|ما يصير|موجود[ةه]?|متوفر[ةه]?|ما في|ما شي|مو|ما|yes|no|not|sure|allowed|ok(ay)?|fine|available|possible|can|can't)(?![\p{L}])/giu, " ").replace(/[^\p{L}\p{N}]+/gu, "");
+  if (rest) return false;
+  const stem = (w: string) => w.replace(/^(و|ف)?(بال|لل|ال|ب|ل)/, "").replace(/(ات|ية|ة|ه|s)$/, ""), list = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 3).map(stem);
+  const said = new Set(list(context)), own = new Set(list(text));
+  return !list(question).some((w) => w.length > 2 && !own.has(w) && !/^(مسموح|ممكن|يوجد|عميل|عقار|allow|customer)/.test(w) && said.has(w));
+}
+const LANG_RULE = /((بال)?(انجليزي|إنجليزي|انقليزي|عربي)[^.\n]{0,6}(بس|فقط))|(only|just) (in )?(english|arabic)|(english|arabic) only|(reply|respond|answer|talk)[^.\n]{0,20}in (english|arabic)\b/i;
+const MONTH = "(?:يناير|فبراير|مارس|[أا]بريل|مايو|يونيو|يوليو|[أا]غسطس|سبتمبر|[أا]كتوبر|نوفمبر|ديسمبر)", NEXT = "(?:الجاي|الياي|القادم|القادمة|الجاية|الجديدة?|الثاني)";
+/** "Make it 210 from 1 January": a day to come. Changes happen at once, so this one can't be done as asked. */
+export const fromLater = (t: string) => new RegExp(`(?<![\\p{L}])(?:من|بداي[ةه]|ابتداء[اً]*\\s+من|اعتبار[اً]*\\s+من)\\s+(?:يوم\\s+|بداي[ةه]\\s+)?(?:(?:[أا]ول|واحد|تاريخ|\\d{1,2})\\s*[/-]?\\s*)?(?:بكر[ةه]|باكر|${MONTH}|شهر\\s*\\d|(?:ال)?(?:شهر|[أا]سبوع|سن[ةه])\\s*${NEXT}|(?:ال)(?:[أا]حد|[إا]ثنين|ثلاثاء|[أا]ربعاء|خميس|جمع[ةه]|سبت)|\\d{1,2}\\s*[/-]\\s*\\d{1,2})`, "iu").test(latinDigits(t))
+  || /\b(from|starting|starts?|as of|effective|beginning)\s+(on\s+)?(the\s+)?(\d{1,2}(st|nd|rd|th)?\s+(of\s+)?|first\s+(of\s+)?)?(tomorrow|next\s+(week|month|year)|jan|feb|mar(ch)?\b|apr|may\b|jun|jul|aug|sep|oct|nov|dec|(sun|mon|tues|wednes|thurs|fri|satur)day)/i.test(t);
 /** One message to every number we have. */
 const NEWS = /(مسكر|مغلق|نسكر|بنسكر|مقفل|إجازة|اجازة|عطلة|دوام|closed|holiday|day off|working hours|opening hours)/iu;
 const MASS_SEND = /(?<![\p{L}])(و)?([اأ]رسل|رس[ّ]?ل|ابعث|طر[ّ]?ش)[^\n]{0,40}(كل|جميع)\s*(ال|لل)?([اأ]رقام|عملاء|زباين|زبائن|ناس|جهات)|\b(send|broadcast|message)\b[^\n]{0,40}\b(all|every)\s*(the |our |my )?(numbers?|customers?|contacts?|clients?|people|one)\b/iu;
@@ -934,6 +965,7 @@ export function doneText(calls: { name: string; input: Record<string, unknown> }
     if (name === "set_listing_status") { const w = STATUS_WORD[String(i.status ?? "")]; return ar ? `${code} صار ${w?.[0] ?? i.status}` : `${code} is now ${w?.[1] ?? i.status}`; }
     if (name === "edit_listing") return ar ? `تعدل إعلان ${code}` : `the listing ${code} was edited`;
     if (name === "message_customer") return ar ? "انرسلت الرسالة للعميل" : "the message went to the customer";
+    if (name === "pause_customer") return ar ? "تغير رد الوكيل في محادثة العميل" : "the agent was changed in that customer's chat";
     if (name === "edit_photos") return ar ? `تعدلت صور ${code}` : `the photos of ${code} were changed`;
     if (name === "add_photos") return ar ? `انضافت الصور إلى ${code}` : `the photos were added to ${code}`;
     if (name === "add_instruction") return ar ? "انضافت القاعدة" : "the rule was added";
@@ -987,7 +1019,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - What they ask for is already so ("الشقة رجعت فاضية" and it already shows as available): say that in one line, name the listing, change nothing. When only one of our listings is of the kind they name, it is that one: never ask which.
 - Before you say a policy, answer or refund rule is not written or not kept, look in saved_answers.
 - Several people can be admin, each from their own number. Admin numbers are added or removed only in the CRM by a signed-in manager: WhatsApp page, Agent settings, Admin WhatsApp numbers. If asked to add or remove one here, say that.
-- The agent answers every customer in the customer's own language: a fixed rule with no switch for it here or in the CRM. The company name on the website is part of its design: it can't be changed from here; the name on invoices is in the CRM, Settings. Never send the admin to a page or a setting you were not told about here.
+- The agent answers every customer in the customer's own language: a fixed rule with no switch for it here or in the CRM. The company name on the website is part of its design: say first that it can't be changed from here or the CRM; only the name on invoices can be, in the CRM, Settings. Never send the admin to a page or a setting you were not told about here.
 - The agent's fixed safety rules (no invented listings or prices, privacy, language) cannot be changed from here; say so if asked.
 - If a tool doesn't give exactly what was asked (e.g. how many customers asked about one listing), say first that you don't have that figure, then give what you do have, labelled as what it is.
 - Sending a listing to customers: if the admin names it by type or area, find its code yourself with our_listings (never ask the admin for the code), then call matching_customers straight away in the same turn (never ask whether to look for them), show the names, and only call send_listing with admin_confirmed true after the admin answers yes. Never send without that yes. The listing code is in your earlier messages: a "yes" refers to it (call matching_customers again if needed). If nobody fits, say plainly that no waiting customer matches, so nothing is sent.
@@ -1008,6 +1040,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
   const batch = `wa${Date.now()}`;
   const lastBotText = String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
+  const taken = offerTaken(text, lastBotText);
   let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false, told = false, emptied = false, undoPushed = false, restAsked = false, viewingFixed = false, viewingsSeen = "", looked = false, counted = false;
   for (let step = 0; step < 8; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: mustUse ? "required" : "auto", max_tokens: 2500 /* thinking counts too: with 800 some replies came back empty */, temperature: 0.2, provider: { require_parameters: true } });
@@ -1134,7 +1167,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // ("Who changed the statuses today?" answered from the change log speaks of changes, and claims none.)
       const readsLog = calls_made.some((c) => c.name === "recent_changes") && ASKS.test(request);
       // ("Which listing has the most views?": a question about something else is no change, whatever verbs the answer uses.)
-      const onlyAsks = (ASKS.test(request) || (/^\s*(show|list|give me|tell me|send me the|[اأ]عرض(?!ه)|ور[ّ]?ي(ني|نا)|عط(ني|نا)|شوف|ابا [اأ]شوف|ابغى [اأ]شوف)(?![\p{L}])/iu.test(request) && calls_made.every((c) => ADMIN_READS.has(c.name)))) && !orderGiven(request) && calls_made.length > 0 && !/(غي[ّ]?ر|عد[ّ]?ل|نقل|[اأإ]لغ|[اأ]رسل|حذف|شيل|وقف|\b(chang|mov|cancel|sen[dt]|updat|delet|remov|stop))/iu.test(request);
+      const onlyAsks = (ASKS.test(request) || /^\s*(did|does|do|is|are|was|were|has|have|can i|any(one|body)?)\b|^\s*(حد|[أا]حد|في [أا]حد|فيه [أا]حد)(?![\p{L}])/iu.test(request) || (/^\s*(show|list|give me|tell me|send me the|[اأ]عرض(?!ه)|ور[ّ]?ي(ني|نا)|عط(ني|نا)|شوف|ابا [اأ]شوف|ابغى [اأ]شوف)(?![\p{L}])/iu.test(request) && calls_made.every((c) => ADMIN_READS.has(c.name)))) && !orderGiven(request) && calls_made.length > 0 && !/(غي[ّ]?ر|عد[ّ]?ل|نقل|[اأإ]لغ|[اأ]رسل|حذف|شيل|وقف|\b(chang|mov|cancel|sen[dt]|updat|delet|remov|stop))/iu.test(request);
       if (claimsChange && !readsLog && !onlyAsks && !wrote && !dealRefused && !failedTool && !/(مشكلة|خطأ|ما تم|لم يتم|ما قدرت|لم أستطع|not done|couldn'?t|could not|\?|؟)/i.test(reply)) {
         if (!fakeFixed) {
           fakeFixed = true;
@@ -1142,7 +1175,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
           continue;
         }
         reply = PLAN_TALK.test(request) ? say("ما تم التغيير، ما قدرت أنفذه. اكتب لي الباقة والغرض والمدة، مثلًا: «غير سعر الباقة الأساسية للبيع 30 يوم إلى 300».", "Nothing was changed. Tell me the package, sale or rent, and the days, e.g. \"set the Basic package for sale, 30 days, to 300\".")
-          : say("ما تم التغيير، ما قدرت أنفذه من هنا. جرب تكتب الطلب مع رمز العقار، مثلًا: «غير سعر AQ-1001 إلى 220».", "Nothing was changed. Try it with the listing code, e.g. \"change the price of AQ-1001 to 220\".");
+          : ONE_LISTING(request) || /(سعر|price|عقار|listing)/i.test(request) ? say("ما تم التغيير، ما قدرت أنفذه من هنا. جرب تكتب الطلب مع رمز العقار، مثلًا: «غير سعر AQ-1001 إلى 220».", "Nothing was changed. Try it with the listing code, e.g. \"change the price of AQ-1001 to 220\".")
+          : say("ما تم التغيير، ما قدرت أنفذه. قول لي بالضبط ايش تبا أغير وأسويه لك، وإذا ما ينفع من هنا بقول لك.", "Nothing was changed. Tell me exactly what to change and I'll do it, or tell you if it can't be done from here.");
       }
       // Asked for a clear action and answered without doing it ("سيتم تغيير…، هل تريد…؟", "I'll look for them first"):
       // push once to really do it with the tool.
@@ -1173,6 +1207,9 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       if (invented && announcesDeal(text) && /(الوكيل|للعملاء|العملاء|قول|agent|customers|tell|say)/i.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) dealRefused = true;
       if (dealRefused && !calls_made.some((c) => c.name === "add_instruction")) reply = say("ما أقدر أحفظ هالقاعدة: الوكيل ما يقول عن خصم أو عرض مو موجود في الإعلانات، لأنه بيكون كلام غير صحيح. إذا في خصم فعلًا، غيّر سعر العقار نفسه (مثلًا: «غير سعر AQ-1001 إلى 180») ويطلع للعملاء بالسعر الجديد. ما انحفظ شي.",
         "I can't save that rule: the agent never mentions a discount the listings don't have. If there really is one, change the listing's own price (e.g. \"change the price of AQ-1001 to 180\") and customers get the new price. Nothing was saved.");
+      // One language for every customer: a fixed rule, whatever the model wrote about it.
+      else if (LANG_RULE.test(text) && !ASKS.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) reply = say("هذي ما تتغير: الوكيل يرد على كل عميل بلغته، العربي بالعربي والإنجليزي بالإنجليزي. ما تغير شي.",
+        "That can't be changed: the agent answers each customer in their own language, Arabic in Arabic and English in English. Nothing was changed.");
       // News for everybody ("we are closed on Thursday") is no listing: what can be done with it instead.
       else if (MASS_SEND.test(text) && NEWS.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) reply = say("ما أقدر أرسل رسالة لكل الزبائن مرة وحدة. اللي أقدر عليه: أسكر مواعيد المعاينة في ذاك اليوم، وأحفظ للوكيل يخبر كل من يراسلنا. تباني أسويهن؟",
         "I can't message every customer at once. What I can do: close the viewing times for that day, and save it so the agent tells everyone who writes to us. Shall I do both?");
@@ -1214,12 +1251,12 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // changes the listing price for that). "Don't mention discounts" is fine.
       const fakeDeal = call.function.name === "add_instruction" && announcesDeal(text);
       // A rule forcing one language on every customer ("يرد بالانجليزي بس"): the agent always answers in the customer's language.
-      const LANG_RULE = /((بال)?(انجليزي|إنجليزي|انقليزي|عربي)[^.\n]{0,6}(بس|فقط))|(only|just) (in )?(english|arabic)|(english|arabic) only|(reply|respond|answer|talk)[^.\n]{0,20}in (english|arabic)\b/i;
       const langRule = call.function.name === "add_instruction" && (LANG_RULE.test(text) || LANG_RULE.test(String(input.text ?? "")));
       // A write the admin's message didn't ask for ("ايه ارسل" → also created a listing, removed a rule…) is refused.
       const asked = WRITE_INTENT[call.function.name];
       const planWrite = PLAN_WRITES.includes(call.function.name);
-      const unasked = planWrite ? !planWriteAsked(call.function.name, request, lastBotText) : !writeAsked(call.function.name, request) && !(call.function.name === "send_listing" && YES.test(text));
+      const unasked = planWrite ? !planWriteAsked(call.function.name, request, lastBotText) : !writeAsked(call.function.name, request) && !(call.function.name === "send_listing" && YES.test(text))
+        && !(taken && WRITE_INTENT[call.function.name]?.test(taken));
       const tooMany = planWrite ? calls_made.filter((c) => PLAN_WRITES.includes(c.name)).length >= 12 : !!asked && !unasked && calls_made.filter((c) => WRITE_INTENT[c.name]).length >= (EVERY_LISTING.test(request) && /^set_listing_(price|status)$/.test(call.function.name) ? 40 : 3);
       // "Change the Basic package price": never a listing's price; and package numbers are the admin's own, never worked out by the model.
       const wrongKind = call.function.name === "set_listing_price" && PLAN_TALK.test(request) && !/AQ-\d/i.test(request);
@@ -1248,6 +1285,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         ? { error: "Not done: the admin did not ask for this change in this message. Do only what the admin asked; never change rules, listings, viewings or the agent on your own." }
         : wrongKind
         ? { error: "Not done: the admin is talking about a marketing package, not a listing. Use set_plan_price." }
+        : /^set_listing_(price|status)$/.test(call.function.name) && fromLater(text)
+        ? { error: "Not done, nothing was changed: a change happens at once and can't be set for a later day, and the admin named one. Say that plainly and ask: change it now, or will they write again that day?" }
         : priceNotSaid.length
         ? { error: `Not done: the admin did not write ${priceNotSaid.join(", ")}. Use only the admin's own number: rent_price / sale_price if it is the new full price, change_by or change_pct if they said raise/lower by it (the system works out the new price). If no number was given, ask for it.` }
         : ruleTranslated
@@ -1271,6 +1310,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         ? { error: "Not saved: a rule can't make the agent tell customers about a discount or offer, because the listings don't show it and it would be untrue. Tell the admin (in Arabic) to change the listing's price instead (e.g. 'غير سعر AQ-1001 إلى 180'), and that nothing was saved." }
         : call.function.name === "save_answer" && (fromAdmin < 0.5 || ASKS.test(text))
         ? { error: "Not saved: keep only what the admin states in this message, in their own words. If they asked something, answer them (saved_answers shows what is kept)." }
+        : call.function.name === "save_answer" && answersNothingNamed(text, String(input.question ?? ""), lastBotText)
+        ? { error: `Not saved: the admin did not say which question this answers, so never pick one yourself. Ask them in one line which question they mean${open.length ? ` and show the waiting ones: ${open.map((q) => `#${q.id}: ${q.question.slice(0, 120)}`).join(" | ")}` : ""}.` }
         : call.function.name === "answer_question" && fromAdmin < 0.3
         ? { error: "Not sent: the admin did not write this answer. Never answer a customer by yourself; only pass on the admin's own words when the admin is answering that question." }
         : await (deps.tool ? deps.tool(call.function.name, input, said, lang) : runAdminTool(call.function.name, input, { contactId, lang, download: deps.download, batch, said })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));

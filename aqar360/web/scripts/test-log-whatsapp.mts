@@ -109,6 +109,11 @@ try {
     check("...the viewing is in the calendar", act?.type === "viewing" && act.propertyId === prop.id && !act.done, act);
     await db.delete(activities).where(eq(activities.contactId, guest.id)); await db.delete(contacts).where(eq(contacts.id, guest.id));
   }
+  await change("وقف الوكيل عن سالم", { name: "pause_customer", input: { customer: "Salim", agent_answers: false } }, (r) => text(r, "Salim"));
+  { const [b1] = await db.select().from(waBot).where(eq(waBot.contactId, cust)); 
+    await change("رجع الوكيل لسالم", { name: "pause_customer", input: { customer: "Salim", agent_answers: true } }, (r) => text(r, "Salim"));
+    const [b2] = await db.select().from(waBot).where(eq(waBot.contactId, cust));
+    check("...only that customer's chat stops, and starts again", b1?.paused === true && b2?.paused === false, { b1: b1?.paused, b2: b2?.paused }); }
   await change("خبر سالم ان الشقة باقي متوفرة", { name: "message_customer", input: { customer: "Salim", text: "الشقة باقي متوفرة" } }, (r) => text(r, "الشقة باقي متوفرة"));
   {
     const before = mark, no = await says("خبر سالم ان الشقة نزل سعرها", { name: "message_customer", input: { customer: "Salim", text: "الشقة صارت بـ 150 ريال" } });

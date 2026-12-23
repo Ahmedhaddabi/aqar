@@ -420,12 +420,14 @@ const FAR_KM = 100;
 /** The day, part of day or hour the customer asked to see a place ("السبت الساعة 4", "tomorrow afternoon"), and whether a free time fits it. */
 /** They want the viewing they have at another time. */
 const MOVES = /(غي[ّ]?ر|بد[ّ]?ل|[اأ]ج[ّ]?ل|قد[ّ]?م|انقل|حو[ّ]?ل|خل[ّ]?[يو]?(ه|ها)|\b(change|move|reschedul|postpone|make it|instead|shift)\w*)/iu;
+/** Today: not "بنفس اليوم" (both on one day) nor "اليوم الثاني" (the day after). */
+const TODAY = /(?<!نفس\s)(?<!same\s)(اليوم(?!\s*(الثاني|التالي|اللي))|today)/i;
 /** "Are you a bot?", "أنت شخص ولا؟": the question whether a person answers them. */
 export const asksIfBot = (ask: string) => /(?<![\p{L}])([أإا]نت|انتو|[أإا]نتم|معي|معاي|وياي|[أا]كلم|يكلمني)\s*(الحين\s*)?(شخص|انسان|إنسان|بشر|روبوت|بوت|آلي|الي|ذكاء|حقيقي)(?![\p{L}])|\b(are you|is this|am i (talking|speaking|chatting) (to|with)) (a |an )?(real |live |actual )?(human|person|bot|chat ?bot|robot|ai|machine|automated|real)\b/iu.test(ask);
 const SAYS_BOT = /(مساعد|رد|نظام)\s*[^\n]{0,12}(آلي|الي|ذكي)|روبوت|بوت|ذكاء (ا|إ)صطناعي|(مو|لست|ما ?ني|مش|مب)\s*(شخص|انسان|إنسان|بشر)|\b(automated|bot|robot|ai|virtual|not a (real )?(person|human))\b/iu;
 export function viewingWish(ask: string, /** the viewing they have: "Monday, same time" takes its hour, and so does a new day with no hour */ own?: Date) {
   const night = /(الليل[ةه]|هالليل[ةه]|tonight)/i.test(ask);
-  const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ask) ? 1 : night || /(اليوم|today)/i.test(ask) ? 0 : -1;
+  const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ask) ? 1 : night || TODAY.test(ask) ? 0 : -1;
   const WD: [RegExp, number, string, string][] = [[/((?:ال|لل)[أا]حد|sunday)/i, 0, "الأحد", "Sunday"], [/((?:ال|لل)[إا]ثنين|monday)/i, 1, "الاثنين", "Monday"], [/((?:ال|لل)ثلاثاء|tuesday)/i, 2, "الثلاثاء", "Tuesday"],
     [/((?:ال|لل)[أا]ربعاء|wednesday)/i, 3, "الأربعاء", "Wednesday"], [/((?:ال|لل)خميس|thursday)/i, 4, "الخميس", "Thursday"], [/((?:ال|لل)جمع[ةه]|friday)/i, 5, "الجمعة", "Friday"], [/((?:ال|لل)سبت|saturday)/i, 6, "السبت", "Saturday"]];
   const days = rel < 0 ? WD.filter(([re]) => re.test(ask)) : [];
@@ -3016,7 +3018,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const DAYS: [RegExp, string, string][] = [[/((?:ال|لل)جمع[ةه]|friday)/i, "الجمعة", "Friday"], [/((?:ال|لل)سبت|saturday)/i, "السبت", "Saturday"], [/((?:ال|لل)[أا]حد|sunday)/i, "الأحد", "Sunday"],
         [/((?:ال|لل)[إا]ثنين|monday)/i, "الاثنين", "Monday"], [/((?:ال|لل)ثلاثاء|tuesday)/i, "الثلاثاء", "Tuesday"], [/((?:ال|لل)[أا]ربعاء|wednesday)/i, "الأربعاء", "Wednesday"], [/((?:ال|لل)خميس|thursday)/i, "الخميس", "Thursday"]];
       // "Tomorrow" / "today" name a day too (Muscat time).
-      const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ctx.lastAsk ?? "") ? 1 : /(اليوم|today)/i.test(ctx.lastAsk ?? "") ? 0 : -1;
+      const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ctx.lastAsk ?? "") ? 1 : TODAY.test(ctx.lastAsk ?? "") ? 0 : -1;
       const relName = rel >= 0 ? ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"][new Date(Date.now() + 4 * 3_600_000 + rel * 86_400_000).getUTCDay()] : "";
       const day = DAYS.find(([re]) => re.test(ctx.lastAsk ?? "")) ?? DAYS.find((d) => d[1] === relName);
       const onDay = (t: { say: string }) => !day || t.say.includes(day[1]) || t.say.includes(day[2]) || (day[1] === "الاثنين" && t.say.includes("الإثنين"));
@@ -3472,7 +3474,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const notWanted = (n: string) => new RegExp(`((?<![\\p{L}])من|\\bfrom)\\s+(ال|al[- ])?${n.toLowerCase().replace(/^(ال|al[- ])/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "iu").test(ask)
       || /(?<![\p{L}])(عندي|لدي|أملك|املك)\s+(شق|فيل|فل[ةه]|بيت|محل|[اأ]رض|عمار|غرف|مكتب|عقار|بناي)|\b(i (have|own|'ve got)|my) (a |an |the )?(\w+ )?(flat|apartment|villa|house|land|plot|shop|building|property)\b/iu.test(ask);
     for (const n of [...new Set(empty)].filter((x) => !notWanted(x)).slice(0, 2)) {
-      const name = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), none = "(لا يوجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|ما لقيت|don't have|do not have|have no|nothing|no listings|none)";
+      const name = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), none = "(لا يوجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|ما لقيت|don't have|do not have|have no|nothing|\\bno\\b|none)";
       const said = new RegExp(`${none}[^.\\n]{0,60}${name}|${name}[^.\\n]{0,30}${none}`, "i").test(text.replace(/[’‘]/g, "'"));
       if (!said) {
         text = `${lang === "ar" ? `ما عندنا شي في ${n} الحين.` : `We don't have anything in ${n} right now.`}\n\n${text}`;

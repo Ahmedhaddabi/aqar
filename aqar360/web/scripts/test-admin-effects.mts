@@ -9,7 +9,7 @@ import { marketingPlans, planChanges, planPrices, properties, settings } from "@
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { publicPlans } from "@/lib/plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { announcesDeal, stopsTooEarly, adminAssistant, minutesSaid, runAdminTool, wholeRequest, writeAsked } from "@/lib/wa-admin";
+import { fromLater, answersNothingNamed, offerTaken, announcesDeal, stopsTooEarly, adminAssistant, minutesSaid, runAdminTool, wholeRequest, writeAsked } from "@/lib/wa-admin";
 import { botSettings, catalogFor, runTool, systemPrompt } from "@/lib/wa-agent";
 
 let failures = 0;
@@ -134,6 +134,21 @@ try {
     && !stopsTooEarly({ on: false, until: mus(2 * 86_400_000) }, "stop the agent until the end of Friday") && !stopsTooEarly({ on: false, from: mus(86_400_000), until: mus(2 * 86_400_000) }, "وقف الوكيل باكر") && !stopsTooEarly({ on: true }, "شغل الوكيل باكر"));
   check("how long is read from the words, a clock time is not a length", minutesSaid("وقف الوكيل ساعة") === 60 && minutesSaid("وقفه ساعتين") === 120 && minutesSaid("stop the agent for 2 hours") === 120 && minutesSaid("نص ساعة") === 30
     && minutesSaid("وقف الوكيل ٣ ساعات") === 180 && minutesSaid("وقفه الساعة 5") === null && minutesSaid("وقف الوكيل") === null);
+  // 23 December: "yes" to our own offer to close Thursday was refused; "tell the customer yes, allowed" was kept as an answer about pets.
+  const OFFER = "ما أقدر أرسل رسالة لكل الزبائن مرة وحدة. اللي أقدر عليه: أسكر مواعيد المعاينة في ذاك اليوم، وأحفظ للوكيل يخبر كل من يراسلنا. تباني أسويهن؟";
+  check("'yes' orders what we offered; 'yes but no', a new message or a yes to nothing does not", ["close_times", "add_instruction"].every((t) => writeAsked(t, offerTaken("اي", OFFER))) && offerTaken("ok", "Done. Shall I close Thursday?").includes("close")
+    && !offerTaken("اي بس لا تسكر الخميس وخل الباقي مثل ما هو", OFFER) && offerTaken("اي", "تم، غيرت السعر.") === "" && offerTaken("كم سعر المحل", OFFER) === "", offerTaken("اي", OFFER));
+  check("'tell the customer yes, allowed' names no question; with the question just shown, or a subject in it, it does", answersNothingNamed("جاوب العميل نعم مسموح", "هل مسموح بالحيوانات الأليفة؟", "") && answersNothingNamed("tell the customer it's allowed", "Are pets allowed?", "Done.")
+    && !answersNothingNamed("نعم مسموح", "هل مسموح بالحيوانات الأليفة؟", "العميل يسأل: هل الحيوانات الأليفة مسموحة؟") && !answersNothingNamed("القطط مسموحة", "هل مسموح بالحيوانات الأليفة؟", "") && !answersNothingNamed("ما عندنا مسابح في الشقق", "هل يوجد مسبح؟", ""));
+  // 23 December: "210 from 1 January" was changed at once; "did anyone ask about a refund" was answered "Nothing was changed".
+  check("a change for a later day is seen; today's and plain ones are not", ["خل سعر الشقة 210 من اول يناير", "make it 210 from January 1st", "make it 210 from 1 January", "ارفع الايجار 10 من الشهر الجاي", "change the rent to 210 starting next month", "خل الشقة متاحة من الأحد", "من ١/١ السعر 210"].every(fromLater)
+    && !["خل سعر الشقة 210", "غير السعر من 200 الى 210", "change it from 200 to 210", "raise the rent from today", "نزل سعر المحل من 700 ل 650"].some(fromLater), ["خل سعر الشقة 210 من اول يناير", "ارفع الايجار 10 من الشهر الجاي", "خل الشقة متاحة من الأحد", "من ١/١ السعر 210"].map(fromLater));
+  const jan = await said([{ tool: "set_listing_price", input: { code, rent_price: 333 } }], `خل سعر ${code} 333 من اول يناير`);
+  check("... and nothing is changed for it", (await customer())?.priceOMR !== 333, jan);
+  const didAny = await adminAssistant(0, "did anyone ask about a refund", { chat: (async (b: { messages: { role: string }[] }) => ({ choices: [{ message: b.messages.some((x) => x.role === "tool") ? { content: "Yes, Ahmed asked today. The agent said it had sent the question to the team." } : { content: null, tool_calls: [{ id: "t1", type: "function", function: { name: "customer_chats", arguments: '{"about":["refund"]}' } }] } }] })) as never });
+  check("a question answered from the chats is no failed change", /Ahmed asked today/.test(String(didAny?.reply)), didAny?.reply);
+  const enOnly = await said([{ tool: "show_instructions", input: {} }], "خلي الوكيل يرد بالانجليزي بس");
+  check("one language for everybody: said plainly that it can't be", /بلغته/.test(String(enOnly?.reply)) && !/AQ-/.test(String(enOnly?.reply)), enOnly?.reply);
   check("details we asked for belong to the order", wholeRequest("شقة في العذيبة غرفتين ايجار 350 مفروشة", [{ role: "user", content: "ابا اضيف عقار جديد" }, { role: "assistant", content: "حياك، جاهز. أرسل لي الصور مع التفاصيل: نوع العقار، السعر، المنطقة." }]).includes("اضيف عقار")
     && wholeRequest("كم طلب عندنا", [{ role: "user", content: "ابا اضيف عقار جديد" }, { role: "assistant", content: "أرسل لي التفاصيل" }]) === "كم طلب عندنا");
   await admin("set_agent", { on: true });
