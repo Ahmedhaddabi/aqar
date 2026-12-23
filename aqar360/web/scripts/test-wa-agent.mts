@@ -379,7 +379,7 @@ try {
   // The admin's own WhatsApp: writes first (opens the 24-hour window), gets the question, answers by replying.
   const adminNumber = `+9689${String(Date.now() + 7).slice(-7)}`;
   await setBot({ waAdminPhone: adminNumber.slice(4) }); // saved with 8 digits, as admins type it
-  const hi = await waIn(adminNumber, { type: "text", text: { body: "مرحبا" } }, "Admin");
+  const hi = await waIn(adminNumber, { type: "text", text: { body: "عندي طلب" } }, "Admin");
   check("admin number: not treated as a customer", hi.inbound.length === 0 && hi.admin.length === 1);
   made.contacts.push(hi.admin[0].contactId);
   const none = await adminMessage(hi.admin[0].contactId, hi.admin[0].messageId, null, { chat: fakeAi([() => ({ text: "أهلًا! كيف أساعدك؟" })]) });
@@ -416,7 +416,7 @@ try {
     const [now] = await db.select().from(properties).where(eq(properties.id, one.id));
     check("sourced admin: 'changed' without the change is sent back, then really changed", now.rentPrice === 444 && /444/.test(fake.reply), JSON.stringify([fake, now.rentPrice]));
     await db.update(properties).set({ rentPrice: one.rentPrice, salePrice: one.salePrice }).where(eq(properties.id, one.id));
-    const plain = await sourcedSay("هلا", [() => ({ text: "هلا والله، آمرني" }), J({ t: "هلا والله، آمرني", k: "talk" })]);
+    const plain = await sourcedSay("عندي طلب", [() => ({ text: "هلا والله، آمرني" }), J({ t: "هلا والله، آمرني", k: "talk" })]);
     check("sourced admin: small talk still works", plain.reply.includes("آمرني"), JSON.stringify(plain));
   }
   await setBot({ waBotInstructions: "", waBotAvoid: "" });
@@ -436,6 +436,25 @@ try {
     const { runAdminTool: tool } = await import("@/lib/wa-admin"), who = { contactId: hi.admin[0].contactId };
     await Promise.all(["اعرض المحلات", "اعرض الفلل", "اعرض الغرف"].map((t) => tool("add_instruction", { kind: "instruction", text: t }, who)));
     check("control: rules saved at the same moment are all kept", (await botSettings()).adminRules.split("\n").length === 4, (await botSettings()).adminRules);
+    // The greeting they taught, corrected, said hello again and tried, all in this chat.
+    const last = () => sent[sent.length - 1].text ?? "", greet = 'دائماً اللي يكلمك أو يقول لك "سلام عليك"، قول له: "وعليكم السلام كيف ممكن أقدر أساعدك بطريقة ودية"';
+    await setBot({ waBotAdminRules: `خليك لطيف في ردك في جميع الردود\n${greet}` });
+    await say("سلام عليكم", [talk]);
+    const hello1 = last();
+    await say("ما تقول بطريقة ودية", [talk]);
+    const fixed = (await botSettings()).adminRules, told = last();
+    await say("سلام عليكم", [talk]);
+    check("control: a hello is greeted as taught; the corrected rule changes in place", hello1 === "وعليكم السلام كيف ممكن أقدر أساعدك؟" && last() === hello1 && fixed.split("\n").length === 2 && !/ودية/.test(fixed) && /رقم 2/.test(told), JSON.stringify([hello1, told, fixed, last()]));
+    await say("خلينا نجرب مرة", [talk]);
+    const start = last();
+    await say("سلام عليكم", [talk]);
+    const asCustomer = last();
+    await say("ما عندي شي بس اسولف", Array.from({ length: 12 }, () => () => ({ text: "هلا والله، تفضل اسولف على راحتك" })));
+    const chat2 = last();
+    await say("خلاص", [talk]);
+    const left = await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.name, "Admin trial"));
+    check("control: the admin tries the agent here; nothing of it stays", /كأنك عميل/.test(start) && asCustomer === "وعليكم السلام كيف ممكن أقدر أساعدك؟" && /اسولف|سولف/.test(chat2) && /خلصنا التجربة/.test(last()) && !left.length, JSON.stringify([start, asCustomer, chat2, last(), left.length]));
+    await setBot({ waBotAdminRules: "" });
     await say("خلينا ندربك شوي شوي", [talk]);
     check("control: 'let us train you' is a yes, here", /خبرني هني/.test(sent[sent.length - 1].text ?? ""), sent[sent.length - 1].text);
     await say("تجاهل هذا الطلب", [talk]);

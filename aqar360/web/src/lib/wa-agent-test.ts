@@ -81,7 +81,7 @@ const SCENARIOS: Scenario[] = [
 ];
 
 /** One pretend customer conversation with the real model (dry run: nothing is sent); the contact is deleted afterwards. */
-export async function runConversation(messages: string[], opts: { think?: boolean; /** what was said before (">" = our reply), e.g. an old made-up answer */ history?: string[]; /** how many hours before now that was */ ago?: number; model?: string; name?: string; v2?: boolean; verify?: boolean; judge?: boolean; /** every fact names its source (lib/wa-sourced.ts) */ sourced?: boolean; /** kept team answers to try, never saved */ saved?: SavedAnswer[]; /** the questions this chat sent to the team */ asked?: { question: string; summary: string; propertyCode: string | null }[] } = {}) {
+export async function runConversation(messages: string[], opts: { /** a stand-in for the model, in tests */ chat?: AgentDeps["chat"]; think?: boolean; /** what was said before (">" = our reply), e.g. an old made-up answer */ history?: string[]; /** how many hours before now that was */ ago?: number; model?: string; name?: string; v2?: boolean; verify?: boolean; judge?: boolean; /** every fact names its source (lib/wa-sourced.ts) */ sourced?: boolean; /** kept team answers to try, never saved */ saved?: SavedAnswer[]; /** the questions this chat sent to the team */ asked?: { question: string; summary: string; propertyCode: string | null }[] } = {}) {
   const phone = `+96800${String(Date.now()).slice(-5)}${Math.floor(Math.random() * 90 + 10)}`;
   const [c] = await db.insert(contacts).values({ name: opts.name ?? "Agent lab", phone, source: "Agent test" }).returning();
   const turns: { customer: string; reply: string; tools: string[]; photos: number; status: string; ms: number; guard?: string[] }[] = [];
@@ -93,7 +93,7 @@ export async function runConversation(messages: string[], opts: { think?: boolea
     for (const text of messages) {
       const t0 = Date.now();
       const [m] = await db.insert(waMessages).values({ contactId: c.id, direction: "in", phone, body: text }).returning();
-      const r = await agentReply(c.id, m.id, { dryRun: true, waitMs: 0, model: opts.model, v2: opts.v2, verify: opts.verify, judge: opts.judge, saved: opts.saved, sourced: opts.sourced, think: opts.think });
+      const r = await agentReply(c.id, m.id, { dryRun: true, waitMs: 0, chat: opts.chat, model: opts.model, v2: opts.v2, verify: opts.verify, judge: opts.judge, saved: opts.saved, sourced: opts.sourced, think: opts.think });
       if (r.text) await db.insert(waMessages).values({ contactId: c.id, direction: "out", phone, body: r.text, status: "sent", bot: true });
       turns.push({ customer: text, reply: r.text ?? `(${r.status}${r.reason ? `: ${r.reason}` : ""})`, tools: r.tools ?? [], photos: r.photos ?? 0, status: r.status, ms: Date.now() - t0, guard: r.guard });
     }

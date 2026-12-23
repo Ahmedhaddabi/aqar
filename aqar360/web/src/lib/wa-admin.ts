@@ -27,7 +27,7 @@ import { refreshSite } from "./plans";
 import { changeLog } from "./change-log";
 import { fixWeekdays, htmlToText, omaniWords, textToHtml } from "./text";
 import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, lastOther, numbersNotSaid, orderGiven, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool, undoAsked, saidNumbers } from "./wa-admin-plans";
-import { asksWhyAgent, GIVES_REASON, ignoreThat, teaches, wantsToTrain } from "./wa-agent-truth";
+import { asksWhyAgent, corrects, endsTrial, GIVES_REASON, ignoreThat, sameRule, smallTalk, startsTrial, takenOut, teaches, trialChat, wantsToTrain } from "./wa-agent-truth";
 import { ADMIN_LINES, filled, judge, type Line, linesOf, readLines, refusal, resultSources, show as showSources, type Source } from "./wa-sourced";
 import { adminPhones, downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
@@ -400,13 +400,21 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     await tx.execute(sql`select pg_advisory_xact_lock(7302000001)`);
     const [kept] = await tx.select({ value: settings.value }).from(settings).where(eq(settings.key, key));
     const all = lines(String(kept?.value ?? ""));
-    if (all.length >= MAX_RULES) return { error: `already ${MAX_RULES} lines: remove one first (show_instructions)` };
     if (all.some((l) => l.toLowerCase() === text.toLowerCase())) return { ok: true, already_there: true };
+    // The same rule said again, a little longer or shorter: it takes the old one's place, so the two never stand against each other.
+    const same = sameRule(all, text);
+    if (same >= 0) {
+      const was = all[same];
+      await tx.insert(settings).values({ key, value: all.with(same, text).join("\n") }).onConflictDoUpdate({ target: settings.key, set: { value: all.with(same, text).join("\n") } });
+      return { ok: true, kind: input.kind, line: same + 1, saved_exactly: text, replaced: was, note: "It took the place of the old line; nothing else needs removing." };
+    }
+    if (all.length >= MAX_RULES) return { error: `already ${MAX_RULES} lines: remove one first (show_instructions)` };
     const next = [...all, text].join("\n");
     await tx.insert(settings).values({ key, value: next }).onConflictDoUpdate({ target: settings.key, set: { value: next } });
     return { ok: true, kind: input.kind, line: all.length + 1, saved_exactly: text };
     });
     // (Written after the lock is let go: the log takes a connection of its own.)
+    if ("replaced" in saved) await audit("wa_admin_rule_removed", "setting", null, { kind: input.kind, text: saved.replaced });
     if ("saved_exactly" in saved) await audit("wa_admin_rule_added", "setting", null, { kind: input.kind, text });
     return saved;
   }
@@ -1070,7 +1078,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - Numbers and prices: give exactly what the tools return; never estimate.
 - Never name a listing, price, size, service, package or appointment that a tool did not return in this chat. To list properties use our_listings (and give their links). Photography, drone shoots and packages are ordered by owners on the website, not from this chat: say so plainly.
 - Marketing packages (الباقة الأساسية / المتقدمة / الاحترافية): answer and change them only with the package tools, never the listing tools. A change shows on the website and to customers' agent at once. Use only the admin's own numbers; never work out a price yourself (for "raise by 10%" use change_pct). If the admin did not say sale or rent, or how many days, and it matters, ask one short question. If a price is saved but customers don't see it yet, say so and ask if you should publish it. Say clearly what is shown to customers and what is internal. The agreements can only be changed on the website (Admin → Marketing packages).
-- This chat is for managing AQAR. If the admin writes like a customer to test the agent, answer briefly from the tools and remind them that customer testing needs another phone number (this number is the admin's).
+- The admin can try the customer agent right here: when they write "خلينا نجرب" (let me try), their next messages are answered as a customer's would be, until they write "خلاص". Never say that trying needs another phone number.
+- Say a thing once. Never repeat a question or a reminder from an earlier reply, never read out the saved rules or numbers of the day unless they ask in this message.
 - Write like a person texting: short natural lines, no bold, no stars, no headings, no tables. When you list listings, give each one's link.
 - If unclear, ask one short question. Plain text, no markdown tables.
 - Answer this message in ${lang === "ar" ? "Arabic (Omani)" : "English"}.` }, ...history, { role: "user", content: request === text ? text : `${text}\n(system: this answers your question; the whole request is: "${request}". Do it now if nothing is missing.)` }];
@@ -1083,6 +1092,29 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
     const r = linesOf("R", rulesText);
     for (const x of [...r.sources, { id: "YOU", text: `the admin wrote: ${[...history.filter((h) => h.role === "user").map((h) => String(h.content ?? "")), text].join("\n").slice(-3_000)}` }]) by.set(x.id, x);
     messages[0].content = `${r.shown}\n\n${ADMIN_LINES}`;
+  }
+  // They try the agent as a customer would: answered by the customer agent itself (nothing is saved or sent to anyone), until they say
+  // "خلاص". What they say about a reply in between ("ما تقول كذا") is teaching, and the trial goes on after it.
+  const forUs = (t: string) => (orderGiven(t) && /AQ-\d|المواعيد|[إا]علان|العقار |باق[ةه]|\b(?:listing|package|times)\b/iu.test(t)) || planChangeAsked(t) || undoAsked(t) || /^#\s*\d/.test(t) || /(?<![\p{L}])(?:التقرير|العملاء|الزبائن|القواعد|الوكيل)(?![\p{L}])|\b(?:the )?(?:report|customers|agent)\b/iu.test(t);
+  const plain = text.replace(/^🎤\s*/, "").trim();
+  const before = (await db.select().from(waMessages).where(and(eq(waMessages.contactId, contactId), gte(waMessages.createdAt, new Date(now.getTime() - 3 * 3_600_000)))).orderBy(desc(waMessages.id)).limit(60)).reverse().slice(0, -1).filter((m) => m.body.trim());
+  const trial = trialChat(before, now, forUs);
+  if (trial && endsTrial(plain)) return { reply: say("تمام، خلصنا التجربة 👍 إذا تبا نعدل شي في ردوده قول لي.", "OK, the trial is over 👍 Tell me if you want anything in its replies changed."), done: [], calls: [] };
+  if (startsTrial(plain) && !corrects(plain) && !forUs(plain)) return { reply: say("تمام، اكتب لي الحين كأنك عميل وأرد عليك مثل ما يرد الوكيل 👍\nإذا ما عجبك رد، قول لي كيف تباه وأعدله. ولما تخلص اكتب «خلاص».",
+    "OK, write to me now as a customer would and I'll answer as the agent does 👍\nIf you don't like a reply, tell me how you want it and I'll change it. When you're done, write \"stop\"."), done: [], calls: [] };
+  if (trial && !corrects(plain) && !forUs(plain) && !ignoreThat(plain)) {
+    const { runConversation } = await import("./wa-agent-test");
+    const [turn] = await runConversation([plain], { history: trial.slice(-20), name: "Admin trial", model: deps.model, sourced: deps.sourced, chat: deps.chat });
+    if (turn && !turn.reply.startsWith("(")) return { reply: turn.photos ? `${turn.reply}\n\n${say(`(العميل بيستلم معها ${turn.photos} صور)`, `(the customer also gets ${turn.photos} photos)`)}` : turn.reply, done: [], calls: [] };
+  }
+  // A bare hello, "how are you": what a customer would get back, nothing more.
+  const small = smallTalk(plain, s.adminRules, lang);
+  if (small) return { reply: small, done: [], calls: [] };
+  // "ما تقول بطريقة ودية", and a rule holds those words: they go out of that rule, and that is all.
+  const cut = takenOut(s.adminRules.split("\n").map((l) => l.trim()).filter(Boolean), plain);
+  if (cut) {
+    const input = { kind: "instruction", text: cut.now }, out = await (deps.tool ? deps.tool("add_instruction", input, text, lang) : runAdminTool("add_instruction", input, { contactId, lang, said: text })).catch(() => null) as { ok?: boolean } | null;
+    if (out?.ok) return { reply: say(`تم، شلتها من القاعدة رقم ${cut.line}، وصارت:\n${cut.now}`, `Done, I took it out of rule ${cut.line}. It now reads:\n${cut.now}`), done: ["add_instruction"], calls: [{ name: "add_instruction", input }] };
   }
   // "مشكور" after an answer is thanks, not a question about the business.
   if (THANKS.test(text) && !/[؟?]/.test(text) && !YES.test(text) && (/(شكر|مشكور|تسلم|قصرت|عافي|thank|thx)/i.test(text) || !/[؟?]\s*$/.test(String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "").trim()))) return { reply: say("العفو، حاضرين 🙏", "You're welcome 🙏"), done: [], calls: [] };

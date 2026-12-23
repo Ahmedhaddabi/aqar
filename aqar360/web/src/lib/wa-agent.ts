@@ -32,7 +32,7 @@ import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
 import { aboutPlans, availabilityReply, declinesMarketing, greets, justTalks, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
 import { repeatsReply } from "./wa-agent-repeat";
-import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dropServices, ignoreThat, noManner, nonAnswer, replyFrom, spokenRule, talkStart } from "./wa-agent-truth";
+import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, dropServices, hello, ignoreThat, noManner, nonAnswer, replyFrom, spokenRule, talkStart } from "./wa-agent-truth";
 import { type Listing, sourcedReply } from "./wa-sourced";
 import { plansText, publicPlans } from "./plans";
 import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords, chattyAr } from "./text";
@@ -2290,6 +2290,9 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   if (since.length && since.every((m) => m.body === UNHEARD)) {
     return finish(lang === "ar" ? "ما قدرت أسمع المقطع الصوتي، ممكن تكتب لي سؤالك هني؟ 🙏" : "I couldn't make out your voice note. Could you type your question here, please? 🙏");
   }
+  // Nothing but a hello, and management dictated the reply to it: their sentence, as they wrote it.
+  const greetAs = since.length && since.every((m) => hello(m.body)) ? dictatedGreeting(s.adminRules) : null;
+  if (greetAs && /[\u0600-\u06FF]/.test(greetAs) === (lang === "ar")) return finish(greetAs);
   // A file, or "can you answer a file of questions?": said plainly, whatever the chat was about before.
   const toldFiles = /(ما أقدر أفتح الملفات|can't open files)/i.test(String(rows.filter((m) => m.direction === "out" && m.status !== "draft" && m.status !== "discarded").at(-1)?.body ?? ""));
   if (since.length && (since.every((m) => /^\[file\]/.test(m.body)) || (!toldFiles && FILE_TALK.test(lastIn.body) && !PROPERTY_TALK.test(lastIn.body)))) {

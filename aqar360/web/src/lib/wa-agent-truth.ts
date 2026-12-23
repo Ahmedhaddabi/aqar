@@ -55,6 +55,82 @@ export const GIVES_REASON = /(السبب|(?<![\p{L}])(لأن|لان|لأنه|ل�
 /** The same slip in a finished reply: "كيف أقدر أساعدك بطريقة ودية؟" → "كيف أقدر أساعدك؟". */
 export const noManner = (text: string) => text.replace(new RegExp(`((?:[أان]|ن)?(?:ساعد|خدم)(?:ك|كم|كي)?(?:\\s+اليوم)?|help you(?: today)?)\\s+${MANNER}`, "giu"), "$1");
 
+const norm = (t: string) => t.replace(/[\u064B-\u0652ـ]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").toLowerCase();
+const withoutManner = (t: string) => t.replace(new RegExp(`\\s*${MANNER}`, "giu"), "");
+/** The greeting the admin dictated ("اللي يقول سلام عليكم، قوله وعليكم السلام كيف ممكن أقدر أساعدك"): said in their words. The newest rule counts. */
+export function dictatedGreeting(rules: string): string | null {
+  for (const rule of rules.split("\n").reverse()) {
+    if (!/(سلام|يسلم|يرحب|تحي[ةه]|يكلمك|greet|\bhello\b|\bhi\b)/iu.test(rule)) continue;
+    const at = /(?<![\p{L}])[وف]?(?:قول|قل|تقول|رد|ترد|جاوب|يقول|يرد|اكتب)(?:ي)?(?: ?(?:ه|ها|له|لها|لهم|عليه)(?![\p{L}]))?(?: بـ?(?![\p{L}]))?\s*[:،]?\s*|\b(?:say|reply(?: with)?|answer(?: with)?|write|tell them)\s*:?\s*/giu;
+    for (const m of rule.matchAll(at)) {
+      const rest = rule.slice(m.index + m[0].length), quoted = /^["«“]([^"»”]{4,160})["»”]/u.exec(rest)?.[1];
+      const said = withoutManner(quoted ?? rest).replace(/^["«“\s]+|["»”\s.،]+$/gu, "").trim();
+      // (Only the sentence itself: no names of things to do inside it.)
+      if (!/^(و?عليكم السلام|هلا|مرحبا|[أا]هلا|حي[ّ]?اك|يا هلا|hello|hi\b|welcome|good )/iu.test(said) || said.length > 160) continue;
+      return /(?<![\p{L}])(كيف|ايش|شو|وش)(?![\p{L}])|\bhow (can|may)\b/iu.test(said) && !/[؟?!]$/.test(said) ? `${said}${/[\u0600-\u06FF]/.test(said) ? "؟" : "?"}` : said;
+    }
+  }
+  return null;
+}
+/** Only a greeting of peace or a hello (no "how are you", no "where are you"). */
+export const hello = (t: string) => /^[\s\p{P}\p{S}]*(?:(?:ال)?سلام(?: ?و?عليك(?:م)?)?(?: و?رحم[ةه] الله)?(?: و?بركاته)?|هلا(?: والله)?|هلو|مرحبا|[أا]هلا(?: وسهلا)?|صباح (?:ال)?(?:خير|نور)|مساء (?:ال)?(?:خير|نور)|hi|hey|hello|salam|good (?:morning|evening|afternoon))[\s\p{P}\p{S}]*$/iu.test(t.replace(/^🎤\s*/, ""));
+const HOW_ARE = /^[\s\p{P}\p{S}]*(?:(?:كيف|شو|ايش) ?(?:ال)?(?:حال|احوال|أحوال)(?:ك|كم)?|كيفك|كيفكم|شحال(?:ك|كم)|شلون(?:ك|كم)|شخبار(?:ك|كم)?|(?:شو |ايش )?[أا]خبار(?:ك|كم)|علوم(?:ك|كم)|how are you)[\s\p{P}\p{S}]*$/iu;
+/** What the admin gets back for a bare hello or "how are you": what a customer would get, and nothing else (no report, no rules read out). */
+export function smallTalk(text: string, rules: string, lang: "ar" | "en"): string | null {
+  const t = text.replace(/^🎤\s*/, "");
+  if (HOW_ARE.test(t)) return lang === "ar" ? "الحمد لله بخير، ربي يسلمك. كيف حالك أنت؟" : "I'm well, thank you. How are you?";
+  if (!hello(t)) return null;
+  const said = dictatedGreeting(rules);
+  if (said && /[\u0600-\u06FF]/.test(said) === (lang === "ar")) return said;
+  return lang === "ar" ? (/سلام/.test(t) ? "وعليكم السلام، حيّاك الله. كيف أقدر أساعدك؟" : "هلا والله، حيّاك الله. كيف أقدر أساعدك؟") : "Hello! How can I help you?";
+}
+
+/** "خلينا نجرب مرة", "let me try it": the admin wants to write as a customer would and see the agent's own replies. */
+export const startsTrial = (t: string) => t.length < 70 && /(?<![\p{L}])(?:ن|[أا])(?:جرب|ختبر)(?:ك|ه|ها)?(?![\p{L}])|(?<![\p{L}])(?:وضع |ابد[أا] |نبد[أا] |سو[ّ]?ي? )(?:ال)?(?:تجرب[ةه]|اختبار)(?![\p{L}])|(?<![\p{L}])(?:كأني|كاني|اعتبرني)\s+(?:عميل|زبون)|\b(?:let'?s|let me|i want to|can i)\s+(?:try|test)\b|\bas (?:if i(?: a|')m )?a customer\b/iu.test(t)
+  && !/AQ-\d|\d{2,}|سعر|رقم ثاني/iu.test(t);
+export const endsTrial = (t: string) => /^[\s\p{P}\p{S}]*(?:خلاص|خلصنا|خلصت|انتهينا|انتهى|يكفي|بس كذا|كافي|وقف|[أا]وقف|(?:وقف|[أا]نه[يِ]?|سكر|خلاص|اطلع من)\s+(?:ال)?(?:تجرب[ةه]|اختبار)|(?:خلصت|انتهت) (?:ال)?(?:تجرب[ةه])|stop|done|finish(?:ed)?|enough|(?:stop|end|exit) (?:the )?(?:test|trial))(?:\s+(?:شكرا|تمام|مشكور|thanks))?[\s\p{P}\p{S}]*$/iu.test(t);
+/** Said about the agent's replies, not to it as a customer: "ما تقول كذا", "شيل القاعدة", "غير طريقتك". */
+export const corrects = (t: string) => teaches(t) || /(?<![\p{L}])(?:ما|لا)\s+(?:تقول|تقوله|تكتب|ترد|ترسل|تطرش|تذكر|تعرض|تسأل|تكرر|تطول)(?:ه|ها|له|لهم)?(?![\p{L}])|(?<![\p{L}])(?:شيل|احذف|امسح|عدل|غي[ّ]?ر|بد[ّ]?ل|زيد|ضيف|[أا]ضف)(?:ها|ه)?\s+(?:ال)?(?:قاعد|رد|كلم|جمل|تحي|طريق|[أا]سلوب)|(?<![\p{L}])(?:القاعد[ةه]|القواعد|ردك|ردودك|[أا]سلوبك|جوابك|كلامك)(?![\p{L}])|\b(?:don'?t|never|stop) (?:say|saying|write|send|mention|ask|repeat)|\b(?:the|your) (?:rules?|reply|replies|tone)\b/iu.test(t);
+
+type Told = { direction: "in" | "out"; body: string; createdAt: Date };
+const TRIAL_MS = 30 * 60_000;
+/** The chat of a trial that is on (">" marks our replies), without what the admin said about the replies in between; null when none is on. */
+export function trialChat(before: Told[], now: Date, /** an order or a question for the assistant itself */ forUs: (t: string) => boolean): string[] | null {
+  const from = before.findLastIndex((m) => m.direction === "in" && startsTrial(m.body.replace(/^🎤\s*/, "")));
+  if (from < 0) return null;
+  const after = before.slice(from + 1);
+  if (after.some((m) => m.direction === "in" && endsTrial(m.body)) || now.getTime() - before.at(-1)!.createdAt.getTime() > TRIAL_MS) return null;
+  const out: string[] = [];
+  let aside = true;
+  for (const m of after) {
+    if (m.direction === "in") aside = corrects(m.body) || forUs(m.body);
+    if (!aside) out.push(m.direction === "in" ? m.body : `> ${m.body.replace(/\n*\((?:العميل بيستلم|the customer also gets)[^)]*\)\s*$/u, "")}`);
+  }
+  return out;
+}
+
+/** Which kept rule a new one says again, longer or shorter ("…بطريقة ودية" and then the same without it): it takes that one's place. -1: none. */
+export function sameRule(all: string[], text: string): number {
+  const words = (t: string) => new Set(norm(t).match(/[\p{L}\d]+/gu)?.map((w) => w.replace(/^(?:ال+ي|الذي)$/, "الي").replace(/^(?:دائما|دايما|دايم)$/, "")).filter(Boolean) ?? []), mine = words(text), greeting = dictatedGreeting(text);
+  return all.findIndex((l) => {
+    if (greeting && dictatedGreeting(l)) return true;
+    const its = words(l), [small, big] = its.size < mine.size ? [its, mine] : [mine, its];
+    return small.size >= 3 && [...small].every((w) => big.has(w)) && small.size >= big.size * 0.6;
+  });
+}
+/** "ما تقول بطريقة ودية": the words to take out of the rule that holds them; null when no rule does (then it is a rule of its own). */
+export function takenOut(rules: string[], text: string): { line: number; was: string; now: string } | null {
+  const said = /^[\s\p{P}]*(?:(?:بس|لكن|طيب|زين|لا)[\s،,]+)?(?:(?:ما|لا)\s+(?:تقول|تكتب|تذكر)(?:ه|ها|له|لهم)?|(?:شيل|احذف|امسح)(?: كلم[ةه]| جمل[ةه])?|don'?t (?:say|write)|remove(?: the words?)?)\s+(?:له\s+|كلم[ةه]\s+|جمل[ةه]\s+)?["«“]?([^"»”\n؟?]{3,60}?)["»”]?[\s.!،]*$/iu.exec(text)?.[1]?.trim();
+  if (!said || /^(?:ال)?قاعد|\brule\b/iu.test(said)) return null;
+  const want = norm(said);
+  for (const [i, l] of rules.entries()) {
+    const at = norm(l).length === l.length ? norm(l).indexOf(want) : l.indexOf(said);
+    if (at < 0 || said.length > l.length * 0.35) continue;
+    return { line: i + 1, was: l, now: `${l.slice(0, at)}${l.slice(at + said.length)}`.replace(/ {2,}/g, " ").replace(/\s+(["»”،.])/gu, "$1").trim() };
+  }
+  return null;
+}
+
 type Row = { id: number; direction: "in" | "out"; body: string; userId: number | null; bot: boolean };
 
 /** Stands where an earlier reply was left out. */
