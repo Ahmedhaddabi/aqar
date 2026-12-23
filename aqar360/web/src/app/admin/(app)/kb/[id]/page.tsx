@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { z } from "zod";
 
+import { Back } from "@/admin/ui";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { db } from "@/db";
 import { kbArticles, ROLES } from "@/db/schema";
@@ -38,7 +39,7 @@ export default async function KbEditPage({ params }: { params: Promise<{ id: str
   if (raw !== "new" && !a) notFound();
   return (
     <>
-      <p><Link href="/admin/kb">← {t.title}</Link></p>
+      <p><Back href="/admin/kb">{t.title}</Back></p>
       <header className="a-head"><h1>{a?.title ?? t.add}</h1></header>
       <form action={saveArticle} className="a-form a-panel">
         <input type="hidden" name="id" value={a?.id ?? "new"} />

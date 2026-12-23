@@ -1,15 +1,15 @@
 // Admin CRM queries. Agents see requests assigned to them plus unassigned ones they can pick up;
 // managers and admins see everything.
 import type { RequestKind } from "@/db/schema";
-import { and, asc, count, desc, eq, ilike, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lte, or, type SQL, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
-  activities, areas, contacts, OPEN_STATUSES, projects, properties, requests, settings, users,
+  activities, areas, contacts, OPEN_STATUSES, projects, properties, REQUEST_STATUSES, requests, settings, users,
 } from "@/db/schema";
 import type { CurrentUser } from "@/lib/auth";
 
-export type InboxTab = "new" | "mine" | "open" | "closed";
+export type InboxTab = "new" | "mine" | "open" | "closed" | "board";
 const CLOSED = ["won", "closed"] as const;
 
 /** Requests this staff member may see. */
@@ -31,13 +31,15 @@ export async function listRequests(user: CurrentUser, tab: InboxTab, q?: string,
   const term = q?.trim();
   const search = term ? or(ilike(contacts.name, `%${term}%`), ilike(contacts.phone, `%${term.replace(/\s/g, "")}%`),
     ilike(requests.number, `%${term}%`), ilike(contacts.email, `%${term}%`)) : undefined;
-  const byTab = tab === "new" ? eq(requests.status, "new")
+  // The board shows everything open, and what finished in the last 30 days.
+  const byTab = tab === "board" ? or(inArray(requests.status, [...OPEN_STATUSES]), gte(requests.updatedAt, new Date(Date.now() - 30 * 86_400_000)))
+    : tab === "new" ? eq(requests.status, "new")
     : tab === "mine" ? and(eq(requests.assignedTo, user.id), inArray(requests.status, [...OPEN_STATUSES]))
       : tab === "closed" ? inArray(requests.status, [...CLOSED]) : inArray(requests.status, [...OPEN_STATUSES]);
   return db.select({
     id: requests.id, number: requests.number, kind: requests.kind, subtype: requests.subtype, status: requests.status,
-    propertyType: requests.propertyType, budgetMax: requests.budgetMax, createdAt: requests.createdAt,
-    firstResponseAt: requests.firstResponseAt, customer: contacts.name, phone: contacts.phone, owner: users.name,
+    propertyType: requests.propertyType, budgetMax: requests.budgetMax, createdAt: requests.createdAt, areaIds: requests.areaIds,
+    bedroomsMin: requests.bedroomsMin, firstResponseAt: requests.firstResponseAt, customer: contacts.name, phone: contacts.phone, owner: users.name,
     assignedTo: requests.assignedTo,
   }).from(requests).innerJoin(contacts, eq(requests.contactId, contacts.id)).leftJoin(users, eq(requests.assignedTo, users.id))
     .where(and(byTab, search, visibleTo(user), kind ? eq(requests.kind, kind) : undefined))
@@ -74,7 +76,7 @@ export async function listCustomers(user: CurrentUser, q?: string) {
   const search = term ? or(ilike(contacts.name, `%${term}%`), ilike(contacts.phone, `%${term.replace(/\s/g, "")}%`),
     ilike(contacts.email, `%${term}%`)) : undefined;
   return db.select({ id: contacts.id, name: contacts.name, phone: contacts.phone, email: contacts.email,
-    createdAt: contacts.createdAt, requests: count(requests.id), lastRequest: sql<Date>`max(${requests.createdAt})` })
+    source: sql<string | null>`coalesce(${contacts.source}, min(${requests.sourceChannel}))`, createdAt: contacts.createdAt, requests: count(requests.id), lastRequest: sql<Date>`max(${requests.createdAt})` })
     .from(contacts).innerJoin(requests, eq(requests.contactId, contacts.id))
     .where(and(search, visibleTo(user))).groupBy(contacts.id)
     .orderBy(desc(sql`max(${requests.createdAt})`)).limit(150);
@@ -89,6 +91,24 @@ export async function getCustomer(user: CurrentUser, id: number) {
   if (user.role === "agent" && !customerRequests.length) return null;
   return { contact, requests: customerRequests, timeline: await timelineFor({ contactId: id }) };
 }
+
+/** How many requests are at each stage, and behind each inbox tab. */
+export async function requestCounts(user: CurrentUser) {
+  const rows = await db.select({ status: requests.status, n: count(), mine: sql<number>`count(*) filter (where ${requests.assignedTo} = ${user.id})::int` })
+    .from(requests).where(visibleTo(user)).groupBy(requests.status);
+  const stage = Object.fromEntries(REQUEST_STATUSES.map((s) => [s, rows.find((r) => r.status === s)?.n ?? 0])) as Record<(typeof REQUEST_STATUSES)[number], number>;
+  const open = rows.filter((r) => (OPEN_STATUSES as readonly string[]).includes(r.status));
+  return { stage, tabs: { new: stage.new, mine: open.reduce((n, r) => n + r.mine, 0), open: open.reduce((n, r) => n + r.n, 0), closed: stage.won + stage.closed } };
+}
+
+/** Area names in the staff member's language, by id. */
+export async function areaNames(lang: "ar" | "en") {
+  const rows = await db.select({ id: areas.id, ar: areas.nameAr, en: areas.nameEn }).from(areas);
+  return new Map(rows.map((a) => [a.id, lang === "ar" ? a.ar : a.en]));
+}
+
+/** For the menu badge. */
+export const newRequestCount = async (user: CurrentUser) => (await db.select({ n: count() }).from(requests).where(and(eq(requests.status, "new"), visibleTo(user))))[0].n;
 
 export async function todayFor(user: CurrentUser) {
   const endOfDay = new Date();
@@ -105,7 +125,8 @@ export async function todayFor(user: CurrentUser) {
       .where(and(eq(activities.done, false), lte(activities.dueAt, endOfDay),
         user.role === "agent" ? or(eq(activities.userId, user.id), eq(requests.assignedTo, user.id)) : undefined))
       .orderBy(asc(activities.dueAt)).limit(30),
-    db.select({ id: requests.id, number: requests.number, kind: requests.kind, createdAt: requests.createdAt, customer: contacts.name })
+    db.select({ id: requests.id, number: requests.number, kind: requests.kind, createdAt: requests.createdAt, customer: contacts.name, phone: contacts.phone,
+      subtype: requests.subtype, propertyType: requests.propertyType, budgetMax: requests.budgetMax, areaIds: requests.areaIds, bedroomsMin: requests.bedroomsMin, assignedTo: requests.assignedTo })
       .from(requests).innerJoin(contacts, eq(requests.contactId, contacts.id))
       .where(and(eq(requests.status, "new"), mineOrAll)).orderBy(asc(requests.createdAt)).limit(8),
   ]);

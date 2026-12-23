@@ -61,7 +61,7 @@ async function tellAdminToo(text: string) {
 }
 
 /** Tells the owner on WhatsApp when their 24-hour window is open, and by email. Returns true when a message really went out. */
-async function tellOwner(order: Order, text: string, template: "plan_paid" | "plan_update" | "plan_available", key: string) {
+export async function tellOwner(order: Order, text: string, template: "plan_paid" | "plan_update" | "plan_available", key: string) {
   const [c] = await db.select().from(contacts).where(eq(contacts.id, order.contactId));
   if (!c) return false;
   const link = planLink(order.id);
@@ -154,7 +154,7 @@ export async function createOrder(payload: Record<string, unknown>, ip?: string)
   if (total != null && terms) await lockPrice(order, total);
   return { ok: true, data: await resultOf((await orderById(order.id))!) };
 }
-const names = (list: { name: string; only?: PlanPurpose }[], purpose: PlanPurpose) => list.filter((c) => !c.only || c.only === purpose).map((c) => c.name);
+export const names = (list: { name: string; only?: PlanPurpose }[], purpose: PlanPurpose) => list.filter((c) => !c.only || c.only === purpose).map((c) => c.name);
 
 async function resultOf(order: Order): Promise<OrderResult> {
   const [r] = order.requestId ? await db.select({ n: requests.number }).from(requests).where(eq(requests.id, order.requestId)) : [];
@@ -201,16 +201,22 @@ async function lockPrice(order: Order, total: number) {
   });
 }
 
+/** An offer from us is open until the day written on it (Muscat time). */
+export const offerEnded = (order: Pick<Order, "proposal">, now = new Date()) => !!order.proposal && order.proposal.validUntil < new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 10);
+
 /** The owner accepts the price and the agreement on their order page (when they were not ready at the time of the form). */
-export async function acceptOffer(orderId: number, termsId: number, seenTotal: number) {
+export async function acceptOffer(orderId: number, termsId: number, seenTotal: number, declared = false) {
   const order = await orderById(orderId);
   if (!order || order.stage !== "new") return { ok: false as const, error: "not_open" };
+  if (offerEnded(order)) return { ok: false as const, error: "ended" };
+  // Our own offer: the owner never filled the order form, so ownership and privacy are declared here.
+  if (!order.consents.ownership_declaration && !declared) return { ok: false as const, error: "declare" };
   const [total, terms] = [await offeredPrice(order), await approvedTerms(order.purpose)];
   if (total == null || !terms) return { ok: false as const, error: "not_ready" };
   // What they agreed to must be what is on offer at this moment.
   if (terms.id !== termsId || Math.abs(seenTotal - total) > 0.0005) return { ok: false as const, error: "changed" };
   const now = new Date().toISOString();
-  await db.update(planOrders).set({ termsId: terms.id, consents: { ...order.consents, terms: now, terms_version: terms.version } }).where(eq(planOrders.id, order.id));
+  await db.update(planOrders).set({ termsId: terms.id, consents: { ...order.consents, ...(order.consents.ownership_declaration ? {} : { ownership_declaration: now, privacy: now }), terms: now, terms_version: terms.version } }).where(eq(planOrders.id, order.id));
   await lockPrice(order, total);
   await audit("plan_order_accepted", "plan_order", order.id, { text: `${total} OMR · agreement version ${terms.version}` });
   return { ok: true as const };
@@ -566,11 +572,12 @@ export async function saveReport(orderId: number, from: string, to: string, chan
   await db.insert(planReports).values({ orderId, fromDate: from, toDate: to, channels, note: note.slice(0, 2000), published: publish })
     .onConflictDoUpdate({ target: [planReports.orderId, planReports.fromDate], set: { toDate: to, channels, note: note.slice(0, 2000), published: publish } });
   await auditChange("plan_order_report_saved", "plan_order", orderId, old, { toDate: to, channels, note: note.slice(0, 2000), published: publish }, null, { by, text: `${from} → ${to}` });
+  let told: boolean | undefined;
   if (publish && !old?.published) {
     await addOrderEvent(orderId, "report", `${from} → ${to}`, { public: true, by });
-    await tellOwner(order, order.language === "ar" ? `تقرير تسويق عقارك في الطلب ${order.number} جاهز.` : `The marketing report for your order ${order.number} is ready.`, "plan_update", `plan_report:${from}`);
+    told = await tellOwner(order, order.language === "ar" ? `تقرير تسويق عقارك في الطلب ${order.number} جاهز.` : `The marketing report for your order ${order.number} is ready.`, "plan_update", `plan_report:${from}`);
   }
-  return { ok: true as const };
+  return { ok: true as const, told };
 }
 
 /** Once a day (cron): the end of the 24-hour match, availability checks, reports due and the end of the period. Touches plan orders only. */
@@ -640,10 +647,11 @@ export async function runPlanOrders(now = new Date()) {
 }
 
 // ---- Lists for staff ----------------------------------------------------------------------------------------------------
-export async function listOrders(opts: { stage?: OrderStage; open?: boolean; limit?: number } = {}) {
+export async function listOrders(opts: { stage?: OrderStage; open?: boolean; limit?: number; /** only what staff offered */ proposals?: boolean; /** everything except offers nobody accepted */ campaigns?: boolean } = {}) {
   return db.select({ o: planOrders, name: contacts.name, code: properties.code }).from(planOrders).innerJoin(contacts, eq(planOrders.contactId, contacts.id))
     .leftJoin(properties, eq(planOrders.propertyId, properties.id))
-    .where(opts.stage ? eq(planOrders.stage, opts.stage) : opts.open ? sql`${planOrders.stage} not in ('done', 'cancelled')` : undefined)
+    .where(opts.proposals ? isNotNull(planOrders.proposal) : opts.campaigns ? sql`(${planOrders.proposal} is null or ${planOrders.stage} <> 'new') and (${planOrders.proposal} is null or ${planOrders.paidAt} is not null or ${planOrders.stage} <> 'cancelled')`
+      : opts.stage ? eq(planOrders.stage, opts.stage) : opts.open ? sql`${planOrders.stage} not in ('done', 'cancelled')` : undefined)
     .orderBy(desc(planOrders.id)).limit(opts.limit ?? 100);
 }
 export async function orderByNumber(raw: string) {

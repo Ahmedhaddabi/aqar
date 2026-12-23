@@ -10,7 +10,7 @@ export default async function AssistantPage() {
   const t = adminDict(lang).ai;
   return (
     <>
-      <header className="a-head"><h1>✨ {t.title}</h1><p className="a-muted">{t.intro}</p></header>
+      <header className="a-head"><h1>{t.title}</h1><p className="a-muted">{t.intro}</p></header>
       {!(await aiReady()) ? <p className="a-alert">{t.off}</p> : (
         <section className="a-panel"><AssistantChat t={t} examples={t.examples.split("|")} /></section>
       )}

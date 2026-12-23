@@ -31,6 +31,7 @@
     "test:log": "tsx --env-file=.env.test.local scripts/test-log.mts",
     "test:admin-effects": "tsx --env-file=.env.test.local scripts/test-admin-effects.mts",
     "test:log-whatsapp": "tsx --env-file=.env.test.local scripts/test-log-whatsapp.mts",
+    "test:media": "tsx --env-file=.env.test.local scripts/test-media.mts",
     "test:plans": "tsx --env-file=.env.test.local scripts/test-plans.mts",
     "test:wa-facts": "tsx scripts/test-wa-facts.mts",
     "test:lab-suite": "tsx scripts/test-lab-suite.mts"

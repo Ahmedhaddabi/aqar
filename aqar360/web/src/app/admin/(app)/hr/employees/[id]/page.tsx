@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { Back } from "@/admin/ui";
 import { Documents } from "@/admin/Documents";
 import { getEmployee } from "@/admin/hr";
 import { adminDict, adminLang } from "@/admin/i18n";
@@ -22,7 +23,7 @@ export default async function EmployeePage({ params, searchParams }: {
   const q = await searchParams;
   return (
     <>
-      <p><Link href="/admin/hr">← {t.title}</Link></p>
+      <p><Back href="/admin/hr">{t.title}</Back></p>
       <header className="a-head"><h1>{e?.name ?? t.addEmployee}</h1></header>
       {q.saved && <p className="a-ok">{t.saved}</p>}
       {q.error && <p className="a-alert">{T.site.invalid}</p>}

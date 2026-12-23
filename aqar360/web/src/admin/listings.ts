@@ -1,5 +1,5 @@
 // Admin listing queries: projects, stand-alone properties, units, photos, area choices.
-import { and, asc, desc, eq, ilike, isNull, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, isNull, or } from "drizzle-orm";
 
 import { db } from "@/db";
 import { areas, images, projects, projectUnitTypes, properties } from "@/db/schema";
@@ -11,18 +11,26 @@ export async function areaChoices(lang: AdminLang) {
   return rows.map((a) => ({ id: a.id, name: lang === "ar" ? a.nameAr : a.nameEn }));
 }
 
-export async function listProjects(q?: string) {
+const areaHit = (term: string) => [ilike(areas.nameEn, `%${term}%`), ilike(areas.nameAr, `%${term}%`)];
+
+export async function listingCounts() {
+  const [[p], [o]] = await Promise.all([db.select({ n: count() }).from(projects), db.select({ n: count() }).from(properties).where(isNull(properties.projectId))]);
+  return { projects: p.n, properties: o.n };
+}
+
+export async function listProjects(q?: string, areaId?: number) {
   const term = q?.trim();
   return db.select({ project: projects, area: areas }).from(projects).leftJoin(areas, eq(projects.areaId, areas.id))
-    .where(term ? or(ilike(projects.nameEn, `%${term}%`), ilike(projects.nameAr, `%${term}%`), ilike(projects.developer, `%${term}%`)) : undefined)
+    .where(and(areaId ? eq(projects.areaId, areaId) : undefined,
+      term ? or(ilike(projects.nameEn, `%${term}%`), ilike(projects.nameAr, `%${term}%`), ilike(projects.developer, `%${term}%`), ...areaHit(term)) : undefined))
     .orderBy(desc(projects.updatedAt));
 }
 
-export async function listProperties(q?: string) {
+export async function listProperties(q?: string, areaId?: number) {
   const term = q?.trim();
   return db.select({ property: properties, area: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
-    .where(and(isNull(properties.projectId), term ? or(ilike(properties.code, `%${term}%`), ilike(properties.title, `%${term}%`),
-      ilike(properties.ownerName, `%${term}%`)) : undefined))
+    .where(and(isNull(properties.projectId), areaId ? eq(properties.areaId, areaId) : undefined,
+      term ? or(ilike(properties.code, `%${term}%`), ilike(properties.title, `%${term}%`), ilike(properties.ownerName, `%${term}%`), ...areaHit(term)) : undefined))
     .orderBy(desc(properties.updatedAt));
 }
 

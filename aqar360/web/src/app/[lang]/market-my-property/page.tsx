@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { FormsClosed } from "@/components/forms/FormStates";
-import { ContentForm, MarketForms } from "@/components/forms/MarketForms";
+import { MarketForms } from "@/components/forms/MarketForms";
 import { PlanForm } from "@/components/forms/PlanForm";
 import { home, PageHead } from "@/components/PageHead";
 import { Faq } from "@/components/site/PropertyCards";
@@ -33,11 +33,9 @@ export default async function MarketPropertyPage({ params }: LangParams) {
         crumbs={[home(lang, dict.nav.home), { name: dict.site.nav.market, path: `/${lang}${PATH}` }]} />
       <div className="wrap" id="form">
         {!config ? <FormsClosed lang={lang} dict={dict} /> : !plans.length ? <MarketForms lang={lang} dict={dict} config={config} /> : (
-          <section className="sec" id="packages" style={{ paddingTop: "clamp(24px,4vw,40px)" }}><div className="wrap" style={{ maxWidth: 960 }}>
+          <section className="sec" id="packages" style={{ paddingTop: "clamp(24px,4vw,40px)" }}><div className="wrap" style={{ maxWidth: 860 }}>
             <PlanForm lang={lang} dict={dict} plans={plans} types={config.options["Aqar Opportunity Intake"].property_type.filter((x) => x !== "Project")}
-              agreements={{ sale: brief(sale), rent: brief(rent) }} captcha={config.captcha_required} />
-            <details style={{ marginTop: 32 }}><summary style={{ cursor: "pointer", fontWeight: 600, marginBottom: 16 }}>{dict.site.market.contentOnly}</summary>
-              <ContentForm lang={lang} dict={dict} config={config} plain /></details></div></section>)}
+              agreements={{ sale: brief(sale), rent: brief(rent) }} captcha={config.captcha_required} /></div></section>)}
       </div>
       <Faq title={dict.site.faqTitle} items={plans.length ? dict.site.faq.plans : dict.site.faq.market} />
     </>

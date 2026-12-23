@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import "../globals.css";
 import "../design.css";
 import "../customer.css";
+import "../report.css";
 
 const latin = Instrument_Sans({ subsets: ["latin"], weight: ["400", "500", "600"], display: "swap", variable: "--font-latin" });
 const arabic = Tajawal({ subsets: ["arabic", "latin"], weight: ["400", "500", "700"], display: "swap", variable: "--font-arabic" });

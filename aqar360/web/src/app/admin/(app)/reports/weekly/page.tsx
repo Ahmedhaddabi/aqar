@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { Back } from "@/admin/ui";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { audit, requireApp } from "@/lib/auth";
 import { reportText, sendWeeklyReport, weeklyReport } from "@/lib/weekly";
@@ -22,8 +23,8 @@ export default async function WeeklyReportPage({ searchParams }: { searchParams:
   const { subject, body } = reportText(report, lang);
   return (
     <>
-      <p><Link href="/admin/reports">← {adminDict(lang).reports.title}</Link></p>
-      <header className="a-head"><h1>📨 {t.title}</h1><p className="a-muted">{t.intro}</p></header>
+      <p><Back href="/admin/reports">{adminDict(lang).reports.title}</Back></p>
+      <header className="a-head"><h1>{t.title}</h1><p className="a-muted">{t.intro}</p></header>
       {q.sent !== undefined && <p className={Number(q.sent) > 0 ? "a-ok" : "a-warn"}>{Number(q.sent) > 0 ? t.sent.replace("{n}", q.sent) : t.notSent}</p>}
       <section className="a-panel">
         <h2 dir="auto">{subject}</h2>

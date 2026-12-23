@@ -1,6 +1,7 @@
 import { and, count, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import Link from "next/link";
 
+import { Ic } from "@/admin/icons";
 import { BarList, LineChart } from "@/admin/charts";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { db } from "@/db";
@@ -62,7 +63,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
   return (
     <>
       <header className="a-head"><h1>{t.title}</h1><p className="a-muted">{t.intro}</p>
-        <p><Link className="a-btn small" href="/admin/reports/weekly">📨 {adminDict(lang).weekly.link}</Link></p></header>
+        <p><Link className="a-btn small" href="/admin/reports/weekly">{adminDict(lang).weekly.link}</Link></p></header>
       <form className="a-inline a-toolbar" action="/admin/reports">
         <label className="a-inline">{T.money.from_} <input type="date" name="from" defaultValue={from} /></label>
         <label className="a-inline">{T.money.to} <input type="date" name="to" defaultValue={to} /></label>
@@ -98,7 +99,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       <section className="a-panel">
         <h2>{t.downloads}</h2>
         <div className="a-inline">
-          {Object.entries(t.exports).map(([k, label]) => <a key={k} className="a-btn small" href={`/admin/export/${k}`} download>⬇ {label}</a>)}
+          {Object.entries(t.exports).map(([k, label]) => <a key={k} className="a-btn small" href={`/admin/export/${k}`} download><Ic name="down" size={15} /> {label}</a>)}
         </div>
       </section>
     </>

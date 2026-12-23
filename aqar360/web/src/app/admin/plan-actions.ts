@@ -1,13 +1,14 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 
 import { db } from "@/db";
-import { CHANNEL_MODES, type ChannelMode, type OrderStage, planChannels, PLAN_DAYS, PLAN_KEYS, PLAN_PURPOSES, planOrders, type PlanPurpose, type ReportChannel } from "@/db/schema";
+import { CHANNEL_MODES, type ChannelMode, type OrderStage, planChannels, PLAN_DAYS, PLAN_KEYS, PLAN_PURPOSES, planOrders, type PlanPurpose, planReports, type ReportChannel } from "@/db/schema";
 import { auditChange, requireApp } from "@/lib/auth";
 import { addOrderCost, moveOrder, saveReport, sendFiles, sendPriceAdvice, setOrderPrice, tickTask } from "@/lib/plan-orders";
+import { createProposal, sendProposal } from "@/lib/plan-proposals";
 import { addChannel, addTerms, approveTerms, type ChangeResult, editChannel, editPlan, priceTable, setFeatures, setMoney, setPrice, undoChange, type Who } from "@/lib/plans";
 
 const EDITORS = ["admin", "manager"] as const;
@@ -20,10 +21,11 @@ const on = (f: FormData, k: string) => f.get(k) === "on";
 /** "" → null (cleared); a number → the number; anything else → NaN, which the library refuses. */
 const num = (f: FormData, k: string) => (text(f, k) === "" ? null : Number(text(f, k).replace(/,/g, "")));
 const NOTHING = /^nothing changes/;
+/** Back to the page the form is on: the packages page (one tab each) or the platforms page. */
 function finish(tab: string, results: ({ ok: boolean; error?: string } | null)[]): never {
   const bad = results.find((r): r is { ok: false; error: string } => !!r && !r.ok && !NOTHING.test(r.error ?? ""));
-  revalidatePath("/admin/plans");
-  redirect(`/admin/plans?tab=${tab}&${bad ? `error=${encodeURIComponent(bad.error.slice(0, 300))}` : "saved=1"}`);
+  revalidatePath("/admin/plans", "layout");
+  redirect(`${tab === "platforms" ? "/admin/plans/platforms?" : `/admin/plans/packages?tab=${tab}&`}${bad ? `error=${encodeURIComponent(bad.error.slice(0, 300))}` : "saved=1"}`);
 }
 
 export async function savePlan(f: FormData) {
@@ -33,7 +35,7 @@ export async function savePlan(f: FormData) {
   const a = await editPlan(key, { nameAr: text(f, "nameAr"), nameEn: text(f, "nameEn"), taglineAr: text(f, "taglineAr"), taglineEn: text(f, "taglineEn"),
     public: on(f, "public"), internalNote: text(f, "internalNote"), productionPrice: num(f, "productionPrice") }, w);
   const b = await setFeatures(key, Array.from({ length: n }, (_, i) => ({ id: text(f, `f${i}_id`) || undefined, ar: text(f, `f${i}_ar`), en: text(f, `f${i}_en`), public: on(f, `f${i}_public`) })), w);
-  finish("plans", [a, b]);
+  finish((PLAN_KEYS as readonly string[]).includes(key) ? key : PLAN_KEYS[0], [a, b]);
 }
 
 export async function savePrices(f: FormData) {
@@ -57,7 +59,7 @@ export async function savePrices(f: FormData) {
   finish("prices", results);
 }
 export async function saveMoney(f: FormData) {
-  finish("prices", [await setMoney({ usdRate: num(f, "usdRate"), usdMarkupPct: num(f, "usdMarkupPct"), managementPct: num(f, "managementPct"),
+  finish("platforms", [await setMoney({ usdRate: num(f, "usdRate"), usdMarkupPct: num(f, "usdMarkupPct"), managementPct: num(f, "managementPct"),
     payPct: num(f, "payPct"), payFixed: num(f, "payFixed"), payVatPct: num(f, "payVatPct") }, await who())]);
 }
 
@@ -71,7 +73,7 @@ const channelPatch = (f: FormData) => ({
 export async function saveChannel(f: FormData) {
   const w = await who();
   const key = text(f, "key");
-  finish("channels", [key ? await editChannel(key, channelPatch(f), w) : await addChannel(text(f, "nameAr"), text(f, "nameEn"), channelPatch(f), w)]);
+  finish("platforms", [key ? await editChannel(key, channelPatch(f), w) : await addChannel(text(f, "nameAr"), text(f, "nameEn"), channelPatch(f), w)]);
 }
 
 export async function saveTerms(f: FormData) {
@@ -147,11 +149,56 @@ export async function adviceAction(f: FormData) {
 export async function reportAction(f: FormData) {
   const w = await who();
   const id = Number(f.get("id"));
+  const channels = await reportNumbers(f);
+  backToOrder(id, await saveReport(id, text(f, "from"), text(f, "to"), channels, text(f, "note"), on(f, "publish"), w.name));
+}
+async function reportNumbers(f: FormData): Promise<ReportChannel[]> {
   const keys = (await db.select({ key: planChannels.key }).from(planChannels)).map((c) => c.key);
-  const channels: ReportChannel[] = keys.flatMap((key) => {
+  return keys.flatMap((key) => {
     const row: ReportChannel = { key };
     for (const m of ["reach", "views", "clicks", "messages"] as const) { const v = num(f, `${key}_${m}`); if (v !== null && Number.isInteger(v) && v >= 0) row[m] = v; }
     return Object.keys(row).length > 1 ? [row] : [];
   });
-  backToOrder(id, await saveReport(id, text(f, "from"), text(f, "to"), channels, text(f, "note"), on(f, "publish"), w.name));
+}
+
+// ---- Reports page ------------------------------------------------------------------------------------------------------
+export async function newReportAction(f: FormData) {
+  const w = await who();
+  const id = Number(f.get("id")), from = text(f, "from");
+  const same = and(eq(planReports.orderId, id), eq(planReports.fromDate, from));
+  // A new report never replaces one that exists: that one is opened for editing on purpose.
+  if (!on(f, "edit")) { const [there] = await db.select({ id: planReports.id }).from(planReports).where(same); if (there) redirect(`/admin/plans/reports/new?edit=${there.id}&error=exists`); }
+  const r = await saveReport(id, from, text(f, "to"), await reportNumbers(f), text(f, "note"), f.get("send") === "1", w.name);
+  if (!r.ok) redirect(`/admin/plans/reports/new?order=${id}&error=${encodeURIComponent(r.error)}`);
+  const [row] = await db.select({ id: planReports.id }).from(planReports).where(same);
+  revalidatePath("/admin/plans", "layout");
+  redirect(`/admin/plans/reports?id=${row.id}&saved=1`);
+}
+/** Shows a saved report on the owner's page and tells them. */
+export async function sendReportAction(f: FormData) {
+  const w = await who();
+  const [r] = await db.select().from(planReports).where(eq(planReports.id, Number(f.get("id")) || 0));
+  if (!r) redirect("/admin/plans/reports");
+  const out = await saveReport(r.orderId, r.fromDate, r.toDate, r.channels, r.note, true, w.name);
+  revalidatePath("/admin/plans", "layout");
+  redirect(`/admin/plans/reports?id=${r.id}&${out.ok ? `sent=${out.told === false ? "link" : "1"}` : "error=1"}`);
+}
+
+// ---- Proposals ---------------------------------------------------------------------------------------------------------
+export async function proposalAction(f: FormData) {
+  const w = await who();
+  const pick = <T extends string>(k: string, list: readonly T[]) => list.find((x) => x === text(f, k)) ?? list[0];
+  const r = await createProposal({ about: text(f, "about"), name: text(f, "name"), phone: text(f, "phone"), language: pick("language", ["ar", "en"]), plan: pick("plan", PLAN_KEYS), purpose: pick("purpose", PLAN_PURPOSES),
+    days: Number(f.get("days")), total: num(f, "total") ?? NaN, note: String(f.get("note") ?? ""), validDays: num(f, "validDays") ?? 7, withReport: on(f, "withReport") }, w);
+  if (!r.ok) redirect(`/admin/plans/proposal?about=${encodeURIComponent(text(f, "about"))}&error=${r.error}`);
+  const sent = f.get("send") === "1" ? await sendProposal(r.id, w.name) : null;
+  revalidatePath("/admin/plans", "layout");
+  redirect(`/admin/plans/proposal?made=${r.id}${sent?.ok ? `&sent=${sent.told ? "1" : "link"}` : ""}`);
+}
+export async function sendProposalAction(f: FormData) {
+  const w = await who();
+  const id = Number(f.get("id"));
+  const sent = await sendProposal(id, w.name);
+  revalidatePath("/admin/plans", "layout");
+  redirect(`/admin/plans/proposal?made=${id}&sent=${sent.ok ? (sent.told ? "1" : "link") : "no"}`);
 }

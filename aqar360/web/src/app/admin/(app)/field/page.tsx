@@ -8,6 +8,7 @@ import { adminDict, adminLang } from "@/admin/i18n";
 import { db } from "@/db";
 import { activities, contacts, properties, requests, serviceJobs } from "@/db/schema";
 import { canOpen, requireApp } from "@/lib/auth";
+import { Ic } from "@/admin/icons";
 
 
 const time = (d: Date | null) => (d ? new Intl.DateTimeFormat("en-GB", { timeStyle: "short", timeZone: "Asia/Muscat" }).format(d) : "");
@@ -33,14 +34,14 @@ export default async function FieldPage() {
   ]);
   return (
     <div className="f-page">
-      <header className="a-head"><h1>📱 {t.title}</h1><p className="a-muted">{t.intro}</p></header>
+      <header className="a-head"><h1>{t.title}</h1><p className="a-muted">{t.intro}</p></header>
       <FieldSync t={{ offline: t.offline, waiting: t.waiting, signin: t.signin, sent: t.sent }} />
       <InstallHint text={t.install} button={t.installButton} />
       <nav className="f-quick">
-        <Link className="f-tile" href="/admin/requests/new">➕<span>{T.nav.newEntry}</span></Link>
-        <Link className="f-tile" href="/admin/listings">📷<span>{t.photos}</span></Link>
-        <Link className="f-tile" href="/admin/claims">🧾<span>{t.receipt}</span></Link>
-        <Link className="f-tile" href="/admin/search">🔍<span>{T.search.title}</span></Link>
+        <Link className="f-tile" href="/admin/requests/new"><Ic name="plus" size={24} /><span>{T.nav.newEntry}</span></Link>
+        <Link className="f-tile" href="/admin/listings"><Ic name="camera" size={24} /><span>{t.photos}</span></Link>
+        <Link className="f-tile" href="/admin/claims"><Ic name="receipt" size={24} /><span>{t.receipt}</span></Link>
+        <Link className="f-tile" href="/admin/search"><Ic name="search" size={24} /><span>{T.search.title}</span></Link>
       </nav>
       <h2>{t.today}</h2>
       {items.length === 0 && jobs.length === 0 && <p className="a-muted">{t.nothing}</p>}
@@ -58,9 +59,9 @@ export default async function FieldPage() {
               <p className="f-name">{c.name}{p ? ` · ${p.code}${p.unitNumber ? ` ${p.unitNumber}` : ""}` : ""}</p>
               {a.body && <p className="a-muted" dir="auto">{a.body}</p>}
               <div className="f-actions">
-                {c.phone && <a className="a-btn f-btn" href={`tel:${c.phone}`}>📞 {T.crm.call}</a>}
-                {wa && <a className="a-btn f-btn wa" href={wa} target="_blank" rel="noreferrer">💬 WhatsApp</a>}
-                {map && <a className="a-btn f-btn" href={map} target="_blank" rel="noreferrer">🗺 {t.directions}</a>}
+                {c.phone && <a className="a-btn f-btn" href={`tel:${c.phone}`}><Ic name="phone" /> {T.crm.call}</a>}
+                {wa && <a className="a-btn f-btn wa" href={wa} target="_blank" rel="noreferrer"><Ic name="chat" /> WhatsApp</a>}
+                {map && <a className="a-btn f-btn" href={map} target="_blank" rel="noreferrer"><Ic name="pin" /> {t.directions}</a>}
                 {a.type === "viewing" && <CheckInButton activityId={a.id} label={t.checkIn} done={t.checkedIn} saved={t.savedOffline} />}
                 <PhotoButton activityId={a.id} label={t.photo} saved={t.savedOffline} />
               </div>
@@ -73,13 +74,13 @@ export default async function FieldPage() {
         })}
         {jobs.map((j) => (
           <li key={`j${j.id}`} className="f-card">
-            <div className="f-card-head"><strong>{time(j.scheduledAt)} · 🎬 {T.jobs.title}</strong><Link href={`/admin/jobs/${j.id}`} dir="ltr">{j.number}</Link></div>
+            <div className="f-card-head"><strong>{time(j.scheduledAt)} · {T.jobs.title}</strong><Link href={`/admin/jobs/${j.id}`} dir="ltr">{j.number}</Link></div>
             <p className="f-name" dir="auto">{j.title}</p>
-            {j.brief?.address && <p className="a-muted" dir="auto">📍 {j.brief.address}</p>}
+            {j.brief?.address && <p className="a-muted" dir="auto">{j.brief.address}</p>}
             <div className="f-actions">
-              {j.brief?.mapLink && <a className="a-btn f-btn" href={j.brief.mapLink} target="_blank" rel="noreferrer">🗺 {t.directions}</a>}
-              {j.brief?.sitePhone && <a className="a-btn f-btn" href={`tel:${j.brief.sitePhone}`}>📞 {j.brief.siteContact || T.crm.call}</a>}
-              <Link className="a-btn f-btn" href={`/admin/jobs/${j.id}#documents`}>📷 {t.uploadPhotos}</Link>
+              {j.brief?.mapLink && <a className="a-btn f-btn" href={j.brief.mapLink} target="_blank" rel="noreferrer"><Ic name="pin" /> {t.directions}</a>}
+              {j.brief?.sitePhone && <a className="a-btn f-btn" href={`tel:${j.brief.sitePhone}`}><Ic name="phone" /> {j.brief.siteContact || T.crm.call}</a>}
+              <Link className="a-btn f-btn" href={`/admin/jobs/${j.id}#documents`}>{t.uploadPhotos}</Link>
             </div>
           </li>
         ))}

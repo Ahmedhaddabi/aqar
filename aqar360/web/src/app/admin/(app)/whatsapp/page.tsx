@@ -24,10 +24,10 @@ export default async function WhatsAppInbox({ searchParams }: { searchParams: Pr
     integrationConfig("openrouter"), canSet ? openRouterModels("tools") : Promise.resolve([]), openQuestions()]);
   return (
     <>
-      <header className="a-head"><h1>💬 {t.title}</h1><p className="a-muted">{t.intro}</p>
-        <p><span className={`a-tag${bot.enabled ? "" : " a-saved"}`}>🤖 {bot.enabled ? `${t.agentStatusOn} · ${bot.mode === "auto" ? t.modeAuto : t.modeApprove}` : t.agentStatusOff}</span>{" "}
-          <Link className="a-btn" href="/admin/whatsapp/questions">❓ {t.questions}{waiting > 0 && <span className="a-badge-inline">{waiting}</span>}</Link>{" "}
-          {canSet && <Link className="a-btn" href="/admin/whatsapp/test">🧪 Test the agent</Link>}</p>
+      <header className="a-head"><h1>{t.title}</h1><p className="a-muted">{t.intro}</p>
+        <p><span className={`a-tag${bot.enabled ? "" : " a-saved"}`}>{bot.enabled ? `${t.agentStatusOn} · ${bot.mode === "auto" ? t.modeAuto : t.modeApprove}` : t.agentStatusOff}</span>{" "}
+          <Link className="a-btn" href="/admin/whatsapp/questions">{t.questions}{waiting > 0 && <span className="a-badge-inline">{waiting}</span>}</Link>{" "}
+          {canSet && <Link className="a-btn" href="/admin/whatsapp/test">Test the agent</Link>}</p>
       </header>
       {!ready && <p className="a-alert">{t.notConnected}</p>}
       {q.saved && <p className="a-ok" role="status">{t.saved}</p>}
@@ -39,8 +39,8 @@ export default async function WhatsAppInbox({ searchParams }: { searchParams: Pr
               <li key={contact.id} className={unread ? "a-unread" : ""}>
                 <Link href={`/admin/whatsapp/${contact.id}`}><strong>{contact.name}</strong> <span className="a-muted" dir="ltr">{contact.phone}</span>
                   {unread > 0 && <span className="a-badge-inline">{unread}</span>}
-                  {drafts.has(contact.id) && <span className="a-tag">🤖 {t.draft}</span>}</Link>
-                <span className="a-muted" dir="auto">{last.direction === "out" ? (last.bot ? "🤖 " : "➡ ") : "⬅ "}{last.body.slice(0, 120) || (last.media.length ? "📷" : "")} · {ago(last.createdAt, lang)}</span>
+                  {drafts.has(contact.id) && <span className="a-tag">{t.draft}</span>}</Link>
+                <span className="a-muted" dir="auto">{last.direction === "out" ? (last.bot ? `${t.bot}: ` : `${t.you}: `) : ""}{last.body.slice(0, 120) || (last.media.length ? `[${t.photo}]` : "")} · {ago(last.createdAt, lang)}</span>
               </li>
             ))}
           </ul>
@@ -48,7 +48,7 @@ export default async function WhatsAppInbox({ searchParams }: { searchParams: Pr
       </section>
       {canSet && (
         <section className="a-panel">
-          <h2>🤖 {t.agent}</h2>
+          <h2>{t.agent}</h2>
           <p className="a-muted">{t.agentIntro} {t.agentIntro2}</p>
           {!ai && <p className="a-alert">{t.aiMissing}</p>}
           <form action={saveAgentSettings} className="a-form">

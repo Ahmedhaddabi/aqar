@@ -60,7 +60,7 @@ export function MapPicker({ lat, lng, t }: { lat: number | null; lng: number | n
       map.addControl(new ml.NavigationControl({ showCompass: false }));
       map.on("click", (e) => setPoint([Number(e.lngLat.lat.toFixed(6)), Number(e.lngLat.lng.toFixed(6))]));
       mapRef.current = map;
-      if (point) markerRef.current = new ml.Marker({ color: "#0e7c7b" }).setLngLat([point[1], point[0]]).addTo(map);
+      if (point) markerRef.current = new ml.Marker({ color: "#1020F0" }).setLngLat([point[1], point[0]]).addTo(map);
     });
     return () => { cancelled = true; map?.remove(); };
     // The map is created once; pin changes are applied below.
@@ -71,7 +71,7 @@ export function MapPicker({ lat, lng, t }: { lat: number | null; lng: number | n
     const ml = libRef.current;
     if (!map || !ml) return;
     markerRef.current?.remove();
-    markerRef.current = point ? new ml.Marker({ color: "#0e7c7b" }).setLngLat([point[1], point[0]]).addTo(map) : null;
+    markerRef.current = point ? new ml.Marker({ color: "#1020F0" }).setLngLat([point[1], point[0]]).addTo(map) : null;
   }, [point]);
 
   const useLink = () => {

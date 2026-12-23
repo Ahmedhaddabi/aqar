@@ -105,7 +105,7 @@ export function FieldSync({ t }: { t: { offline: string; waiting: string; signin
   }, [router]);
   if (signin) return <p className="a-alert f-sync">{t.signin}</p>;
   if (online && !waiting) return null;
-  return <p className={`f-sync ${online ? "a-warn" : "a-alert"}`}>{online ? "⏳" : "📵"} {online ? "" : `${t.offline} `}{waiting ? t.waiting.replace("{n}", String(waiting)) : ""}</p>;
+  return <p className={`f-sync ${online ? "a-warn" : "a-alert"}`}>{online ? "" : `${t.offline} `}{waiting ? t.waiting.replace("{n}", String(waiting)) : ""}</p>;
 }
 
 /** Records arrival with the phone's location (asks permission once); still records the time if location is refused. Works offline. */
@@ -121,7 +121,7 @@ export function CheckInButton({ activityId, label, done, saved }: { activityId: 
       setState("busy");
       if (!navigator.geolocation) return void send();
       navigator.geolocation.getCurrentPosition((p) => void send(p), () => void send(), { enableHighAccuracy: true, timeout: 10_000, maximumAge: 60_000 });
-    }}>📍 {label}</button>
+    }}>{label}</button>
   );
 }
 
@@ -164,7 +164,7 @@ export function PhotoButton({ activityId, label, saved }: { activityId: number; 
     void flush();
   };
   return (
-    <label className="a-btn f-btn">📷 {label}{n > 0 && ` · ${n} ${saved}`}
+    <label className="a-btn f-btn">{label}{n > 0 && ` · ${n} ${saved}`}
       <input type="file" accept="image/*" capture="environment" multiple hidden onChange={(e) => { void add(e.target.files); e.target.value = ""; }} /></label>
   );
 }
@@ -191,6 +191,6 @@ export function InstallHint({ text, button }: { text: string; button: string }) 
     return () => window.removeEventListener("beforeinstallprompt", onPrompt);
   }, []);
   return (
-    <p className="a-muted f-install">📱 {text}{prompt && <> <button type="button" className="a-btn small primary" onClick={() => prompt.prompt()}>{button}</button></>}</p>
+    <p className="a-muted f-install">{text}{prompt && <> <button type="button" className="a-btn small primary" onClick={() => prompt.prompt()}>{button}</button></>}</p>
   );
 }

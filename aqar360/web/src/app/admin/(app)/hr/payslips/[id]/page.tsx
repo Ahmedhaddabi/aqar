@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { Back } from "@/admin/ui";
 import { getPayslip } from "@/admin/hr";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { companyDetails } from "@/admin/money";
@@ -22,7 +23,7 @@ export default async function PayslipPage({ params }: { params: Promise<{ id: st
   return (
     <>
       <div className="a-noprint a-inline a-doc-actions">
-        <Link href={`/admin/hr/payroll/${run.id}`}>← {T.hr.tabs.payroll}</Link>
+        <Back href={`/admin/hr/payroll/${run.id}`}>{T.hr.tabs.payroll}</Back>
         <PrintButton label={T.money.print} />
       </div>
       <article className="a-doc">

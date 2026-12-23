@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { Back } from "@/admin/ui";
 import { activeStaff } from "@/admin/crm";
 import { Documents } from "@/admin/Documents";
 import { dateTime, whatsappLink } from "@/admin/format";
@@ -38,7 +39,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
   const office = user.role !== "agent";
   return (
     <>
-      <p><Link href="/admin/jobs">← {t.title}</Link></p>
+      <p><Back href="/admin/jobs">{t.title}</Back></p>
       <header className="a-head a-request-head">
         <div>
           <h1 dir="auto">{job.title}</h1>
@@ -112,7 +113,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
             <h2>{t.customerLink}</h2>
             <p dir="ltr" className="a-muted" style={{ wordBreak: "break-all" }}>{link}</p>
             {wa && <a className="a-btn wa small" target="_blank" rel="noreferrer"
-              href={`${wa}?text=${encodeURIComponent(`${contact.name}: ${job.title} — ${link}`)}`}>💬 WhatsApp</a>}
+              href={`${wa}?text=${encodeURIComponent(`${contact.name}: ${job.title} — ${link}`)}`}>WhatsApp</a>}
           </section>
           {office && job.price != null && (
             <section className="a-panel">
@@ -127,7 +128,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
           )}
           {office && job.supplierId && job.status === "completed" && (
             <section className="a-panel">
-              <h2>⭐ {T.rating.title}</h2>
+              <h2>{T.rating.title}</h2>
               <form action={rateJob} className="a-form">
                 <input type="hidden" name="id" value={job.id} />
                 <div className="a-stars" role="radiogroup" aria-label={T.rating.stars}>

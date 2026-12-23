@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { db } from "@/db";
 import { agentKnowledge, agentQuestions, contacts } from "@/db/schema";
+import { Back } from "@/admin/ui";
 import { ago } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { requireApp } from "@/lib/auth";
@@ -25,8 +26,8 @@ export default async function AgentQuestions({ searchParams }: { searchParams: P
   ]);
   return (
     <>
-      <header className="a-head"><h1>❓ {t.questions}</h1><p className="a-muted">{t.questionsIntro}</p>
-        <p><Link href="/admin/whatsapp">← {t.title}</Link></p></header>
+      <header className="a-head"><h1>{t.questions}</h1><p className="a-muted">{t.questionsIntro}</p>
+        <p><Back href="/admin/whatsapp">{t.title}</Back></p></header>
       {q.sent && <p className="a-ok" role="status">{t.sentOk}</p>}
       {q.already && <p className="a-alert" role="alert">{t.alreadyAnswered}</p>}
       {q.unclear && <p className="a-alert" role="alert">{t.unclearAnswer}</p>}

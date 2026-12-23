@@ -1,6 +1,7 @@
 import { desc, eq, ilike, or } from "drizzle-orm";
 import Link from "next/link";
 
+import { Back } from "@/admin/ui";
 import { adminDict, adminLang, fill } from "@/admin/i18n";
 import { InvoicePreview } from "@/admin/InvoicePreview";
 import { companyDetails, serviceChoices } from "@/admin/money";
@@ -55,7 +56,7 @@ export default async function NewInvoicePage({ searchParams }: {
   const heading = editing ? fill(t.editTitle, { number: editing.number }) : kind === "quote" ? t.newQuote : t.newInvoice;
   return (
     <>
-      <p><Link href={editing ? `/admin/invoices/${editing.id}` : "/admin/invoices"}>← {editing ? editing.number : t.invoices}</Link></p>
+      <p><Back href={editing ? `/admin/invoices/${editing.id}` : "/admin/invoices"}>{editing ? editing.number : t.invoices}</Back></p>
       <header className="a-head"><h1>{heading}</h1>
         {contact && <p className="a-muted">{t.usesDesign} <Link href="/admin/invoice-design">{t.design} →</Link></p>}</header>
       {error && <p className="a-alert" role="alert">{error === "property" ? t.noProperty : error === "customer" ? t.customerError : t.formError}</p>}

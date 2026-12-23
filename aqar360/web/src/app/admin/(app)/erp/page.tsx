@@ -9,6 +9,8 @@ import { financeSummary, monthlyMoney } from "@/admin/money";
 import { db } from "@/db";
 import { approvals, contacts, expenseClaims, invoices, onlinePayments, payments, recurringExpenses, serviceJobs } from "@/db/schema";
 import { OPEN_JOB, slaOf } from "@/lib/jobs";
+import { Ic } from "@/admin/icons";
+import { Head, Stats } from "@/admin/ui";
 import { requireApp } from "@/lib/auth";
 
 /** ERP home: this month's money, what customers owe, team items waiting, and anything about to expire. */
@@ -50,23 +52,13 @@ export default async function ErpPage() {
   ];
   return (
     <>
-      <section className="a-band">
-        <div className="a-band-grid" />
-        <div className="a-bandrow">
-          <div><span className="a-chip"><i />{T.nav.erp}</span><h1>{t.title}</h1><p>{t.intro}</p></div>
-          <div className="a-inline">
-            <Link className="a-btn primary" href="/admin/invoices/new?kind=invoice">+ {T.money.newInvoice}</Link>
-            <Link className="a-btn" href="/admin/invoices/new?kind=quote">+ {T.money.newQuote}</Link>
-            <Link className="a-btn" href="/admin/expenses">+ {T.money.addExpense}</Link>
-          </div>
-        </div>
-        <div className="a-cards">
-          {cards.map(([label, value, href, tone]) => (
-            <Link key={label} href={href} className={`a-card${tone ? ` ${tone}` : ""}`}><strong>{value}</strong><span>{label}</span></Link>
-          ))}
-        </div>
-      </section>
-      <section className="a-panel" style={{ marginTop: 20 }}>
+      <Head title={t.title} sub={t.intro}>
+        <Link className="a-btn" href="/admin/expenses">{T.money.addExpense}</Link>
+        <Link className="a-btn" href="/admin/invoices/new?kind=quote">{T.money.newQuote}</Link>
+        <Link className="a-btn primary" href="/admin/invoices/new?kind=invoice"><Ic name="plus" size={16} />{T.money.newInvoice}</Link>
+      </Head>
+      <Stats items={cards.map(([label, value, href, tone]) => ({ label, value, href, tone: tone as "alert" | "danger" | undefined }))} />
+      <section className="a-panel">
         <h2><Link href="/admin/finance">{C.moneySix}</Link></h2>
         <ColumnChart lang={lang} unit={lang === "ar" ? "ر.ع" : "OMR"} tableLabel={C.table} height={160}
           series={[{ name: C.income, slot: 1 }, { name: C.spent, slot: 2 }]}
@@ -92,7 +84,7 @@ export default async function ErpPage() {
           )}
         </section>
         <section className="a-panel a-expiring">
-          <h2>⚠ {T.today.expiring}</h2>
+          <h2>{T.today.expiring}</h2>
           {expiring.length === 0 ? <p className="a-muted">{t.none}</p> : (
             <ul className="a-list">
               {expiring.map((x) => (

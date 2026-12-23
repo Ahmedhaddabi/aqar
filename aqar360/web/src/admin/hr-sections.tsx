@@ -1,7 +1,7 @@
 // HR sections, each shown as its own page in the HR app (People, Leave, Payroll, Renewals).
 import Link from "next/link";
 
-import { dateOnly, money } from "@/admin/format";
+import { dateOnly, exact as money } from "@/admin/format";
 import { annualLeaveUsed, daysUntil, type listEmployees, listLeaves, listRenewals, listRuns } from "@/admin/hr";
 import { adminDict } from "@/admin/i18n";
 import { LEAVE_TYPES } from "@/db/schema";

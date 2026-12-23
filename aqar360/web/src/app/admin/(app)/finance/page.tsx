@@ -1,3 +1,4 @@
+import { Ic } from "@/admin/icons";
 import { ColumnChart } from "@/admin/charts";
 import { money } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
@@ -65,7 +66,7 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
       <section className="a-panel">
         <h2>{adminDict(lang).reports.downloads}</h2>
         <div className="a-inline">
-          {(["invoices", "payments", "expenses"] as const).map((k) => <a key={k} className="a-btn small" href={`/admin/export/${k}`} download>⬇ {adminDict(lang).reports.exports[k]}</a>)}
+          {(["invoices", "payments", "expenses"] as const).map((k) => <a key={k} className="a-btn small" href={`/admin/export/${k}`} download><Ic name="down" size={15} /> {adminDict(lang).reports.exports[k]}</a>)}
         </div>
       </section>
     </>

@@ -22,7 +22,7 @@ const back = (id: number, state: string): never => redirect(`${path(planLink(id)
 export async function acceptAction(f: FormData) {
   const id = orderId(f);
   if (f.get("terms") !== "on") back(id, "terms");
-  const r = await acceptOffer(id, Number(f.get("terms_id")), Number(f.get("total")));
+  const r = await acceptOffer(id, Number(f.get("terms_id")), Number(f.get("total")), f.get("declare") === "on");
   if (!r.ok) back(id, r.error);
   const order = await orderById(id);
   redirect(path(docLink(order!.invoiceId!)));

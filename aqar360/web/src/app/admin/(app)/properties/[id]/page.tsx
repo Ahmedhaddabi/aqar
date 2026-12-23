@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -10,13 +10,16 @@ import { Field, Photos, Section, Toggle } from "@/admin/ListingParts";
 import { ListingForm, MapPicker } from "@/admin/listing-ui";
 import { areaChoices, getPropertyForEdit } from "@/admin/listings";
 import { MarketingKit } from "@/admin/MarketingKit";
+import { Ic } from "@/admin/icons";
 import { PlotEditor } from "@/admin/PlotEditor";
+import { Back, Head } from "@/admin/ui";
 import { db } from "@/db";
-import { plots, PROPERTY_STATUS } from "@/db/schema";
+import { plots, PROPERTY_STATUS, propertyIntakes } from "@/db/schema";
 import { optionLabel } from "@/i18n/dictionaries";
 import { aiReady } from "@/lib/ai";
 import { requireApp } from "@/lib/auth";
 import { listingCard } from "@/lib/marketing";
+import { INTAKE_KEYS } from "@/lib/photo-intake";
 import { htmlToText } from "@/lib/text";
 
 const KINDS = ["Apartment", "Villa", "Land", "Building", "Shop", "Office", "Warehouse", "Showroom", "Room", "Commercial", "Other"];
@@ -36,16 +39,16 @@ export default async function PropertyEditor({ params, searchParams }: {
   const data = isNew ? null : await getPropertyForEdit(Number(rawId));
   if (!isNew && !data) notFound();
   const p = data?.property;
-  const [ai, card, [plot]] = await Promise.all([aiReady(), p ? listingCard(p.id) : Promise.resolve(null),
-    p ? db.select().from(plots).where(eq(plots.propertyId, p.id)) : Promise.resolve([])]);
+  const [ai, card, [plot], [intake]] = await Promise.all([aiReady(), p ? listingCard(p.id) : Promise.resolve(null),
+    p ? db.select().from(plots).where(eq(plots.propertyId, p.id)) : Promise.resolve([]),
+    p ? db.select().from(propertyIntakes).where(eq(propertyIntakes.propertyId, p.id)).orderBy(desc(propertyIntakes.id)).limit(1) : Promise.resolve([])]);
   const areas = await areaChoices(lang);
   return (
     <>
-      <p><Link href="/admin/listings?tab=properties">← {t.back}</Link></p>
-      <header className="a-head a-request-head">
-        <h1>{p ? `${optionLabel(site, p.kind)} · ${p.code}` : t.newProperty}</h1>
-        {p?.public && p.verified && <a className="a-btn" href={`/${lang}/map?listing=${encodeURIComponent(p.code)}`} target="_blank" rel="noreferrer">{t.viewOnSite} ↗</a>}
-      </header>
+      <Head title={p ? <>{optionLabel(site, p.kind)} · <bdi>{p.code}</bdi></> : t.newProperty} back={<Back href="/admin/listings?tab=properties">{t.back}</Back>}>
+        {isNew && <Link className="a-btn" href="/admin/listings/photos"><Ic name="camera" size={16} />{T.nav.photos}</Link>}
+        {p?.public && p.verified && <a className="a-btn" href={`/${lang}/map?listing=${encodeURIComponent(p.code)}`} target="_blank" rel="noreferrer"><Ic name="ext" size={16} />{t.viewOnSite}</a>}
+      </Head>
       {saved && <p className="a-ok">{t.saved}</p>}
       <ListingForm kind="property" t={t} checkText={T.errors.required}>
         {p && <input type="hidden" name="id" value={p.id} />}
@@ -99,6 +102,11 @@ export default async function PropertyEditor({ params, searchParams }: {
           <Toggle name="verified" label={t.checked} help={t.checkedHelp} checked={p?.verified ?? false} />
         </Section>
       </ListingForm>
+      {intake && Object.keys(intake.details).length > 0 && (
+        <section className="a-panel"><h2>{lang === "ar" ? "من الصور: للسجل الداخلي" : "From the photos: our records"}</h2>
+          <p className="a-muted">{lang === "ar" ? "ما قُرئ وراجعه الموظف عند الإضافة بالصور. لا يظهر أي منه للعملاء من هنا." : "What was read and checked when the property was added by photos. Customers see none of it from here."}</p>
+          <dl className="a-facts">{Object.entries(intake.details).filter(([k]) => INTAKE_KEYS[k]).map(([k, v]) => <div key={k}><dt>{INTAKE_KEYS[k][lang]}</dt><dd><bdi>{v}</bdi></dd></div>)}</dl></section>
+      )}
       {p && data && <Photos ownerType="property" ownerId={p.id} photos={data.photos} cover={p.coverImage} t={t} photoError={photo} />}
       {p && <Documents ownerType="property" ownerId={p.id} lang={lang} canShare />}
       {p && <PlotEditor t={T.plot} propertyId={p.id} initial={plot ?? null} ai={ai} />}

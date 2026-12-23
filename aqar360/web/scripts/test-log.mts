@@ -27,7 +27,7 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => (Str
 const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : /\.tsx?$/.test(e.name) ? [join(dir, e.name)] : []));
 const all = files("src").map((f) => [f, readFileSync(f, "utf8")] as const);
 // Not changes to the business: language of one's own screen, a sign-in key not yet confirmed, helpers whose caller logs.
-const EXEMPT = new Set(["setLanguage", "startMfa", "billDetails", "setCoverFor", "markFirstResponse", "submitBrief", "approveJob", "requestChanges", "fileAction"]);
+const EXEMPT = new Set(["setLanguage", "startMfa", "billDetails", "setCoverFor", "markFirstResponse", "submitBrief", "approveJob", "requestChanges", "fileAction", "afterSent"]);
 const silent = all.filter(([, s]) => /["']use server["']/.test(s)).flatMap(([f, s]) => s.split(/(?=^\s*(?:export )?async function )/m).flatMap((part) => {
   const name = part.match(/^\s*(?:export )?async function (\w+)/)?.[1];
   return name && !EXEMPT.has(name) && /\b(db|tx)\s*\.\s*(insert|update|delete)\(/.test(part) && !/\baudit(Change)?\(/.test(part) ? [`${f}:${name}`] : [];
@@ -37,7 +37,7 @@ check("every action that changes something writes to the log", silent.length ===
 const REVIEWED = new Set([...EXEMPT, "changeViewing", "markAll", "login", "createAgreementForm", "resendAgreement", "aiExtractRequest", "aiDescribeProperty", "aiAsk", "aiDraftReply", "aiCustomerSummary",
   "aiReadId", "aiSocial", "approveRefund", "rejectRefund", "uploadClaimReceipt", "approveClaim", "rejectClaim", "rematch", "listingLabel", "saveIntegrationForm", "saveAndTestIntegrationForm", "restoreTemplate",
   "uploadReceipt", "savePlan", "savePrices", "saveMoney", "saveChannel", "saveTerms", "putTermsInForce", "undoPlanChange", "moveOrderAction", "closeOrderAction", "filesAction", "costAction", "orderPriceAction",
-  "taskAction", "adviceAction", "reportAction"]);
+  "taskAction", "adviceAction", "reportAction", "newReportAction", "sendReportAction", "proposalAction", "sendProposalAction", "intakePrices"]);
 const unseen = all.filter(([f, s]) => f.includes("app/admin/") && /["']use server["']/.test(s)).flatMap(([f, s]) => {
   const whole = /^\s*["']use server["']/.test(s);
   return s.split(/(?=^(?:export )?(?:async )?function )/m).flatMap((part) => {
@@ -48,13 +48,15 @@ const unseen = all.filter(([f, s]) => f.includes("app/admin/") && /["']use serve
 check("every admin action logs, or is on the reviewed list", unseen.length === 0, unseen);
 // The package functions those actions call: each writes a line itself, except helpers whose caller does.
 const HELPERS = new Set(["lockPrice", "ensureProperty", "addTasks", "cancelGoneViewings", "setTermsInForce"]);
-const quiet = all.filter(([f]) => /lib\/(plans|plan-orders)\.ts$/.test(f)).flatMap(([, s]) => s.split(/(?=^(?:export )?async function )/m).flatMap((part) => {
+const quiet = all.filter(([f]) => /lib\/(plans|plan-orders|plan-proposals)\.ts$/.test(f)).flatMap(([, s]) => s.split(/(?=^(?:export )?async function )/m).flatMap((part) => {
   const name = part.match(/^(?:export )?async function (\w+)/)?.[1];
   return name && !HELPERS.has(name) && /\b(db|tx)\s*\.\s*(insert|update|delete)\(/.test(part) && !/\b(audit|auditChange|log|addOrderEvent)\(/.test(part) ? [name] : [];
 }));
 check("every package change writes a line", quiet.length === 0, quiet);
 const used = new Set(all.flatMap(([, s]) => [...s.matchAll(/\baudit(?:Change)?\(([^,]+),/g)].flatMap((m) => [...m[1].matchAll(/"([a-z_]+)"/g)].map((x) => x[1]))));
 check("every logged action has a label in both languages", used.size > 100 && [...used].every((a) => LOG_ACTIONS[a]), [...used].filter((a) => !LOG_ACTIONS[a]));
+const steps = [...new Set(all.flatMap(([, s]) => [...s.matchAll(/\baddOrderEvent\([^,]+, "([a-z_]+)"/g)].map((m) => m[1])))].filter((k) => k !== "price_set" && k !== "stage" && !LOG_ACTIONS[`plan_order_${k}`]);
+check("every step of a package order has a label", steps.length === 0, steps);
 check("labels are complete", Object.values(LOG_ACTIONS).every(([, en, ar]) => en && /[\u0600-\u06FF]/.test(ar)));
 
 // ---- 2. Old and new values ---------------------------------------------------------------------------------------------------

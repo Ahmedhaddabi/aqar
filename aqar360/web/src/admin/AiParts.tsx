@@ -32,20 +32,22 @@ export function FillFromMessage({ t }: { t: T }) {
     if (!form) return setState(t.failed);
     const d = r.data;
     setField(form, "name", d.name); setField(form, "phone", d.phone); setField(form, "email", d.email); setField(form, "language", d.language);
-    setField(form, "subtype", d.subtype); setField(form, "propertyType", d.propertyType); setField(form, "budgetMin", d.budgetMin);
+    setField(form, "propertyType", d.propertyType); setField(form, "budgetMin", d.budgetMin);
     setField(form, "budgetMax", d.budgetMax); setField(form, "bedrooms", d.bedrooms); setField(form, "timing", d.timing); setField(form, "notes", d.notes);
-    form.querySelectorAll<HTMLInputElement>('[name="kind"]').forEach((el) => { el.checked = el.value === d.kind; });
+    const wants = [...form.querySelectorAll<HTMLInputElement>('[name="want"]')];
+    const want = wants.find((el) => el.value === `${d.kind}:${d.subtype ?? ""}`) ?? wants.find((el) => el.value.startsWith(`${d.kind}:`));
+    if (want) want.checked = true;
     form.querySelectorAll<HTMLInputElement>('[name="areas"]').forEach((el) => { el.checked = d.areaIds.includes(Number(el.value)); });
     setState("done");
   };
   return (
     <div ref={box} className="a-panel a-ai">
-      <h2>✨ {t.fillTitle}</h2>
+      <h2>{t.fillTitle}</h2>
       <p className="a-muted">{t.fillIntro}</p>
       <textarea rows={4} value={text} onChange={(e) => setText(e.target.value)} dir="auto" aria-label={t.fillTitle} placeholder={t.fillPlaceholder} />
       <div className="a-inline" style={{ marginTop: 8 }}>
         <button type="button" className="a-btn primary" disabled={state === "busy" || text.trim().length < 5} onClick={run}>
-          {state === "busy" ? t.working : `✨ ${t.fill}`}</button>
+          {state === "busy" ? t.working : `${t.fill}`}</button>
         {state === "done" && <span className="a-ok-text">✓ {t.filled}</span>}
         {!["idle", "busy", "done"].includes(state) && <span className="a-error">{state}</span>}
       </div>
@@ -70,7 +72,7 @@ export function DescribeButton({ t }: { t: T }) {
   };
   return (
     <span className="a-inline">
-      <button ref={btn} type="button" className="a-btn small" disabled={state === "busy"} onClick={run}>{state === "busy" ? t.working : `✨ ${t.describe}`}</button>
+      <button ref={btn} type="button" className="a-btn small" disabled={state === "busy"} onClick={run}>{state === "busy" ? t.working : `${t.describe}`}</button>
       {state === "done" && <span className="a-ok-text">✓ {t.described}</span>}
       {!["idle", "busy", "done"].includes(state) && <span className="a-error">{state}</span>}
     </span>
@@ -110,7 +112,7 @@ export function AssistantChat({ t, examples }: { t: T; examples: string[] }) {
   );
 }
 
-/** WhatsApp reply box: "✨ Draft reply" fills the text for staff to edit; the form (a server action) sends and clears it. */
+/** WhatsApp reply box: "Draft reply" fills the text for staff to edit; the form (a server action) sends and clears it. */
 export function WaComposer({ t, contactId, placeholder, sendLabel, ai }: { t: T; contactId: number; placeholder: string; sendLabel: string; ai: boolean }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const [state, setState] = useState<"idle" | "busy" | "done" | string>("idle");
@@ -126,7 +128,7 @@ export function WaComposer({ t, contactId, placeholder, sendLabel, ai }: { t: T;
       <textarea ref={box} name="text" rows={3} required dir="auto" placeholder={placeholder} aria-label={placeholder} />
       <div className="a-inline">
         <button className="a-btn primary">{sendLabel}</button>
-        {ai && <button type="button" className="a-btn" disabled={state === "busy"} onClick={run}>{state === "busy" ? t.working : `✨ ${t.draft}`}</button>}
+        {ai && <button type="button" className="a-btn" disabled={state === "busy"} onClick={run}>{state === "busy" ? t.working : `${t.draft}`}</button>}
         {state === "done" && <span className="a-ok-text">✓ {t.drafted}</span>}
         {!["idle", "busy", "done"].includes(state) && <span className="a-error">{state}</span>}
       </div>
@@ -134,7 +136,7 @@ export function WaComposer({ t, contactId, placeholder, sendLabel, ai }: { t: T;
   );
 }
 
-/** "✨ Summary": one or two lines about the customer, on demand (each click is one AI call). */
+/** "Summary": one or two lines about the customer, on demand (each click is one AI call). */
 export function CustomerSummary({ t, contactId }: { t: T; contactId: number }) {
   const [state, setState] = useState<"idle" | "busy" | string>("idle");
   const [text, setText] = useState("");
@@ -147,7 +149,7 @@ export function CustomerSummary({ t, contactId }: { t: T; contactId: number }) {
   };
   return (
     <div className="a-ai-summary">
-      <button type="button" className="a-btn small" disabled={state === "busy"} onClick={run}>{state === "busy" ? t.working : `✨ ${t.summary}`}</button>
+      <button type="button" className="a-btn small" disabled={state === "busy"} onClick={run}>{state === "busy" ? t.working : `${t.summary}`}</button>
       {text && <p dir="auto">{text}</p>}
       {!["idle", "busy"].includes(state) && <span className="a-error">{state}</span>}
     </div>
@@ -189,7 +191,7 @@ export function IdScan({ t }: { t: T }) {
   return (
     <div ref={box} className="a-inline a-idscan">
       <label className="a-btn small">
-        {state === "busy" ? t.working : `🪪 ${t.readId}`}
+        {state === "busy" ? t.working : `${t.readId}`}
         <input type="file" accept="image/*" capture="environment" hidden disabled={state === "busy"} onChange={(e) => { void run(e.target.files?.[0]); e.target.value = ""; }} />
       </label>
       {state === "done" && <span className="a-ok-text">✓ {t.idRead}</span>}

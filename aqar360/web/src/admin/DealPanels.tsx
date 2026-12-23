@@ -1,25 +1,21 @@
 // Request page panels: suggested properties (approve / not suitable / sent), viewings, offers.
-import { addOffer, bookViewing, decideMatch, rematch, setOfferStatus } from "@/app/admin/deal-actions";
-import type { offersFor, MatchRow } from "@/admin/deals";
+import { addOffer, bookViewing, decideMatch, rematch, sendMatch, setOfferStatus } from "@/app/admin/deal-actions";
+import { matchTitle, type MatchRow, type offersFor } from "@/admin/deals";
 import { OFFER_STATUSES } from "@/db/schema";
 
-import { money, whatsappLink } from "./format";
+import { optionLabel } from "@/i18n/dictionaries";
+
+import { money, siteDict, whatsappLink } from "./format";
 import type { AdminDict, AdminLang } from "./i18n";
 import { fill } from "./i18n";
+import { Ic } from "./icons";
 
 type T = AdminDict["match"];
 
-const describe = (items: string[], dict: Record<string, string>) => items.map((item) => {
+export const describe = (items: string[], dict: Record<string, string>) => items.map((item) => {
   const [key, value] = item.split(":");
   return fill(dict[key] ?? key, { n: value ?? "" });
 });
-
-function title(m: MatchRow, lang: AdminLang) {
-  const project = m.project ? (lang === "ar" ? m.project.nameAr || m.project.nameEn : m.project.nameEn) : null;
-  if (m.unitType) return `${project} · ${m.unitType.type}`;
-  if (m.property?.projectId) return `${project} · ${m.property.unitNumber ?? m.property.code}`;
-  return `${m.property?.kind ?? ""} · ${m.property?.code ?? ""}`;
-}
 
 export function Suggestions({ rows, t, lang, requestId, customer, saved }: {
   rows: MatchRow[]; t: T; lang: AdminLang; requestId: number;
@@ -31,13 +27,13 @@ export function Suggestions({ rows, t, lang, requestId, customer, saved }: {
     <section className="a-panel" id="suggestions">
       <div className="a-panel-head">
         <h2>{t.title}</h2>
-        <form action={rematch}><input type="hidden" name="requestId" value={requestId} /><button className="a-btn small">↻ {t.rerun}</button></form>
+        <form action={rematch}><input type="hidden" name="requestId" value={requestId} /><button className="a-btn small"><Ic name="refresh" size={14} /> {t.rerun}</button></form>
       </div>
       <p className="a-muted">{t.intro}</p>
       {visible.length === 0 ? <p className="a-muted">{t.none}</p> : (
         <ul className="a-matches">
           {visible.map((m) => {
-            const name = title(m, lang);
+            const name = matchTitle(m, lang);
             const link = m.project?.public && m.project.verified ? `${customer.siteUrl}/${lang}/projects/${m.project.slug}`
               : m.property?.public && m.property.verified ? `${customer.siteUrl}/${lang}/map?listing=${encodeURIComponent(m.property.code)}` : "";
             const share = fill(t.shareText, { name: customer.name, number: customer.number, property: name, price: money(m.match.price, lang), link });
@@ -47,7 +43,7 @@ export function Suggestions({ rows, t, lang, requestId, customer, saved }: {
                   <strong>{name}</strong>
                   <span className={`a-score${m.match.score >= 80 ? " high" : ""}`}>{t.score} {m.match.score}</span>
                   <span className="a-tag">{t.types[m.match.matchType]}</span>
-                  {m.property && saved?.has(m.property.id) && <span className="a-tag a-saved">❤ {t.saved}</span>}
+                  {m.property && saved?.has(m.property.id) && <span className="a-tag a-saved">{t.saved}</span>}
                   <span className={`a-status s-${m.match.status === "sent" ? "won" : m.match.status === "rejected" ? "closed" : "working"}`}>
                     {t.statuses[m.match.status]}</span>
                 </div>
@@ -58,12 +54,15 @@ export function Suggestions({ rows, t, lang, requestId, customer, saved }: {
                 </ul>
                 <div className="a-inline">
                   {m.match.status === "suggested" && (
+                    <form action={sendMatch}><input type="hidden" name="id" value={m.match.id} /><button className="a-btn small primary">{t.approveSend}</button></form>
+                  )}
+                  {m.match.status === "suggested" && (
                     <form action={decideMatch}><input type="hidden" name="id" value={m.match.id} /><input type="hidden" name="decision" value="approved" />
-                      <button className="a-btn small primary">{t.approve}</button></form>
+                      <button className="a-btn small">{t.approve}</button></form>
                   )}
                   {m.match.status === "approved" && (
                     <>
-                      {wa && <a className="a-btn small wa" href={`${wa}?text=${encodeURIComponent(share)}`} target="_blank" rel="noreferrer">💬 {t.whatsappSend}</a>}
+                      {wa && <a className="a-btn small wa" href={`${wa}?text=${encodeURIComponent(share)}`} target="_blank" rel="noreferrer"><Ic name="chat" size={14} /> {t.whatsappSend}</a>}
                       <form action={decideMatch}><input type="hidden" name="id" value={m.match.id} /><input type="hidden" name="decision" value="sent" />
                         <button className="a-btn small primary">{t.markSent}</button></form>
                     </>
@@ -77,7 +76,7 @@ export function Suggestions({ rows, t, lang, requestId, customer, saved }: {
                       <input type="hidden" name="requestId" value={requestId} />
                       <input type="hidden" name="propertyId" value={m.property.id} />
                       <input type="datetime-local" name="dueAt" required aria-label={t.viewingAt} />
-                      <button className="a-btn small">🗓 {t.bookViewing}</button>
+                      <button className="a-btn small"><Ic name="cal" size={14} /> {t.bookViewing}</button>
                     </form>
                   )}
                 </div>
@@ -101,7 +100,7 @@ export function Offers({ rows, t, lang, requestId, choices }: {
           {rows.map(({ offer: o, property }) => (
             <li key={o.id}>
               <strong>{money(o.amount, lang)}</strong>
-              <span className="a-muted">{property ? `${property.kind} ${property.unitNumber ?? property.code}` : ""}
+              <span className="a-muted">{property ? `${optionLabel(siteDict(lang), property.kind)} ${property.unitNumber ?? property.code}` : ""}
                 {o.counterAmount ? ` · ${t.counter}: ${money(o.counterAmount, lang)}` : ""}</span>
               <form action={setOfferStatus} className="a-inline">
                 <input type="hidden" name="id" value={o.id} />

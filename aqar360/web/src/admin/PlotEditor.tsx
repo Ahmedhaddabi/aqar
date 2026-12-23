@@ -121,10 +121,10 @@ export function PlotEditor({ t, propertyId, initial, ai }: { t: T; propertyId: n
   );
   return (
     <section className="a-panel" id="plot">
-      <h2>🗺 {t.title}</h2>
+      <h2>{t.title}</h2>
       <p className="a-muted">{t.intro}</p>
       <div className="a-inline">
-        <label className="a-btn">{state === "reading" ? t.reading : `📄 ${t.upload}`}
+        <label className="a-btn">{state === "reading" ? t.reading : `${t.upload}`}
           <input type="file" accept="application/pdf,image/*" hidden disabled={state === "reading"} onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} /></label>
         {!["idle", "reading", "saving"].includes(state) && <span className={state === t.saved || state === t.read ? "a-ok-text" : "a-warn"}>{state}</span>}
       </div>

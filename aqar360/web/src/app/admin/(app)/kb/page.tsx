@@ -6,6 +6,7 @@ import { adminDict, adminLang } from "@/admin/i18n";
 import { db } from "@/db";
 import { kbArticles } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
+import { Ic } from "@/admin/icons";
 
 /** Knowledge base (strategy §26.6): everyone reads what their role may see; admins and managers write. */
 export default async function KbPage({ searchParams }: { searchParams: Promise<{ q?: string; c?: string }> }) {
@@ -21,7 +22,7 @@ export default async function KbPage({ searchParams }: { searchParams: Promise<{
   return (
     <>
       <header className="a-head a-request-head">
-        <div><h1>📘 {t.title}</h1><p className="a-muted">{t.intro}</p></div>
+        <div><h1>{t.title}</h1><p className="a-muted">{t.intro}</p></div>
         {editor && <Link className="a-btn primary" href="/admin/kb/new">+ {t.add}</Link>}
       </header>
       <form className="a-inline a-toolbar" action="/admin/kb">
@@ -30,7 +31,7 @@ export default async function KbPage({ searchParams }: { searchParams: Promise<{
           <option value="">{t.category}</option>
           {Object.entries(t.categories).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
-        <button className="a-btn">🔍</button>
+        <button className="a-btn" aria-label={t.title}><Ic name="search" /></button>
       </form>
       {rows.length === 0 ? <section className="a-panel"><p className="a-muted">{t.none}</p></section> : rows.map((a) => (
         <details key={a.id} className="a-panel a-kb" open={rows.length === 1}>

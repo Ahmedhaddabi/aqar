@@ -335,7 +335,7 @@ const en = {
         { id: "full", name: "Comprehensive", price: 0, features: ["Professional photos and video", "Horizontal and vertical video", "Drone aerial filming", "AI-enhanced video", "Full coverage of the property"] },
       ],
       packageNote: "Content package: {name}",
-      planIntro: "Professional filming and paid marketing that reaches people interested in your property.", contentOnly: "Need photos and video only, without marketing?" },
+      planIntro: "Marketing and professional content for your property, in one request." },
     mk: { intro: "Two ways we can help. Pick the one you need.", marketing: "Marketing", marketingText: "We advertise your property to buyers or tenants for the period you choose.",
       content: "Content creation", contentText: "Professional photos and video of your property, ready to post.",
       property: "Your property", howLong: "How long?", where: "Where?", chooseAll: "Choose all that apply", details: "Your details",
@@ -357,6 +357,7 @@ const en = {
       plans: [
         { q: "When do the 30, 60 or 90 days start?", a: "On the day your campaign goes live, not on the day you order." },
         { q: "Can I choose the ad platforms myself?", a: "No. Each package has its own platforms, and we manage the ads for you." },
+        { q: "Can I order photos and video only?", a: "Yes. Choose a package and tick “Photos and video only”. We confirm the price and the date with you." },
         { q: "Do you guarantee that my property will be sold or rented?", a: "No. We provide filming, marketing and enquiry handling, but nobody can guarantee a sale or a rental." },
         { q: "Does the package renew by itself?", a: "No. When it ends you can choose to renew the marketing only, without paying for filming again." },
       ],
@@ -764,7 +765,7 @@ const ar: Dictionary = {
         { id: "full", name: "الباقة الشاملة", price: 0, features: ["صور وفيديو احترافي", "فيديو أفقي وعمودي", "تصوير جوي بالدرون", "استخدام الذكاء الاصطناعي في الفيديو", "تغطية شاملة للعقار"] },
       ],
       packageNote: "باقة المحتوى: {name}",
-      planIntro: "تصوير وتسويق احترافي يصل للمهتمين بعقارك.", contentOnly: "تحتاج صورا وفيديو فقط دون تسويق؟" },
+      planIntro: "تسويق ومحتوى احترافي لعقارك، في طلب واحد." },
     mk: { intro: "نقدم لك خدمتين، اختر ما يناسبك.", marketing: "التسويق", marketingText: "نعلن عن عقارك للمشترين أو المستأجرين خلال المدة التي تختارها.",
       content: "صناعة المحتوى", contentText: "صور وفيديو احترافية لعقارك جاهزة للنشر.",
       property: "عقارك", howLong: "مدة التسويق", where: "منصات الإعلان", chooseAll: "يمكنك اختيار أكثر من منصة", details: "بياناتك",
@@ -786,6 +787,7 @@ const ar: Dictionary = {
       plans: [
         { q: "متى تبدأ مدة 30 أو 60 أو 90 يوما؟", a: "من يوم تشغيل حملتك، وليس من يوم الطلب." },
         { q: "هل أختار منصات الإعلان بنفسي؟", a: "لا، لكل باقة منصاتها، ونحن ندير الإعلانات عنك." },
+        { q: "هل يمكنني طلب الصور والفيديو فقط؟", a: "نعم. اختر باقة ثم اختر «صور وفيديو فقط»، ونؤكد لك السعر والموعد." },
         { q: "هل تضمنون بيع عقاري أو تأجيره؟", a: "لا. نقدم التصوير والتسويق وتأهيل الاستفسارات، ولا يمكن لأحد ضمان البيع أو التأجير." },
         { q: "هل تتجدد الباقة تلقائيا؟", a: "لا. عند انتهائها يمكنك تجديد التسويق فقط دون دفع تكلفة تصوير جديدة." },
       ],

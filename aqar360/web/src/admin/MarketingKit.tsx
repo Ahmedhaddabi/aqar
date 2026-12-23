@@ -41,7 +41,7 @@ async function drawCard(canvas: HTMLCanvasElement, c: ListingCard) {
     }).catch(() => undefined);
   } else {
     const g = ctx.createLinearGradient(0, 0, W, photoH);
-    g.addColorStop(0, "#0e7c7b");
+    g.addColorStop(0, "#1020F0");
     g.addColorStop(1, "#1c4a73");
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, W, photoH);
@@ -137,11 +137,11 @@ export function MarketingKit({ t, card, ai }: { t: T; card: ListingCard; ai: boo
   );
   return (
     <section className="a-panel" id="marketing">
-      <h2>📣 {t.title}</h2>
+      <h2>{t.title}</h2>
       <p className="a-muted">{t.intro}{!card.isPublic && ` ${t.notPublic}`}</p>
       <div className="a-inline">
-        {ai && <button type="button" className="a-btn" disabled={state === "busy"} onClick={write}>{state === "busy" ? t.working : `✨ ${t.write}`}</button>}
-        <button type="button" className="a-btn" disabled={cardState === "busy"} onClick={make}>🖼 {t.makeCard}</button>
+        {ai && <button type="button" className="a-btn" disabled={state === "busy"} onClick={write}>{state === "busy" ? t.working : `${t.write}`}</button>}
+        <button type="button" className="a-btn" disabled={cardState === "busy"} onClick={make}>{t.makeCard}</button>
         {!["idle", "busy"].includes(state) && <span className="a-error">{state}</span>}
       </div>
       {social && (
@@ -157,8 +157,8 @@ export function MarketingKit({ t, card, ai }: { t: T; card: ListingCard; ai: boo
       {cardState === "error" && <p className="a-error">{t.cardFailed}</p>}
       {cardState === "ready" && (
         <div className="a-inline">
-          <button type="button" className="a-btn primary" onClick={download}>⬇ {t.download}</button>
-          <button type="button" className="a-btn" onClick={share}>📤 {t.share}</button>
+          <button type="button" className="a-btn primary" onClick={download}>{t.download}</button>
+          <button type="button" className="a-btn" onClick={share}>{t.share}</button>
         </div>
       )}
     </section>

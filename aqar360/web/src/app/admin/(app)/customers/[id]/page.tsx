@@ -2,6 +2,7 @@ import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { Back } from "@/admin/ui";
 import { AgreementsPanel } from "@/admin/AgreementsPanel";
 import { CustomerSummary, IdScan } from "@/admin/AiParts";
 import { getCustomer } from "@/admin/crm";
@@ -46,15 +47,15 @@ export default async function CustomerPage({ params, searchParams }: { params: P
   const wa = whatsappLink(c.phone);
   return (
     <>
-      <p><Link href="/admin/customers">← {t.customers}</Link></p>
+      <p><Back href="/admin/customers">{t.customers}</Back></p>
       <header className="a-head">
         <h1>{c.name}</h1>
         <p className="a-muted">{t.since} {dateOnly(c.createdAt, lang)}</p>
         {aiOn && <CustomerSummary t={T2.ai} contactId={c.id} />}
         <div className="a-contact-buttons">
-          {c.phone && <a className="a-btn primary" href={`tel:${c.phone}`}>📞 {t.call}</a>}
-          {wa && <a className="a-btn wa" href={wa} target="_blank" rel="noreferrer">💬 {t.whatsapp}</a>}
-          {c.email && <a className="a-btn" href={`mailto:${c.email}`}>✉ {t.email}</a>}
+          {c.phone && <a className="a-btn primary" href={`tel:${c.phone}`}>{t.call}</a>}
+          {wa && <a className="a-btn wa" href={wa} target="_blank" rel="noreferrer">{t.whatsapp}</a>}
+          {c.email && <a className="a-btn" href={`mailto:${c.email}`}>{t.email}</a>}
           {user.role !== "agent" && <>
             <Link className="a-btn" href={`/admin/invoices/new?kind=quote&contact=${c.id}`}>+ {m.newQuote}</Link>
             <Link className="a-btn" href={`/admin/invoices/new?kind=invoice&contact=${c.id}`}>+ {m.newInvoice}</Link>
@@ -81,21 +82,21 @@ export default async function CustomerPage({ params, searchParams }: { params: P
           </section>
           {Object.keys(waState.preferences).length > 0 && (
             <section className="a-panel">
-              <h2>🤖 {T2.wa.prefs}</h2>
+              <h2>{T2.wa.prefs}</h2>
               <WaPrefs contactId={c.id} lang={lang} state={waState} />
               <p><Link href={`/admin/whatsapp/${c.id}`}>{T2.wa.title} →</Link></p>
             </section>
           )}
           {erp && docs.length > 0 && (
             <section className="a-panel">
-              <h2>🧾 {m.invoices}</h2>
+              <h2>{m.invoices}</h2>
               <ul className="a-list">{docs.map((d) => (
                 <li key={d.id}><Link href={`/admin/invoices/${d.id}`}><strong dir="ltr">{d.number}</strong> · {m.kinds[d.kind]}</Link>
                   <span className="a-muted">{d.total.toFixed(3)} OMR · {m.statuses[d.status]}</span></li>))}</ul>
             </section>
           )}
           <section className="a-panel">
-            <div className="a-panel-head"><h2>🎬 {T2.jobs.title}</h2>
+            <div className="a-panel-head"><h2>{T2.jobs.title}</h2>
               {erp && <Link className="a-btn small" href={`/admin/jobs/new?contact=${c.id}`}>+ {T2.jobs.newJob}</Link>}</div>
             {jobs.length === 0 ? <p className="a-muted">{T2.jobs.none}</p> : (
               <ul className="a-list">{jobs.map((j) => (
@@ -112,7 +113,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
             <h2>{T2.portal.link}</h2>
             <p className="a-muted">{T2.portal.intro}</p>
             <p dir="ltr" className="a-muted" style={{ wordBreak: "break-all" }}>{portal}</p>
-            {wa && <a className="a-btn wa small" target="_blank" rel="noreferrer" href={`${wa}?text=${encodeURIComponent(`${c.name}: ${portal}`)}`}>💬 {T2.portal.send}</a>}
+            {wa && <a className="a-btn wa small" target="_blank" rel="noreferrer" href={`${wa}?text=${encodeURIComponent(`${c.name}: ${portal}`)}`}>{T2.portal.send}</a>}
           </section>
           <section className="a-panel">
             <h2>{T2.webAccount.title}</h2>

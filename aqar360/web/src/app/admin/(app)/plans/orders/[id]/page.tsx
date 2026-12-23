@@ -4,6 +4,7 @@ import { and, asc, eq } from "drizzle-orm";
 
 import { adminLang } from "@/admin/i18n";
 import { Field, Toggle } from "@/admin/ListingParts";
+import { Back, Head } from "@/admin/ui";
 import { planText } from "@/admin/plan-text";
 import { adviceAction, closeOrderAction, costAction, filesAction, moveOrderAction, orderNoteAction, orderPriceAction, reportAction, taskAction } from "@/app/admin/plan-actions";
 import { db } from "@/db";
@@ -42,9 +43,9 @@ export default async function PlanOrderPage({ params, searchParams }: { params: 
   const id_ = <input type="hidden" name="id" value={o.id} />;
   return (
     <>
-      <header className="a-head"><p><Link href="/admin/plans">← {t.title}</Link></p><h1 dir="ltr">{o.number}</h1>
-        <p><span className="a-state on">{STAGE_NAMES[o.stage][lang]}</span> <span className="a-muted">{snap.name} · {t[o.purpose]} · {o.days} · <span dir="ltr">{o.total != null ? `${o.total.toFixed(3)} OMR` : t.notPriced}</span>
-          {o.matchUntil && o.stage === "matching" && <> · {t.matchUntil} <span dir="ltr">{when(o.matchUntil)}</span></>}{o.endsAt && <> · {t.ends} <span dir="ltr">{when(o.endsAt)}</span></>}</span></p></header>
+      <Head back={<Back href="/admin/plans">{t.title}</Back>} title={<span dir="ltr">{o.number}</span>}
+        sub={<><span className="a-state on">{STAGE_NAMES[o.stage][lang]}</span> {snap.name} · {t[o.purpose]} · {o.days} · <span dir="ltr">{o.total != null ? `${o.total.toFixed(3)} OMR` : t.notPriced}</span>
+          {o.matchUntil && o.stage === "matching" && <> · {t.matchUntil} <span dir="ltr">{when(o.matchUntil)}</span></>}{o.endsAt && <> · {t.ends} <span dir="ltr">{when(o.endsAt)}</span></>}</>} />
       {q.saved && <p className="a-ok" role="status">{t.saved.split(".")[0].split("،")[0]}. {q.note && <span dir="ltr">{q.note}</span>}</p>}
       {q.error && <p className="a-alert" role="alert">{t.error} <span dir="ltr">{q.error}</span></p>}
 

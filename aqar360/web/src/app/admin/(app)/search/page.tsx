@@ -6,6 +6,7 @@ import { adminDict, adminLang } from "@/admin/i18n";
 import { db } from "@/db";
 import { contacts, invoices, properties, requests, serviceJobs } from "@/db/schema";
 import { canOpen, requireUser } from "@/lib/auth";
+import { Ic } from "@/admin/icons";
 
 /** One box for everything: customers, requests, properties, invoices and jobs, limited to what the person may see. */
 export default async function SearchPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
@@ -48,7 +49,7 @@ export default async function SearchPage({ searchParams }: { searchParams: Promi
       <header className="a-head"><h1>{t.title}</h1></header>
       <form action="/admin/search" className="a-inline a-toolbar">
         <input name="q" defaultValue={q} placeholder={t.placeholder} aria-label={t.title} style={{ flex: 1, minWidth: 260 }} autoFocus />
-        <button className="a-btn primary">🔍</button>
+        <button className="a-btn primary"><Ic name="search" /></button>
       </form>
       {q.length >= 2 && !found && <p className="a-muted">{t.none}</p>}
       <div className="a-two-lang">

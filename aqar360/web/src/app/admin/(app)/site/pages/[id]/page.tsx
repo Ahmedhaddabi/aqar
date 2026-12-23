@@ -2,6 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { Back } from "@/admin/ui";
 import { siteDict } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { Field, Section, Toggle } from "@/admin/ListingParts";
@@ -28,7 +29,7 @@ export default async function ContentPageEditor({ params, searchParams }: {
   const href = page ? `/${lang}/${page.type === "Area Guide" ? "areas" : "insights"}/${page.slug}` : null;
   return (
     <>
-      <p><Link href="/admin/site?tab=pages">← {t.tabs.pages}</Link></p>
+      <p><Back href="/admin/site?tab=pages">{t.tabs.pages}</Back></p>
       <header className="a-head a-request-head">
         <h1>{page ? (lang === "ar" ? page.titleAr : page.titleEn) : t.addPage}</h1>
         {page?.published && href && <a className="a-btn" href={href} target="_blank" rel="noreferrer">{t.view} ↗</a>}

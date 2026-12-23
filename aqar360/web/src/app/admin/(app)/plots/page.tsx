@@ -16,7 +16,7 @@ export default async function PlotsPage() {
   const list = rows.map(({ pl, p }) => ({ propertyId: p.id, code: p.code, kind: p.kind, public: pl.public, polygon: pl.polygon, areaSqm: pl.areaSqm, plotNumber: pl.plotNumber }));
   return (
     <>
-      <header className="a-head"><h1>🗺 {t.mapTitle}</h1><p className="a-muted">{t.mapIntro}</p></header>
+      <header className="a-head"><h1>{t.mapTitle}</h1><p className="a-muted">{t.mapIntro}</p></header>
       {list.length === 0 ? <p className="a-muted">{t.none}</p> : (
         <>
           <PlotsOverview plots={list} />

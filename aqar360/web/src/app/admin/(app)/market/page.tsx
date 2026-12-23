@@ -43,13 +43,13 @@ export default async function MarketPage({ searchParams }: { searchParams: Promi
   return (
     <>
       <header className="a-head a-request-head">
-        <div><h1>📊 {t.title}</h1><p className="a-muted">{t.intro}</p></div>
+        <div><h1>{t.title}</h1><p className="a-muted">{t.intro}</p></div>
         <form className="a-inline" action="/admin/market">
           <select name="days" defaultValue={String(days)} aria-label={t.period}>
             {[30, 90, 180, 365].map((v) => <option key={v} value={v}>{t.periodDays.replace("{n}", String(v))}</option>)}
           </select>
           <button className="a-btn small">{T.money.show}</button>
-          <Link className="a-btn small" href="/admin/agents/sources">🛰️ {T.nav.agentsApp}</Link>
+          <Link className="a-btn small" href="/admin/agents/sources">{T.nav.agentsApp}</Link>
         </form>
       </header>
       <section className="a-cards">

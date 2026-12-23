@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { Back } from "@/admin/ui";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { Field, Section, Toggle } from "@/admin/ListingParts";
 import { db } from "@/db";
@@ -24,7 +25,7 @@ export default async function JobPostPage({ params, searchParams }: {
   const q = await searchParams;
   return (
     <>
-      <p><Link href="/admin/hiring?tab=posts">← {t.tabs.posts}</Link></p>
+      <p><Back href="/admin/hiring?tab=posts">{t.tabs.posts}</Back></p>
       <header className="a-head a-request-head">
         <h1>{job ? (lang === "ar" ? job.titleAr || job.titleEn : job.titleEn) : t.addPost}</h1>
         {job?.published && <a className="a-btn" href={`/${lang}/careers`} target="_blank" rel="noreferrer">{T.site.view} ↗</a>}

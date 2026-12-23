@@ -183,6 +183,20 @@
       "when": 1797970000000,
       "tag": "0025_admins",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798050000000,
+      "tag": "0026_plan_proposals",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1798060000000,
+      "tag": "0027_photo_intakes",
+      "breakpoints": true
     }
   ]
 }

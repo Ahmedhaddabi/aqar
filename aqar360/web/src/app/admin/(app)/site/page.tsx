@@ -6,6 +6,7 @@ import { adminDict, adminLang } from "@/admin/i18n";
 import { db } from "@/db";
 import { areas, pages, wilayats } from "@/db/schema";
 import { requireApp } from "@/lib/auth";
+import { Ic } from "@/admin/icons";
 
 export default async function SitePage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
   const user = await requireApp("crm", ["admin", "manager"]);
@@ -32,7 +33,7 @@ export default async function SitePage({ searchParams }: { searchParams: Promise
                 <tr key={area.id} className={area.active ? "" : "muted"}>
                   <td><Link className="a-row-link" href={`/admin/site/areas/${area.id}`}><strong>{name(area.nameAr, area.nameEn)}</strong></Link>
                     <div className="a-muted">{name(wilayat?.nameAr, wilayat?.nameEn)}</div></td>
-                  <td>{area.lat ? "📍" : ""} {area.boundary ? "✏️" : ""}</td>
+                  <td>{area.lat != null && <Ic name="pin" size={16} />} {area.boundary && <Ic name="pen" size={16} />}</td>
                   <td><span className={`a-state ${area.active ? "on" : "off"}`}>{area.active ? t.active : t.hidden}</span></td>
                 </tr>
               ))}

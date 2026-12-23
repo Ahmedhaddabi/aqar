@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { dateOnly, money } from "@/admin/format";
+import { dateOnly, exact as money } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { type InvoiceTab, listInvoices } from "@/admin/money";
 import { requireApp } from "@/lib/auth";

@@ -1,0 +1,31 @@
+/* The owner's report and offer card (customer admin design, 2026-12-23). Used on the owner's page and in the admin preview, light or dark. */
+.rpt { --r-accent: var(--accent, #1020F0); display: flex; flex-direction: column; gap: 18px; padding: clamp(18px, 3vw, 26px); border-radius: 18px; background: var(--surface, #fff); color: inherit; font-size: 15px; line-height: 1.55; }
+.rpt > *, .rpt p, .rpt h2, .rpt h3 { margin: 0; }
+.rpt h2 { font-size: 23px; font-weight: 600; letter-spacing: -.02em; line-height: 1.25; }
+.rpt h3 { font-size: 15px; font-weight: 600; margin-bottom: 10px; }
+.rpt-top, .rpt-total { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.rpt-brand { color: var(--r-accent); font: 600 18px var(--font-latin), sans-serif; }
+.rpt-faint { color: var(--faint, #86868b); font-size: 13px; }
+.rpt-muted { color: var(--muted, #6e6e73); }
+.rpt-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.rpt-stats div { display: flex; flex-direction: column; padding: 14px; border-radius: 14px; background: var(--canvas, #f5f5f7); }
+.rpt-stats b { font: 600 24px/1.15 var(--font-latin), sans-serif; letter-spacing: -.02em; }
+[dir="rtl"] .rpt-stats b, .rpt[dir="rtl"] .rpt-stats b { text-align: right; }
+.rpt-stats span { font-size: 13px; color: var(--muted, #6e6e73); }
+.rpt-bar { display: grid; grid-template-columns: minmax(70px, 120px) minmax(0, 1fr) 40px; gap: 12px; align-items: center; padding: 5px 0; font-size: 14px; }
+.rpt-bar .t { height: 8px; border-radius: 99px; background: var(--fill, #ececf0); overflow: hidden; }
+.rpt-bar i { display: block; height: 100%; border-radius: 99px; background: var(--r-accent); }
+.rpt-bar b { text-align: end; font: 600 13px var(--font-latin), sans-serif; }
+.rpt-scroll { overflow-x: auto; }
+.rpt table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.rpt th { text-align: start; font-weight: 500; font-size: 12.5px; color: var(--faint, #86868b); padding: 6px 8px; }
+.rpt td { padding: 9px 8px; border-top: 1px solid var(--canvas, #f5f5f7); }
+.rpt .n { text-align: end; }
+.rpt-note { white-space: pre-wrap; }
+.rpt-box { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 14px; background: var(--canvas, #f5f5f7); }
+.rpt-box .rpt-stats div { background: var(--surface, #fff); }
+.rpt-box ul { margin: 0; padding-inline-start: 18px; display: grid; gap: 4px; }
+.rpt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.rpt-chips span { padding: 3px 10px; border-radius: 7px; background: var(--fill, #ececf0); font-size: 13px; }
+.rpt-total b { font: 600 28px/1.1 var(--font-latin), sans-serif; letter-spacing: -.02em; }
+.rpt-cta { display: block; text-align: center; padding: 12px; border-radius: 99px; background: var(--r-accent); color: #fff; font-weight: 500; }

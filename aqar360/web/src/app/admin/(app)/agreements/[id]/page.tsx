@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { Back } from "@/admin/ui";
 import { dateTime } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { db } from "@/db";
@@ -26,7 +27,7 @@ export default async function AgreementPage({ params, searchParams }: { params: 
   const intact = !a.bodyHash || a.bodyHash === textHash(a.title, a.body);
   return (
     <>
-      <p><Link href="/admin/agreements">← {t.title}</Link></p>
+      <p><Back href="/admin/agreements">{t.title}</Back></p>
       <header className="a-head">
         <h1><span dir="ltr">{a.number}</span> · <span dir="auto">{a.title}</span></h1>
         <p className="a-muted"><Link href={`/admin/customers/${c.id}`}>{c.name}</Link>{r && <> · <Link href={`/admin/requests/${r.id}`}>{r.number}</Link></>}

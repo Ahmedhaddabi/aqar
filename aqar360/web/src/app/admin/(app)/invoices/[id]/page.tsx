@@ -2,7 +2,8 @@ import { desc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { dateOnly, money, whatsappLink } from "@/admin/format";
+import { Back } from "@/admin/ui";
+import { dateOnly, exact as money, whatsappLink } from "@/admin/format";
 import { adminDict, adminLang, fill } from "@/admin/i18n";
 import { InvoiceDocument } from "@/admin/InvoiceDocument";
 import { companyDetails, getInvoice, invoiceAbout } from "@/admin/money";
@@ -50,10 +51,10 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   return (
     <>
       <div className="a-noprint">
-        <p><Link href={`/admin/invoices?tab=${isQuote ? "quote" : "invoice"}`}>← {t.invoices}</Link></p>
+        <p><Back href={`/admin/invoices?tab=${isQuote ? "quote" : "invoice"}`}>{t.invoices}</Back></p>
         <div className="a-inline a-doc-actions">
           <PrintButton label={t.print} />
-          {inv.status === "draft" && <Link className="a-btn small" href={`/admin/invoices/new?edit=${inv.id}`}>✏️ {t.edit}</Link>}
+          {inv.status === "draft" && <Link className="a-btn small" href={`/admin/invoices/new?edit=${inv.id}`}>{t.edit}</Link>}
           <Link className="a-btn small" href={`/admin/invoices/new?copy=${inv.id}`}>⧉ {t.duplicate}</Link>
           {inv.status === "draft" && act("send", t.markSent, "primary")}
           {inv.status === "sent" && act("send", t.markSent)}
@@ -70,12 +71,12 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           <h2>{t.customerLink}</h2>
           <p dir="ltr" className="a-muted" style={{ wordBreak: "break-all" }}>{link}</p>
           {wa && <a className="a-btn wa small" href={`${wa}?text=${encodeURIComponent(fill(t.shareText, { name: contact.name,
-            document: isQuote ? t.kinds.quote : t.kinds.invoice, number: inv.number, link }))}`} target="_blank" rel="noreferrer">💬 WhatsApp</a>}
+            document: isQuote ? t.kinds.quote : t.kinds.invoice, number: inv.number, link }))}`} target="_blank" rel="noreferrer">WhatsApp</a>}
         </section>
       )}
       {!isQuote && inv.lines.some((l) => l.serviceCode && !l.passThrough) && (
         <section className="a-panel a-noprint">
-          <h2>🎬 {J.title}</h2>
+          <h2>{J.title}</h2>
           {jobs.length > 0 ? (
             <ul className="a-list">{jobs.map((j) => <li key={j.id}><a href={`/admin/jobs/${j.id}`}><strong dir="ltr">{j.number}</strong> · <span dir="auto">{j.title}</span></a>
               <span className="a-muted">{J.statuses[j.status]}</span></li>)}</ul>
@@ -93,7 +94,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             <ul className="a-list">
               {payments.map((p) => <li key={p.id}><strong>{money(p.amount, lang)}</strong>
                 <span className="a-muted">{dateOnly(p.paidOn, lang)} · {t.methods[p.method]}{p.reference ? ` · ${p.reference}` : ""}
-                  {" · "}<a href={receiptLink(p.id)} target="_blank" rel="noreferrer">🧾 {R.receipt}</a></span></li>)}
+                  {" · "}<a href={receiptLink(p.id)} target="_blank" rel="noreferrer">{R.receipt}</a></span></li>)}
             </ul>
           )}
           {inv.status !== "cancelled" && balance > 0.0005 && (
@@ -110,7 +111,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
       )}
       {!isQuote && paid > 0.0005 && (
         <section className="a-panel a-noprint">
-          <h2>↩ {A.requestRefund}</h2>
+          <h2>{A.requestRefund}</h2>
           {refundFlag === "requested" && <p className="a-ok">{A.refundRequested}</p>}
           {refundFlag === "invalid" && <p className="a-alert">{adminDict(lang).site.invalid}</p>}
           {pendingRefunds.length > 0 && (

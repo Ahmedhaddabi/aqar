@@ -1,7 +1,7 @@
 import { desc, eq, inArray } from "drizzle-orm";
 import Link from "next/link";
 
-import { dateOnly, money } from "@/admin/format";
+import { dateOnly, exact as money } from "@/admin/format";
 import { omanToday } from "@/admin/hr";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { ReceiptInput } from "@/admin/money-ui";
@@ -10,6 +10,7 @@ import { EXPENSE_CATEGORIES, expenseClaims, users } from "@/db/schema";
 import { canOpen, requireUser } from "@/lib/auth";
 
 import { addClaim, approveClaim, rejectClaim, reimburseClaim, uploadClaimReceipt } from "../../claim-actions";
+import { Ic } from "@/admin/icons";
 
 const TONE: Record<string, string> = { pending: "s-viewing", approved: "s-working", rejected: "s-closed", reimbursed: "s-won" };
 
@@ -59,7 +60,7 @@ export default async function ClaimsPage({ searchParams }: { searchParams: Promi
                   <td data-label={T.money.date}>{dateOnly(c.spentOn, lang)}</td>
                   {tab === "approve" && <td data-label={t.staff}>{name}</td>}
                   <td data-label={T.money.description}><span dir="auto">{c.description}</span> <span className="a-muted">· {T.money.categories[c.category]}</span>
-                    {c.receiptUrl && <> · <a href={c.receiptUrl} target="_blank" rel="noreferrer">🧾</a></>}
+                    {c.receiptUrl && <> · <a href={c.receiptUrl} target="_blank" rel="noreferrer"><Ic name="receipt" size={16} /></a></>}
                     {c.decisionNote && <div className="a-muted">{c.decisionNote}</div>}</td>
                   <td data-label={T.money.amount}>{money(c.amount, lang)}</td>
                   <td data-label={T.money.status}><span className={`a-status ${TONE[c.status]}`}>{t.statuses[c.status]}</span></td>

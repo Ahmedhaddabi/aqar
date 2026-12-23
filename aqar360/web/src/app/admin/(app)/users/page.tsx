@@ -76,7 +76,7 @@ export default async function UsersPage({ searchParams }: { searchParams: Promis
                 </td>
                 <td data-label={t.users.status}>
                   <span className={`a-state ${u.active ? "on" : "off"}`}>{u.active ? t.users.active : t.users.inactive}</span>
-                  {u.mfaEnabled && <div className="a-muted">🔐 {t.users.mfa}</div>}
+                  {u.mfaEnabled && <div className="a-muted">{t.users.mfa}</div>}
                 </td>
                 <td data-label={t.users.lastLogin}>{u.lastLoginAt ? when.format(u.lastLoginAt) : t.users.never}</td>
                 <td className="a-actions">

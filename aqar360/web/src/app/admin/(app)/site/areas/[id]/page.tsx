@@ -2,6 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { Back } from "@/admin/ui";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { Field, Section, Toggle } from "@/admin/ListingParts";
 import { AreaMapEditor } from "@/admin/site-ui";
@@ -24,7 +25,7 @@ export default async function AreaPage({ params, searchParams }: {
   const q = await searchParams;
   return (
     <>
-      <p><Link href="/admin/site?tab=areas">← {t.tabs.areas}</Link></p>
+      <p><Back href="/admin/site?tab=areas">{t.tabs.areas}</Back></p>
       <header className="a-head a-request-head">
         <h1>{area ? (lang === "ar" ? area.nameAr : area.nameEn) : t.addArea}</h1>
         {area?.active && <a className="a-btn" href={`/${lang}/map`} target="_blank" rel="noreferrer">{t.view} ↗</a>}

@@ -48,11 +48,11 @@ export function AreaMapEditor({ lat, lng, boundary, t }: {
       map.on("load", () => {
         map!.addSource("outline", { type: "geojson", data: outlineData(initial) });
         map!.addLayer({ id: "outline-fill", type: "fill", source: "outline", filter: ["==", "$type", "Polygon"],
-          paint: { "fill-color": "#0e7c7b", "fill-opacity": 0.15 } });
+          paint: { "fill-color": "#1020F0", "fill-opacity": 0.15 } });
         map!.addLayer({ id: "outline-line", type: "line", source: "outline", filter: ["!=", "$type", "Point"],
-          paint: { "line-color": "#0e7c7b", "line-width": 2 } });
+          paint: { "line-color": "#1020F0", "line-width": 2 } });
         map!.addLayer({ id: "outline-points", type: "circle", source: "outline", filter: ["==", "$type", "Point"],
-          paint: { "circle-radius": 5, "circle-color": "#fff", "circle-stroke-color": "#0e7c7b", "circle-stroke-width": 2 } });
+          paint: { "circle-radius": 5, "circle-color": "#fff", "circle-stroke-color": "#1020F0", "circle-stroke-width": 2 } });
       });
       map.on("click", (e) => {
         const p: Pt = [round(e.lngLat.lng), round(e.lngLat.lat)];
@@ -60,7 +60,7 @@ export function AreaMapEditor({ lat, lng, boundary, t }: {
         else setPoints((rows) => [...rows, p]);
       });
       mapRef.current = map;
-      if (centre) markerRef.current = new ml.Marker({ color: "#0e7c7b" }).setLngLat(centre).addTo(map);
+      if (centre) markerRef.current = new ml.Marker({ color: "#1020F0" }).setLngLat(centre).addTo(map);
     });
     return () => { cancelled = true; map?.remove(); };
     // The map is created once; changes are applied by the effects below.
@@ -71,7 +71,7 @@ export function AreaMapEditor({ lat, lng, boundary, t }: {
     const ml = libRef.current;
     if (!map || !ml) return;
     markerRef.current?.remove();
-    markerRef.current = centre ? new ml.Marker({ color: "#0e7c7b" }).setLngLat(centre).addTo(map) : null;
+    markerRef.current = centre ? new ml.Marker({ color: "#1020F0" }).setLngLat(centre).addTo(map) : null;
   }, [centre]);
 
   useEffect(() => {
@@ -83,8 +83,8 @@ export function AreaMapEditor({ lat, lng, boundary, t }: {
   return (
     <div className="a-mappicker">
       <div className="a-tabs" role="group">
-        <button type="button" className={`a-btn small${mode === "centre" ? " current" : ""}`} onClick={() => setMode("centre")}>📍 {t.centre}</button>
-        <button type="button" className={`a-btn small${mode === "outline" ? " current" : ""}`} onClick={() => setMode("outline")}>✏️ {t.boundary}</button>
+        <button type="button" className={`a-btn small${mode === "centre" ? " current" : ""}`} onClick={() => setMode("centre")}>{t.centre}</button>
+        <button type="button" className={`a-btn small${mode === "outline" ? " current" : ""}`} onClick={() => setMode("outline")}>{t.boundary}</button>
       </div>
       {mode === "outline" && (
         <div className="a-inline" style={{ marginTop: 8 }}>

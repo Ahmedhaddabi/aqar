@@ -2,7 +2,6 @@ import Link from "next/link";
 
 import { adminDict, adminLang, fill } from "@/admin/i18n";
 import { Ic } from "@/admin/icons";
-import { MORE_PAGES } from "@/admin/more-pages";
 import { and, count, eq, inArray, isNull, lt } from "drizzle-orm";
 
 import { omanToday } from "@/admin/hr";
@@ -15,8 +14,7 @@ import { unreadCount } from "@/lib/notify";
 
 
 /**
- * The home screen after sign-in (like Frappe's /apps): key numbers on the blue band, then one tile per app the person may open.
- * Inside an app the menu shows only that app's pages.
+ * The home screen after sign-in (like Frappe's /apps): key numbers, then one tile per app the person may open.
  */
 export default async function LauncherPage({ searchParams }: { searchParams: Promise<{ denied?: string }> }) {
   const user = await requireUser();
@@ -26,21 +24,19 @@ export default async function LauncherPage({ searchParams }: { searchParams: Pro
   const [unread, { denied }] = await Promise.all([unreadCount(user.id), searchParams]);
   const apps = openApps(user);
   const kpis = user.role === "agent" ? [] : await keyNumbers(user);
-  const more = MORE_PAGES(T.nav, { crm: apps.includes("crm"), erp: apps.includes("erp"), hr: apps.includes("hr"), office: user.role !== "agent", admin: user.role === "admin" });
   const tiles = [
     ...(apps.includes("crm") ? [{ href: "/admin", name: T.nav.crm, sub: t.crm, text: t.crmText, icon: "inbox" as const }] : []),
     ...(apps.includes("erp") ? [{ href: "/admin/erp", name: T.nav.erp, sub: t.erp, text: t.erpText, icon: "cash" as const }] : []),
     ...(apps.includes("hr") ? [{ href: "/admin/hr", name: T.nav.hrApp, sub: t.hr, text: t.hrText, icon: "id" as const }] : []),
-    ...(apps.includes("crm") && user.role !== "agent" ? [{ href: "/admin/agents/sources", name: T.nav.agentsApp, sub: T.nav.agentsApp, text: t.agentText, icon: "trend" as const }] : []),
+    ...(apps.includes("crm") && user.role !== "agent" ? [{ href: "/admin/agents", name: T.nav.gAgents, sub: T.nav.agentsApp, text: t.agentText, icon: "bot" as const }] : []),
     ...(user.role === "admin" ? [{ href: "/admin/settings", name: T.nav.setup, sub: t.setup, text: t.setupText, icon: "gear" as const }] : []),
   ];
   return (
     <>
       <section className="a-band">
-        <div className="a-band-grid" />
         <div className="a-bandrow">
           <div>
-            {unread > 0 && <Link className="a-chip" href="/admin/notifications"><i />{fill(t.unread, { n: unread })}</Link>}
+            {unread > 0 && <Link className="a-chip" href="/admin/notifications">{fill(t.unread, { n: unread })}</Link>}
             <h1>{fill(t.hello, { name: user.name.split(" ")[0] })}</h1>
             <p>{tiles.length ? t.intro : t.noApps}</p>
           </div>
@@ -64,11 +60,6 @@ export default async function LauncherPage({ searchParams }: { searchParams: Pro
           </Link>
         ))}
       </div>
-      <section className="a-panel">
-        <h2>{T.nav.morePages}</h2>
-        <p className="a-muted">{T.nav.morePagesHelp}</p>
-        <p className="a-inline" style={{ flexWrap: "wrap" }}>{more.map(([href, label]) => <Link key={href} className="a-btn small" href={href}>{label}</Link>)}</p>
-      </section>
     </>
   );
 }

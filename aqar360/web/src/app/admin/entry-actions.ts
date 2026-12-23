@@ -19,6 +19,9 @@ const optText = (max: number) => z.string().trim().max(max).optional().transform
  */
 export async function createEntry(form: FormData) {
   const user = await requireApp("crm");
+  // The form has one choice, "what do they want": the kind of request and its purpose together ("search:Rent").
+  const want = /^(\w+):(.*)$/.exec(String(form.get("want") ?? ""));
+  if (want) { form.set("kind", want[1]); form.set("subtype", want[2]); }
   const parsed = z.object({
     name: z.string().trim().min(2).max(120), phone: z.string().trim().min(6).max(30), email: optText(160).pipe(z.string().email().optional()),
     language: z.enum(["ar", "en"]).default("ar"), source: z.string().trim().max(40).default("Phone call"),
@@ -26,7 +29,7 @@ export async function createEntry(form: FormData) {
     bedrooms: z.coerce.number().int().min(0).max(20).optional().or(z.literal("").transform(() => undefined)), timing: optText(40),
     notes: z.string().trim().max(2000).default(""), idNumber: optText(40), nationality: optText(60),
     idExpiry: optText(10).pipe(z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional()),
-  }).safeParse(Object.fromEntries([...form.entries()].filter(([k]) => !["areas", "consent", "assignMe"].includes(k))));
+  }).safeParse(Object.fromEntries([...form.entries()].filter(([k]) => !["areas", "consent", "assignMe", "want"].includes(k))));
   const phone = parsed.success ? normalizePhone(parsed.data.phone) : null;
   if (!parsed.success || !phone) redirect("/admin/requests/new?error=1");
   const v = parsed.data;

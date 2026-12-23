@@ -6,6 +6,7 @@ import { requireUser } from "@/lib/auth";
 import { CALLBACKS, FIELDS, integrationOverview, openRouterModels } from "@/lib/integrations";
 
 import { removeIntegrationForm, saveAndTestIntegrationForm, saveIntegrationForm } from "../../integration-actions";
+import { type AdminIcon, Ic } from "@/admin/icons";
 
 type Row = Awaited<ReturnType<typeof integrationOverview>>[number];
 
@@ -17,6 +18,8 @@ function statusOf(r: Row) {
   if (r.source === "server") return { key: "server", tone: "on" };
   return r.test?.ok ? { key: "connected", tone: "on" } : { key: "untested", tone: "warn" };
 }
+
+const ICON: Record<string, AdminIcon> = { resend: "mail", thawani: "card", paymob: "card", whatsapp: "chat", anthropic: "spark", openrouter: "spark", apify: "scrape" };
 
 /**
  * Admin → Integrations: each outside service is a card (like credentials in n8n). Paste the keys, "Save and test",
@@ -34,14 +37,14 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
   };
   return (
     <>
-      <header className="a-head"><h1>🔌 {t.title}</h1><p className="a-muted">{t.intro}</p></header>
-      <p className="a-muted">🔒 {t.security}</p>
+      <header className="a-head"><h1>{t.title}</h1><p className="a-muted">{t.intro}</p></header>
+      <p className="a-muted">{t.security}</p>
       {q.error === "secret" && <p className="a-alert">{t.noSecretKey}</p>}
       <nav className="a-integ-index" aria-label={t.title}>
         {rows.map((r) => {
           const s = statusOf(r);
           const p = t.providers[r.id];
-          return <a key={r.id} href={`#${r.id}`}><span aria-hidden="true">{p.icon}</span>{p.name}<span className={`a-state ${s.tone}`}>{t.status[s.key]}</span></a>;
+          return <a key={r.id} href={`#${r.id}`}><Ic name={ICON[r.id] ?? "plug"} />{p.name}<span className={`a-state ${s.tone}`}>{t.status[s.key]}</span></a>;
         })}
       </nav>
       {rows.map((r) => {
@@ -49,7 +52,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
         const s = statusOf(r);
         return (
           <section key={r.id} id={r.id} className="a-panel a-integ">
-            <h2><span aria-hidden="true">{p.icon}</span> {p.name} <span className={`a-state ${s.tone}`}>{t.status[s.key]}</span></h2>
+            <h2><Ic name={ICON[r.id] ?? "plug"} /> {p.name} <span className={`a-state ${s.tone}`}>{t.status[s.key]}</span></h2>
             <p className="a-muted">{p.purpose}</p>
             {q.saved === r.id && <p className="a-ok">{t.saved}</p>}
             {q.removed === r.id && <p className="a-ok">{t.removed}</p>}
@@ -58,7 +61,7 @@ export default async function IntegrationsPage({ searchParams }: { searchParams:
                 {r.test.ok ? "✓" : "✗"} {t.lastTest} ({dateTime(r.test.at, lang)}): <span dir="auto">{testText(r.test.message)}</span>
               </p>
             )}
-            {r.source === "server" && <p className="a-muted">ℹ️ {t.serverKeys}</p>}
+            {r.source === "server" && <p className="a-muted">{t.serverKeys}</p>}
             {r.unreadable.length > 0 && <p className="a-alert">{t.unreadable}</p>}
             {r.id === "resend" && /@resend\.dev>?\s*$/i.test(r.plain.from) && <p className="a-alert">{t.resendTestSender}</p>}
 

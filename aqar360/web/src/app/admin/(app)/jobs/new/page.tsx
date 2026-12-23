@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { Back } from "@/admin/ui";
 import { activeStaff } from "@/admin/crm";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { serviceChoices } from "@/admin/money";
@@ -23,7 +24,7 @@ export default async function NewJobPage({ searchParams }: { searchParams: Promi
   const [services, staff] = await Promise.all([serviceChoices(), activeStaff()]);
   return (
     <>
-      <p><Link href={`/admin/customers/${contact.id}`}>← {contact.name}</Link></p>
+      <p><Back href={`/admin/customers/${contact.id}`}>{contact.name}</Back></p>
       <header className="a-head"><h1>{t.newJob}</h1></header>
       <form action={newJob} className="a-form a-panel">
         <input type="hidden" name="contactId" value={contact.id} />

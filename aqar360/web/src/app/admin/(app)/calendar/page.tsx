@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import Link from "next/link";
 
 import { adminDict, adminLang, fill } from "@/admin/i18n";
+import { Ic } from "@/admin/icons";
+import { Head } from "@/admin/ui";
 import { db } from "@/db";
 import { activities, contacts, properties, requests, serviceJobs, users } from "@/db/schema";
 import { asActor } from "@/lib/actor";
@@ -95,12 +97,12 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const counts = { viewing: items.filter((i) => i.kind === "viewing" && !i.done).length, online: items.filter((i) => i.online && !i.done).length };
   return (
     <>
-      <header className="a-head"><h1>📅 {t.title}</h1><p className="a-muted">{t.intro}</p></header>
+      <Head title={t.title} sub={t.intro} />
       <div className="a-toolbar">
         <div className="a-inline">
-          <Link className="a-btn small" href={link(new Date(sunday.getTime() - 7 * DAY))}>{lang === "ar" ? "→" : "←"} {t.prev}</Link>
+          <Link className="a-btn small" href={link(new Date(sunday.getTime() - 7 * DAY))}><Ic name="back" size={14} className="a-flip" />{t.prev}</Link>
           <Link className="a-btn small" href={`/admin/calendar${manager && agentId ? `?agent=${agentId}` : ""}`}>{t.thisWeek}</Link>
-          <Link className="a-btn small" href={link(new Date(sunday.getTime() + 7 * DAY))}>{t.next} {lang === "ar" ? "←" : "→"}</Link>
+          <Link className="a-btn small" href={link(new Date(sunday.getTime() + 7 * DAY))}>{t.next}<Ic name="arrow" size={14} className="a-flip" /></Link>
           <span className="a-muted">{fill(t.summary, counts)}</span>
         </div>
         {manager && (
@@ -127,7 +129,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                   <span className="a-cal-time" dir="ltr">{muscatTime(i.at)}</span>
                   <strong dir="auto">{t.kinds[i.kind]} · {i.title}</strong>
                   {i.sub && <span className="a-muted" dir="auto">{i.sub}</span>}
-                  <span className="a-muted">{[i.agent ?? t.unassigned, i.online ? `🌐 ${t.online}` : "",
+                  <span className="a-muted">{[i.agent ?? t.unassigned, i.online ? t.online : "",
                     i.result === "cancelled" ? T.match.cancelled : i.result ? T.match.results[i.result] ?? i.result : ""].filter(Boolean).join(" · ")}</span>
                 </Link>
                 {i.kind === "viewing" && !i.done && i.at.getTime() > Date.now() && (
@@ -155,8 +157,8 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           );
         })}
       </div>
-      <section className="a-panel">
-        <h2>📲 {t.subscribeTitle}</h2>
+      <details className="a-panel a-fold">
+        <summary><Ic name="phone" size={16} />{t.subscribeTitle}</summary>
         <p className="a-muted">{t.subscribeIntro}</p>
         <code className="a-code" dir="ltr">{feed}</code>
         <div className="a-inline" style={{ marginTop: 8 }}>
@@ -164,7 +166,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
           <form action={newCalendarLink}><button className="a-btn small">{t.subscribeRenew}</button></form>
         </div>
         <p className="a-muted"><small>{t.subscribeHelp}</small></p>
-      </section>
+      </details>
     </>
   );
 }

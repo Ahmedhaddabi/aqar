@@ -39,6 +39,14 @@ export function Progress() {
       const action = form.getAttribute("action") ?? "";
       if (method === "get" && action && !action.startsWith("/admin")) return;
       start(15_000);
+      // React drops the pressed button's name and value when the form has a field named "id" (form.id is then that field, not text),
+      // so "send" and "save as a draft" would look the same to the server. The value is added here for the moment React reads the form.
+      const button = e.submitter as HTMLButtonElement | null;
+      if (button?.name && typeof form.id !== "string") {
+        const field = Object.assign(document.createElement("input"), { type: "hidden", name: button.name, value: button.value });
+        form.append(field);
+        setTimeout(() => field.remove());
+      }
     };
     const observer = new MutationObserver(() => setBusy(false));
     if (main) observer.observe(main, { childList: true, subtree: true, characterData: true });

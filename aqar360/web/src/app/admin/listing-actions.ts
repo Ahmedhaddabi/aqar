@@ -2,7 +2,7 @@
 
 import { del } from "@vercel/blob";
 import { and, asc, eq, max, ne, sql } from "drizzle-orm";
-import { revalidatePath, revalidateTag } from "next/cache";
+import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 
@@ -10,6 +10,7 @@ import { db } from "@/db";
 import { AVAILABILITY, images, projects, projectUnitTypes, properties, PROPERTY_STATUS } from "@/db/schema";
 import { audit, auditChange, requireUser } from "@/lib/auth";
 import { matchSupply } from "@/lib/matching";
+import { refreshWebsite } from "@/lib/refresh";
 import { uploadImage } from "@/lib/storage";
 import { slugify, textToHtml } from "@/lib/text";
 
@@ -22,12 +23,6 @@ const optText = (max = 300) => z.preprocess((v) => (v == null ? "" : v), z.strin
 const check = z.preprocess((v) => v === "on" || v === "true", z.boolean());
 const optDate = z.preprocess((v) => (v ? v : null), z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable());
 const coord = (limit: number) => z.preprocess((v) => (v === "" || v == null ? null : v), z.coerce.number().min(-limit).max(limit).nullable());
-
-/** Public pages read through a 5-minute cache; any change here refreshes them at once. */
-function refreshWebsite() {
-  revalidateTag("aqar-content");
-  revalidatePath("/admin/listings");
-}
 
 const unitTypeRow = z.object({ type: z.string().trim().min(1).max(60), bedrooms: optInt, sizeFrom: optNum, sizeTo: optNum,
   priceFrom: optNum, priceTo: optNum, available: optInt });

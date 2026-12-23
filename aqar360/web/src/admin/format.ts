@@ -28,6 +28,9 @@ export function ago(value: Date | string, lang: AdminLang) {
 export const money = (value: number | null | undefined, lang: AdminLang) =>
   value == null ? "" : `${new Intl.NumberFormat(locale(lang), { maximumFractionDigits: 0 }).format(value)} ${lang === "ar" ? "ر.ع" : "OMR"}`;
 
+/** An exact amount someone pays: with baisa when it is not a whole number. */
+export const exact = (value: number | null | undefined, lang: AdminLang) => (value == null || Math.abs(value - Math.round(value)) < 0.0005 ? money(value, lang) : `${value.toFixed(3)} ${lang === "ar" ? "ر.ع" : "OMR"}`);
+
 export const whatsappLink = (phone: string | null) => (phone ? `https://wa.me/${phone.replace(/[^\d]/g, "")}` : null);
 
 /** Website dictionary: reuses the form labels and option names customers saw. */

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { money } from "@/admin/format";
+import { Back } from "@/admin/ui";
+import { exact as money } from "@/admin/format";
 import { getRun, omanToday } from "@/admin/hr";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { requireApp } from "@/lib/auth";
@@ -21,7 +22,7 @@ export default async function PayrollRunPage({ params, searchParams }: {
   const total = slips.reduce((a, s) => a + s.slip.net, 0);
   return (
     <>
-      <p><Link href="/admin/hr/payroll">← {t.tabs.payroll}</Link></p>
+      <p><Back href="/admin/hr/payroll">{t.tabs.payroll}</Back></p>
       <header className="a-head a-request-head">
         <div><h1>{t.tabs.payroll} <span dir="ltr">{run.month}</span></h1><p className="a-muted">{t.payrollIntro}</p></div>
         <span className={`a-status big ${draft ? "s-working" : "s-won"}`}>{t.runStatuses[run.status]}</span>

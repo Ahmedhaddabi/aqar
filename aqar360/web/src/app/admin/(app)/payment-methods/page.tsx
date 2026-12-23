@@ -45,7 +45,7 @@ export default async function PaymentMethodsPage({ searchParams }: { searchParam
       <header className="a-head"><h1>{t.title}</h1><p className="a-muted">{t.intro}</p></header>
       {saved && <p className="a-ok">{t.saved}</p>}
       <form action={save} className="a-form a-listing-form">
-        <Section title={`🏦 ${t.bank}`}>
+        <Section title={`${t.bank}`}>
           <Toggle name="payBank" label={t.accept} checked={m.bank} />
           <div className="a-grid-fields" style={{ marginTop: 12 }}>
             <Field label={t.bankName}><input name="bankName" defaultValue={m.bankName} dir="auto" /></Field>
@@ -55,7 +55,7 @@ export default async function PaymentMethodsPage({ searchParams }: { searchParam
             <Field label={t.swift}><input name="bankSwift" defaultValue={m.swift} dir="ltr" /></Field>
           </div>
         </Section>
-        <Section title={`💵 ${t.cash} · ${t.cheque} · ${t.card}`}>
+        <Section title={`${t.cash} · ${t.cheque} · ${t.card}`}>
           <div className="a-grid-fields">
             <Toggle name="payCash" label={t.cash} checked={m.cash} />
             <Toggle name="payCard" label={t.card} checked={m.card} />
@@ -65,7 +65,7 @@ export default async function PaymentMethodsPage({ searchParams }: { searchParam
             <Field label={t.instructionsAr} wide><input name="payNoteAr" defaultValue={m.noteAr} dir="rtl" /></Field>
           </div>
         </Section>
-        <Section title={`💳 ${t.online}`}>
+        <Section title={`${t.online}`}>
           <p className="a-muted">{p.intro} {user.role === "admin" && <Link href="/admin/integrations#thawani">{T.integ.open} →</Link>}</p>
           <div className="a-gateways">
             {(["thawani", "paymob"] as const).map((g) => (

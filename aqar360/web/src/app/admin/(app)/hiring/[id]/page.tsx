@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { Back } from "@/admin/ui";
 import { dateTime, whatsappLink } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { db } from "@/db";
@@ -31,16 +32,16 @@ export default async function ApplicationPage({ params }: { params: Promise<{ id
   const labels: Record<string, string> = { ...t.fields, cr_number: t.fields.crNumber };
   return (
     <>
-      <p><Link href={`/admin/hiring?tab=${app.kind}`}>← {t.tabs[app.kind]}</Link></p>
+      <p><Back href={`/admin/hiring?tab=${app.kind}`}>{t.tabs[app.kind]}</Back></p>
       <header className="a-head">
         <h1>{app.name}</h1>
         <p className="a-muted">{app.kind === "job" ? (job ? (lang === "ar" ? job.titleAr || job.titleEn : job.titleEn) : T.site.noArea) : t.tabs.supplier}
           {" · "}{dateTime(app.createdAt, lang)}</p>
         <div className="a-contact-buttons">
-          {app.phone && <a className="a-btn primary" href={`tel:${app.phone}`} dir="ltr">📞 {app.phone}</a>}
-          {wa && <a className="a-btn wa" href={wa} target="_blank" rel="noreferrer">💬 {T.crm.whatsapp}</a>}
-          {app.email && <a className="a-btn" href={`mailto:${app.email}`}>✉ {app.email}</a>}
-          {app.fileUrl && <a className="a-btn" href={app.fileUrl} target="_blank" rel="noreferrer">📄 {t.openFile}</a>}
+          {app.phone && <a className="a-btn primary" href={`tel:${app.phone}`} dir="ltr">{app.phone}</a>}
+          {wa && <a className="a-btn wa" href={wa} target="_blank" rel="noreferrer">{T.crm.whatsapp}</a>}
+          {app.email && <a className="a-btn" href={`mailto:${app.email}`}>{app.email}</a>}
+          {app.fileUrl && <a className="a-btn" href={app.fileUrl} target="_blank" rel="noreferrer">{t.openFile}</a>}
         </div>
       </header>
       <div className="a-two">
@@ -56,7 +57,7 @@ export default async function ApplicationPage({ params }: { params: Promise<{ id
         <aside>
           {app.kind === "supplier" && (
             <section className="a-panel">
-              <h2>⭐ {T.rating.scorecard}</h2>
+              <h2>{T.rating.scorecard}</h2>
               <dl className="a-facts">
                 <div><dt>{T.rating.jobs}</dt><dd>{work.filter((w) => w.status === "completed").length} / {work.length}</dd></div>
                 <div><dt>{T.rating.avg}</dt><dd>{avg ? `${avg.toFixed(1)} ★ (${rated.length})` : "—"}</dd></div>

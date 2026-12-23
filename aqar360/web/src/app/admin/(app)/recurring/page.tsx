@@ -2,7 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
-import { dateOnly, money } from "@/admin/format";
+import { dateOnly, exact as money } from "@/admin/format";
 import { omanToday } from "@/admin/hr";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { db } from "@/db";

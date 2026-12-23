@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { Back } from "@/admin/ui";
 import { money, siteDict } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { Field, Photos, Section, Toggle } from "@/admin/ListingParts";
@@ -32,7 +33,7 @@ export default async function ProjectEditor({ params, searchParams }: {
   const title = p ? (lang === "ar" ? p.nameAr || p.nameEn : p.nameEn) : t.newProject;
   return (
     <>
-      <p><Link href="/admin/listings?tab=projects">← {t.back}</Link></p>
+      <p><Back href="/admin/listings?tab=projects">{t.back}</Back></p>
       <header className="a-head a-request-head">
         <h1>{title}</h1>
         {p?.public && p.verified && <a className="a-btn" href={`/${lang}/projects/${p.slug}`} target="_blank" rel="noreferrer">{t.viewOnSite} ↗</a>}

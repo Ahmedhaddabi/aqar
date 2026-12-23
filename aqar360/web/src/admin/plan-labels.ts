@@ -10,7 +10,7 @@ export const EVENTS: Record<string, [string, string]> = { created: ["استلم�
   price_advice: ["أرسلنا توصية السعر", "Price guidance sent"], price_choice: ["سجلنا قرارك في السعر", "Your price decision was saved"], available: ["أكدت أن العقار متاح", "You confirmed it is available"], not_available: ["أبلغتنا أن العقار غير متاح", "You told us it is not available"], report: ["تقرير جديد", "New report"],
   owner_price: ["غيّرت السعر", "You changed the price"], files_ready: ["ملفاتك النهائية جاهزة", "Your final files are ready"] };
 /** Only staff see these. */
-const STAFF: Record<string, [string, string]> = { full_name: ["الاسم", "Name"], location_name: ["الموقع", "Location"], property_type: ["نوع العقار", "Property type"], phone: ["الهاتف", "Phone"], email: ["البريد", "Email"],
+const STAFF: Record<string, [string, string]> = { proposal: ["جُهز العرض", "Proposal prepared"], proposal_sent: ["أُرسل العرض", "Proposal sent"], proposal_seen: ["فتح المالك العرض", "The owner opened the proposal"], full_name: ["الاسم", "Name"], location_name: ["الموقع", "Location"], property_type: ["نوع العقار", "Property type"], phone: ["الهاتف", "Phone"], email: ["البريد", "Email"],
   description: ["الوصف", "Description"], price_set: ["حُدد سعر الطلب", "Price set"], task: ["مهمة", "Task"], hidden_unconfirmed: ["أُخفي العقار: لم يؤكد المالك التوفر", "Listing hidden: availability not confirmed"],
   owner_price: ["المالك غيّر السعر", "Owner changed the price"], files_ready: ["أُرسلت الملفات النهائية", "Final files sent"], renew_offer: ["أُرسل عرض التجديد", "Renewal offered"],
   shown_again: ["ظهر العقار مرة أخرى", "Listing shown again"], available: ["المالك أكد التوفر", "Owner confirmed it is available"], not_available: ["المالك: لم يعد متاحا", "Owner: no longer available"] };

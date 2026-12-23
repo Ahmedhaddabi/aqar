@@ -67,21 +67,21 @@ async function General({ t, p }: { t: T; p: ReturnType<typeof adminDict>["pay"] 
           <Field label={t.requestValidDays}><input type="number" name="requestValidDays" min={7} max={365} defaultValue={v("requestValidDays", "90")} required /></Field>
         </div>
       </Section>
-      <Section title={`💬 ${t.chat.title}`}>
+      <Section title={`${t.chat.title}`}>
         <p className="a-muted wide">{t.chat.intro} <a href="/admin/integrations#anthropic">{t.chat.aiLink}</a></p>
         <Toggle name="chatEnabled" label={t.chat.enabled} help={t.chat.enabledHelp} checked={chat.enabled} />
         <Field label={t.chat.cap} help={t.chat.capHelp}>
           <input type="number" name="chatDailyCap" min={10} max={5000} defaultValue={chat.dailyCap} required />
         </Field>
       </Section>
-      <Section title={`🔁 ${t.assign.title}`}>
+      <Section title={`${t.assign.title}`}>
         <p className="a-muted wide">{t.assign.intro} <a href="/admin/users">{t.assign.staffLink}</a></p>
         <Toggle name="assignAuto" label={t.assign.auto} help={t.assign.autoHelp} checked={assign.auto} />
         <Field label={t.assign.reassign} help={t.assign.reassignHelp}>
           <input type="number" name="reassignHours" min={0} max={72} defaultValue={assign.reassignHours} required />
         </Field>
       </Section>
-      <Section title={`📅 ${t.viewing.title}`}>
+      <Section title={`${t.viewing.title}`}>
         <p className="a-muted wide">{t.viewing.intro}</p>
         <Toggle name="viewingSelfBooking" label={t.viewing.selfBooking} help={t.viewing.selfBookingHelp} checked={rules.selfBooking} />
         <fieldset className="a-field wide a-days">
@@ -102,7 +102,7 @@ async function General({ t, p }: { t: T; p: ReturnType<typeof adminDict>["pay"] 
           <Field label={t.viewing.ahead}><input type="number" name="viewingDaysAhead" min={1} max={60} defaultValue={rules.daysAhead} required /></Field>
         </div>
       </Section>
-      <p className="a-muted">💳 <a href="/admin/payment-methods">{p.title}</a></p>
+      <p className="a-muted"><a href="/admin/payment-methods">{p.title}</a></p>
       <div className="a-savebar"><button className="a-btn primary">{t.save}</button></div>
     </form>
   );

@@ -232,6 +232,17 @@ export async function openRouterAudioModels() {
   await openRouterModels();
   return modelCache ? audioModels(modelCache.raw) : [];
 }
+/** The model for a photo or scanned page: the chosen one when it can see images, else the WhatsApp agent's voice-and-photo model, else a cheap Gemini that can. */
+export async function openRouterVisionModel(chosen: string) {
+  await openRouterModels();
+  const all = (modelCache?.raw as { data?: RawModel[] } | undefined)?.data ?? [];
+  const sees = (id: string) => !!all.find((m) => m.id === id)?.architecture?.input_modalities?.includes("image");
+  if (!all.length || sees(chosen)) return all.length ? chosen : VISION_MODEL;
+  const [row] = await db.select().from(settings).where(eq(settings.key, "waBotVoiceModel"));
+  return [String(row?.value ?? ""), VISION_MODEL].find(sees) ?? audioModels(modelCache!.raw).find(sees) ?? chosen;
+}
+const VISION_MODEL = "google/gemini-2.5-flash-lite";
+
 const reason = (status: number, json: Record<string, unknown>, ...paths: string[]) => {
   const pick = paths.map((p) => p.split(".").reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), json))
     .find((v) => typeof v === "string" && v);

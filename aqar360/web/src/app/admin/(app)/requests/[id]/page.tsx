@@ -8,10 +8,13 @@ import { matchesFor, offersFor } from "@/admin/deals";
 import { Offers, Suggestions } from "@/admin/DealPanels";
 import { dateOnly, dateTime, detailRows, money, siteDict, whatsappLink } from "@/admin/format";
 import { adminDict, adminLang, fill } from "@/admin/i18n";
+import { Ic } from "@/admin/icons";
+import { StagePipe } from "@/admin/RequestDetail";
+import { Avatar, Back, Head, More, pick } from "@/admin/ui";
 import { Documents } from "@/admin/Documents";
 import { Timeline } from "@/admin/Timeline";
 import { db } from "@/db";
-import { contacts, REQUEST_STATUSES } from "@/db/schema";
+import { contacts } from "@/db/schema";
 import { optionLabel } from "@/i18n/dictionaries";
 import { requireApp } from "@/lib/auth";
 import { siteUrl } from "@/lib/config";
@@ -21,12 +24,13 @@ import { assignRequest, changeStatus } from "../../../crm-actions";
 import { acceptOpportunity, declineOpportunity } from "../../../review-actions";
 
 export default async function RequestPage({ params, searchParams }: {
-  params: Promise<{ id: string }>; searchParams: Promise<{ accepted?: string; declined?: string; existing?: string }>;
+  params: Promise<{ id: string }>; searchParams: Promise<{ accepted?: string; declined?: string; existing?: string; sentTo?: string }>;
 }) {
   const user = await requireApp("crm");
   const lang = await adminLang(user.language);
   const T = adminDict(lang);
   const t = T.crm;
+  const L = pick(lang);
   const site = siteDict(lang);
   const id = Number((await params).id);
   const data = Number.isInteger(id) ? await getRequest(user, id) : null;
@@ -56,30 +60,24 @@ export default async function RequestPage({ params, searchParams }: {
   const interestName = project ? (lang === "ar" ? project.nameAr || project.nameEn : project.nameEn) : property?.title || property?.code;
   return (
     <>
-      <p><Link href="/admin/requests">← {t.backToInbox}</Link></p>
-      <header className="a-head a-request-head">
-        <div>
-          <h1>{c.name} <span className="a-muted a-number">{r.number}</span></h1>
-          <p className="a-muted">{t.kinds[r.kind]}{r.subtype ? ` · ${optionLabel(site, r.subtype)}` : ""} · {dateTime(r.createdAt, lang)}</p>
-        </div>
-        <span className={`a-status big s-${r.status}`}>{t.statuses[r.status]}</span>
-      </header>
+      <Head back={<Back href="/admin/requests">{t.backToInbox}</Back>} title={<><bdi>{c.name}</bdi> <span className="a-muted a-number a-h-no">{r.number}</span></>}
+        sub={<>{t.kinds[r.kind]}{r.subtype ? ` · ${optionLabel(site, r.subtype)}` : ""} · {dateTime(r.createdAt, lang)}</>}>
+        {c.phone && <a className="a-btn" href={`tel:${c.phone}`}><Ic name="call" size={16} />{t.call}</a>}
+        {wa && <a className="a-btn" href={wa} target="_blank" rel="noreferrer"><Ic name="chat" size={16} />{t.whatsapp}</a>}
+        {!r.assignedTo && <form action={assignRequest}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="to" value="me" /><button className="a-btn primary"><Ic name="user" size={16} />{t.takeIt}</button></form>}
+      </Head>
 
       {flash.existing && <p className="a-ok">{fill(T.entry.existing, { name: c.name })}</p>}
+      {flash.sentTo && <p className={flash.sentTo === "none" ? "a-alert" : "a-ok"} role="status">{flash.sentTo === "whatsapp" ? L("أُرسل العقار للعميل عبر واتساب.", "The property was sent to the customer on WhatsApp.")
+        : flash.sentTo === "email" ? L("أُرسل العقار للعميل بالبريد.", "The property was sent to the customer by email.")
+          : L("لم يُرسل بعد: لا يمكن مراسلة هذا العميل تلقائيا الآن. اعتمدنا العقار؛ أرسله من واتسابك بالزر أدناه ثم اضغط «تم الإرسال».", "Not sent yet: this customer can't be messaged automatically right now. The property is approved; send it from your own WhatsApp with the button below, then press Mark as sent.")}</p>}
       <div className="a-two">
         <div>
           <section className="a-panel">
             <h2>{t.status}</h2>
             <p className="a-muted">{t.statusHelp}</p>
-            <div className="a-status-row">
-              {REQUEST_STATUSES.filter((s) => s !== "closed").map((s) => (
-                <form key={s} action={changeStatus}>
-                  <input type="hidden" name="id" value={r.id} />
-                  <input type="hidden" name="status" value={s} />
-                  <button className={`a-btn small${s === r.status ? " current" : ""}`} disabled={s === r.status}>{t.statuses[s]}</button>
-                </form>
-              ))}
-            </div>
+            {r.status !== "closed" && <StagePipe id={r.id} status={r.status} t={t} />}
+            {r.status === "closed" && <form action={changeStatus} className="a-inline"><input type="hidden" name="id" value={r.id} /><input type="hidden" name="status" value="working" /><span className="a-status s-closed">{t.statuses.closed}</span><button className="a-btn small">{L("إعادة فتح الطلب", "Open it again")}</button></form>}
             {r.status !== "closed" && (
               <form action={changeStatus} className="a-inline a-close">
                 <input type="hidden" name="id" value={r.id} />
@@ -94,7 +92,7 @@ export default async function RequestPage({ params, searchParams }: {
           <section className="a-panel">
             <h2>{t.details}</h2>
             {(project || property) && (
-              <p className="a-interest">⭐ {t.interest}: <strong>{interestName}</strong>
+              <p className="a-interest">{t.interest}: <strong>{interestName}</strong>
                 {property?.unitNumber ? ` · ${property.unitNumber}` : ""}
                 {project && <> · <a href={`/${lang}/projects/${project.slug}`} target="_blank" rel="noreferrer">↗</a></>}</p>
             )}
@@ -107,7 +105,7 @@ export default async function RequestPage({ params, searchParams }: {
 
           {r.kind === "listing" && (
             <section className="a-panel a-review">
-              <h2>🔍 {V.title}</h2>
+              <h2>{V.title}</h2>
               {flash.accepted && <p className="a-ok">{V.accepted}</p>}
               {flash.declined && <p className="a-ok">{V.declined}</p>}
               {review ? (
@@ -119,9 +117,9 @@ export default async function RequestPage({ params, searchParams }: {
                   {user.role !== "agent" && (
                     <div className="a-inline">
                       <form action={acceptOpportunity}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="mode" value="market" />
-                        <button className="a-btn primary">✓ {V.acceptMarket}</button></form>
+                        <button className="a-btn primary">{V.acceptMarket}</button></form>
                       <form action={acceptOpportunity}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="mode" value="content" />
-                        <button className="a-btn">✓ {V.acceptContent}</button></form>
+                        <button className="a-btn">{V.acceptContent}</button></form>
                     </div>
                   )}
                   <form action={declineOpportunity} className="a-inline" style={{ marginTop: 10 }}>
@@ -145,15 +143,10 @@ export default async function RequestPage({ params, searchParams }: {
         <aside>
           <section className="a-panel">
             <h2>{t.customerCard}</h2>
-            <p><strong>{c.name}</strong></p>
-            {c.phone && <p dir="ltr" className="a-phone">{c.phone}</p>}
-            {c.email && <p dir="ltr" className="a-muted">{c.email}</p>}
-            <div className="a-contact-buttons">
-              {c.phone && <a className="a-btn primary" href={`tel:${c.phone}`}>📞 {t.call}</a>}
-              {wa && <a className="a-btn wa" href={wa} target="_blank" rel="noreferrer">💬 {t.whatsapp}</a>}
-              {c.email && <a className="a-btn" href={`mailto:${c.email}`}>✉ {t.email}</a>}
-            </div>
-            <p><Link href={`/admin/customers/${c.id}`}>{t.openCustomer}</Link></p>
+            <div className="a-dhead"><Avatar name={c.name} lg /><div className="a-grow"><strong><bdi>{c.name}</bdi></strong>
+              {c.phone && <div dir="ltr" className="a-muted a-num a-start">{c.phone}</div>}{c.email && <div dir="ltr" className="a-muted a-start">{c.email}</div>}</div></div>
+            {c.email && <a className="a-btn small" href={`mailto:${c.email}`}><Ic name="mail" size={15} />{t.email}</a>}
+            <p><More href={`/admin/customers/${c.id}`}>{t.openCustomer}</More></p>
             {user.role !== "agent" && (
               <div className="a-inline">
                 <Link className="a-btn small" href={`/admin/invoices/new?kind=quote&contact=${c.id}&request=${r.id}`}>+ {T.money.newQuote}</Link>
@@ -163,14 +156,7 @@ export default async function RequestPage({ params, searchParams }: {
           </section>
           <section className="a-panel">
             <h2>{t.owner}</h2>
-            <p>{owner?.name ?? <span className="a-muted">{t.unassigned}</span>}</p>
-            {!r.assignedTo && (
-              <form action={assignRequest}>
-                <input type="hidden" name="id" value={r.id} />
-                <input type="hidden" name="to" value="me" />
-                <button className="a-btn primary">{t.takeIt}</button>
-              </form>
-            )}
+            <p>{owner?.name ?? <span className="a-state warn">{t.unassigned}</span>}</p>
             {staff.length > 0 && (
               <form action={assignRequest} className="a-inline">
                 <input type="hidden" name="id" value={r.id} />

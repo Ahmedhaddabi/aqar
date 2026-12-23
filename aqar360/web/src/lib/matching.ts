@@ -5,7 +5,9 @@ import { and, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { areas, matches, OPEN_STATUSES, projects, projectUnitTypes, properties, requests } from "@/db/schema";
 
-const MIN_SCORE = 50;
+export const MIN_SCORE = 50;
+/** The full points of each part (shown on the Property matcher screen). */
+export const MATCH_WEIGHTS = { area: 25, type: 20, budget: 35, rooms: 10, timing: 5 };
 const URGENT = ["Immediately", "Within 1 Month"];
 const COMPATIBLE: Record<string, string[]> = {
   Commercial: ["Shop", "Office", "Showroom", "Warehouse"], Shop: ["Showroom", "Commercial"], Showroom: ["Shop", "Commercial"],
@@ -73,30 +75,30 @@ export function evaluate(req: Req, item: Supply, wilayats: Map<number, number | 
     let total = 0;
     // Location
     if (!req.areaIds.length) total += 10;
-    else if (item.areaId && req.areaIds.includes(item.areaId)) { total += 25; reasons.push("in_area"); }
+    else if (item.areaId && req.areaIds.includes(item.areaId)) { total += MATCH_WEIGHTS.area; reasons.push("in_area"); }
     else if (item.areaId && req.areaIds.some((a) => wilayats.get(a) && wilayats.get(a) === wilayats.get(item.areaId!))) {
       total += 10; reasons.push("same_wilayat");
     } else return null;
     // Type
     const wanted = req.propertyType ?? "Other";
-    if (wanted === "Project" ? item.projectId : wanted === item.kind) { total += 20; reasons.push("type_match"); }
+    if (wanted === "Project" ? item.projectId : wanted === item.kind) { total += MATCH_WEIGHTS.type; reasons.push("type_match"); }
     else if (wanted === "Other" || COMPATIBLE[wanted]?.includes(item.kind)) { total += 10; reasons.push("related_type"); }
     else return null;
     // Budget: at or below always fits; above only within the tolerance (20% unless the customer asked for strict)
     const tolerance = req.details?.strict_budget ? 0 : 20;
-    if (price <= req.budgetMax) { total += 35; reasons.push("within_budget"); }
+    if (price <= req.budgetMax) { total += MATCH_WEIGHTS.budget; reasons.push("within_budget"); }
     else if (price <= req.budgetMax * (1 + tolerance / 100)) {
       total += 15; warnings.push(`over_budget:${Math.round(((price - req.budgetMax) / req.budgetMax) * 1000) / 10}`);
     } else return null;
     // Rooms
-    if (!req.bedroomsMin) total += 10;
+    if (!req.bedroomsMin) total += MATCH_WEIGHTS.rooms;
     else if (item.bedrooms == null) { total += 5; warnings.push("rooms_unknown"); }
-    else if (item.bedrooms >= req.bedroomsMin) { total += 10; reasons.push(`rooms:${item.bedrooms}`); }
+    else if (item.bedrooms >= req.bedroomsMin) { total += MATCH_WEIGHTS.rooms; reasons.push(`rooms:${item.bedrooms}`); }
     else { total += item.bedrooms === req.bedroomsMin - 1 ? 4 : 0; warnings.push(`fewer_rooms:${item.bedrooms}/${req.bedroomsMin}`); }
     // Readiness
     if (req.timing && URGENT.includes(req.timing) && ["Pre-Launch", "Under Construction"].includes(item.construction ?? "")) {
       warnings.push("not_ready");
-    } else total += 5;
+    } else total += MATCH_WEIGHTS.timing;
     if (!item.verified) warnings.push("not_verified");
     return total >= MIN_SCORE ? total : null;
   })();

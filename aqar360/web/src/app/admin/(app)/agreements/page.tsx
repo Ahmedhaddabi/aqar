@@ -18,7 +18,7 @@ export default async function AgreementsPage({ searchParams }: { searchParams: P
     .where(filter ? eq(agreements.status, filter) : undefined).orderBy(desc(agreements.createdAt)).limit(300);
   return (
     <>
-      <header className="a-head"><h1>✍️ {t.title}</h1><p className="a-muted">{t.intro}</p></header>
+      <header className="a-head"><h1>{t.title}</h1><p className="a-muted">{t.intro}</p></header>
       <nav className="a-tabs a-toolbar">
         <Link href="/admin/agreements" aria-current={!filter ? "page" : undefined}>{t.all}</Link>
         {AGREEMENT_STATUSES.map((s) => <Link key={s} href={`/admin/agreements?status=${s}`} aria-current={filter === s ? "page" : undefined}>{t.statuses[s]}</Link>)}

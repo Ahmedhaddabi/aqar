@@ -2,6 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
+import { Back } from "@/admin/ui";
 import { CustomerSummary, WaComposer } from "@/admin/AiParts";
 import { dateTime, whatsappLink } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
@@ -15,7 +16,7 @@ import { waReady, windowOpen } from "@/lib/whatsapp";
 
 import { approveDraft, discardDraft, replyWhatsApp, toggleAgent } from "../../../wa-actions";
 
-const TICKS: Record<string, string> = { sent: "✓", delivered: "✓✓", read: "✓✓ 👁", failed: "⚠" };
+const TICKS: Record<string, string> = { sent: "✓", delivered: "✓✓", read: "✓✓", failed: "" };
 
 /** One WhatsApp conversation, linked to the customer's file; replies within the 24-hour window; the agent's drafts and controls. */
 export default async function WhatsAppConversation({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ closed?: string }> }) {
@@ -35,7 +36,7 @@ export default async function WhatsAppConversation({ params, searchParams }: { p
   const pausedWhy = state.pausedReason ? t.pausedWhy[state.pausedReason] ?? `${t.handedOver}: ${state.pausedReason}` : "";
   return (
     <>
-      <p><Link href="/admin/whatsapp">← {t.title}</Link></p>
+      <p><Back href="/admin/whatsapp">{t.title}</Back></p>
       <header className="a-head a-request-head">
         <div><h1>{c.name}</h1><p className="a-muted" dir="ltr">{c.phone}</p></div>
         <Link className="a-btn" href={`/admin/customers/${c.id}`}>{adminDict(lang).crm.openCustomer}</Link>
@@ -46,7 +47,7 @@ export default async function WhatsAppConversation({ params, searchParams }: { p
           <form action={toggleAgent} className="a-actions">
             <input type="hidden" name="contactId" value={c.id} />
             <input type="hidden" name="pause" value={state.paused ? "0" : "1"} />
-            <span className={`a-tag${state.paused ? " a-saved" : ""}`}>🤖 {state.paused ? `${t.paused}${pausedWhy ? ` (${pausedWhy})` : ""}` : t.active}</span>
+            <span className={`a-tag${state.paused ? " a-saved" : ""}`}>{state.paused ? `${t.paused}${pausedWhy ? ` (${pausedWhy})` : ""}` : t.active}</span>
             <button className="a-btn small" type="submit">{state.paused ? t.resume : t.pause}</button>
           </form>
           <details>
@@ -61,13 +62,13 @@ export default async function WhatsAppConversation({ params, searchParams }: { p
           <div key={m.id} className={`wa-msg ${m.direction}${m.bot ? " bot" : ""}`}>
             {m.media.map((ph) => <a key={ph.url} href={ph.url} target="_blank" rel="noreferrer"><img className="wa-photo" src={ph.url} alt={ph.caption ?? ""} loading="lazy" /></a>)}
             {(m.body || m.media[0]?.caption) && <p dir="auto">{m.body || m.media[0]?.caption}</p>}
-            <small>{m.bot && `🤖 ${t.bot} · `}{dateTime(m.createdAt, lang)}{m.direction === "out" && ` · ${TICKS[m.status] ?? m.status}`}{m.error && ` · ${m.error}`}</small>
+            <small>{m.bot && `${t.bot} · `}{dateTime(m.createdAt, lang)}{m.direction === "out" && ` · ${TICKS[m.status] ?? m.status}`}{m.error && ` · ${m.error}`}</small>
           </div>
         ))}
       </section>
       {drafts.map((d) => (
         <section key={d.id} className="a-panel wa-draft">
-          <h2>🤖 {t.draft}</h2>
+          <h2>{t.draft}</h2>
           <p className="a-muted">{t.draftHelp}</p>
           <form action={approveDraft} className="a-form">
             <input type="hidden" name="contactId" value={c.id} />
@@ -97,7 +98,7 @@ export default async function WhatsAppConversation({ params, searchParams }: { p
           </form>
         ) : (
           <p className="a-muted">{ready ? t.windowClosed : t.notConnected}
-            {wa && <> <a className="a-btn wa small" href={wa} target="_blank" rel="noreferrer">💬 {t.openApp}</a></>}</p>
+            {wa && <> <a className="a-btn wa small" href={wa} target="_blank" rel="noreferrer">{t.openApp}</a></>}</p>
         )}
       </section>
     </>

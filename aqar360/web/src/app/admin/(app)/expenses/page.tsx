@@ -1,4 +1,4 @@
-import { dateOnly, money } from "@/admin/format";
+import { dateOnly, exact as money } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { listExpenses } from "@/admin/money";
 import { ReceiptInput } from "@/admin/money-ui";
@@ -6,6 +6,7 @@ import { EXPENSE_CATEGORIES } from "@/db/schema";
 import { requireApp } from "@/lib/auth";
 
 import { addExpense, deleteExpense } from "../../money-actions";
+import { Ic } from "@/admin/icons";
 
 export default async function ExpensesPage({ searchParams }: { searchParams: Promise<{ month?: string }> }) {
   const user = await requireApp("erp", ["admin", "manager"]);
@@ -50,7 +51,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
                   <td data-label={t.date}>{dateOnly(e.spentOn, lang)}</td>
                   <td data-label={t.category}>{t.categories[e.category]}</td>
                   <td data-label={t.description}>{[e.vendor, e.description].filter(Boolean).join(" · ")}
-                    {e.receiptUrl && <> · <a href={e.receiptUrl} target="_blank" rel="noreferrer">🧾</a></>}</td>
+                    {e.receiptUrl && <> · <a href={e.receiptUrl} target="_blank" rel="noreferrer"><Ic name="receipt" size={16} /></a></>}</td>
                   <td data-label={t.amount}>{money(e.amount, lang)}</td>
                   <td data-label={t.paidFrom}>{t.paidFromValues[e.paidFrom]}</td>
                   <td>{user.role === "admin" && <form action={deleteExpense}><input type="hidden" name="id" value={e.id} /><button className="a-btn small danger">×</button></form>}</td>

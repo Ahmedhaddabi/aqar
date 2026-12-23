@@ -39,7 +39,7 @@ export default async function ReviewsPage({ searchParams }: { searchParams: Prom
   };
   return (
     <>
-      <header className="a-head"><h1>⭐ {t.title}</h1><p className="a-muted">{t.intro}</p></header>
+      <header className="a-head"><h1>{t.title}</h1><p className="a-muted">{t.intro}</p></header>
       <nav className="a-tabs a-toolbar">
         {(["reviews", "referrals"] as const).map((k) => <Link key={k} href={`/admin/reviews?tab=${k}`} aria-current={k === tab ? "page" : undefined}>{t.tabs[k]}</Link>)}
       </nav>

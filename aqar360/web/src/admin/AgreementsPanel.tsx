@@ -11,7 +11,7 @@ export async function AgreementsPanel({ t, lang, contactId, requestId }: { t: Ad
   const rows = await agreementsFor(requestId ? { requestId } : { contactId });
   return (
     <section className="a-panel" id="agreements">
-      <h2>✍️ {t.title}</h2>
+      <h2>{t.title}</h2>
       {rows.length > 0 && (
         <ul className="a-list">
           {rows.map((a) => (

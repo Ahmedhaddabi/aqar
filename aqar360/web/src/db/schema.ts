@@ -191,6 +191,18 @@ export const images = pgTable("images", {
   sort: integer("sort").notNull().default(0),
 }, (t) => [index("images_owner_idx").on(t.ownerType, t.ownerId)]);
 
+/** "Add by photos": what was read from the photos for our own records only (owner, deed and plot numbers). Never shown to customers or given to the agent. */
+export const propertyIntakes = pgTable("property_intakes", {
+  id: serial("id").primaryKey(),
+  propertyId: integer("property_id").notNull().references(() => properties.id, { onDelete: "cascade" }),
+  photos: integer("photos").notNull().default(0),
+  fieldsRead: integer("fields_read").notNull().default(0),
+  fieldsTotal: integer("fields_total").notNull().default(0),
+  details: jsonb("details").$type<Record<string, string>>().notNull().default({}),
+  createdBy: integer("created_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: created(),
+}, (t) => [index("property_intakes_property_idx").on(t.propertyId)]);
+
 // ---- Customers and requests (CRM) ----------------------------------------------------------------------------
 export const contacts = pgTable("contacts", {
   id: serial("id").primaryKey(),
@@ -1090,6 +1102,7 @@ export const ORDER_STAGES = ["new", "awaiting_payment", "details", "review", "ma
 export type OrderStage = (typeof ORDER_STAGES)[number];
 export const planOrderNumbers = pgSequence("plan_order_number_seq", { startWith: 1 });
 
+export type PlanProposal = { note: string; validUntil: string; by: string; reportId?: number | null; sentAt?: string; told?: boolean; viewedAt?: string };
 export const planOrders = pgTable("plan_orders", {
   id: serial("id").primaryKey(),
   number: text("number").notNull().unique(), // AQ-O-0001
@@ -1124,6 +1137,7 @@ export const planOrders = pgTable("plan_orders", {
   filesUrl: text("files_url"), // the finished files, for the owner to download
   filesAt: timestamp("files_at", { withTimezone: true }), // when the owner was told; available for 3 months
   internalNote: text("internal_note").notNull().default(""),
+  proposal: jsonb("proposal").$type<PlanProposal | null>(), // set when staff offered the order to the owner, null when the owner ordered it
   idempotencyKey: text("idempotency_key").unique(),
   createdAt: created(),
   updatedAt: updated(),

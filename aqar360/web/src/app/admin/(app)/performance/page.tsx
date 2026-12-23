@@ -67,7 +67,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
   const today = new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 10);
   return (
     <>
-      <header className="a-head"><h1>🏆 {t.title}</h1><p className="a-muted">{t.intro}</p></header>
+      <header className="a-head"><h1>{t.title}</h1><p className="a-muted">{t.intro}</p></header>
       <div className="a-toolbar">
         <div className="a-inline">
           <Link className="a-btn small" href={`/admin/performance?month=${shift(-1)}`}>{lang === "ar" ? "→" : "←"}</Link>
@@ -82,7 +82,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
             <tbody>
               {rows.map((r, i) => (
                 <tr key={r.id}>
-                  <td data-label="#">{manager ? (i === 0 && r.income > 0 ? "🥇" : i === 1 && r.income > 0 ? "🥈" : i === 2 && r.income > 0 ? "🥉" : i + 1) : ""}</td>
+                  <td data-label="#">{manager ? (i + 1) : ""}</td>
                   <td data-label={t.person}><strong>{r.name}</strong></td>
                   <td data-label={t.won}><Bar value={r.won} goal={r.target.won} /></td>
                   <td data-label={t.viewings}><Bar value={r.viewings} goal={r.target.viewings} /></td>
