@@ -1776,7 +1776,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     if (/((?<![\p{L}])(ما عندنا|ما شي|ما في|مافي|لا يوجد|لا توجد|ليس لدينا)|\bno|don't have( any)?|do not have( any)?)[^.\n،,\d]{0,15}$/iu.test(text.slice(0, x.index))) continue;
     const from = Math.max(...["\n", ".", "!", "؟", "?"].map((c) => text.lastIndexOf(c, x.index))) + 1, rest = text.slice(x.index);
     if (NEEDED.test(text.slice(from, x.index) + rest.slice(0, (rest.search(/[\n.!؟?]/) + 1) || undefined))) continue;
-    if (!new RegExp(`"(bedrooms|bathrooms)":${x[1]}\\b`).test(src.tools) && !inWords(x[1])
+    if (!new RegExp(`"(bedrooms|bathrooms)(_\\w+)?":"?${x[1]}\\b`).test(src.tools) && !inWords(x[1])
       && ![...LATIN(src.tools).matchAll(ROOMS)].some((y) => y[1] === x[1])) return `rooms ${x[1]}`;
   }
   for (const x of text.matchAll(SIZE)) {

@@ -53,6 +53,10 @@ check("'خليها الاثنين' is Monday, not two o'clock", viewingWish("خ�
 check("'I've checked with our team, will reply once I hear back' reads 'asked'", askedNotChecked("I've checked with our team on that and will reply here once I hear back.") === "I've asked our team about that and will reply here once I hear back."
   && askedNotChecked("I've checked with our team: pets are allowed.") === "I've checked with our team: pets are allowed.");
 check("a link sent before is not sent again, and 'here' points to it", /من الرابط اللي أرسلته لك/.test(linkOnce("تبا تختار الباقة والمنصات؟ سجل من هنا والفريق يرد عليك بالسعر النهائي خلال وقت قريب: http://localhost:3000/ar/market-my-property", "كم تاخذون نسبة", ["http://localhost:3000/ar/market-my-property"])));
+{
+  const req = { tools: '{"looking":1,"requests":[{"number":"REQ-2026-00002","wants":"Villa (Rent)","budget_max":"900.000","bedrooms_from":2}]}', said: "who is looking for a villa", customer: "", rules: "" };
+  check("a customer's request for at least 2 bedrooms is data, 3 is not", !madeUpFact("One customer wants a villa with at least 2 bedrooms, up to 900 OMR.", req) && /rooms 3/.test(madeUpFact("One customer wants a villa with at least 3 bedrooms.", req) ?? ""));
+}
 check("'after Asr' is three or later, 'after 4' four or later", !viewingWish("ايش احسن يوم بعد العصر").fits(at("2026-12-26T13:00")) && viewingWish("بعد العصر").fits(at("2026-12-26T16:00")) && viewingWish("بعد الساعة 4").fits(at("2026-12-26T17:00")) && !viewingWish("بعد الساعة 4").fits(at("2026-12-26T15:00")) && viewingWish("tomorrow afternoon").pm);
 check("'Sunday morning' and '5pm'", am.fits(at("2026-12-27T09:00")) && !am.fits(at("2026-12-27T14:00")) && viewingWish("at 5pm").hr === 17 && !viewingWish("ابا أشوفها").any);
 const nr = (t: string, tools = "") => madeUpFact(t, { tools, said: "", customer: "فيلا قريبة من المطار", rules: "" });

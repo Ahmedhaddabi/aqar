@@ -19,7 +19,7 @@ import { siteContact } from "./public-data";
 import { uploadImage } from "./storage";
 import { integrationConfig } from "./integrations";
 import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBlock, viewingRules } from "./viewings";
-import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, leaveNote, madeUpFact, openRouterChat, relayAnswer, toolCallInText } from "./wa-agent";
+import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, leaveNote, madeUpFact, openRouterChat, relayAnswer, toolCallInText, withoutFault } from "./wa-agent";
 import { forgetAnswer, fullAnswer, keepAnswer, savedAnswers } from "./wa-agent-memory";
 import { refreshSite } from "./plans";
 import { changeLog } from "./change-log";
@@ -488,7 +488,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     if (later) {
       await put("waBotEnabled", true); await put("waBotOffFrom", later.from.toISOString()); await put("waBotOffUntil", later.until.toISOString());
       await audit("wa_admin_agent_switched", "setting", null, { before: { waBotOffFrom: s.planned ? show(s.planned.from) : "" }, after: { waBotOffFrom: show(later.from), waBotOffUntil: show(later.until) } });
-      return { ok: true, on_now: true, stops_at: showDay(later.from), back_on_by_itself_at: showDay(later.until), note: "This once, not every week. It answers as usual until then." };
+      return { ok: true, on_now: true, stops_at: showDay(later.from), back_on_by_itself_at: showDay(later.until), note: "This once, not every week (a weekly stop is not possible: say so if they may want one, never offer it). It answers as usual until then." };
     }
     const back = input.on === true ? null : pauseEnd(input, ctx.said ?? "");
     await put("waBotEnabled", input.on === true);
@@ -887,7 +887,7 @@ export function doneText(calls: { name: string; input: Record<string, unknown> }
   return parts.length && parts.every(Boolean) ? (ar ? `✅ تم: ${parts.join("، و")}.` : `✅ Done: ${parts.join(", and ")}.`) : ar ? "✅ تم." : "✅ Done.";
 }
 
-export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"]; /** the agent lab: try another model */ model?: string;
+export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"]; /** the agent lab: try another model */ model?: string; /** the agent lab: why a reply was not used */ guard?: string[];
   /** The agent lab: runs tool calls instead of runAdminTool (so changes can be simulated). */
   tool?: (name: string, input: Record<string, unknown>, said?: string, lang?: "ar" | "en") => Promise<unknown> } = {}) {
   const s = await botSettings();
@@ -1028,11 +1028,15 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       }
       // A price or listing in the reply that no tool returned is invented: ask once more, then refuse to send it.
       // (The admin's own words count as a source here: "set AQ-1001 to 400" may be repeated back.)
-      const invented = !!madeUpFact(reply, {
+      const madeUp = (t: string) => madeUpFact(t, {
         tools: messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")).join(" "),
         said: [...history.map((x) => String(x.content ?? "")), text].join(" "),
         customer: "", rules: String(messages[0]?.content ?? ""),
       });
+      let invented = madeUp(reply);
+      if (invented) deps.guard?.push(`made up: ${invented} ← ${reply.slice(0, 200)}`);
+      // Asked once already: the reply without the loose sentence, when what stays is an answer, not a flat "nothing confirmed".
+      if (invented && retried) { const rest = withoutFault(reply, madeUp); if (rest) { reply = rest; invented = null; } }
       // Said it was done although a tool in this request failed.
       const failedTool = messages.filter((x) => x.role === "tool").some((x) => /"error"/.test(String(x.content ?? "")));
       const claimsDone = /(^|\s)(تم|تمت|done|changed|updated|✅)/i.test(reply);
@@ -1099,7 +1103,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       }
       if (invented && !retried) {
         retried = true;
-        messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) Your reply names listings, prices, sizes, rooms or links that no tool returned, so they are not real. Call our_listings (or the right tool) and answer only from its result, or say you do not have that information." });
+        messages.push({ role: "assistant", content: reply }, { role: "user", content: `(system) Your reply names something that no tool returned (${invented}), so it is not real. Call our_listings (or the right tool) and answer only from its result, or say you do not have that information.` });
         continue;
       }
       // (Asked for in words but never tried as a rule: the same plain answer, not "nothing confirmed about that".)

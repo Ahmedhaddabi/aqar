@@ -129,7 +129,7 @@ async function cleanLog(contactId: number) {
 export async function runAdminConversation(messages: string[], opts: { name?: string; model?: string } = {}) {
   const phone = `+96800${String(Date.now()).slice(-5)}${Math.floor(Math.random() * 90 + 10)}`;
   const [c] = await db.insert(contacts).values({ name: opts.name ?? "Admin lab", phone, source: "Agent test" }).returning();
-  const turns: { customer: string; reply: string; tools: string[]; calls: { name: string; input: Record<string, unknown> }[]; status: string; ms: number }[] = [];
+  const turns: { customer: string; reply: string; tools: string[]; calls: { name: string; input: Record<string, unknown> }[]; guard: string[]; status: string; ms: number }[] = [];
   const tryPrice = async (input: Record<string, unknown>) => {
     const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = upper(${String(input.code)})`);
     const next = listingPrice(p, input);
@@ -185,14 +185,15 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
       : name === "add_photos" ? { error: "No new photos from this admin in the last hour, so nothing was added. Ask them to send the photos here first, then say which listing they are for." }
       : name === "set_plan_price" && priceMistake(input) ? { error: priceMistake(input) }
       : name === "set_plan_price" && await noPrice(input) ? { error: "Nothing was changed: no price is set yet, so there is nothing to change by a percentage" }
-      : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: 1 } : {}), ...(name === "set_agent" && input.on !== true && pauseLater(input) ? { on_now: true, note: "This once, not every week. It answers as usual until then." } : name === "set_agent" && input.on !== true ? { back_on_by_itself_at: pauseEnd(input, said ?? "")?.toISOString() ?? "never, until an admin turns it on" } : {}), ...(name === "create_listing" ? { code: "AQ-90001", public: false, photos_attached: 0 } : {}) };
+      : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: 1 } : {}), ...(name === "set_agent" && input.on !== true && pauseLater(input) ? { on_now: true, note: "This once, not every week (a weekly stop is not possible: say so if they may want one, never offer it). It answers as usual until then." } : name === "set_agent" && input.on !== true ? { back_on_by_itself_at: pauseEnd(input, said ?? "")?.toISOString() ?? "never, until an admin turns it on" } : {}), ...(name === "create_listing" ? { code: "AQ-90001", public: false, photos_attached: 0 } : {}) };
   try {
     for (const text of messages) {
       const t0 = Date.now();
       await db.insert(waMessages).values({ contactId: c.id, direction: "in", phone, body: text });
-      const r = await adminAssistant(c.id, text, { tool, model: opts.model });
+      const guard: string[] = [];
+      const r = await adminAssistant(c.id, text, { tool, model: opts.model, guard });
       if (r?.reply) await db.insert(waMessages).values({ contactId: c.id, direction: "out", phone, body: r.reply, status: "sent", bot: true });
-      turns.push({ customer: text, reply: r?.reply ?? "(no AI)", tools: r?.done ?? [], calls: r?.calls ?? [], status: r ? "sent" : "failed", ms: Date.now() - t0 });
+      turns.push({ customer: text, reply: r?.reply ?? "(no AI)", tools: r?.done ?? [], calls: r?.calls ?? [], guard, status: r ? "sent" : "failed", ms: Date.now() - t0 });
     }
     return turns;
   } finally {

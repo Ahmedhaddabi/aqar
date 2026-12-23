@@ -128,7 +128,7 @@ export async function GET(request: NextRequest) {
     const admin = q.get("as") === "admin", model = q.get("model") || undefined, full = q.get("guard") === "1";
     const told = await Promise.all(chats.map(async (list, i) => {
       try {
-        const lines = admin ? (await runAdminConversation(list, { name: `Lab admin ${i}`, model })).map((t) => `> ${t.customer}\n${t.reply}\n   [${t.calls.map((c) => `${c.name} ${JSON.stringify(c.input)}`).join("; ").slice(0, 300)}]`)
+        const lines = admin ? (await runAdminConversation(list, { name: `Lab admin ${i}`, model })).map((t) => `> ${t.customer}\n${t.reply}\n   [${t.calls.map((c) => `${c.name} ${JSON.stringify(c.input)}`).join("; ").slice(0, 300)}]${t.guard.length ? ` {${t.guard.join(" || ")}}` : ""}`)
           : (await runConversation(list, { name: `Lab ${i}`, model, verify: true, judge: q.get("judge") !== "0" })).map((t) => { const g = (t.guard ?? []).filter((x) => full || !/^fact-check ok/.test(x));
             return `> ${t.customer}\n${t.reply}\n   [${t.status === "sent" ? "" : `${t.status} `}${[...new Set(t.tools)].join(",")}${t.photos ? ` photos:${t.photos}` : ""} ${Math.round(t.ms / 1000)}s]${g.length ? ` {${g.map((x) => x.slice(0, 330)).join(" || ")}}` : ""}`; });
         return `#${i + 1}\n${lines.join("\n")}`;
