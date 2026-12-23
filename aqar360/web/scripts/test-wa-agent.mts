@@ -1510,6 +1510,19 @@ try {
     ]) });
     const vf4Q = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, vf4.contactId));
     check("fact check: our own addition goes without a note, and the team is not asked", /OMR 300/.test(vf4Out.text ?? "") && !/newcomers|asked the AQAR team/.test(vf4Out.text ?? "") && !vf4Q.length, JSON.stringify({ t: vf4Out.text, g: vf4Out.guard, q: vf4Q.length }));
+    // A right answer with one made-up detail in the same sentence: written again without the detail, not cut away.
+    const vf5 = await customerSays("+96890000303", `how much is ${tag}-A1?`);
+    made.contacts.push(vf5.contactId);
+    const replies5 = [`The apartment ${tag}-A1 in Al Khoudh Test is OMR 300 a month, with a big wardrobe in every room.\nhttp://localhost:3000/en/properties/${tag}-A1`, '{"unsupported":[{"n":1,"topic":"wardrobe in every room"}],"answers":true}',
+      `The apartment ${tag}-A1 in Al Khoudh Test is OMR 300 a month.\nhttp://localhost:3000/en/properties/${tag}-A1`, '{"unsupported":[],"answers":true}'];
+    const vf5Out = await agentReply(vf5.contactId, vf5.messageId, { waitMs: 0, verify: true, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), ...replies5.map((text) => () => ({ text }))]) });
+    check("fact check: one made-up detail goes, the rest of the sentence stays", /OMR 300/.test(vf5Out.text ?? "") && !/wardrobe|asked the AQAR team/.test(vf5Out.text ?? "") && (vf5Out.guard ?? []).some((g) => /^written again without/.test(g)), JSON.stringify({ t: vf5Out.text, g: vf5Out.guard }));
+    // "Can you talk to me in English?" asked in Arabic, answered in Arabic: asked once more, in English.
+    const la = await customerSays("+96890000304", "ممكن تكلمني بالانجليزي؟");
+    made.contacts.push(la.contactId);
+    let lang2 = "";
+    const laOut = await agentReply(la.contactId, la.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "هلا والله، ايش تبا؟ إيجار ولا شراء؟" }), (req) => { lang2 = String(req.messages.at(-1)?.content ?? ""); return { text: "Sure, English it is. Are you looking to rent or to buy?" }; }]) });
+    check("asked to speak English: the answer is in English", /in English/.test(lang2) && /rent or to buy/.test(laOut.text ?? ""), JSON.stringify({ lang2, t: laOut.text }));
     const vf2 = await customerSays("+96890000121", `how much is ${tag}-A1?`);
     made.contacts.push(vf2.contactId);
     const vf2Out = await agentReply(vf2.contactId, vf2.messageId, { waitMs: 0, verify: true, chat: fakeAi([

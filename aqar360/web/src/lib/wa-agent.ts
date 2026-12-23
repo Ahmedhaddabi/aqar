@@ -628,7 +628,9 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     if (!row) return goneNote(await findAnyListing(input.code));
     // A listing nobody mentioned (no code, no area in the chat): the customer hasn't said which property yet.
     if (ctx.v2 && ctx.convo != null) {
-      const named = namedInChat(ctx.convo, row);
+      // ("When is the flat free?" while we have one flat: that is the one.)
+      const kindNamed = (KIND_ASK[String(row.p.kind ?? "").toLowerCase()] ?? []).some((w) => (ctx.theySaid ?? []).join("\n").toLowerCase().includes(w));
+      const named = namedInChat(ctx.convo, row) || (kindNamed && (await db.select({ id: properties.id }).from(properties).where(and(...listed(), eq(properties.kind, row.p.kind ?? ""))).limit(2)).length === 1);
       if (!named) return { error: "The customer has not said which property they want to see. Ask which one (or list our listings with links); do not pick one for them." };
     }
     const rules = await viewingRules();
@@ -2119,7 +2121,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const now = deps.now ?? new Date();
   const vr = await viewingRules(), clock = (h: number) => `${h % 12 || 12}${h < 12 || h === 24 ? " am" : " pm"}`;
   const hoursSay = `by appointment, ${clock(vr.start)} to ${clock(vr.end)}, on ${vr.days.map((d) => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d]).join(", ")}`;
-  const context = `This chat: customer "${contact.name}". ${arabizi(latest) || (lang === "ar" && !/[\u0600-\u06FF]/.test(latest) && staysArabizi(latest, spokenBefore(withWords))) ? "Their latest message is Arabic typed in Latin letters: reply in Omani Arabic, in Arabic script, never in English, and don't mention the language." : "Reply in the language of their latest message (Arabic, English or any other language they use)."} Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
+  const context = `This chat: customer "${contact.name}". ${languageAsked(latest) ? `They ask to chat in ${languageAsked(latest) === "en" ? "English" : "Arabic"}: say yes in one short line and go on in ${languageAsked(latest) === "en" ? "English" : "Omani Arabic"}.` : arabizi(latest) || (lang === "ar" && !/[\u0600-\u06FF]/.test(latest) && staysArabizi(latest, spokenBefore(withWords))) ? "Their latest message is Arabic typed in Latin letters: reply in Omani Arabic, in Arabic script, never in English, and don't mention the language." : "Reply in the language of their latest message (Arabic, English or any other language they use)."} Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
 Saved preferences: ${JSON.stringify(state.preferences)}.
 Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}. Viewings in general: ${hoursSay} (say so when they ask when viewings are; for one listing's free times call viewing_times). This is when homes can be seen; when the company itself is open is not in our data.
 Their viewings in our calendar (the only bookings that exist): ${ctx.own!.length ? `${ctx.own!.map((v) => `${v.code} ${v.say}`).join("; ")}. These stand: never say such a time is not free, never offer it as a new choice. If they want another day or hour for one of them, call book_viewing with that code and the new time (customer_agreed true): it moves the viewing.` : "none. If they speak of a viewing they already booked, say kindly that you find no booking under this number and offer to book one now; never confirm it."}${lastList.length ? `
@@ -2376,7 +2378,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const arIn = (ask.match(/[\u0600-\u06FF]/g) ?? []).length, enIn = (ask.match(/[A-Za-z]/g) ?? []).length;
         const arOut = (text.match(/[\u0600-\u06FF]/g) ?? []).length, enOut = (text.replace(/https?:\S+/g, "").match(/[A-Za-z]/g) ?? []).length;
         const latinAr = arabizi(ask) || (lang === "ar" && arIn === 0 && enIn > 0);   // the language decided above, not a second opinion
-        const wantEn = !latinAr && enIn >= 8 && arIn === 0, wantAr = latinAr || (arIn >= 4 && enIn < arIn / 3);
+        const wants = languageAsked(ask);
+        const wantEn = wants === "en" || (!wants && !latinAr && enIn >= 8 && arIn === 0), wantAr = wants === "ar" || (wants !== "en" && latinAr) || !wants && (arIn >= 4 && enIn < arIn / 3);
         const otherScript = /[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.exec(lastIn.body)?.[0];
         if (v2 && !langAsk && step < 5 && otherScript && !new RegExp(`[${otherScript}]`).test(text) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(text)) {
           langAsk = true;
@@ -2385,7 +2388,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         }
         if (v2 && !langAsk && step < 5 && ((wantEn && arOut > enOut) || (wantAr && enOut > arOut * 2))) {
           langAsk = true;
-          messages.push({ role: "assistant", content: text }, { role: "user", content: `(system) The customer wrote in ${wantEn ? "English" : "Arabic"}; reply again in ${wantEn ? "English" : "Omani Arabic, in Arabic letters"} with exactly the same facts and links. Say nothing about the language itself.` });
+          messages.push({ role: "assistant", content: text }, { role: "user", content: `(system) The customer ${wants ? "asks to be answered" : "wrote"} in ${wantEn ? "English" : "Arabic"}; reply again in ${wantEn ? "English" : "Omani Arabic, in Arabic letters"} with exactly the same facts and links. Say nothing about the language itself.` });
           continue;
         }
         // Formal/MSA phrasing instead of Omani dialect: ask once to say the same thing the Omani way (no new facts).
@@ -2588,19 +2591,34 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if (v2 && verifyOn && text && !codeWrote && !ctx.handedOver) {
     const t0 = Date.now();
     let fc = await checkReply(text);
+    const sound = (x: string) => !!x && !toolCallInText(x, 9) && !/^\(system\)|^\s*[{[]/i.test(x) && !madeUpFact(x, factSrc()) && !(CLAIMS_BOOKING.test(x) && !ctx.own!.some((v) => bookedAs(x, v.at) === "ok"))
+      && !(NAMES_TIMES.test(withoutHours(x, vr.start, vr.end)) && VIEWING_TALK.test(x) && !ctx.used?.includes("viewing_times")) && !(CLAIMS_SAVED.test(x) && !ctx.saved && !OFFERS_SAVE.test(x));
     // It does not answer what they wrote (an older question, another property): once more, on their message, and only if the
     // new one passes the same checks.
     if (fc?.answers === false && !pickOrd && !ctx.booked) {
       const res = await ask({ model, messages: [...messages, { role: "assistant", content: text }, { role: "user", content: `(system) That reply was not sent: it does not answer the customer's latest message: ${theirLatest}\nWrite the reply to that message now, every part of it, in their language, in a few short lines. Use only the listings and tool results above, with the listing's link when you name one. What is not there: say it isn't mentioned and that you are checking with the team.` }],
         tools: functionsFor(s.mode), tool_choice: "none", max_tokens: 900, temperature: 0.3, provider: { require_parameters: true } }).catch(() => null);
       const again = (res?.choices?.[0]?.message?.content ?? "").trim();
-      if (again && !toolCallInText(again, 9) && !/^\(system\)/i.test(again) && !madeUpFact(again, factSrc()) && !(CLAIMS_BOOKING.test(again) && !ctx.own!.some((v) => bookedAs(again, v.at) === "ok"))
-        && !(NAMES_TIMES.test(again) && VIEWING_TALK.test(again) && !ctx.used?.includes("viewing_times")) && !(CLAIMS_SAVED.test(again) && !ctx.saved && !OFFERS_SAVE.test(again))) {
+      if (sound(again)) {
         const fc2 = await checkReply(again);
         if (fc2 && fc2.answers !== false && fc2.removed.length <= fc.removed.length) {
           (ctx.guard ??= []).push(`did not answer the message, written again ← ${text.slice(0, 160)}`);
           text = again; fc = fc2;
         }
+      }
+    }
+    // One claim nothing backs sits in a sentence that is right for the rest ("yes, furnished: a bed and wardrobes"): written again
+    // without that claim. Only when that fails is the whole sentence cut, below.
+    if (fc?.removed.length && !ctx.booked) {
+      const res = await ask({ model, messages: [...messages, { role: "assistant", content: text }, { role: "user", content: `(system) Not sent. Nothing we have says this: ${fc.removed.map((r) => r.topic).join("; ")}.\nWrite the same reply again without it, in the same language and tone, with every other fact, price and link kept and nothing new added. Still answer the customer's latest message: ${theirLatest}\nOnly if they asked about exactly that, say it isn't mentioned and that you've asked the team; otherwise don't mention it at all.` }],
+        tools: functionsFor(s.mode), tool_choice: "none", max_tokens: 900, temperature: 0.2, provider: { require_parameters: true } }).catch(() => null);
+      const mended = (res?.choices?.[0]?.message?.content ?? "").trim();
+      const fc2 = sound(mended) ? await checkReply(mended) : null;
+      if (fc2 && !fc2.removed.length && fc2.answers !== false) {
+        (ctx.guard ??= []).push(`written again without: ${fc.removed.map((r) => r.topic).join("; ")} ← ${text.slice(0, 160)}`);
+        if (ASKS_TEAM(mended) && !ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: [...mended.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1),
+          summary: `${lang === "ar" ? "سؤال ما عندنا جوابه في البيانات" : "Not in our data"}: ${fc.removed.map((r) => r.topic).join(", ")}` }, ctx).catch(() => null);
+        text = mended; fc = fc2;
       }
     }
     good = !!fc && !fc.removed.length && fc.answers === true;
