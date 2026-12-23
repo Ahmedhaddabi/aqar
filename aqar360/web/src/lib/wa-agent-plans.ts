@@ -44,6 +44,16 @@ const GREETING = /^[\s👋🙏❤️😊🌹.!؟?،,]*((و?عليكم )?(ال)?�
 /** "ما اريد اسوق", "I don't want to advertise": they turned the marketing down. ("Don't you want…?", "can't I…" are questions.) */
 const DECLINES = /((?<![\p{L}])(ما|مو|لا|مش|ماني|مب)\s*(ا?أ?بي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|احتاج|أحتاج|محتاج|مهتم|ودي|ناوي)[^\n؟?]{0,20}(تسوي?ق|[أا]سوق|باق|[أا]علان|[أا]علن|[أا]عرض|[أا]بيع|[أا][أا]?جر)|\b(don'?t|do not|didn'?t|not) (want|need|interested|looking|ask(ed|ing)?)\b[^\n?]{0,30}\b(market|advertis|promot|packages?|sell)\w*)/iu;
 export const justTalks = (ask: string) => GREETING.test(ask) || (ask.length < 40 && /(شكر|مشكور|تسلم|يعطيك العافي|\bthanks?\b|\bthx\b)/i.test(ask) && !/[؟?\d]/.test(ask)) || (/((?<![\p{L}])[انت]?سولف|سوالف|\bjust (chat|talk)ing\b)/iu.test(ask) && !/[؟?]/.test(ask));
+/** The whole message is a "no": "ما اريد", "لا شكرا", "not interested". (A "no" to one thing, "ما ابا صور", is not.) */
+const BARE_NO = /^[^\p{L}]*((لا|خلاص|no|nah|sorry)[\s،,.!]*)*((ما|مو|مش|مب|ماني)\s*(ا?أ?بي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|نبا|نريد|احتاج|أحتاج|محتاج|مهتم|ودي)(ه|ها)?|لا شكر\S*|no,? thanks?( you)?|not interested|(i )?(don'?t|do not) (want|need)( it| this| that| any(thing)?)?|مو لازم|ما يحتاج)([\s،,.!]*(شكر\S*|مشكور\S*|الحين|خلاص|شي|هالشي|اخوي|أخوي|thanks?|thank you|now|anymore))*[^\p{L}؟?]*$/iu;
+/** Who or what is answering them: about AQAR's assistant, never about the packages. */
+const WHO_ARE = /((?<![\p{L}])(من|منو|مين|منهو)\s*(أنت|انت|إنت|انتم|أنتم|انتو|معي|معاي|وياي)(?![\p{L}])|(أنت|انت|إنت|انتو)\s*(شخص|انسان|إنسان|بشر|روبوت|بوت|آلي|الي|ذكاء|حقيقي|موظف)|\b(who|what) are you\b|who (is this|am i (talking|speaking))|\bare you (a |an )?(real|human|person|bot|robot|ai|machine)\b)/iu;
+/** They said no to the packages, and nothing since then brought them back. */
+function turnedDown(turns: Turn[]) {
+  const theirs = turns.slice(0, -1).filter((x) => x.role === "user").slice(-6).map((x) => String(x.content ?? ""));
+  const no = theirs.findLastIndex((t) => BARE_NO.test(t) || DECLINES.test(t));
+  return no >= 0 && !theirs.slice(no + 1).some((t) => PACKAGE.test(t) || MARKETING_PRICE.test(t) || ownerAsks(t));
+}
 export const declinesMarketing = (ask: string) => DECLINES.test(ask);
 /** They ask for the page itself, or are ready to order: then the link goes out again. */
 const WANTS_PAGE = /(رابط|لينك|الموقع|الصفح|نموذج|النموذج|(?<![\p{L}])(و|ب)?(ا|أ)?طلب(ها|ه)?(?![\p{L}])|اشترك|أشترك|(ا|أ)سج[ّ]?ل|(ا|أ)قد[ّ]?م|(ا|أ)بدأ|نبدا|نبدأ|ادفع|أدفع|احجز|أحجز|اكد|أكد|ثبت|ثبّت|وين (اعبي|أعبي|اشوف|أشوف)|درون|تصوير|\b(link|page|website|form|order|sign ?up|subscribe|register|apply|start|pay|book|confirm|url|drone|shoot)\b)/iu;
@@ -57,7 +67,7 @@ export function linkOnce(text: string, ask: string, before: string[], page = PLA
   const points = (l: string) => new RegExp(`${esc(page)}(?!/agreement)`).test(l);
   if (!points(text)) return text;
   // (Right under our message with the link, only asking for the link itself brings it again.)
-  const unwanted = GREETING.test(ask) || DECLINES.test(ask) || (!!before.at(-1)?.includes(page) && !ASKS_LINK.test(ask));
+  const unwanted = GREETING.test(ask) || DECLINES.test(ask) || BARE_NO.test(ask) || (!!before.at(-1)?.includes(page) && !ASKS_LINK.test(ask));
   if (!unwanted && (WANTS_PAGE.test(ask) || !before.slice(-4).some((t) => t.includes(page)))) return text;
   const lines = text.split("\n"), gone = new Set<number>();
   lines.forEach((l, i) => {
@@ -100,13 +110,13 @@ function stillOnPlans(turns: Turn[], plans: PublicPlan[]) {
   return false;
 }
 export function aboutPlans(ask: string, lastOurs: string, plans: PublicPlan[], orders: OwnOrder[], turns: Turn[] = []) {
-  if (GREETING.test(ask) || DECLINES.test(ask)) return false;
+  if (GREETING.test(ask) || DECLINES.test(ask) || BARE_NO.test(ask) || WHO_ARE.test(ask)) return false;
   if (plans.length && ownerAsks(ask) && !/\bAQ-\d|معاين|\bviewing\b/i.test(ask)) return true;
   if (LISTING_ASK.test(ask) && !OWN_PLACE.test(ask)) return false;
   if (orders.length && OWN_ORDER.test(ask)) return true;
   if (!plans.length) return false;
   if (PACKAGE.test(ask) || MARKETING_PRICE.test(ask)) return true;
-  const after = PACKAGE.test(lastOurs) || lastOurs.includes(PLANS_PATH) || plans.filter((p) => has(lastOurs, [p.name])).length > 1 || stillOnPlans(turns, plans);
+  const after = !turnedDown(turns) && (PACKAGE.test(lastOurs) || lastOurs.includes(PLANS_PATH) || plans.filter((p) => has(lastOurs, [p.name])).length > 1 || stillOnPlans(turns, plans));
   const named = plans.some((p) => has(ask, nameWords(p)));
   if (named && (after || PRICE_WORD.test(ask))) return true;
   // Once we talked about the packages, the next question is about them too, whatever its words ("how many photos?", "who
