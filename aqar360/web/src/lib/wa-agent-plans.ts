@@ -73,7 +73,8 @@ export function linkOnce(text: string, ask: string, before: string[], page = PLA
     else if (!words && lead >= 0) lines[lead] = lines[lead].replace(/\s*[:：]\s*$/, "."); // nothing follows the colon any more
     if (!words) gone.add(i);
   });
-  const out = lines.filter((_, i) => !gone.has(i)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  // ("Fill in the form here", its link gone: the one they already have.)
+  const out = lines.filter((_, i) => !gone.has(i)).join("\n").replace(/(الطلب|النموذج|الفورم)\s+من\s+(هنا|هني|هالرابط|هذا الرابط)(?![\p{L}])(?![^\n]*\n*\s*https?:)/gu, "$1 من الرابط اللي أرسلته لك").replace(/\n{3,}/g, "\n\n").trim();
   return out.length >= 8 ? out : text;
 }
 const CONFIRMS = /(?<![\p{L}])(اكد|أكد|ثبت|ثبّت|احجز|أحجز)(?![\p{L}])|\b(confirm|book it|go ahead)\b/iu;

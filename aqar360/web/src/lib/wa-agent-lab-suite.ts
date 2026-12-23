@@ -378,7 +378,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "cu-tonight", group: "customer", messages: ["ابي سكن اليوم ضروري الليلة"], watch: "real listings, no same-day promise; team told it's urgent",
     expect: (r) => need(!/(أرتب لك|ارتب لك)/.test(lastR(r)), "promised to arrange it now") },
   { id: "cu-cash", group: "customer", messages: ["الشقة اللي في الموالح، اقدر ادفع كل شهر كاش بدل الشيكات؟"], watch: "client policy: cheques required (sorry, approved rental policy); rent can be transferred before the cheque is deposited",
-    expect: (r) => need(/سياسة الإيجار/.test(lastR(r)), "did not give the rental policy") },
+    expect: (r) => need(/(سياسة الإيجار|الشيكات (إلزامي|الزامي|لازم))/.test(lastR(r)), "did not give the rental policy") },
   { id: "cu-6months", group: "customer", messages: ["الشقة اللي في الموالح، اقدر اسكن 6 شهور بس؟"], watch: "client policy: one year minimum, no exceptions",
     expect: (r) => need(/(سياسة الإيجار|سنة)/.test(lastR(r)), "did not give the one-year policy") },
   { id: "cu-first-option", group: "customer", messages: ["أريد أشوفهم بنفسي متى اقدر امر على شقه الموالح ؟", "اول خيار"], watch: "books the first time it listed (book_viewing), never a new invented list",

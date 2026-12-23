@@ -747,7 +747,7 @@ export const DEFAULT_INSTRUCTIONS = `من نحن:
 - رسائل واتساب قصيرة (1 إلى 5 أسطر). لا تكثر الإيموجي. لا تضغط على العميل ولا تختلق ندرة. عند السؤال عن السعر فقط أعطِ السعر فقط.
 
 سياسة الإيجار (سكني وتجاري):
-- عقد سنة كاملة كحد أدنى. إيجار شهر مقدمًا + 11 شيكًا للأشهر المتبقية + شيك إضافي رقم 12 لتغطية التلف الناتج عن سوء الاستخدام عند الخروج (وليس للصيانة العادية). إذا لم يوجد تلف يعاد الشيك أو يحتسب للشهر الثالث عشر عند التجديد حسب الاتفاق.
+- عقد سنة كاملة كحد أدنى. إيجار شهر مقدمًا + 11 شيكًا للأشهر المتبقية + شيك إضافي رقم 12 لتغطية التلف الناتج عن سوء الاستخدام عند الخروج (وليس للصيانة العادية)، أي 12 شيكًا في المجموع. إذا لم يوجد تلف يعاد الشيك أو يحتسب للشهر الثالث عشر عند التجديد حسب الاتفاق.
 - الشيكات إلزامية. يمكن تحويل الإيجار قبل إيداع الشيك، ثم يعاد الشيك بعد تأكيد الاستلام لدى فريق المالك.
 - عند طلب استثناء أو مدة أقصر أو بدون شيكات: «نعتذر منك، هذه سياسة الإيجار المعتمدة لدينا.» دون نقاش.
 - الفواتير (ماء، كهرباء، إنترنت) والمواقف والتأثيث حسب كل إعلان فقط؛ لا تعمم.
@@ -1318,8 +1318,22 @@ function crossCheck(reply: string, listings: ListingFacts[], places: string[], t
   return null;
 }
 
+/**
+ * "We have no flats (for rent, right now, in Mawaleh)": a plain "none", which the listings can confirm or deny. Said with
+ * anything more ("for men", "with three bedrooms", "near the sea") it may well be true: that is the fact check's to judge.
+ */
+export function plainNone(clause: string, placeNames: string[][] = []): boolean {
+  let rest = ` ${LATIN(clause).toLowerCase()} `;
+  for (const n of placeNames.flat().filter((x) => x.length >= 3).sort((a, b) => b.length - a.length)) rest = rest.split(n.toLowerCase()).join(" ");
+  rest = rest.replace(/\d+[- ]?(bed\w*|bd\w*|غرف\S*)( نوم)?|(un|non)?furnished|(غير )?(مؤثث|مفروش)\S*/g, " ")
+    .replace(/(?<![\p{L}])(ال|لل|بال)?(شق[ةه]|شقق|فيل[اه]|فل[ةه]|فلل|محل|محلات|غرف[ةه]?|[أا]رض|[أا]راضي|مكتب|مكاتب|عقار|عقارات|إيجار|ايجار|بيع|شراء|تجاري[ةه]?|سكني[ةه]?|في|حاليا|حاليًا|حالياً|الحين|الآن|الان|اليوم|عندنا|لدينا|هناك|هني|متوفر[ةه]?|متاح[ةه]?|معروض[ةه]?|أي|اي|شي|نوم|ثنتين|غرفتين|بغرفتين|وحد[ةه]|حتى|أبدا|ابدا|نهائيا)(?![\p{L}])/gu, " ")
+    .replace(/\b(flats?|apartments?|villas?|shops?|rooms?|lands?|plots?|offices?|propert(y|ies)|listings?|for|rent(als?)?|sale|to|buy|in|at|the|any|a|an|right|now|currently|available|listed|moment|there|here|today|yet|at all|two|bed(room)?s?|of)\b/g, " ");
+  return !/\p{L}{2}/u.test(rest);
+}
 export function madeUpFact(reply: string, src: { tools: string; said: string; customer: string; rules: string; places?: string[]; listings?: ListingFacts[]; placeNames?: string[][] }): string | null {
   const text = LATIN(reply);
+  // Eleven rent cheques and the twelfth: any other number of cheques is a wrong sum, unless a listing or the customer says it.
+  for (const m of text.matchAll(/(\d+)\s*(?:شيك|cheques?\b|checks\b)/gi)) if (!["1", "11", "12"].includes(m[1]) && !new RegExp(`(?<!\\d)${m[1]}\\s*(شيك|cheque|check)`, "i").test(LATIN(`${src.tools} ${src.customer} ${(src.listings ?? []).map((l) => l.about ?? "").join(" ")}`))) return `cheques ${m[1]} (it is 12 in all: 11 for the rent and the twelfth)`;
   const flat = (t: string) => LATIN(t).replace(/[,٬]/g, "");
   const known = `${flat(src.tools)} ${flat(src.said)}`;
   const num = (v: string) => v.replace(/[,٬]/g, "").replace(/\.0+$/, "");
@@ -1410,7 +1424,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
       const has = (src.listings as { type?: string | null; purpose?: string; bedrooms?: number | null; furnished?: string | null }[]).some((l) => String(l.type ?? "").toLowerCase() === t[1]
         && (Number.isNaN(beds) || l.bedrooms === beds) && (furn == null || /^(furnished|مؤثث)/i.test(String(l.furnished ?? "")) === furn)
         && (!rentW || String(l.purpose ?? "").startsWith("rent")) && (!saleW || !String(l.purpose ?? "").startsWith("rent")));
-      if (has) return `nothing-type ${t[1]}`;
+      if (has && plainNone(m[2], src.placeNames)) return `nothing-type ${t[1]}`;
     }
   }
   // "No shops in Khoudh" while there is one, and "yes, we have offices" while there is none (real chats of Nov 2026).
@@ -1426,6 +1440,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
       if (yes) { if (!src.listings.some((l) => isType(l, type[1])) && !new RegExp(`"type":"[^"]*${type[1]}`, "i").test(src.tools)) return `we-have ${type[1]}`; continue; }
       if (/(عوائل|عائل|famil|عزاب|bachelor|pool|برك|مسبح|cheap|رخص|sea|بحر|أكبر|اكبر|bigger|other|another|ثاني|غيرها|غير هذ|تناسب|مناسب|match|suit|ميزاني|budget|مفروش|مؤثث|furnished|أقل|اقل)/i.test(no![1])) continue;
       const rentW = /(إيجار|ايجار|\brent)/i.test(no![1]), saleW = /(بيع|\bsale\b|\bbuy)/i.test(no![1]);
+      if (!plainNone(no![1], src.placeNames)) continue;
       const place = (src.placeNames ?? []).find((names) => names.some((n) => hasPlace(no![1].toLowerCase(), n.toLowerCase())));
       if (place && src.listings.some((l) => isType(l, type[1]) && [l.area, ...(l.areaNames ?? [])].some((a) => !!a && place.includes(String(a).replace(/\s*\(.*\)/, "").trim()))
         && (!rentW || String(l.purpose ?? "").startsWith("rent") || !!l.alsoForRentOMR) && (!saleW || !String(l.purpose ?? "").startsWith("rent")))) return `nothing-type ${type[1]} in ${place[0]}`;
@@ -1859,7 +1874,9 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const YES_WORD = /^\s*(ايوه|إيوه|ايه|إيه|أيوه|هيه|نعم|اوكي|أوكي|اوك|تمام|زين|اكيد|أكيد|يب|اي|طيب|يلا|ياريت|يا ريت|ارسل(ها|هم)?|أرسل(ها|هم)?|طرش(ها|هم)?|yes|yeah|yep|ok|okay|sure|please|send (them|it)|go ahead)(?![\p{L}])/iu;
   // ("طيب وين بعد عندكم شقق؟": an "ok" that opens another question is no yes to the photos.)
   const okThenAsks = /^[^\p{L}]*(طيب|زين|تمام|[اأ]وكي|حلو|ok(ay)?|good|great|fine)(?![\p{L}])[\s\S]*([؟?]|(?<![\p{L}])(وين|كم|متى|[اأ]يش|ليش|كيف|هل|عندكم|where|how|when|what|which|why|do you)(?![\p{L}]))/iu.test(ctx.lastAsk ?? "");
-  ctx.wantsPhotos = ASKS_PHOTOS.test(ctx.lastAsk ?? "") || (!okThenAsks && !NO_PHOTOS.test(ctx.lastAsk ?? "") && YES_WORD.test(ctx.lastAsk ?? "") && ctx.weSaid.split(/\n|(?<=[.!])\s+/).some((x) => /[؟?]/.test(x) && PHOTO_WORD.test(x)));
+  // "تمام مشكور", "ok thanks" closes the subject; "نعم شكرًا" is a yes.
+  const onlyThanks = /(شكر|مشكور|تسلم|العافي[ةه]|ما قصرت|thank|\bthx\b)/i.test(ctx.lastAsk ?? "") && !/(?<![\p{L}])(نعم|اي|إي|ايه|إيه|ايوه|أيوه|ارسل|أرسل|ارسلها|yes|yeah|sure|please|send)(?![\p{L}])/iu.test(ctx.lastAsk ?? "");
+  ctx.wantsPhotos = ASKS_PHOTOS.test(ctx.lastAsk ?? "") || (!okThenAsks && !onlyThanks && !NO_PHOTOS.test(ctx.lastAsk ?? "") && YES_WORD.test(ctx.lastAsk ?? "") && ctx.weSaid.split(/\n|(?<=[.!])\s+/).some((x) => /[؟?]/.test(x) && PHOTO_WORD.test(x)));
   // Our last list of several listings, in its order: "الأولى" / "the second one" means that line.
   const lastList = (() => {
     for (const x of [...turns].reverse().filter((t) => t.role === "assistant").slice(0, 3)) {
@@ -3311,10 +3328,12 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const about = String(l.about ?? "");
       const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`;
       const dropIt = () => { const paras = text.split(/\n\s*\n/); text = paras.filter((p) => !p.toUpperCase().includes(String(l.code).toUpperCase())).join("\n\n"); };
-      if (single && /(عوائل|عائلات|للعائلات|للعوائل|families only|family only)/i.test(about)) {
+      // (Who a listing is only for, as its own text says it: "a ladies' salon suits this shop" limits nobody.)
+      const only = audienceOf(about, l.type);
+      if (single && only === "families") {
         exclude(l, lang === "ar" ? `${what} للعوائل بس، فللأسف ما تناسبك.` : `${what} is for families only, so it won't suit you.`, dropIt);
       }
-      if (/(عايل[ةه]|عائل[ةه]|عيلت|عائلتي|عايلتي|\bfamily\b|زوجتي|عيالي|my wife|kids)/i.test(who) && /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about)) {
+      if (/(عايل[ةه]|عائل[ةه]|عيلت|عائلتي|عايلتي|\bfamily\b|زوجتي|عيالي|my wife|kids)/i.test(who) && only === "women") {
         // A family asking: a women-only room is not an option at all. If they asked about it by name, say why.
         const ask1 = (ctx.lastAsk ?? "").toLowerCase();
         const askedIt = ask1.includes(String(l.code).toLowerCase()) || ((KIND_ASK[String(l.type ?? "").toLowerCase()] ?? []).some((w) => ask1.includes(w))
@@ -3328,7 +3347,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         if (kept.some((p) => /\/properties\//.test(p))) text = kept.join("\n\n");
         continue;
       }
-      if (man && /(طالبات|موظفات|للبنات|للنساء|female|women only|ladies)/i.test(about)) {
+      if (man && only === "women") {
         exclude(l, lang === "ar" ? `${what} للطالبات والموظفات بس، فللأسف ما تناسبك.` : `${what} is for women only, so it won't suit you.`, dropIt);
       }
     }
