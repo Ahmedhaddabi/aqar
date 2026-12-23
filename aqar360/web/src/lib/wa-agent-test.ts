@@ -13,6 +13,7 @@ import { htmlToText } from "./text";
 import { type AgentDeps, agentReply, botSettings } from "./wa-agent";
 import { priceTable } from "./plans";
 import { priceMistake } from "./wa-admin-plans";
+import { sameRule } from "./wa-agent-truth";
 import { ADMIN_READS, adminAssistant, contactValue, farMove, listingDescription, listingPrice, pauseEnd, pauseLater, placeSent, runAdminTool, sameSpot } from "./wa-admin";
 
 type Check = { name: string; ok: boolean };
@@ -178,6 +179,14 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
     return { ok: true, simulated: true, field, now: contactNow[field] };
   };
   const rules: string[] = [];
+  // (As the real tool does: the same rule said again takes the old one's place.)
+  const keepRule = (text: string) => {
+    const same = sameRule(rules, text);
+    if (same < 0) return { saved_exactly: text, line: rules.push(text) };
+    const replaced = rules[same];
+    rules[same] = text;
+    return { saved_exactly: text, line: same + 1, replaced, note: "It took the place of the old line; nothing else needs removing." };
+  };
   const tool = async (name: string, input: Record<string, unknown>, said?: string, lang?: "ar" | "en") => /^(set_)?website_contact$/.test(name) ? contact(name, input)
     : name === "saved_answers" ? answers(input)
     : name === "forget_answer" ? forget(input)
@@ -194,7 +203,7 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
       : name === "add_photos" ? { error: "No new photos from this admin in the last hour, so nothing was added. Ask them to send the photos here first, then say which listing they are for." }
       : name === "set_plan_price" && priceMistake(input) ? { error: priceMistake(input) }
       : name === "set_plan_price" && await noPrice(input) ? { error: "Nothing was changed: no price is set yet, so there is nothing to change by a percentage" }
-      : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: rules.push(String(input.text ?? "")) } : {}), ...(name === "set_agent" && input.on !== true && pauseLater(input) ? { on_now: true, note: "This once, not every week (a weekly stop is not possible: say so if they may want one, never offer it). It answers as usual until then." } : name === "set_agent" && input.on !== true ? { back_on_by_itself_at: pauseEnd(input, said ?? "")?.toISOString() ?? "never, until an admin turns it on" } : {}), ...(name === "create_listing" ? { code: "AQ-90001", public: false, photos_attached: 0 } : {}) };
+      : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? keepRule(String(input.text ?? "")) : {}), ...(name === "set_agent" && input.on !== true && pauseLater(input) ? { on_now: true, note: "This once, not every week (a weekly stop is not possible: say so if they may want one, never offer it). It answers as usual until then." } : name === "set_agent" && input.on !== true ? { back_on_by_itself_at: pauseEnd(input, said ?? "")?.toISOString() ?? "never, until an admin turns it on" } : {}), ...(name === "create_listing" ? { code: "AQ-90001", public: false, photos_attached: 0 } : {}) };
   try {
     for (const text of messages) {
       const t0 = Date.now();
