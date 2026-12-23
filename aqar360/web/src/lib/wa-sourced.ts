@@ -282,7 +282,7 @@ const wrongSize = (typed: string, own: Source[]) => {
   return null;
 };
 /** The twelfth cheque is against damage; a listing's own text may still say maintenance. */
-const TWELFTH_DAMAGE = /(?:شيك[^\n]{0,20}12|12[^\n]{0,12}شيك)[^\n]{0,40}تلف|cheque[^\n]{0,12}12[^\n]{0,40}damage/iu, TWELFTH_REPAIR = /شيك[^\n،,.]{0,12}(?:12|١٢)[^\n،,.]{0,20}صيان|\bcheque[^\n,.]{0,12}12[^\n,.]{0,30}(?:maintenance|repairs?)/iu;
+const TWELFTH_DAMAGE = /(?:شيك[^\n]{0,20}12|12[^\n]{0,12}شيك)[^\n]{0,40}تلف|cheque[^\n]{0,12}12[^\n]{0,40}damage/iu, TWELFTH_REPAIR = /شيك[^\n،,.]{0,12}(?:12|١٢)[^\n،,.]{0,45}صيان|\bcheque[^\n,.]{0,12}12[^\n,.]{0,30}(?:maintenance|repairs?)/iu;
 /** An advert on another site: we can't see it, so never "yes, that's ours". */
 const OTHER_SITE = /السوق المفتوح|دوبيزل|\b(?:open ?sooq|dubizzle)\b/iu, OURS = /\b(?:that|this|it)(?:'?s| is| was)\s+(?:one of )?(?:our|ours)\b|(?<![\p{L}])(?:هذ[يا]ك?|هي|هو)\s+(?:هي\s+|هو\s+)?(?:شقتنا|[إا]علاننا|عقارنا|غرفتنا|فيلتنا|مالنا|حقنا|من عندنا)(?![\p{L}])/iu;
 /** "The cheapest we have" beside a cheaper one; "bigger", "cheaper per m²" where one of the two has no stated size. */
@@ -476,7 +476,7 @@ export async function judge(lines: Line[], by: Map<string, Source>, okTools: Set
   // ...and "I'll check with the team" is only said when the team is really asked.
   if (!lines.some((l) => l.k === "unknown" || l.k === "team") && ![...okTools].some((id) => /^(ask_team|handover)/.test(by.get(id)?.text ?? ""))) lines.forEach((l, i) => { if (!bad.has(i) && TELLS_ASK.test(l.t) && !/[؟?]|(?<![\p{L}])(?:إذا|اذا|لو)(?![\p{L}])|\bif\b/iu.test(l.t)) bad.set(i, "says the team is asked, but nothing goes to them: make it \"unknown\" (or \"team\") with its topic if they must be asked, else leave it out"); });
   // ...nor is it said that somebody will write or call when nobody was told.
-  if (by.has("ALL") && !lines.some((l) => l.k === "unknown" || l.k === "team") && !okTools.size) lines.forEach((l, i) => { if (!bad.has(i) && WILL_CONTACT.test(l.t) && !/[؟?]|(?<![\p{L}])(?:إذا|اذا|لو|لما)(?![\p{L}])|\b(?:if|when|once)\b/iu.test(l.t) && !sourcesOf(l, by).some((s) => WILL_CONTACT.test(s.text))) bad.set(i, "says somebody will write to them, but nobody was told: make it \"team\" with what the team should know (it is passed on for you)"); });
+  if (by.has("ALL") && !lines.some((l) => l.k === "unknown" || l.k === "team") && !okTools.size) lines.forEach((l, i) => { if (!bad.has(i) && WILL_CONTACT.test(l.t.replace(/(?:[يت]ر(?:جع|د)(?:ون|وا)?|[يت]عيد(?:ون|وا)?)\s+(?:لكم?|عليك)\s+(?:ال)?(?:شيك|مبلغ|فلوس)[\p{L}]*/gu, " ")) && !/[؟?]|(?<![\p{L}])(?:إذا|اذا|لو|لما)(?![\p{L}])|\b(?:if|when|once)\b/iu.test(l.t) && !sourcesOf(l, by).some((s) => WILL_CONTACT.test(s.text))) bad.set(i, "says somebody will write to them, but nobody was told: make it \"team\" with what the team should know (it is passed on for you)"); });
   const [v, rules] = await Promise.all([readBy(lines, by, input, deps, only), rulesBroken(lines, by, input, deps)]), which = whichVisit(lines, by, input.turns);
   if (!v) { guard.push("line check did not run"); return { bad, missed: [...which, ...rules] }; }
   const doubt = new Set([...v.bad.keys()].filter((i) => !bad.has(i)));
@@ -537,7 +537,19 @@ const HELLO = /^\s*(?:هلا(?: والله)?|أهلا(?: وسهلا)?|مرحبا
 const HELLO_THEIRS = /(سلام|مرحبا|هلا|صباح|مساء|\b(?:hi|hello|hey|salam)\b)/i;
 /** The lines as one message: a listing's page goes with it the first time it is spoken of, and not again under every reply. */
 const HOLE_ONLY = /^\s*\{[^{}]+\}\s*$/;
-export function asMessage(lines: Line[], by: Map<string, Source>, before: string[], ask: string): string {
+/** Two links under one property's line: the second is another property nobody named. It gets its own few words. */
+const labelled = (lines: Line[], by: Map<string, Source>): Line[] => {
+  const only = (l: Line) => /^\{([A-Z]+-\d+)\.link\}$/.exec(l.t.trim())?.[1], ar = lines.some((l) => /[\u0600-\u06FF]{3}/.test(l.t));
+  return lines.map((l) => {
+    const c = only(l), what = c && by.get(`${c}.what`)?.text, price = c && valueOf(by.get(`${c}.price`));
+    if (!c || !what || !price || lines.filter((x) => only(x)).length < 2 || lines.some((x) => x !== l && !only(x) && (x.t.includes(c) || sourcesOf(x, by).some((s) => s.code === c)))) return l;
+    const kind = /^([^(]+?)(?: \(([^)]*)\))? for /.exec(what), names = (/area: ([^,.]+)/.exec(what)?.[1] ?? "").split(" / "), area = names.find((n) => /[\u0600-\u06FF]/.test(n) === ar) ?? names[0], k = ar ? /[\u0600-\u06FF][\u0600-\u06FF ]+/.exec(kind?.[2] ?? "")?.[0].trim() ?? "عقار" : kind?.[1];
+    const w = by.get(`${c}.who`)?.text, women = !!w && WOMEN.test(w), whom = !w ? "" : women ? (/طالبات/.test(w) && /موظفات/.test(w) ? (ar ? "للطالبات والموظفات فقط" : "female students and working women only") : ar ? "للنساء فقط" : "women only") : ar ? "للعوائل فقط" : "families only";
+    return { ...l, t: `${k} ${ar ? "في" : "in"} ${area}${ar ? "، " : ", "}${price}${whom ? ` (${whom})` : ""}\n{${c}.link}`, s: [...new Set([...l.s, `${c}.what`, `${c}.price`])] };
+  });
+};
+export function asMessage(given: Line[], by: Map<string, Source>, before: string[], ask: string): string {
+  const lines = labelled(given, by);
   const out: string[] = [], sent = before.join("\n"), last = before.at(-1) ?? "", wantsLink = /(رابط|لينك|الموقع|تفاصيل|link|url|website|details)/i.test(ask);
   const linkOf = (c: string) => by.get(`${c}.link`)?.value;
   // (Named by its code is spoken of too, whatever the line rests on: its viewing times, our rule on offers.)
