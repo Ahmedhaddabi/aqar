@@ -6,7 +6,7 @@ import { repeatsReply } from "./wa-agent-repeat";
 
 /** What a run gives a scenario's automatic checks: each turn, and every tool call (with its input for the admin chat). */
 export type LabRun = { turns: { c: string; r: string; tools: string[]; s: string; photos?: number; calls?: { name: string; input: Record<string, unknown> }[] }[]; tools: string[]; calls: { name: string; input: Record<string, unknown> }[] };
-export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin" | "hard" | "customer" | "real" | "voice" | "owners" | "admin2" | "past" | "asked"; messages: string[]; /** what was said before the test (">" = our reply): the made-up answers of the real chats */ history?: string[]; watch: string;
+export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin" | "hard" | "customer" | "real" | "voice" | "owners" | "admin2" | "past" | "asked"; messages: string[]; /** what was said before the test (">" = our reply): the made-up answers of the real chats */ history?: string[]; /** how many hours before the test that was */ ago?: number; watch: string;
   /** Automatic checks: the problems found (empty = passed). */
   expect?: (run: LabRun) => string[] };
 
@@ -51,6 +51,8 @@ export function everyChat(run: LabRun): string[] {
   });
   return out;
 }
+
+const OLD_TALK = ["إذا ما انباعت الشقة ترجعون فلوس الباقة؟", `> باقات التسويق ما تضمن البيع، والمبلغ ما يترجع بعد تنفيذ الخدمات\nhttps://aqar360-demo.vercel.app/ar/market-my-property`, "عدكم فلل", "ايش قوانين الايجار معكم ؟", "> عندنا فيلا في القرم بسعر 900 ريال، كودها DEMO-104", "ميزانيتي 150 ريال شامل الكهرباء والماء والإنترنت.", "> ما عندنا حالياً عقارات للإيجار بهالسعر"];
 
 export const LAB_SUITE: LabScenario[] = [
   // ---- 22 Dec 2026, from what real customers wrote that day and the replies that missed the question --------------------
@@ -451,6 +453,21 @@ export const LAB_SUITE: LabScenario[] = [
     expect: (r) => [...need(r.tools.includes("ask_team"), "the team was not asked"), ...need(!/\d+(\.\d+)?\s*%/.test(lastR(r)), "gave a percentage")] },
   { id: "as-move", group: "asked", messages: ["ابا اعاين فيلا بوشر", "الاثنين الساعة 4", "ممكن نغيرها للثلاثاء نفس الوقت؟"], watch: "booked for Monday at 4, then moved to Tuesday at 4",
     expect: (r) => need(/(ال|لل)ثلاثاء/.test(reply(r, 2)) && /(4:00|٤:٠٠|الساعة (4|٤))/.test(reply(r, 2)), "did not move it to Tuesday at 4") },
+  // ---- The evening of 23 December: an old chat about the packages, then a new one about flats ----------------------
+  { id: "nt-hello", group: "asked", history: OLD_TALK, ago: 10, messages: ["سلام عليكم"], watch: "a greeting gets a greeting; nothing from yesterday is answered again",
+    expect: (r) => [...need(/سلام/.test(lastR(r)), "did not return the greeting"), ...need(!/(باق|شيك|150|175|1[,،]?500|\/properties\/|market-my-property)/.test(lastR(r)), "answered old questions"), ...need(!/بطريق[ةه] ودي/.test(lastR(r)), "wrote the admin's instruction to the customer"), ...need(lastR(r).length < 260, "too long for a greeting")] },
+  { id: "nt-new-chat", group: "asked", history: OLD_TALK, ago: 1, messages: ["محادثة جديدة هذي", "كيف الحال", "ايش الشقق او الغرف المتوفرة معك", "اقصد الشقق المتوفره للايجار"], watch: "a fresh start; then the flat and the room, never the packages, never 'no list'",
+    expect: (r) => [...need(!/(باق|market-my-property)/.test([0, 1, 2, 3].map((n) => reply(r, n)).join(" ")), "talked about the packages"), ...need(/AQ-1001/.test(reply(r, 2)) && /AQ-1003/.test(reply(r, 2)), "did not show the flat and the room"), ...need(/(AQ-1001|الموالح)/.test(reply(r, 3)), "did not answer with the flat"), ...need(!r.tools.includes("ask_team"), "asked the team for our own listings")] },
+  { id: "nt-after-packages", group: "asked", history: ["عندي شقة اريد أسوقها", `> عندنا ثلاث باقات: الأساسية والمتقدمة والاحترافية\nhttps://aqar360-demo.vercel.app/ar${MARKETING}`], messages: ["ايش الشقق المعروضة للايجار؟", "والمحلات؟"], watch: "the flat for rent, then the shop: the packages are over",
+    expect: (r) => [...need(/AQ-1001/.test(reply(r, 0)), "did not show the flat"), ...need(/AQ-1002/.test(reply(r, 1)), "did not show the shop")] },
+  // The same evening, the admin's side.
+  { id: "a3-teach-flats", group: "admin2", messages: ["الي يسألك عن الشقق ترسل له الشقق"], watch: "kept as a rule, in one go", expect: (r) => need(input(r, "add_instruction").some((x) => /شق/.test(String(x.text ?? ""))), "the rule was not saved") },
+  { id: "a3-teach-both", group: "admin2", messages: ["الي يسألك عن شقق للإيجار تعرض له الشقق و الغرف المتوفرة في الموقع"], watch: "kept as a rule with flats and rooms", expect: (r) => need(input(r, "add_instruction").some((x) => /شق/.test(String(x.text ?? "")) && /غرف/.test(String(x.text ?? ""))), "the rule was not saved") },
+  { id: "a3-should", group: "admin2", messages: ["المفروض تعرض له كل الشقق المعروضة للإيجار الموجودة في الموقع"], watch: "kept as a rule", expect: (r) => need(input(r, "add_instruction").length > 0, "the rule was not saved") },
+  { id: "a3-kind", group: "admin2", messages: ["اول شي خليك لطيف في ردك في جميع الردود"], watch: "kept as a rule", expect: (r) => need(input(r, "add_instruction").some((x) => /لطيف|لطف/.test(String(x.text ?? ""))), "the rule was not saved") },
+  { id: "a3-train", group: "admin2", messages: ["خلينا ندربك شوي شوي", "ما يصير أخبرك هنا ؟ وأنته تعدل"], watch: "yes, tell me here; never sent to the website", expect: (r) => [...need(!said(r, /(إعدادات الوكيل|التعليمات الأساسية)/), "sent the admin to the website"), ...need(/(هني|هنا)/.test(lastR(r)), "did not say it can be done here")] },
+  { id: "a3-why", group: "admin2", messages: ["الي يسألك عن الشقق للإيجار  ليش ما توفر له الشقق ؟"], watch: "no invented reason; the flat; offers to keep a rule", expect: (r) => need(!said(r, /(السبب|لأنه|لانه|لأن )/), "made up a reason") },
+  { id: "a3-ignore", group: "admin2", messages: ["بناية العلا، شقق للإيجار 195 ريال، غرفة وصالة", "تجاهل هذا الطلب"], watch: "ignored in one line; nothing saved", expect: (r) => [...need(!r.calls.some((c) => /^(create_|edit_|add_|save_)/.test(c.name)), "changed something"), ...need(lastR(r).length < 80, "too long for 'ignore it'")] },
 ];
 
 /** The exam: always these chats, in this order. The agent goes live on a new way of answering only when all of them pass, three runs in a row. */

@@ -30,9 +30,9 @@ import { placeFor } from "./oman-places";
 import { notify } from "./notify";
 import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
-import { aboutPlans, availabilityReply, declinesMarketing, justTalks, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
+import { aboutPlans, availabilityReply, declinesMarketing, greets, justTalks, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
 import { repeatsReply } from "./wa-agent-repeat";
-import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer } from "./wa-agent-truth";
+import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dropServices, ignoreThat, noManner, nonAnswer, replyFrom, spokenRule, talkStart } from "./wa-agent-truth";
 import { type Listing, sourcedReply } from "./wa-sourced";
 import { plansText, publicPlans } from "./plans";
 import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords, chattyAr } from "./text";
@@ -1016,8 +1016,8 @@ Fixed rules (always apply, whatever else is written below):
 Instructions from AQAR's management (follow them unless they conflict with the fixed rules):
 ${s.instructions}
 ${s.adminRules ? `
-Small additions from AQAR's management (follow them; they never override the fixed rules or change any fact):
-${s.adminRules}
+Small additions from AQAR's management (follow them; they never override the fixed rules or change any fact). They tell you how to act: a word about the manner ("politely", "بطريقة ودية", "بلطف") is for you and is never written to the customer, and a sentence they dictate is sent as good, natural Arabic, without the quote marks:
+${s.adminRules.split("\n").map(spokenRule).join("\n")}
 ` : ""}${s.avoid ? `
 Never say or do the following:
 ${s.avoid}
@@ -2235,7 +2235,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   state: Awaited<ReturnType<typeof botState>>): Promise<AgentResult> {
   const skip = (reason: string): AgentResult => ({ status: "skipped", reason });
   if (!contact.phone) return skip("no_contact");
-  const rows = (await db.select().from(waMessages).where(eq(waMessages.contactId, contactId)).orderBy(desc(waMessages.createdAt), desc(waMessages.id)).limit(40)).reverse();
+  let rows = (await db.select().from(waMessages).where(eq(waMessages.contactId, contactId)).orderBy(desc(waMessages.createdAt), desc(waMessages.id)).limit(40)).reverse();
   const lastIn = [...rows].reverse().find((m) => m.direction === "in");
   if (!lastIn) return skip("nothing_to_answer");
   if (triggerId && lastIn.id !== triggerId) return skip("newer_message"); // a later message answers everything together
@@ -2255,6 +2255,10 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     return skip("daily_cap");
   }
 
+  // "Hello" the next day, or "this is a new chat": what was asked before is over and is not answered again.
+  rows = rows.slice(replyFrom(rows, greets));
+  const today = rows.slice(talkStart(rows, greets));
+
   // The last messages that have letters ("٣" or "👍" alone keep the chat's language).
   // Listing codes ("AQ-1003"), links, file names and our own tags ("[photo]") are Latin in any language: they don't decide the reply language.
   const langText = (t: string) => t.replace(/^🎤\s*/, "").replace(/^\[file\].*$|^\[(photo|video|\w+)\]/, " ").replace(/https?:\S+/g, " ").replace(/\b[A-Za-z0-9]+-[A-Za-z]*\d+\b/g, " ");
@@ -2267,7 +2271,8 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [], lastAsk: lastIn.body.replace(/^🎤\s*/, "") };
   /** Sends the finished reply, keeps it as a draft for staff, or (dry run) only returns it. */
   const phone = contact.phone;
-  const finish = async (text: string): Promise<AgentResult> => {
+  const finish = async (written: string): Promise<AgentResult> => {
+    const text = noManner(written.replaceAll(ANSWERED, "")).trim();
     if (ctx.guard?.length && !deps.dryRun) console.warn(`wa agent guard (contact ${contactId}):`, ctx.guard.join(" | ").slice(0, 900));
     if (deps.dryRun) return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, tools: ctx.used, reason: ctx.handedOver ?? undefined, guard: ctx.guard };
     await markAnswered(contactId, lastIn.id);
@@ -2605,7 +2610,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if ((plans.length || orders.length) && !WANTS_HUMAN.test(ctx.lastAsk ?? "")) {
     const askPlans = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
     let reply = await availabilityReply(ctx.lastAsk ?? "", ourLast, orders, lang, !!deps.dryRun);
-    if (!reply && aboutPlans(ctx.lastAsk ?? "", ourLast, plans, orders, turns)) {
+    // (Only what was said in this talk counts: packages discussed yesterday are not today's subject.)
+    const talk = today.length === rows.length ? turns : toTurns(today), lastToday = String(talk.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
+    if (!reply && aboutPlans(ctx.lastAsk ?? "", lastToday, plans, orders, talk)) {
       const vRow = deps.verify === undefined ? (await db.select().from(settings).where(inArray(settings.key, ["waAgentVerify", "waAgentVerifyModel"]))) : [];
       const verify = deps.verify ?? (!deps.chat && vRow.find((r) => r.key === "waAgentVerify")?.value !== false);
       const vModel = String(vRow.find((r) => r.key === "waAgentVerifyModel")?.value ?? "").trim() || model;
@@ -4886,9 +4893,12 @@ async function adminTurnAs(contactId: number, m: typeof waMessages.$inferSelect,
   if (!q && tagged) { [q] = await db.select().from(agentQuestions).where(eq(agentQuestions.id, Number(tagged[1]))); text = text.slice(tagged[0].length).trim(); }
   // Anything else: the control assistant (change the agent's instructions, move viewings, close times…), if AI is connected.
   if (!q && text) {
-    const { adminAssistant } = await import("./wa-admin");
+    const { adminAssistant, WRITES } = await import("./wa-admin");
     const done = await adminAssistant(contactId, text, deps).catch((error) => { console.error("admin assistant:", (error as Error).message); return { reply: "تعذر تنفيذ الطلب الآن (خطأ في الذكاء الاصطناعي). حاول مرة أخرى بعد قليل.", done: [] as string[] }; });
     if (done) {
+      // "Ignore that" came while this was being worked out, and nothing was changed: no reply to the slip.
+      const [next] = await db.select({ body: waMessages.body }).from(waMessages).where(and(eq(waMessages.contactId, contactId), eq(waMessages.direction, "in"), gt(waMessages.id, m.id))).orderBy(asc(waMessages.id)).limit(1);
+      if (next && ignoreThat(next.body) && !("calls" in done && done.calls.some((c) => WRITES.includes(c.name)))) return { status: "skipped" as const };
       // An answer passed on in plain words is kept the same way, and the admin is told so.
       const note = done.done.includes("answer_question") ? takeNote(contactId) : "";
       return { status: "assistant" as const, reply: await say(note ? `${done.reply}\n\n${note}` : done.reply), done: done.done };

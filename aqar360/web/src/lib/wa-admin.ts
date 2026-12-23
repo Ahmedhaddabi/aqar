@@ -27,6 +27,7 @@ import { refreshSite } from "./plans";
 import { changeLog } from "./change-log";
 import { fixWeekdays, htmlToText, omaniWords, textToHtml } from "./text";
 import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, lastOther, numbersNotSaid, orderGiven, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool, undoAsked, saidNumbers } from "./wa-admin-plans";
+import { asksWhyAgent, GIVES_REASON, ignoreThat, teaches, wantsToTrain } from "./wa-agent-truth";
 import { ADMIN_LINES, filled, judge, type Line, linesOf, readLines, refusal, resultSources, show as showSources, type Source } from "./wa-sourced";
 import { adminPhones, downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
@@ -394,13 +395,20 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     if (UNSAFE.test(text)) return { error: "refused: this would break the fixed rules (no invented listings, prices, bookings or promises; privacy). Tell the admin it cannot be changed from here." };
     const avoid = input.kind === "avoid";
     const key = avoid ? "waBotAvoid" : "waBotAdminRules";
-    const all = lines(avoid ? s.avoid : s.adminRules);
+    // Two rules sent one after the other are saved at the same time: each waits for the other, so neither is lost.
+    const saved = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(7302000001)`);
+    const [kept] = await tx.select({ value: settings.value }).from(settings).where(eq(settings.key, key));
+    const all = lines(String(kept?.value ?? ""));
     if (all.length >= MAX_RULES) return { error: `already ${MAX_RULES} lines: remove one first (show_instructions)` };
     if (all.some((l) => l.toLowerCase() === text.toLowerCase())) return { ok: true, already_there: true };
     const next = [...all, text].join("\n");
-    await put(key, next);
-    await audit("wa_admin_rule_added", "setting", null, { kind: input.kind, text });
+    await tx.insert(settings).values({ key, value: next }).onConflictDoUpdate({ target: settings.key, set: { value: next } });
     return { ok: true, kind: input.kind, line: all.length + 1, saved_exactly: text };
+    });
+    // (Written after the lock is let go: the log takes a connection of its own.)
+    if ("saved_exactly" in saved) await audit("wa_admin_rule_added", "setting", null, { kind: input.kind, text });
+    return saved;
   }
   if (name === "remove_instruction") {
     const avoid = input.kind === "avoid";
@@ -925,7 +933,7 @@ export const ONE_LISTING = (t: string) => /(\bAQ-\d|(?<!\p{L})(ال|لل|بال)
 /** "Don't answer anyone after 10 at night": a rule can't switch the agent off by the clock. */
 export const CLOCK_RULE = (t: string) => /((لا|ما)\s*[تي]رد|وقف (الرد|الوكيل)|\b(don'?t|do not|never|stop) (reply|answer|respond)\w*|stop (replying|answering|responding))/iu.test(t)
   && /(الساع[ةه]\s*\d|(بعد|قبل|من)\s*(ال)?(ساع[ةه]\s*)?[\d٠-٩]{1,2}(?!\s*(ر|عق|سؤ|رس))|بالليل|الليل|منتصف الليل|\b(after|before|from)\s+\d{1,2}\b|\d\s*(am|pm)\b|at night|midnight)/iu.test(t);
-export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || WRITE_INTENT[tool].test(request)
+export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || (tool === "add_instruction" && teaches(request)) || WRITE_INTENT[tool].test(request)
   || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
 export const WRITES = ["message_customer", "pause_customer", "book_viewing", "add_photos", "edit_photos", "set_website_contact", "set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
 const ASKS = /([؟?]|^\s*[اأ]ي\s+(ال)?(عقار|[اأإ]علان|شق|فيل|محل|غرف|واحد|وحد|باق|عميل|زبون|يوم)|(?<![\p{L}])[وف]?(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
@@ -1039,6 +1047,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - Do what the admin asks with the tools, then confirm in one or two short lines what changed (in the admin's language), with line numbers or ids so they can undo it ("شيل القاعدة رقم 4").
 - Arabic replies in Omani (Muscat) style, short and friendly like a colleague ("تم، غيرت السعر", "ما عندك مواعيد باكر"), not formal Arabic. Speak to the admin in the masculine ("تبا", "قول لي", never "تبين", "قولي"). Never name tools, settings or fields (remove_instruction, kind avoid, waBotAvoid…): say it in plain words.
 - "Don't say / don't mention X" → add_instruction kind avoid. "Talk like / always / tell customers" → kind instruction. One rule per line: a clear short sentence keeping the admin's exact meaning and words (quote the word or phrase they named); never add anything they did not say, never merge or rewrite other lines. Then tell the admin the exact line you saved (saved_exactly) and its number.
+- The admin trains the agent in this chat, bit by bit: that is what it is for. "اللي يسأل عن الشقق ترسل له الشقق", "المفروض تعرض له…", "خليك لطيف": save it with add_instruction at once, also when the main instructions already say something like it (their own line makes it firmer). Never answer that it is "already in the base instructions", never send them to the website for how the agent talks or what it shows. The text you save says who and what: "إذا سأل العميل عن شقق للإيجار، اعرض له الشقق والغرف المتوفرة للإيجار في الموقع مع روابطها". A word about the manner ("بطريقة ودية") is how the agent speaks, not a word for it to send: keep it outside any sentence it is told to say.
+- Why the agent answered a customer in some way is recorded nowhere. Asked why, never give or guess a reason. Say in one line that the reply was not right (if it wasn't), what the right answer is from our_listings, and offer to keep it as a rule. Asked what it told someone: the last reply, quoted, one or two lines; no older ones.
 - To move or cancel a viewing, find it with list_viewings first unless the id is given; if several match, ask which.
 - Times are Muscat time. Now in Muscat: ${new Date(now.getTime() + OFFSET).toISOString().slice(0, 16).replace("T", " ")} (${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(now.getTime() + OFFSET).getUTCDay()]}). Turn "tomorrow 5pm", "Thursday" etc. into exact times.
 - A fact about a property for customers who ask, that is not for the public listing (pets, bills, who may rent or buy, how to pay…): save_answer. To change the public listing text itself they say so ("in the description", "on the site"): edit_listing.
@@ -1076,6 +1086,20 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
   }
   // "مشكور" after an answer is thanks, not a question about the business.
   if (THANKS.test(text) && !/[؟?]/.test(text) && !YES.test(text) && (/(شكر|مشكور|تسلم|قصرت|عافي|thank|thx)/i.test(text) || !/[؟?]\s*$/.test(String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "").trim()))) return { reply: say("العفو، حاضرين 🙏", "You're welcome 🙏"), done: [], calls: [] };
+  const lastOurs = String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
+  // "Ignore that": the message before it was sent by mistake. Nothing is looked up and nothing is asked.
+  if (ignoreThat(text) && !/❓/.test(lastOurs)) return { reply: say("تمام، تجاهلته 👍", "OK, ignored 👍"), done: [], calls: [] };
+  if (wantsToTrain(text)) return { reply: say("أكيد، خبرني هني وأنا أعدل على طول 👍\nقول لي كيف تبا الوكيل يرد، مثلًا: «اللي يسأل عن الشقق اعرض له الشقق المتوفرة»، وأحفظها ويمشي عليها من الرسالة الجاية.\nايش أول شي تبا نعدله؟",
+    "Of course, tell me here and I'll change it right away 👍\nSay how the agent should answer, e.g. \"when someone asks about flats, show them the available flats\". I'll save it and it applies from the next message.\nWhat shall we change first?"), done: [], calls: [] };
+  const taught = teaches(text) && !announcesDeal(text) && !LANG_RULE.test(text) && !CLOCK_RULE(text) && !UNSAFE.test(text) && !PLAN_TALK.test(text);
+  let taughtAsk = false, whyAsk = false;
+  /** Their own words kept as the rule, when the model did not do it. */
+  const keepTaught = async () => {
+    const rule = text.replace(/^\s*([أا]ول شي|طيب|زين|اوكي|أوكي|ok)[\s،,:]+/iu, "").replace(/\s+/g, " ").trim().slice(0, MAX_RULE), input = { kind: "instruction", text: rule };
+    const out = await (deps.tool ? deps.tool("add_instruction", input, text, lang) : runAdminTool("add_instruction", input, { contactId, lang, download: deps.download, batch: `wa${Date.now()}`, said: text })).catch(() => null) as { ok?: boolean; line?: number; already_there?: boolean } | null;
+    if (!out?.ok) return null;
+    return { reply: out.already_there ? say("هالقاعدة محفوظة عندي من قبل، والوكيل يمشي عليها.", "That rule is already saved, and the agent follows it.") : say(`تم، حفظتها${out.line ? ` قاعدة رقم ${out.line}` : ""}:\n${rule}\n\nوالوكيل يمشي عليها من الرسالة الجاية.`, `Done, saved${out.line ? ` as rule ${out.line}` : ""}:\n${rule}\n\nThe agent follows it from the next message.`), done: ["add_instruction"], calls: [{ name: "add_instruction", input }] };
+  };
   // Told as if to a customer, a sentence or more that is no question and no order: an answer to pass on or to keep.
   const toldUs = text.split(/\s+/).length >= 8 && !ASKS.test(text) && !orderGiven(request) && !planChangeAsked(request) && !undoAsked(text);
   const done: string[] = [];
@@ -1101,6 +1125,26 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         continue;
       }
       if (draft) reply = draft.map((l) => filled(l, by)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+      // They taught the agent something: it is kept, not discussed.
+      if (taught && !calls_made.some((c) => WRITES.includes(c.name))) {
+        if (!taughtAsk) {
+          taughtAsk = mustUse = looked = true;
+          messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: `(system) That reply was not sent. The admin is teaching the customer agent how to act: "${text}". Save it now with add_instruction (one clear sentence with their meaning), even if something like it is already in the main instructions. Then tell them what you saved and its number, nothing else.` });
+          continue;
+        }
+        const kept = await keepTaught();
+        if (kept) return kept;
+      }
+      // "Why didn't you show him the flats?": no reason is on record, so one that is given is made up.
+      if (asksWhyAgent(text) && GIVES_REASON.test(reply)) {
+        if (!whyAsk) {
+          whyAsk = true;
+          messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) That reply was not sent: it gives a reason, and no reason is recorded anywhere, so it is made up. Write it again without any reason or excuse: say plainly the agent should have answered (and with what, from the listings you looked up), and ask if you should keep that as a rule for it." });
+          continue;
+        }
+        if (draft) draft.splice(0, draft.length, ...draft.filter((l) => !GIVES_REASON.test(l.t)));
+        reply = reply.split("\n").map((l) => l.split(/(?<=[.!؟?])\s+/).filter((x) => !GIVES_REASON.test(x)).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+      }
       // Nothing about the business is answered from the model's head: "how is today?" answered with made-up figures, or
       // "let me look for it" with no look. Only a greeting, thanks or a yes/no may be answered without a tool.
       if (!done.length && !looked && !SMALL_TALK.test(text)) {
@@ -1403,6 +1447,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       messages.push({ role: "tool", tool_call_id: call.id, content: sourcedOn ? showSources(told).slice(0, 16_000) : JSON.stringify(out).slice(0, 6000) });
     }
   }
+  if (taught && !calls_made.some((c) => WRITES.includes(c.name))) { const kept = await keepTaught(); if (kept) return kept; }
   return { reply: calls_made.some((c) => WRITES.includes(c.name)) ? doneText(calls_made, lang) : say("ما قدرت أكمل الطلب، جرب مرة ثانية.", "I couldn't finish that, please try again."), done, calls: calls_made };
 }
 

@@ -6,8 +6,59 @@
 const LATIN = (t: string) => t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
 export const codesOf = (t: string) => [...new Set([...t.matchAll(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/gi)].map((m) => m[0].toUpperCase()).filter((c) => !/^(REQ|INV|QUO)-/.test(c)))];
 
+/** "محادثة جديدة هذي", "start over": what was said before no longer counts. */
+export const NEW_CHAT = /(?<![\p{L}])(محادث[ةه]|دردش[ةه]|سالف[ةه])\s+(جديد[ةه]|ثاني[ةه])|(?<![\p{L}])(نبد[أا]|خلنا نبد[أا]|[اأ]?بد[أا])\s+(من\s+)?(جديد|الصفر|[أا]ول وجديد)|\b(new (chat|conversation)|start (over|again|fresh))\b/iu;
+type Said = { direction: "in" | "out"; body: string; createdAt: Date };
+const PAUSE_MS = 3 * 3_600_000;
+/**
+ * Where the talk of today starts: at "this is a new chat", or at a greeting that came hours after the last message. Yesterday's
+ * packages say nothing about what they want now (23 December: "which flats do you have?" was answered with the packages).
+ */
+export function talkStart(rows: Said[], greets: (t: string) => boolean): number {
+  for (let i = rows.length - 1; i > 0; i--) {
+    if (rows[i].direction !== "in") continue;
+    if (NEW_CHAT.test(rows[i].body) || (rows[i - 1].direction === "out" && greets(rows[i].body) && rows[i].createdAt.getTime() - rows[i - 1].createdAt.getTime() >= PAUSE_MS)) return i;
+  }
+  return 0;
+}
+/** What the reply is written from: after "new chat" only what follows it; a greeting that opens the talk again is answered as a greeting. */
+export function replyFrom(rows: Said[], greets: (t: string) => boolean): number {
+  const at = talkStart(rows, greets);
+  if (!at) return 0;
+  return NEW_CHAT.test(rows[at].body) || !rows.slice(at).some((m) => m.direction === "in" && !greets(m.body)) ? at : 0;
+}
+
+const MANNER = String.raw`(?:(?:بطريق[ةه]|ب[أا]سلوب|بشكل|بنبر[ةه])\s+(?:ودي[ةه]?|لطيف[ةه]?|محترم[ةه]?|مرتب[ةه]?|حلو[ةه]?|رسمي[ةه]?|مهذب[ةه]?|راقي[ةه]?|جميل[ةه]?|طيب[ةه]?)|بلطف|ب[أا]دب|باحترام|in a (?:friendly|nice|polite|kind|warm) (?:way|manner|tone))`;
+/** "قوله … كيف أقدر أساعدك بطريقة ودية": the last words say how to speak; they are no part of the sentence to send. */
+export const spokenRule = (rule: string) => (/["«“]|(?<![\p{L}])[وف]?(قول|قل|رد|اكتب|جاوب)(ه|ها|له|لهم)?(?![\p{L}])|\b(say|tell|reply|answer|write)\b/iu.test(rule)
+  ? rule.replace(new RegExp(`\\s*(${MANNER})\\s*(["»”]?)`, "giu"), (_m, how: string, q: string) => `${q} (${how}: this is how to speak, never write these words to the customer)`) : rule);
+/**
+ * The admin teaches the agent: "اللي يسألك عن الشقق ترسل له الشقق", "المفروض تعرض له كل المعروض", "أول شي خليك لطيف في ردك".
+ * That is a rule to keep, however it is worded; a question ("ليش ما تعرض له؟") is none.
+ */
+const DOES = "(?:تعرض|ترسل|تطرش|تعطي|توفر|تقول|تقوله|ترد|تجاوب|توضح|تخبر|تسأل|تسوي|تذكر|تكتب|تحط|تنصح|تقترح|ترحب|تكلم|تتكلم|تعامل|[أا]?عرض|[أا]?رسل|طرش|[أا]?عط|وف[ّ]?ر|قول|قوله|رد|جاوب|وض[ّ]?ح|خب[ّ]?ر|[اأ]?سأل|رح[ّ]?ب|يعرض|يرسل|يعطي|يقول|يرد|يجاوب|يخبر|يسأل|يوضح)(?:ه|ها|هم|لهم|له|لها)?";
+const TEACHES = [
+  new RegExp(`(?<![\\p{L}])[وف]?(?:[إا]?ل+ي|والس|من|[إا]ذا|لو|لما|كل من|[أا]ي (?:حد|[أا]حد|عميل|زبون|شخص|واحد)|(?:ال)?عميل|(?:ال)?زبون|حد|[أا]حد)\\s+(?:(?:حد|[أا]حد|عميل|زبون|واحد|شخص|ال(?:عميل|زبون))\\s+)?(?:يس[أا]ل|س[أا]ل|يكلم|كلم|يقول|قال|يطلب|طلب|يبا|يبغى|يبي|يريد|يدور|يسلم|سلم|يستفسر|استفسر|يتواصل|تواصل)(?:ك|وك|كم)?(?![\\p{L}])[^\\n]{0,80}?(?<![\\p{L}])[وف]?${DOES}(?![\\p{L}])`, "iu"),
+  new RegExp(`(?<![\\p{L}])(?:المفروض|لازم|دايم[اًا]*|دائم[اًا]*|من اليوم|من الحين)\\s+[^\\n]{0,60}?(?<![\\p{L}])${DOES}(?![\\p{L}])`, "iu"),
+  /(?<![\p{L}])(خل(ي|ّي)?ك|خلك|كن|صير)\s+(لطيف|ودي|محترم|مختصر|واضح|رسمي|طبيعي|مؤدب|مهذب|صبور|سريع|دقيق|أهدى|حلو)/iu,
+  /\b(when|whenever|if)\s+(some(one|body)|any(one|body)|a (customer|client)|they|customers?|clients?)\s+(asks?|says?|wants?|greets?|messages?|writes?)\b[^\n]{0,80}\b(show|send|tell|give|say|offer|reply|answer|ask)\b/iu,
+];
+export const teaches = (text: string) => !/[؟?]|(?<![\p{L}])(ليش|هل|متى|كم)(?![\p{L}])|\bwhy\b/iu.test(text) && !/^\s*لو سمحت/u.test(text) && TEACHES.some((re) => re.test(text));
+/** "خلينا ندربك شوي شوي", "ما يصير أخبرك هنا وأنته تعدل؟": wants to train the agent in this chat. The answer is yes. */
+export const wantsToTrain = (text: string) => text.length < 90 && !teaches(text) && /((?<![\p{L}])(ن|[أا])(درب|علم)(ك|ه|كم)(?![\p{L}])|(?<![\p{L}])(تدريب|تعليم)(ك|ه)?(?![\p{L}])|([أا]خبرك|[أا]قول لك|[أا]قولك|[أا]علمك|[أا]كتب لك)[^\n]{0,20}(هنا|هني)[^\n]{0,25}(تعدل|تتعدل|تغير|تتغير|تحفظ|تسوي)|\b(train|teach|coach) (you|the agent)\b)/iu.test(text);
+/** "تجاهل هذا الطلب": the message before it was a slip. */
+export const ignoreThat = (text: string) => /^[\s\p{P}]*(تجاهل(ه|ها|ي)?|طنش(ه|ها)?|[إا]نسى?(ه|ها)?|لا تهتم|مو لك|غلط(ان)?|بالغلط|ignore( (it|that|this))?|never ?mind|disregard( (it|that|this))?|wrong chat)(\s+(هذا|هذي|هذه|هال|ال|على|عن|the|my|that|this|last|previous|لل?ي قبل|الأخير[ةه]?|الاخير[ةه]?)*\s*(ال)?(طلب|رسال[ةه]|كلام|موضوع|message|request|one|فوق|قبل)?)*[\s\p{P}]*$/iu.test(text);
+/** Asked why the agent answered a customer as it did: nobody recorded a reason, so any reason given is made up. */
+export const asksWhyAgent = (text: string) => /(?<![\p{L}])(ليش|لماذا|ليه|ايش السبب|شو السبب)(?![\p{L}])|\bwhy\b/iu.test(text) && /((?<![\p{L}])(ما\s+)?(ت|ي)(وفر|رد|عرض|رسل|قول|جاوب|عطي|كتب|سأل)|(?<![\p{L}])(ردي?ت|قلت|عرضت|أرسلت|ارسلت|جاوبت|كتبت|رد|قال)(?![\p{L}])|الوكيل|\b(you|agent|it)\b[^\n]{0,30}\b(say|said|reply|replied|answer|show|send|offer|tell|told)\w*)/iu.test(text);
+export const GIVES_REASON = /(السبب|(?<![\p{L}])(لأن|لان|لأنه|لانه|لأني|لاني|عشان)(?![\p{L}])|\bbecause\b|\bthe reason\b)/iu;
+
+/** The same slip in a finished reply: "كيف أقدر أساعدك بطريقة ودية؟" → "كيف أقدر أساعدك؟". */
+export const noManner = (text: string) => text.replace(new RegExp(`((?:[أان]|ن)?(?:ساعد|خدم)(?:ك|كم|كي)?(?:\\s+اليوم)?|help you(?: today)?)\\s+${MANNER}`, "giu"), "$1");
+
 type Row = { id: number; direction: "in" | "out"; body: string; userId: number | null; bot: boolean };
 
+/** Stands where an earlier reply was left out. */
+export const ANSWERED = "[answered at the time]";
 /**
  * The chat as the agent may use it: earlier agent replies without the lines today's data does not back.
  * `check` returns why a text is not backed (or null); `confirmed` says a reply came from the team (an admin's answer).
@@ -27,7 +78,8 @@ export function cleanHistory<R extends Row>(rows: R[], check: (text: string) => 
     kept = kept.filter((x, i) => !/[:：]\s*$/.test(x) || kept.slice(i + 1).some((y) => y.trim()));
     const body = kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
     dropped.push({ id: r.id, why, codes: codesOf(r.body) });
-    if (/\p{L}{2}/u.test(body)) out.push({ ...r, body });
+    // (Something was answered: without a trace of it, their old question would read as still waiting, and be answered again.)
+    out.push({ ...r, body: /\p{L}{2}/u.test(body) ? body : ANSWERED });
   }
   return { rows: out, dropped };
 }
