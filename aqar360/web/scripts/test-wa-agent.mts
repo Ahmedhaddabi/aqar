@@ -1842,7 +1842,9 @@ try {
     check("'ايو', 'انزين أباه', 'yes please' agree to our regOffer to register", ["ايو", "انزين أباه", "ايوه سجلني", "اكيد", "yes please", "إيوا", "تمام"].every((x) => !!agreesToSave(x, regOffer) && !!agreesToSave(x, ask2)));
     check("a question, a no, a thank you or another wish do not", ["كم سعرها؟", "لا شكرا", "مو الحين", "زين شكرا", "اريد فيلا", "اي شي عندكم", "واريد أشوف الفيلا"].every((x) => !agreesToSave(x, regOffer)) && !agreesToSave("ايو", "تبا أرسل لك صورها؟") && !agreesToSave("ايو", "عندنا شقة بـ 380 ريال. تبا معاينة؟"));
     const yes1 = await chat([regOffer], "ايو", [() => ({ text: ask2 })]), yesReq = (await db.select().from(requestsT).where(eq(requestsT.contactId, yes1.id)))[0];
-    check("their yes registers the search we offered, once, and says so", yesReq?.subtype === "Buy" && yesReq?.propertyType === "Apartment" && /سجلت طلبك/.test(yes1.t) && !/[؟?]/.test(yes1.t), JSON.stringify({ t: yes1.t, r: yesReq, g: yes1.guard }));
+    check("their yes registers the search we offered, once, and says so", yesReq?.subtype === "Buy" && yesReq?.propertyType === "Apartment" && /سجلت طلبك/.test(yes1.t) && !/أسجل/.test(yes1.t), JSON.stringify({ t: yes1.t, r: yesReq, g: yes1.guard }));
+    const yes2 = await chat([regOffer], "انزين أباه", [() => ({ text: `هذا الموجود عندنا الحين:\nشقة بـ 380 ريال\n${url("A1")}` })]);
+    check("a bare yes gets the confirmation, not the list of listings", /سجلت طلبك/.test(yes2.t) && !/380|http/.test(yes2.t) && (await reqs(yes2.id)) === 1, yes2.t);
     const cr = await chat([], "عندكم سجل تجاري؟", [() => ({ text: "سألت الفريق عن السجل التجاري وبرد عليك هني." })]);
     check("'do you have a commercial registration?' registers nothing", (await reqs(cr.id)) === 0 && !/سجلت طلبك/.test(cr.t), cr.t);
     // Does it answer? Checked with the facts, written once more if not.

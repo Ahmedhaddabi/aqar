@@ -134,6 +134,8 @@ Prices, links, viewing times, phone numbers and request numbers are never typed:
 Other numbers (rooms, size, cheques) you may write, exactly as the source has them. A sum of your own: add "calc":"220000/(1450*12)" with the numbers from the sources, and write its result.
 A place the customer names means the property whose own area it is. One that only lies in the same wilayat is another property somewhere else: speak of it only when they ask about the whole wilayat or nothing fits in the place itself, and say where it really is.
 They want to see one: look up its free times now and offer them, never "I'll check and come back". They offer a price: name the listed price, say you've passed their figure to the team ("team"), and don't ask for a figure they gave.
+The first line answers what they asked. A property's details only when they ask about it or they are the answer; never open with a property before the answer.
+What we don't have ([ALL]) is not offered to be looked for ("shall I find you flats for sale?"): offer to register their wish instead, once.
 Asked in general what we have: name every listing that fits what they said, none left out, each with its price and link.
 A property they name that is for sale only when they speak of rent (or the reverse): say which of the two it is, with its price, before offering anything else.
 A property that is only for some people (its "who" line) is named with that condition the first time you offer it.
@@ -187,14 +189,17 @@ const tidy = (lines: Line[], by: Map<string, Source>): Line[] => lines.map((l) =
   // added, and the reader then sees the line next to it.
   const own = sourcesOf({ ...l, t, s: named }, by), codes = [...new Set(own.map((x) => x.code).filter(Boolean))];
   const has = (x: Source, n: number) => numbersIn(`${x.text} ${x.value ?? ""}`).includes(n);
-  const more = codes.length === 1 && !l.calc ? numbersIn(t.replace(HOLE, " ").replace(/https?:\S+/g, " ").replace(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/g, " ")).filter((n) => !own.some((x) => has(x, n))).map((n) => [...by.values()].find((x) => x.code === codes[0] && x.id.startsWith(`${codes[0]}.`) && has(x, n))?.id).filter((x): x is string => !!x) : [];
+  const more = codes.length === 1 && !l.calc ? numbersIn(t.replace(/^\s*[\d٠-٩]{1,2}\s*[.)-]\s+/gm, " ").replace(HOLE, " ").replace(/https?:\S+/g, " ").replace(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/g, " ")).filter((n) => !own.some((x) => has(x, n))).map((n) => [...by.values()].find((x) => x.code === codes[0] && x.id.startsWith(`${codes[0]}.`) && has(x, n))?.id).filter((x): x is string => !!x) : [];
   return { ...l, t, s: [...new Set([...named, ...more])] };
 });
 const sourcesOf = (l: Line, by: Map<string, Source>) => [...new Set([...l.s, ...[...l.t.matchAll(HOLE)].map((m) => m[1])])].map((id) => by.get(id)).filter((x): x is Source => !!x);
 
 const DONE_WORDS = /(?<![\p{L}])(تم|حجزت|سجلت|سجّلت|غيرت|لغيت|ألغيت)(?![\p{L}])[^؟?]*$|\b(is|has been|have|i'?ve) (now )?(booked|registered|moved|cancelled|reserved)\b/iu;
 
-const NO_WORD = /(?<!(?:مثل|زي|حسب|كل|على)\s)(?:ما|مو|غير|مب)\s*(?:هو\s+|هي\s+|كان\s+)?(?:مذكور[ةه]?|يذكر|تذكر|ذاكر|ذكر)(?![\p{L}])|\b(?:not mentioned|isn'?t mentioned|aren'?t mentioned|doesn'?t (?:mention|say|state)|does not (?:mention|say|state))\b/iu;
+const NO_WORD = /(?<![\p{L}])ما عند(?:ي|نا)\s+(?:\S+\s+)?(?:مسافة|معلوم|تفاصيل|علم|فكرة|خبر)|(?<!(?:مثل|زي|حسب|كل|على)\s)(?:ما|مو|غير|مب)\s*(?:هو\s+|هي\s+|كان\s+)?(?:مذكور[ةه]?|يذكر|تذكر|ذاكر|ذكر)(?![\p{L}])|\b(?:not mentioned|isn'?t mentioned|aren'?t mentioned|doesn'?t (?:mention|say|state)|does not (?:mention|say|state))\b/iu;
+const OFFERS_ASK = /(?<![\p{L}])(?:أقدر|اقدر|تبا(?:ني)?|تبي(?:ني)?|تحب(?:ني)?|إذا تبا|اذا تبا)\s+(?:أ|ا)س[أا]ل(?:\s+لك)?\s+(?:ال)?فريق|\b(?:shall|should|can|could|would you like me to|want me to|I can)\s+(?:I\s+)?ask (?:the|our) team\b/iu;
+const MOMENT = /(?<![\p{L}])(?:[أا]عطني|عطني|انتظر(?:ني)?|ثواني|دقيق[ةه]|لحظ[ةه])\s+(?:\S+\s+)?(?:[أا]شوف|[أا]تأكد|[أا]شيك|و[أا]شوف|و[أا]رد)|\b(?:give me a (?:moment|minute|second)|one moment|let me check and)\b/iu;
+const DENIES = /(?<![\p{L}])(?:ما|لم)\s*(?:قد\s+)?(?:ذكرت|قلت|أذكر|اذكر|أقل|كتبت|ذكرنا|قلنا)\s*(?:لك|لكم)(?![\p{L}])|\b(?:I|we) (?:didn'?t|did not|never) (?:say|mention|tell|write)\b/iu;
 const HAS_NOT = /(?<![\p{L}])(?:ما فيها|ما فيه|ما بها|ما به|ما تحتوي)(?!\s*(?:شي\s+)?(?:مشكل|تلف|داعي|مانع))(?![\p{L}])|\b(?:doesn'?t|does not) have\b|\bhas no\b/iu;
 /** What code alone can see is wrong with a line; null when nothing is. */
 export function lineFault(l: Line, by: Map<string, Source>, /** tool results that succeeded in this turn */ okTools: Set<string>, customer: string): string | null {
@@ -210,6 +215,9 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (l.k === "fact" && !own.length) return "states something but names no source";
   if (l.k === "done" && !own.some((s) => okTools.has(s.id))) return "says something was done, but no tool did it in this turn: call the tool, or don't say it";
   if (l.k !== "done" && l.k !== "unknown" && l.k !== "team" && DONE_WORDS.test(typed) && !own.some((s) => okTools.has(s.id) || /^(B\d|T\d|R\d|YOU|TEAM|BOOKED|REQUEST|[A-Z]+-[^.]+\.(t|a)\d)/.test(s.id))) return "says something was booked, registered or changed: that is \"done\", with the tool result as its source";
+  if (OFFERS_ASK.test(typed)) return "offers to ask the team: don't offer, ask. Say it isn't mentioned and that you've asked them (kind \"unknown\" with its topic)";
+  if (MOMENT.test(typed)) return "tells them to wait while you look: look it up now with the tool, or leave the line out";
+  if (DENIES.test(typed)) return "denies what we wrote before: if it was wrong, say sorry for the mistake; else leave it out";
   if ((l.k === "unknown" || l.k === "team") && !l.topic) return `"${l.k}" needs its topic`;
   // Numbers: only what its own sources (or the customer) wrote, or a sum of those.
   // ("220 ألف" is 220,000, and the other way round.)
@@ -230,6 +238,7 @@ const CHECK = `You check a WhatsApp message a real-estate company in Oman is abo
 For each line decide "ok":
 - true when everything it says about a property, price, place, person, rule, time or service is said by ITS OWN sources, in any wording or language (a translation, a synonym, a plain consequence, a sum of their numbers).
 - false when it says something its sources do not say or that they contradict; when it compares two things (cheaper per metre, bigger, closer) and a figure of either is not in its sources; when it adds a reason, a judgement ("it suits you", "a good price", "quiet") or a promise nobody gave; when it turns "not mentioned" into "no", or "for women who study or work" into "for anyone"; when it mixes up two properties; when it says there is nothing of a kind or in a place (its area OR its wilayat) while the list of all our listings has one; when it hides a condition that changes the answer.
+- A yes or a no ("نعم", "لا", "you can", "you must") to their question needs a source that says that very yes or no. "No other flat than this one" is right when the one we have is already in the chat.
 - A line of kind "talk" (greeting, thanks, a question, an offer of photos, a viewing or registering a request) is true unless it slips in a fact. A question may name what was just talked about.
 - A line of kind "team" (passed on to the team) is true; the system passes it on.
 - A line of kind "unknown" (not mentioned, the team was asked) is false only when the PROPERTY'S FULL DATA or OUR RULES below do answer that very point. (How and when the team is asked is not your concern: the system does it.)
@@ -335,7 +344,7 @@ const ASKED: Record<"ar" | "en", (topic: string) => string> = {
 export function asMessage(lines: Line[], by: Map<string, Source>, before: string[], ask: string): string {
   const out: string[] = [], sent = before.join("\n"), last = before.at(-1) ?? "", wantsLink = /(رابط|لينك|الموقع|تفاصيل|link|url|website|details)/i.test(ask);
   const linkOf = (c: string) => by.get(`${c}.link`)?.value;
-  const codes = lines.map((l) => [...new Set(sourcesOf(l, by).filter((s) => /\.(what|price|rent|rooms|size|link|t\d+)$/.test(s.id)).map((s) => s.code!))]);
+  const codes = lines.map((l) => l.s.some((x) => /^R\d/.test(x)) ? [] : [...new Set(sourcesOf(l, by).filter((s) => /\.(what|price|rent|rooms|size|link|t\d+)$/.test(s.id)).map((s) => s.code!))]);
   const all = lines.map((l) => filled(l, by)).join("\n"), many = new Set(codes.flat()).size > 1;
   const added = new Set<string>();
   lines.forEach((l, i) => {
@@ -419,7 +428,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   const before = input.turns.filter((t) => t.role === "assistant").map((t) => t.content).join("\n");
   const unsaidWhom = (list: Line[]) => {
     const all = `${before}\n${list.map((l) => filled(l, by)).join("\n")}\n${customer}`;
-    return [...new Set(list.filter((l) => l.k === "fact" && new Set(sourcesOf(l, by).map((s) => s.code).filter(Boolean)).size === 1 && !list.some((x) => sourcesOf(x, by).some((s) => s.id.endsWith(".who") && sourcesOf(l, by).some((y) => y.code === s.code)))).flatMap((l) => sourcesOf(l, by).filter((s) => /\.(price|link|rooms|size|rent|what|t\d+)$/.test(s.id)).map((s) => s.code)))].filter((c): c is string => !!c && by.has(`${c}.who`) && !before.includes(by.get(`${c}.link`)?.value ?? "\u0000"))
+    return [...new Set(list.filter((l) => l.k === "fact" && !l.s.some((x) => /^R\d/.test(x)) && new Set(sourcesOf(l, by).map((s) => s.code).filter(Boolean)).size === 1 && !list.some((x) => sourcesOf(x, by).some((s) => s.id.endsWith(".who") && sourcesOf(l, by).some((y) => y.code === s.code)))).flatMap((l) => sourcesOf(l, by).filter((s) => /\.(price|link|rooms|size|rent|what|t\d+)$/.test(s.id)).map((s) => s.code)))].filter((c): c is string => !!c && by.has(`${c}.who`) && !before.includes(by.get(`${c}.link`)?.value ?? "\u0000"))
       .filter((c) => { const w = by.get(`${c}.who`)!.text; return WOMEN.test(w) ? !WOMEN.test(all) && !/(طالب[ةه]|موظف[ةه]|بنات|نساء|مستأجر[ةه]|student)/i.test(all) : !/(عوائل|عائل|عوايل|عايل|famil)/i.test(all)
         // ("How much is the flat in Mawaleh?" asks about one they know: the price is the answer.)
         && !((input.listings.find((l) => l.code === c)?.areaNames as string[] | undefined) ?? []).some((a) => input.latest.toLowerCase().includes(a.toLowerCase())); })

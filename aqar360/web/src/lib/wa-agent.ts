@@ -1488,7 +1488,7 @@ export const SELLER = /(عندي|لدي|عندنا)\s+(?:قطع[ةه]\s+)?(شق[
 /** The customer asks to view a place. */
 /** "ما اريد المعاينة", "غيرت رايي": they no longer want the viewing (never a reason to list new times). */
 const NO_VIEWING = /((?<![\p{L}])(ما|مو|لا|مش|ماني|مب)\s*(عاد\s*)?(ا?أ?بي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|احتاج|أحتاج|محتاج|ودي|نبا|نبي|نبغى)[^\n؟?،,]{0,12}(معاين|زيار|موعد|الحجز)|(?<![\p{L}])(بدون|بلا)\s*(معاين|زيار)|غي[ّ]?رت\s*(راي|رأي|فكر)|(ما|مو)\s*(بقدر|أقدر|اقدر|بجي|راح اجي|راح أجي)[^\n؟?]{0,15}(أجي|اجي|الموعد|المعاين|$)|(don'?t|do not|no longer|not) (want|need|going to come|interested in)[^\n?]{0,20}(viewing|visit|appointment)|changed my mind|can'?t (come|make it))/iu;
-const VIEWING_WORDS = /(معاين|زيار|موعد|(?<![\p{L}])[أان]زور(?![\p{L}]{4})|(ابا|ابي|أبي|أبا|ابغى|أبغى|اريد|أريد|ودي)\s+(اشوف|أشوف|اطالع|أطالع)(?!\s*(ال|لي\s+)?(صور|فيديو))|\b(viewing|visit|see it|see the(?!\s+(photo|pic|image|video))|view the(?!\s+(photo|pic|image|video))|appointment)\b)/iu;
+const VIEWING_WORDS = /(معاين|(?<![\p{L}])[أان]عاين|زيار|موعد|(?<![\p{L}])[أان]زور(?![\p{L}]{4})|(ابا|ابي|أبي|أبا|ابغى|أبغى|اريد|أريد|ودي)\s+(اشوف|أشوف|اطالع|أطالع)(?!\s*(ال|لي\s+)?(صور|فيديو))|\b(viewing|visit|see it|see the(?!\s+(photo|pic|image|video))|view the(?!\s+(photo|pic|image|video))|appointment)\b)/iu;
 /** "Are family visits allowed?" is a question about living there, not a wish to see the place. */
 const VISITORS = /(مسموح|مسموحة|ممنوع|يسمح|تسمح|عادي)[^\n؟?]{0,25}(زيار|يزور|تزور|ضيوف)|(زيار[ةه]|يزور\S*|تزور\S*)\s+(ال|لل)?([أا]هل|ضيوف|عايل[ةه]|عائل[ةه]|عوايل|صديق|ربع|[أا]قارب|[أا]م|[أا]ب)(?![\p{L}])|\bvisitors?\b|\bguests?\b|(family|friends?|parents|relatives|mother|father|brother|sister)('s)? visits?|visits?[^\n?]{0,20}(allowed|permitted)|\b(family|friends?|parents|mother|father|brother|sister|boyfriend|girlfriend)\b[^\n?]{0,12}\bvisit (me|her|him|us|there)\b/iu;
 const VIEWING_ASK = { test: (t: string) => VIEWING_WORDS.test(t) && !(VISITORS.test(t) && !/(معاين|موعد|viewing|appointment)/iu.test(t)) };
@@ -2304,6 +2304,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     return await runTool("save_request", { ...(places.length ? { area_ids: places } : {}), purpose: /(شراء|اشتري|أشتري|للبيع|buy|for sale)/i.test(said) ? "Buy" : "Rent", property_type: kinds.find(([re]) => re.test(said))?.[1] ?? "Other",
       customer_agreed: true, notes: said.slice(0, 500), budget_max: Number(LATIN(said).match(/(\d{2,7})\s*(ريال|ر\.ع|OMR|rial)/i)?.[1]) || undefined }, ctx).catch(() => null) as { ok?: boolean; request_number?: string } | null;
   };
+  const savedSay = () => (lang === "ar" ? "تم، سجلت طلبك عندنا، ونبلغك هني أول ما يتوفر شي يناسبك إن شاء الله.\nتامر على شي ثاني؟" : "Done, your request is registered; we'll tell you here as soon as something fits.\nAnything else I can help with?");
   /** What we offered to register, with what they said before when the offer itself doesn't name it. */
   const offeredSearch = () => { const o = ctx.agreedSave ?? "", before = turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" ");
     return /(شق|فيل|فلل|محل|غرف|[أا]رض|مكتب|flat|apartment|villa|shop|room|land|office)/i.test(o) && /(إيجار|ايجار|بيع|شراء|rent|sale|buy)/i.test(o) ? o : `${o} ${before}`; };
@@ -2636,7 +2637,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   // Named again on its own: in a long chat some models answer the message before. (Their words, never a source of facts.)
   const theirLatest = JSON.stringify((pending.length ? pending : since.length ? since : [lastIn]).map((m) => m.body).join("\n").slice(-600));
   const latestText = `\n\nANSWER THIS NOW (what the customer wrote since your last reply; everything before it is already answered, use it only as background): ${theirLatest}`;
-  const leftOutText = leftOut.length ? `\n\nNOT OURS TODAY: earlier in this chat we named ${leftOut.join(", ")}. We don't have ${leftOut.length > 1 ? "them" : "it"} now, so nothing about ${leftOut.length > 1 ? "them" : "it"} is known: never repeat it. If the customer asks, call property_details with that code, say what it returns, and offer what we do have.` : "";
+  const leftOutText = leftOut.length ? `\n\nNOT OURS TODAY: earlier in this chat we named ${leftOut.join(", ")}. We don't have ${leftOut.length > 1 ? "them" : "it"} now, so nothing about ${leftOut.length > 1 ? "them" : "it"} is known: never repeat it, and never deny that we wrote it: if they bring it up, say sorry, that was a mistake of ours. If the customer asks, call property_details with that code, say what it returns, and offer what we do have.` : "";
   const messages: ChatMessage[] = [{ role: "system", content: `${sys}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}${nearbyText ? `\n\n${nearbyText}` : ""}${notForText ? `\n\n${notForText}` : ""}${leftOutText}${latestText}` }, ...safeTurns];
   const send = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
   // Our own notes to the model are in English: each one repeats the customer's language, or the rewrite can come in the other one.
@@ -2675,8 +2676,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     // They want to see one listing, and it is clear which: its free times are read at once, so nobody waits a round for them.
     const seeOne = (() => {
       if (!VIEWING_ASK.test(latest) || mine.length || !functionsFor(s.mode)?.some((f) => f.function.name === "viewing_times")) return null;
-      const t = latest.toLowerCase(), kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])(ال)?${w}(?![\\p{L}])`, "iu").test(t))).map(([k]) => k);
-      const placed = catalog.list.filter((l) => t.includes(String(l.code).toLowerCase()) || [l.area, ...(l.areaNames ?? [])].some((n) => !!n && hasPlace(t, String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
+      const flat = (x: string) => x.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة(?![\p{L}])/gu, "ه"), t = flat(latest), kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])(ال)?${w}(?![\\p{L}])`, "iu").test(t))).map(([k]) => k);
+      const placed = catalog.list.filter((l) => t.includes(String(l.code).toLowerCase()) || [l.area, ...(l.areaNames ?? [])].some((n) => !!n && hasPlace(t, flat(String(n).replace(/\s*\(.*\)/, "")))));
       const fit = (placed.length ? placed : catalog.list).filter((l) => !kinds.length || kinds.some((k) => typeIs(l.type, k)));
       return placed.length || kinds.length ? (fit.length === 1 ? String(fit[0].code) : null) : ctx.chatFocus && catalog.list.some((l) => String(l.code).toUpperCase() === ctx.chatFocus) ? ctx.chatFocus : null;
     })();
@@ -2718,6 +2719,11 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const told = forWhatsApp(lang === "ar" && !SHE.test(ctx.convo ?? "") ? masculine(done.text) : done.text);
       return finish(fixWeekdays(greetingFirst(lang === "ar" ? omaniWords(chattyAr(told)) : told)));
     }
+  }
+  // Just a yes to being registered: done and said, nothing for the model to add.
+  if (v2 && ctx.agreedSave && !ctx.saved && agreesToSave(lastIn.body, ourLast) && lastIn.body.trim().split(/\s+/).length <= 4) {
+    const r = await saveFromChat(offeredSearch());
+    if (r?.ok) return finish(savedSay());
   }
   let text = "";
   // Text written here in code from the database (not by the model): the fact check leaves it alone.
@@ -3430,7 +3436,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const r = await saveFromChat(offeredSearch());
     if (r?.ok) {
       (ctx.guard ??= []).push(`agreed to be registered, saved in code ← ${text.slice(0, 120)}`);
-      const say = lang === "ar" ? "تم، سجلت طلبك عندنا، ونبلغك هني أول ما يتوفر شي يناسبك إن شاء الله." : "Done, your request is registered; we'll tell you here as soon as something fits.";
+      const say = savedSay().split("\n")[0];
       // (Something else in their latest message: that answer stays, under it.)
       text = agreesToSave(lastIn.body, ourLast) ? say : `${say}\n\n${text}`;
     }

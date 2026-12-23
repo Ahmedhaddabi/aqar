@@ -117,5 +117,8 @@ const J = (...lines: Partial<Line>[]) => JSON.stringify({ lines });
   check("no exact spot: the pin on the page is said to be the area only", !!map && /NOT the property/.test(map.text) && !map.value); }
 { const a = await reply("كم سعرها؟", { write: [J({ t: "شقة في الموالح بـ {AQ-1.price}", k: "fact", s: ["AQ-1.area", "AQ-1.who"] })] });
   check("a wrong field name of a listing rests on what it is: no second round", /200/.test(a.out?.text ?? "") && a.out?.guard.every((g) => !/does not exist/.test(g)), a.out); }
+{ const m = new Map(listingSources({ code: "AQ-8", type: "villa", purpose: "rent", priceOMR: 1500, area: "Bawshar", bedrooms: 4 }, "", "ar").map((x) => [x.id, x])), f = (t: string, k: "talk" | "fact" = "talk") => lineFault({ t, s: k === "fact" ? ["AQ-8.what"] : [], k }, m, new Set(), "");
+  check("offering to ask the team, 'wait a moment', denying our own words: refused", !!f("أقدر أسأل الفريق عن المسافة إذا تبا") && !!f("Shall I ask our team?") && !!f("أعطني لحظة أشوف المواعيد المتاحة") && !!f("ما ذكرت لك فيلا فيها قبل", "fact"));
+  check("...a normal offer or question is not", !f("تبا أشوف لك المواعيد؟") && !f("تامر على شي ثاني؟") && !f("تبا أسجل طلبك؟") && !f("سألت الفريق وبرد عليك هني")); }
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);
