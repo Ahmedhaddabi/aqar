@@ -526,6 +526,12 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       .groupBy(contacts.id).orderBy(desc(sql`max(${waMessages.id})`)).limit(many);
     const chats = await Promise.all(last.map(async (c) => ({ customer: c.name, phone: c.phone, messages: (await db.select().from(waMessages).where(and(eq(waMessages.contactId, c.id), notInArray(waMessages.status, ["draft", "discarded"])))
       .orderBy(desc(waMessages.id)).limit(many > 2 ? 4 : 8)).reverse().map((m) => ({ time: showDay(m.createdAt), from: m.direction === "in" ? "customer" : m.bot ? "agent" : "colleague", text: m.body.slice(0, 500), ...(m.status === "failed" ? { not_delivered: true } : {}) })) })));
+    // "احمد" is saved as "~Ahmed": the names of the latest chats, so the right one can be asked for again.
+    if (who && !chats.length && digits.length < 4) {
+      const names = await db.select({ name: contacts.name, phone: contacts.phone, at: sql<number>`max(${waMessages.id})` }).from(waMessages).innerJoin(contacts, eq(contacts.id, waMessages.contactId))
+        .where(and(eq(waMessages.direction, "in"), admins.length ? notInArray(contacts.phone, admins) : undefined, sql`${contacts.phone} not like '+96800%'`)).groupBy(contacts.id).orderBy(desc(sql`max(${waMessages.id})`)).limit(25);
+      return { chats: [], latest_customers: names.map((x) => ({ customer: x.name, phone: x.phone })), note: "No customer saved under exactly that name. If one of latest_customers is the same name in other letters (احمد = Ahmed), call customer_chats again with that name as written there; otherwise say it was not found." };
+    }
     return { chats, note: chats.length ? "Say what was asked and what was answered, in a few lines, exactly as written here." : who ? "No customer chat with that name or number." : "No customer has written yet." };
   }
   if (name === "recent_changes") {

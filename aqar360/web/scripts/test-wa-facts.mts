@@ -3,7 +3,7 @@ import { fixWeekdays, omaniWords } from "@/lib/text";
 import { listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
+import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -397,6 +397,13 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   check("Arabizi stays Arabic without English words", staysArabizi("mafi ghair hay?", "abi sha8a fi alkhoudh") && !staysArabizi("do you have photos", "abi sha8a fi alkhoudh") && !staysArabizi("mafi ghair hay?", "I want a flat"));
   check("... also after a message in Arabic letters, not when it is English", staysArabizi("feha mawaqef?", "السلام عليكم") && !staysArabizi("is it available", "السلام عليكم"));
   check("two English words after Arabizi do not change the language", staysArabizi("send photos", spokenBefore(["kam ijar el villa", "feha mawaqef", "send photos"])) && !staysArabizi("send photos", spokenBefore(["kam ijar el villa", "what is the price", "send photos"])) && !staysArabizi("send photos", "where is the villa") && !staysArabizi("english please", "wen makanha el villa"));
+  check("an Arabic closing line under an English reply goes, a name stays", inOneLanguage("AQ-1002: OMR 700 per month\nhttps://x.example/en/properties/AQ-1002\n\nتبا تفاصيل أكثر عن أي واحد منهن؟", "en").endsWith("AQ-1002") && inOneLanguage("The room is in Al Ula Building (بناية العُلا), Al Khoudh.", "en").includes("العُلا") && inOneLanguage("السعر 700 ر.ع\nتبا صور؟", "ar").includes("صور"));
+  const spots = [{ nameAr: "العذيبة", nameEn: "Al Azaiba", lat: 23.6, lng: 58.36 }, { nameAr: "صور", nameEn: "Sur", lat: 22.5, lng: 59.5 }, { nameAr: "غلا", nameEn: "Ghala", lat: 23.5, lng: 58.3 }, { nameAr: "الحيل", nameEn: "Al Hail", lat: null, lng: null }];
+  const spotted = (t: string) => areasNamed(t, spots).map((x) => x.nameEn).join();
+  check("places in a message are found however they are written, photos are not the town of Sur", spotted("ابغى شي قريب من شغلي في العذيبه") === "Al Azaiba" && spotted("near azaiba please") === "Al Azaiba" && spotted("ارسل لي صور الشقة") === "" && spotted("السعر غالي") === "" && spotted("مكتب في غلا") === "Ghala" && spotted("الحيل") === "", [spotted("ارسل لي صور الشقة"), spotted("مكتب في غلا"), spotted("ابغى شي قريب من شغلي في العذيبه")].join("|"));
+  const homes = [{ code: "AQ-1001", type: "Apartment", area: "الموالح", areaNames: ["الموالح"], priceOMR: 200 }] as Parameters<typeof crossCheck>[1];
+  check("'nearest to X' and a budget they named are no wrong place or price", !crossCheck("ما شي غرفة للشباب في حدود 175 ر.ع. أقرب وحدة للعذيبة هي شقة الموالح بـ 200 ر.ع، AQ-1001", homes, ["العذيبة", "الموالح"])
+    && !!crossCheck("الشقة AQ-1001 في العذيبة", homes, ["العذيبة", "الموالح"]) && !!crossCheck("الشقة AQ-1001 بـ 175 ر.ع", homes, ["العذيبة", "الموالح"]));
   check("a check cut off in the middle keeps its whole entries", readVerdict('{"unsupported":[{"n":2,"topic":"reason for price"},{"n":3,"top')?.unsupported.length === 1
     && readVerdict('{"unsupported":[],"answers":true}')?.unsupported.length === 0 && readVerdict('{"unsupported":[') === null && readVerdict("sorry") === null);
 

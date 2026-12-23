@@ -1595,6 +1595,17 @@ try {
     const [v1] = await db.select().from(properties).where(eq(properties.code, `${tag}-V1`));
     check("a time chosen for the flat never books the villa", !wrong.some((w) => w.propertyId === v1.id), JSON.stringify({ no, wrong: wrong.length }));
     if (wrong.length) await db.delete(activities).where(inArray(activities.id, wrong.map((w) => w.id)));
+    // "Which flat?" with two of them, answered with a day and an hour only: which one is still not said (23 December: the wrong villa was booked).
+    const p1 = await customerSays("+96890000300", "ابا اشوف الشقة");
+    made.contacts.push(p1.contactId);
+    await agentReply(p1.contactId, p1.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `أي شقة تقصد؟\n1. شقة أولى\n${siteUrl}/ar/properties/${tag}-A2\n2. شقة ثانية\n${siteUrl}/ar/properties/${tag}-A3` })]) });
+    for (const tools of [true, false]) {
+      const p2 = await customerSays("+96890000300", `زين يوم ${day} الساعة 11 الصبح`);
+      const o = await agentReply(p2.contactId, p2.messageId, { waitMs: 0, chat: fakeAi([() => (tools ? { tools: [{ name: "book_viewing", input: { code: `${tag}-A3`, time: slot.time, customer_agreed: true } }] } : { text: "أي شقة تقصد، الأولى ولا الثانية؟" }), () => ({ text: "أي شقة تقصد، الأولى ولا الثانية؟" })]) });
+      const got = await db.select().from(activities).where(and(eq(activities.contactId, p2.contactId), eq(activities.type, "viewing")));
+      check(`two flats offered and only a time chosen: nothing is booked (${tools ? "the AI tries" : "in code"})`, !got.length && /تقصد/.test(o.text ?? ""), JSON.stringify({ t: o.text, got: got.length, g: o.guard }));
+      if (got.length) await db.delete(activities).where(inArray(activities.id, got.map((w) => w.id)));
+    }
   }
   {
     // 12 December: the admin wrote "Test" and the customer was told "pets are not allowed".

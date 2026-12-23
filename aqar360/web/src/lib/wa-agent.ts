@@ -294,6 +294,14 @@ function namedInChat(convo: string, row: { p: { code: string }; a: { nameAr: str
     return [base, bare, bare.split(/\s+/)[0]].filter((x) => x.length >= 4); };
   return c.includes(row.p.code.toLowerCase()) || [row.a?.nameAr, row.a?.nameEn].some((n) => !!n && forms(n).some((f) => hasPlace(c, f)));
 }
+/** The areas of ours with a point on the map that a text names, in the order people write them ("azaiba", "العذيبه"). */
+export function areasNamed<A extends { nameAr: string | null; nameEn: string | null; lat: number | null; lng: number | null }>(text: string, list: A[]): A[] {
+  const flat = (x: string) => x.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه"), t = flat(text);
+  const forms = (n: string) => { const base = flat(n).replace(/\s*\(.*\)/, "").trim(), bare = base.replace(/^(al|as|ad)[- ]|^ال/, ""); return [base, ...(bare.length >= 4 ? [bare] : [])]; };
+  return list.filter((a) => a.lat != null && a.lng != null && [a.nameAr, a.nameEn].some((n) => !!n
+    // (صور is also "photos", غلا "dearness": a place only after "in", "from" or "near".)
+    && (COMMON_WORD_PLACES.has(n) ? new RegExp(`(?<![\\p{L}])(في|عن|من|in|from|near)\\s+${flat(n)}(?!\\p{L})(?!\\s+ال)`, "u").test(t) : forms(n).some((f) => f.length >= 3 && hasPlace(t, f)))));
+}
 async function findListing(code: unknown, ctx?: Pick<Ctx, "lastAsk">) {
   if (typeof code !== "string" || !code.trim()) return null;
   const [row] = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
@@ -681,13 +689,18 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     }
     // The times we listed were for one property (or several): a booking for another one, that the customer did not name, is a mix-up.
     if (ctx.v2 && ctx.theySaid && !ctx.bookingInCode && !moveTo) {
-      const up = (t: string) => new Set((t.match(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/gi) ?? []).map((x) => x.toUpperCase()));
+      const up = (t: string) => new Set([...(t.match(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/gi) ?? []), ...[...t.matchAll(/\/properties\/([\w-]+)/g)].map((m) => m[1])].map((x) => x.toUpperCase()));
       const mine = row.p.code.toUpperCase(), latest = ctx.theySaid.slice(0, 2).join(" ").toLowerCase();
       const about = up(ctx.weSaid ?? "");
       if (!about.size && ctx.chatFocus) about.add(ctx.chatFocus);
       const kindSaid = (KIND_ASK[String(row.p.kind ?? "").toLowerCase()] ?? []).some((w) => latest.includes(w));
       const areaSaid = [row.a?.nameAr, row.a?.nameEn].some((n) => !!n && hasPlace(latest, n.replace(/\s*\(.*\)/, "").toLowerCase()));
-      const picked = up(latest).has(mine) || kindSaid || areaSaid || /(الأول|الاول|أول|اول|ثاني|ثالث|رابع|آخر|اخر|first|second|third|last)/i.test(latest);
+      // "The villa" is no choice while the two we showed are both villas, unless they said which (to rent, to buy).
+      const sameKind = kindSaid && !areaSaid && about.size > 1 ? (await db.select({ purpose: properties.purpose }).from(properties)
+        .where(and(inArray(sql`upper(${properties.code})`, [...about]), eq(properties.kind, row.p.kind ?? "")))) : [];
+      const RENT_SAID = /(للإيجار|للايجار|إيجار|ايجار|استأجر|[اأ]جار|\brent)/i, SALE_SAID = /(للبيع|بيع|شراء|[اأ]شتري|\b(sale|buy))/i;
+      const purposeSaid = RENT_SAID.test(latest) !== SALE_SAID.test(latest) && sameKind.filter((x) => (RENT_SAID.test(latest) ? /rent/i : /sale/i).test(x.purpose)).length === 1;
+      const picked = up(latest).has(mine) || (kindSaid && (sameKind.length < 2 || purposeSaid)) || areaSaid || /(الأول|الاول|أول|اول|ثاني|ثالث|رابع|آخر|اخر|first|second|third|last)/i.test(latest);
       if (about.size && !picked && (!about.has(mine) || about.size > 1)) {
         return { ok: false, error: `Not booked: the chat is about ${[...about].join(", ")}, and the customer has not said the viewing is for ${row.p.code}. Ask which property they want to see (name each by type and area with its link). Never say it is booked.` };
       }
@@ -1223,13 +1236,20 @@ const PROPERTY_TALK = /(شق[ةه]|شقق|فيل[اه]|فل[ةه]|فلل|غرف|
 const UNHEARD = "🎤 [voice note that could not be understood: kindly ask them to send it again or type it]";
 
 /** WhatsApp formatting: markdown links become "text: link", **bold** becomes *bold*, headings lose their #. */
+/** An English reply that ends with "تبا تفاصيل أكثر؟": that line goes, the reply is in one language. (Names inside an English line stay.) */
+export const inOneLanguage = (text: string, lang: "ar" | "en") => {
+  const ar = (x: string) => (x.match(/[\u0600-\u06FF]/g) ?? []).length, en = (x: string) => (x.replace(/https?:\S+/g, "").match(/[A-Za-z]/g) ?? []).length;
+  if (lang !== "en" || !ar(text)) return text;
+  const kept = text.split("\n").filter((x) => !(ar(x) >= 6 && en(x) < 3 && !/https?:/.test(x))).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  return en(kept) >= 8 ? kept : text;
+};
 export const forWhatsApp = (t: string) => t
   .replace(/\[([^\]]{1,80})\]\((https?:\/\/[^\s)]+)\)/g, (_, label: string, url: string) => (label.trim() === url ? url : `${label.trim()}: ${url}`))
   // Plain, human text: no bold markers, headings or "---" lines (people do not text like documents).
   .replace(/\*\*([^*\n]+)\*\*/g, "$1").replace(/__([^_\n]+)__/g, "$1").replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s.,:!?)]|$)/gm, "$1$2").replace(/^#{1,6}\s+/gm, "")
   .replace(/^[ \t]*(-{3,}|_{3,}|\*{3,})[ \t]*$/gm, "").replace(/^[ \t]*[*•]\s+/gm, "- ")
   // A line that is only a stage note in brackets ("(Team notified — reply pending!)") is not for the customer.
-  .replace(/^[ \t]*\([^()\n]{3,140}\)[ \t]*$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  .replace(/^[ \t]*\([^()\n]{3,140}\)[ \t]*$/gm, "").replace(/^[ \t]+(?=\p{L})/gmu, "").replace(/\n{3,}/g, "\n\n").trim();
 
 /** A reply saying a viewing is booked or confirmed. */
 const SAYS_BOOKED = /((?<![\p{L}])تم\s*(حجز|تسجيل|تأكيد|تحديد|تثبيت)\s*(موعد|المعاينة|الزيارة|زيارة|الحجز)|(?<![\p{L}])تم\s*الحجز|(?<![\p{L}])[وف]?(حجزت|حجزنا|ثبتنا|ثبّتنا|ثبت|أكدنا|اكدنا|سجلنا|سجلت)\s*(لك\s*)?(ال)?(موعد|معاين|زيار|حجز)|حجزت\s*لك|حجزنا\s*لك|حجزتلك|موعدك\s*(مؤكد|محجوز|يوم|الساعة|باكر|بكرة)|الموعد\s*(محجوز|مؤكد|تأكد)|\b(I've|we've|I have|we have)\s+(now\s+|just\s+)?(booked|scheduled|confirmed)\b|\bbooked (it|your|a|the|you)\b|booking confirmed)/iu;
@@ -1360,6 +1380,8 @@ function purposeByPlace(text: string, listings: ListingFacts[], places: string[]
   for (const sent of text.split(/(?<=[.!؟?\n])\s*/)) {
     const rent = /(للإيجار|للايجار|إيجار|ايجار|for rent|to rent)/i.test(sent), sale = /(للبيع|بيع|for sale|to buy)/i.test(sent);
     if (rent === sale || /(ما (عندنا|في|شي)|مافي|لا يوجد|nothing|don'?t have|no )/i.test(sent)) continue;
+    // ("Shall I register your request for a flat for sale in Al Mawaleh?" offers no listing.)
+    if (/[؟?]\s*$/.test(sent) || /(?<![\p{L}])(طلب|[أن]سجل|تسجيل)|\b(register|request)/iu.test(sent)) continue;
     // About the customer's own property ("to sell your house in Seeb, fill this form"), not our listings.
     if (/((?<![\p{L}])(تبيع|تبا تبيع|تبي تبيع|تأجر|تأجّر|تؤجر|تاجر)(?![\p{L}])|(بيت|عقار|شقت|فيلت|محل|ارض|أرض)(ك|كم)(?![\p{L}])|\byour (own )?(house|home|property|villa|flat|apartment|shop|land)\b|\b(sell|rent out|list) your\b)/iu.test(sent)) continue;
     const kind = KINDS.find(([re]) => re.test(sent))?.[1];
@@ -1373,7 +1395,7 @@ function purposeByPlace(text: string, listings: ListingFacts[], places: string[]
   return null;
 }
 
-function crossCheck(reply: string, listings: ListingFacts[], places: string[], tools = ""): string | null {
+export function crossCheck(reply: string, listings: ListingFacts[], places: string[], tools = ""): string | null {
   const text = LATIN(reply);
   { const wrong = purposeByPlace(text, listings, places); if (wrong) return wrong; }
   // Blocks: blank-line or numbered sections; a section naming several listings is split into its lines.
@@ -1408,9 +1430,12 @@ function crossCheck(reply: string, listings: ListingFacts[], places: string[], t
     if (introPlaces.length && !introPlaces.some((p) => inArea(l, p)) && !placesIn(b).length) return `${l.code} is not in ${introPlaces[0]}`;
     // ("ولا شي شقة في الغبرة. الشقة الوحيدة في الموالح…": a place named only to say we have nothing there places nothing.)
     const offered = b.split(/\n|(?<=[.!؟?،,])\s+/).filter((sen) => !/(ما شي|ماشي|ولا شي|ما عندنا|ما في(?![\p{L}])|لا يوجد|لا توجد|\bno\b|don't have|do not have|nothing)/iu.test(sen) || ONLY.test(sen)).join("\n");
-    for (const p of placesIn(offered)) if (!inArea(l, p) && !places.some((q) => q !== p && q.includes(p) && inArea(l, q))) return `${l.code} placed in ${p}`;
+    // ("The nearest to Al Azaiba is the flat in Al Mawaleh", "14 km from Al Azaiba" put nothing in Al Azaiba.)
+    const sited = offered.split(/\n|(?<=[.!؟?،,])\s+/).filter((sen) => !/([أا]قرب|قريب|[يت]بعد|بعيد|كيلو|(?<![\p{L}])كم(?![\p{L}])|\bkm\b|\baway\b|\bnear(est|by)?\b|\bclose(st)?\b|\bfar\b)/iu.test(sen)).join("\n");
+    for (const p of placesIn(sited)) if (!inArea(l, p) && !places.some((q) => q !== p && q.includes(p) && inArea(l, q))) return `${l.code} placed in ${p}`;
     const prices = [l.priceOMR, l.alsoForRentOMR, (l as { pricePerSqm?: number | null }).pricePerSqm].filter((x): x is number => typeof x === "number").map((x) => String(Math.round(x * 1000) / 1000));
-    for (const x of b.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial|RO\b)/gi)) {
+    // ("Nothing for young men at 175. The nearest is the flat at 200": 175 is no price of the flat.)
+    for (const x of offered.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial|RO\b)/gi)) {
       const n = x[1].replace(/[,٬]/g, "").replace(/\.0+$/, "");
       // (Its own text may give more: "yearly rent OMR 17,400" on a villa for sale.)
       if (prices.length && !prices.includes(n) && !new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}(?![\\d])`).test(LATIN(l.about ?? "").replace(/[,٬](?=\d{3})/g, ""))) return `${l.code} price ${x[1]}`;
@@ -2102,7 +2127,7 @@ They ask for photos or details of "the flat / the kitchen" and no property was n
 Not mentioned is not "none": never "there is no deposit / no lift" when the data only does not say; say it isn't mentioned and ask_team, once, not both.
 Never guess why something went wrong (nobody answered, someone did not come): say sorry, and pass it on.
 Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
-Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool gave the distance.
+Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool or a DISTANCES line gave the distance.
 Address the customer in the masculine/neutral form (تبا، قول لي) unless they say they are a woman; never switch to feminine forms on your own.
 Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby". Give a map link only where exactLocation is a link.${plans.length ? `
 
@@ -2123,6 +2148,20 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       return near?.length ? `NEARBY ${p.code}: ${JSON.stringify(near.map((n) => ({ type: n.cat, name: (lang === "ar" ? n.nameAr || n.name : n.name || n.nameAr) ?? null, distanceM: r0(metres(p.lat!, p.lng!, n.lat, n.lng)) })).sort((x, y) => x.distanceM - y.distanceM).slice(0, 8))}` : "";
     }));
     nearbyText = found.filter(Boolean).join("\n");
+    // "Something near my work in Al Azaiba", "how far is it?": every listing's distance from the places they name, worked out here.
+    const spoken = (ctx.theySaid ?? []).join("\n").toLowerCase();
+    const named = areasNamed(spoken, await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas)).slice(0, 2);
+    if (named.length) {
+      const all = await db.select({ code: properties.code, lat: properties.lat, lng: properties.lng, exact: properties.showExactLocation, areaId: properties.areaId, aLat: areas.lat, aLng: areas.lng })
+        .from(properties).leftJoin(areas, eq(properties.areaId, areas.id)).where(and(...listed())).limit(30);
+      for (const n of named) {
+        // (A listing whose exact place is not shared is measured from its area.)
+        const far = all.map((p) => { const lat = p.exact && p.lat != null ? p.lat : p.aLat, lng = p.exact && p.lng != null ? p.lng : p.aLng;
+          return lat == null || lng == null || p.areaId === n.id ? null : { code: p.code, distanceKm: Math.max(1, Math.round(metres(n.lat!, n.lng!, lat, lng) / 1000)) }; })
+          .filter((x): x is { code: string; distanceKm: number } => !!x).sort((x, y) => x.distanceKm - y.distanceKm);
+        if (far.length) nearbyText += `${nearbyText ? "\n" : ""}DISTANCES from ${(lang === "ar" ? n.nameAr : n.nameEn) ?? n.nameAr}, straight line, nearest first (say "about N km in a straight line"; for a home near their work or school offer homes only, nearest first): ${JSON.stringify(far)}`;
+      }
+    }
   }
   let history = rows, leftOut: string[] = [];
   const customerWords = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" ");
@@ -2609,7 +2648,12 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
           && (!kind || typeIs(l.type, kind)));
         return hits.length === 1 ? hits[0].code : undefined;
       };
-      const code = catalog.list.filter((x) => lastOurs.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code).at(-1)
+      // Two listings in our message ("the villa for rent or the one for sale?") and "Saturday at 10": which one is not said, so
+      // nothing is booked in code; the model's question stands (a viewing of the wrong villa was booked, 2026-12-23).
+      const inOurs = catalog.list.filter((x) => lastOurs.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code);
+      const theirs = catalog.list.filter((x) => userRecent.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code);
+      const unclear = new Set(inOurs).size > 1 && new Set(theirs).size !== 1 && !byPlace(ctx.lastAsk ?? "") && !byPlace(userRecent);
+      const code = unclear ? undefined : (new Set(inOurs).size > 1 ? theirs.at(-1) ?? byPlace(ctx.lastAsk ?? "") ?? byPlace(userRecent) : inOurs.at(-1))
         ?? catalog.list.filter((x) => userRecent.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code).at(-1)
         ?? byPlace(lastOurs) ?? byPlace(userRecent)
         // The list of times named no listing: it is the one listing the chat was about just before.
@@ -3092,7 +3136,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const MISSING = /(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t (mention|say)|isn'?t (mentioned|listed))/i;
     // (Two homes compared, "this one doesn't mention a pool, that one has one": right as it is.)
     const hasForOne = good && bare.split(/\n|(?<=[.!؟?،,])\s+/).some((x) => amenity[1].test(x) && !MISSING.test(x));
-    const saysMissing = MISSING.test(bare) && !hasForOne;
+    // ("How many parking places?": the listing has parking but gives no number, so "the number isn't mentioned" is right.)
+    const noNumber = good && !!line && /(?<![\p{L}])كم(?![\p{L}])|\bhow many\b/iu.test(ctx.lastAsk ?? "") && !/\d/.test(LATIN(line));
+    const saysMissing = MISSING.test(bare) && !hasForOne && !noNumber;
     // Their message was about more than the feature ("anything at 150 with water and electricity?") and the reply deals with it:
     // the feature is added under it, never put in its place.
     const claimsIt = amenity[1].test(bare);
@@ -3794,7 +3840,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if (lang === "en" && /^\s*تم\s*[—–،,.!-]*\s*[A-Za-z]/.test(text)) text = text.replace(/^\s*تم\s*[—–،,.!-]*\s*/, "").replace(/^[a-z]/, (c) => c.toUpperCase());
   // (The mark on a shortened listing text is for the model, with the half sentence before it.)
   text = text.replace(/[^\n•.]*…?\s*\(more in property_details\)/g, "").trim();
-  text = fixWeekdays(greetingFirst(omaniWords(forWhatsApp(text))));
+  text = inOneLanguage(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(text)))), lang);
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
   return finish(text);
