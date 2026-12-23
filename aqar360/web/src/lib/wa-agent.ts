@@ -32,7 +32,7 @@ import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
 import { aboutPlans, availabilityReply, declinesMarketing, greets, justTalks, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
 import { repeatsReply } from "./wa-agent-repeat";
-import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, dropServices, hello, helloOnce, gather, ignoreThat, MANNER_RULES, moreComes, noManner, nonAnswer, replyFrom, saidSoFar, spokenRule, talkStart } from "./wa-agent-truth";
+import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, dropServices, hello, helloOnce, gather, ignoreThat, MANNER_RULES, moreComes, noManner, nonAnswer, photosAsLinks, photosOnPage, replyFrom, saidSoFar, spokenRule, talkStart } from "./wa-agent-truth";
 import { type Listing, sourcedReply } from "./wa-sourced";
 import { plansText, publicPlans } from "./plans";
 import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords, chattyAr } from "./text";
@@ -276,7 +276,7 @@ const URDU = /[ٹڈڑںے]|(?<![\p{L}])(ہے|ہیں|کیا|کے|میں)(?![\p{L}
 const functionsFor = (mode: BotMode) => (mode === "auto" ? FUNCTIONS : FUNCTIONS.filter((f) => !BOOKING.has(f.function.name)));
 
 type Photo = { url: string; caption?: string };
-type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: string | null; contact: typeof contacts.$inferSelect; asked?: boolean; askedQ?: { id: number; summary: string };
+type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; /** management wants photos to go as the link to the page */ asLink?: (code: string, kind: string) => boolean; linkOnly?: Set<string>; handedOver: string | null; contact: typeof contacts.$inferSelect; asked?: boolean; askedQ?: { id: number; summary: string };
   /** What really happened in this turn (tools that succeeded), to catch a reply that claims more. */
   /** The customer picked a line of our list ("٣", "the first one"): that time is booked in code, not by the model. */
   pickInCode?: boolean;
@@ -702,6 +702,10 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
       .slice(0, Math.min(num(input.count) ?? 4, 4, room));
     take.forEach((ph, i) => ctx.photos.push({ url: ph.url,
       caption: `${row.p.code}${(ctx.lang === "ar" ? ph.captionAr : ph.captionEn) ? ` · ${ctx.lang === "ar" ? ph.captionAr : ph.captionEn}` : ""}${i === 0 ? `\n${link(row.p.code, ctx.lang)}` : ""}` }));
+    if (ctx.asLink?.(row.p.code, row.p.kind ?? "")) {
+      (ctx.linkOnly ??= new Set()).add(row.p.code);
+      return { ok: true, photos_on_its_page: all.length, link: link(row.p.code, ctx.lang), note: "Management's rule: photos go as the link only, no images are attached. Say in a few words that its photos are all on this page, and give the link." };
+    }
     return { ok: true, queued: take.length, totalPhotos: all.length };
   }
 
@@ -2274,10 +2278,13 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // ("mafi ghair hay?" after "abi sha8a": Arabic in Latin letters stays Arabic until they write real English.)
   const lang = languageAsked(latest) ?? (staysArabizi(latest, spokenBefore(withWords)) ? "ar" : languageOf((latest.match(/\p{L}/gu) ?? []).length >= 6 ? latest : withWords.slice(-2).join(" ") || " "));
   if (state.language !== lang) await savePrefs(contactId, {}, lang);
-  const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [], lastAsk: lastIn.body.replace(/^🎤\s*/, "") };
+  const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [], lastAsk: lastIn.body.replace(/^🎤\s*/, ""), asLink: (code, kind) => photosAsLinks(s.adminRules, code, kind) };
   /** Sends the finished reply, keeps it as a draft for staff, or (dry run) only returns it. */
   const phone = contact.phone;
   const finish = async (written: string): Promise<AgentResult> => {
+    // Photos go as the link when management said so: the images stay here, whichever part of the code picked them.
+    const codeOf = (ph: Photo) => (ph.caption ?? "").split(/[ ·\n]/)[0], pages = [...new Set(ctx.photos.map(codeOf))].filter((c) => ctx.linkOnly?.has(c));
+    if (pages.length) { ctx.photos = ctx.photos.filter((ph) => !pages.includes(codeOf(ph))); written = photosOnPage(written, lang, pages.map((c) => link(c, lang))); }
     const text = helloOnce(noManner(written.replaceAll(ANSWERED, "")).trim(), since.map((m) => m.body).join("\n") || lastIn.body);
     if (ctx.guard?.length && !deps.dryRun) console.warn(`wa agent guard (contact ${contactId}):`, ctx.guard.join(" | ").slice(0, 900));
     if (deps.dryRun) return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, tools: ctx.used, reason: ctx.handedOver ?? undefined, guard: ctx.guard };

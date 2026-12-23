@@ -438,6 +438,11 @@ try {
     check("control: rules saved at the same moment are all kept", (await botSettings()).adminRules.split("\n").length === 4, (await botSettings()).adminRules);
     // The greeting they taught, corrected, said hello again and tried, all in this chat.
     const last = () => sent[sent.length - 1].text ?? "", greet = 'دائماً اللي يكلمك أو يقول لك "سلام عليك"، قول له: "وعليكم السلام كيف ممكن أقدر أساعدك بطريقة ودية"';
+    // "Photos as links only" (three times on 23 December they went out all the same): no image leaves, the link does.
+    await setBot({ waBotAdminRules: "إذا طلب العميل الفيديو أو الصور، لا ترسلهم كصور، أرسل الروابط فقط." });
+    await setPaused(first.contactId, false, null);
+    const pic = await customerSays(phone, "ارسل لي صور الشقة في الخوض"), picOut = await agentReply(first.contactId, pic.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: "هذي صور الشقة 👇" })]) });
+    check("photos as links only: the link goes, no image", picOut.status === "sent" && picOut.photos === 0 && new RegExp(`/properties/${tag}-A1`).test(picOut.text ?? "") && !/هذي صور/.test(picOut.text ?? ""), JSON.stringify(picOut));
     await setBot({ waBotAdminRules: `خليك لطيف في ردك في جميع الردود\n${greet}` });
     await say("سلام عليكم", [talk]);
     const hello1 = last();

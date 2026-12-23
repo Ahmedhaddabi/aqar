@@ -294,3 +294,49 @@ export function bookedAs(reply: string, at: Date): "ok" | "missing" | "wrong" {
   });
   return fits ? "ok" : "wrong";
 }
+
+const PHOTOS = /(?<![\p{L}])(?:ال|لل|ب|بال)?صور(?:[ةه]|هم|ها|ه)?(?![\p{L}])|\b(?:photos?|pictures?|images?|pics?)\b/iu, KINDS: [RegExp, RegExp][] = [[/شق[ةه]|شقق|\b(?:flat|apartment)s?\b/iu, /apartment|flat/i], [/فيل[اه]|فل[ةه]|فلل|\bvillas?\b/iu, /villa/i], [/(?<![\p{L}])(?:ال)?غرف[ةه]?(?![\p{L}])|\brooms?\b/iu, /room/i], [/محل|\bshops?\b/iu, /shop|commercial/i]];
+/**
+ * "لا ترسلهم كصور، أرسل الروابط فقط": management wants photos to go as the link to the listing's page. Asked three times on
+ * 23 December while the photos kept going out, so it is done in code. The last line that speaks of it counts; a line about one
+ * property or one kind counts for that one only.
+ */
+export function photosAsLinks(rules: string, code = "", kind = ""): boolean {
+  let on = false;
+  for (const l of rules.split("\n")) {
+    if (!PHOTOS.test(l)) continue;
+    const codes = l.match(/\bAQ-\d+\b/gi), kinds = KINDS.filter(([k]) => k.test(l));
+    if (codes ? !codes.some((c) => c.toUpperCase() === code.toUpperCase()) : kinds.length > 0 && !kinds.some(([, k]) => k.test(kind))) continue;
+    // ("Don't send photos before they ask", "unless they ask": when, not how.)
+    if (/(?<![\p{L}])(?:[إا]لا (?:[إا]ذا|لما|لو)|قبل (?:ما|لا|[أا]ن)|(?:[إا]ذا|لو) ما طلب|بدون ما يطلب|من غير ما يطلب|لين|حتى)(?![\p{L}])|\b(?:unless|until|before|without being asked)\b/iu.test(l)) continue;
+    const links = /(?<![\p{L}])(?:ال|بال|ك)?(?:روابط|رابط|لينك|لنك)(?![\p{L}])|\blinks?\b/iu.test(l);
+    if (/(?<![\p{L}])(?:لا|ما|مب|مو|ممنوع)\s+(?:[\p{L}]+\s+)?(?:ت|ي|ن|[إا])?(?:رسل|رسال|طرش|بعث|عطي)[\p{L}]*|\b(?:do not|don'?t|never|no)\b[^\n.]{0,25}\b(?:send|photos?|pictures?|images?)\b/iu.test(l) || (links && /(?<![\p{L}])(?:فقط|بس|بدل)(?![\p{L}])|\b(?:only|just|instead)\b/iu.test(l))) on = true;
+    else if (/(?<![\p{L}])(?:[أا]|ت|ي)?(?:رسل|طرش|عطي)[\p{L}]*|\bsend\b/iu.test(l)) on = false;
+  }
+  return on;
+}
+/** A reply that would have gone with photos, when they go as the link to the page: it says where they are, once, with the link. */
+export function photosOnPage(text: string, lang: "ar" | "en", pages: string[]): string {
+  const HERE = /(?:هذي|هذه|هاي|ذيلا|تفضل)\s*(?:بعض\s*)?(?:ال)?صور|(?:أرسلت|ارسلت|طرشت|برسل|بأرسل|بارسل)\s*(?:لك\s*)?(?:ال)?صور|\bhere (?:are|is) (?:the |some |a few |more )?(?:photos?|pictures?|pics?)|(?:sending|i'?ve sent|sent) (?:you )?(?:the |some )?(?:photos?|pictures?)/iu;
+  const url = (l: string) => pages.find((p) => l.trim() === p), ends = (l: string) => /[؟?]\s*$/.test(l);
+  let what = "";
+  const kept = text.split("\n").flatMap((l) => {
+    if (!HERE.test(l)) return [l];
+    what ||= (/صور\s+(ال[^\n👇👆:،.(0-9٠-٩]{2,40}?)\s*(?:مرة ثانية|مره ثانيه|كلها)?\s*(?=[👇👆:،.(]|$)/u.exec(l)?.[1] ?? /(?:photos?|pictures?) of (the [^\n👇👆:,.(\d]{2,40}?)\s*(?=[👇👆:,.(]|$)/iu.exec(l)?.[1] ?? "").trim();
+    // (Only the part that hands the photos over goes; what else the line says stays.)
+    const rest = l.split(/(?<=[.!؟?👇👆])\s*/u).filter((x) => x.trim() && !HERE.test(x)).join(" ").trim();
+    return rest && /\p{L}/u.test(rest) ? [rest] : [];
+  });
+  const said = kept.some((l) => (/صور/.test(l) && /(رابط|صفح)/.test(l)) || (/\b(photos?|pictures?)\b/i.test(l) && /\b(page|link)\b/i.test(l)));
+  const has = pages.filter((p) => kept.some((l) => l.includes(p)));
+  if (said && has.length === pages.length) return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  const facts = kept.some((l) => /\p{L}/u.test(l.replace(/https?:\S+/g, "")) && !ends(l) && l.replace(/https?:\S+/g, "").trim().length > 25);
+  const name = what || (lang === "ar" ? "العقار" : pages.length > 1 ? "each one" : "the property");
+  const same = facts && has.length === pages.length;
+  const line = lang === "ar" ? (same ? "والصور كلها في نفس الرابط 👆" : pages.length > 1 ? "الصور كلها في هذي الروابط 👇" : `صور ${name} كلها في هذا الرابط 👇`)
+    : same ? "All the photos are on the same page 👆" : pages.length > 1 ? "All the photos are on these pages 👇" : `All the photos of ${name} are on this page 👇`;
+  const body = same ? kept : kept.filter((l) => !url(l)), left = same ? [] : pages.filter((p) => !body.some((l) => l.includes(p)));
+  while (body.length && !body.at(-1)!.trim()) body.pop();
+  const ask = body.length && ends(body.at(-1)!) ? [body.pop()!] : [];
+  return [body.join("\n").trim(), [line, ...left].join("\n"), ...ask].filter(Boolean).join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
+}

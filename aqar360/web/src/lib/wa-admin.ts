@@ -2,7 +2,7 @@
 // assistant changes how the customer agent talks (instructions and the never-say list), moves or cancels viewings, closes
 // times for booking and switches the agent on or off. Only the number saved as the admin's (Admin → WhatsApp → Agent
 // settings) reaches this. The fixed safety rules in code are never changed from here.
-import { and, asc, desc, eq, gte, ilike, inArray, isNull, like, lt, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, isNull, like, lt, ne, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { activities, agentQuestions, areas, chatUsage, contacts, images, marketListings, matches, OPEN_STATUSES, properties, propertyViews, requests, settings, waMessages, wilayats } from "@/db/schema";
@@ -354,6 +354,12 @@ export const farMove = (p: { code: string; lat: number | null; lng: number | nul
   const m = movedMetres(p, to);
   return m != null && m > 5_000 && p.showExactLocation ? `Nothing was changed yet: the link is ${(m / 1000).toFixed(1)} km away from where ${p.code} is on the map now. Name the listing, say how far it is, and ask if this really is its new place on the map. After a yes, call this again with admin_confirmed true.` : null;
 };
+/** Our other listings at the same spot (the same building), so none is forgotten when a building's place is corrected. */
+export async function sameSpot(id: number, spots: { lat: number | null; lng: number | null }[]) {
+  const rows = await db.select().from(properties).where(and(ne(properties.id, id), ne(properties.status, "hidden")));
+  const near = rows.filter((x) => x.lat != null && x.lng != null && spots.some((s) => s.lat != null && s.lng != null && movedMetres(x, [s.lat, s.lng])! < 120));
+  return near.length ? { also_at_this_spot: near.slice(0, 6).map((x) => `${x.code}: ${x.title}`.slice(0, 160)), if_the_building_was_meant: "These are ours too, in the same place. When the admin spoke of the building, not of one listing, call set_listing_location for each of them now, then tell what was done for all." } : {};
+}
 /** The place on the map the admin sent, read from their own link (never a point the model writes). */
 export async function placeSent(said: string, fetcher?: AdminCtx["fetcher"]): Promise<{ point: [number, number] } | { error: string }> {
   const link = mapLinksIn(said)[0];
@@ -624,13 +630,13 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       const [lat, lng] = place.point, from = movedMetres(p, place.point);
       if (farMove(p, place.point) && input.admin_confirmed !== true) return { error: farMove(p, place.point) };
       const now = { map_link_now: `https://www.google.com/maps?q=${lat},${lng}`, page: `${siteUrl}/${ctx.lang ?? "ar"}/properties/${encodeURIComponent(p.code)}` };
-      if (from != null && from < 5 && p.showExactLocation) return { ok: true, already_there: true, code, ...now, note: "It is at this very place already, so nothing changed. Say that and give the map link." };
+      if (from != null && from < 5 && p.showExactLocation) return { ok: true, already_there: true, code, ...now, ...(await sameSpot(p.id, [p, { lat, lng }])), note: "It is at this very place already, so nothing changed. Say that and give the map link." };
       const set = { lat, lng, showExactLocation: true };
       await db.update(properties).set({ ...set, updatedAt: new Date() }).where(eq(properties.id, p.id));
       await matchSupply({ propertyIds: [p.id] });
       await refreshSite();
       await auditChange("wa_admin_listing_location", "property", p.id, p, set);
-      return { ok: true, code, ...(from != null ? { moved_metres: from } : {}), ...now, note: "Tell the admin it is changed and give map_link_now so they can check it." };
+      return { ok: true, code, ...(from != null ? { moved_metres: from } : {}), ...now, ...(await sameSpot(p.id, [p, { lat, lng }])), note: "Tell the admin it is changed and give map_link_now so they can check it." };
     }
     if (name === "edit_listing") {
       const int = (v: unknown) => (Number.isInteger(v) && Number(v) >= 0 && Number(v) < 200 ? Number(v) : undefined);
@@ -795,7 +801,9 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const last = found.filter((c, k) => found.findIndex((x) => x.phone === c.phone) === k).slice(0, many);
     const idsOf = (phone: string | null) => found.filter((x) => x.phone === phone).map((x) => x.id);
     const chats = await Promise.all(last.map(async (c) => ({ customer: c.name, phone: c.phone, messages: (await db.select().from(waMessages).where(and(inArray(waMessages.contactId, idsOf(c.phone)), notInArray(waMessages.status, ["draft", "discarded"])))
-      .orderBy(desc(waMessages.id)).limit(many > 2 ? 4 : 8)).reverse().map((m) => ({ time: showDay(m.createdAt), from: m.direction === "in" ? "customer" : m.bot ? "agent" : "colleague", text: m.body.slice(0, 500), ...(m.status === "failed" ? { not_delivered: true } : {}) })) })));
+      .orderBy(desc(waMessages.id)).limit(40)).reverse().map((m) => ({ time: showDay(m.createdAt), from: m.direction === "in" ? "customer" : m.bot ? "agent" : "colleague", text: m.body.slice(0, 500), ...(m.direction === "out" && m.media.length ? { photos_sent: m.media.length } : {}), ...(m.status === "failed" ? { not_delivered: true } : {}) }))
+      // (Each photo is a message of its own: counted on the reply they went with, so "why did you send photos?" sees them.)
+      .reduce<{ time: string; from: string; text: string; photos_sent?: number; not_delivered?: boolean }[]>((all, m) => { const prev = all.at(-1); if (!m.text.trim() && m.photos_sent && prev && prev.from === m.from) prev.photos_sent = (prev.photos_sent ?? 0) + m.photos_sent; else all.push(m); return all; }, []).slice(many > 2 ? -4 : -8) })));
     // "احمد" is saved as "~Ahmed": the names of the latest chats, so the right one can be asked for again.
     if (who && !chats.length && digits.length < 4) {
       const names = await db.select({ name: contacts.name, phone: contacts.phone, at: sql<number>`max(${waMessages.id})` }).from(waMessages).innerJoin(contacts, eq(contacts.id, waMessages.contactId))

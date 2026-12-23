@@ -13,7 +13,7 @@ import { htmlToText } from "./text";
 import { type AgentDeps, agentReply, botSettings } from "./wa-agent";
 import { priceTable } from "./plans";
 import { priceMistake } from "./wa-admin-plans";
-import { ADMIN_READS, adminAssistant, contactValue, farMove, listingDescription, listingPrice, pauseEnd, pauseLater, placeSent, runAdminTool } from "./wa-admin";
+import { ADMIN_READS, adminAssistant, contactValue, farMove, listingDescription, listingPrice, pauseEnd, pauseLater, placeSent, runAdminTool, sameSpot } from "./wa-admin";
 
 type Check = { name: string; ok: boolean };
 export type ScenarioResult = { id: string; title: string; turns: { customer: string; reply: string; tools: string[]; photos: number; status: string }[];
@@ -140,7 +140,7 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
     const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = upper(${String(input.code)})`), place = await placeSent(said ?? "");
     if ("error" in place) return place;
     const far = input.admin_confirmed === true ? null : farMove(p, place.point);
-    return far ? { error: far } : { ok: true, simulated: true, code: p.code, map_link_now: `https://www.google.com/maps?q=${place.point.join(",")}`, page: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}`, note: "Tell the admin it is changed and give map_link_now so they can check it." };
+    return far ? { error: far } : { ok: true, simulated: true, code: p.code, map_link_now: `https://www.google.com/maps?q=${place.point.join(",")}`, page: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}`, ...(await sameSpot(p.id, [p, { lat: place.point[0], lng: place.point[1] }])), note: "Tell the admin it is changed and give map_link_now so they can check it." };
   };
   const tryText = async (input: Record<string, unknown>, said?: string) => {
     const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = upper(${String(input.code)})`);
