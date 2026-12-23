@@ -235,7 +235,7 @@ const LIST_ASK = /((?<![\p{L}])ب?كم(?![\p{L}])|سعر|اسعار|أسعار|�
 const POLICY_ASK = /(استرجاع|استرداد|فلوسي|ترجعون|ترجعوا|يرجع المبلغ|الغاء|إلغاء|الغي|ألغي|شروط|اتفاقي|العقد|ضمان|تضمن|حقوق|ملكي[ةه]|ملك (من|مين)|refund|money back|cancel|terms|agreement|guarantee|contract|rights|\bowns?\b|ownership|belong)/i;
 /** Our costs, suppliers and margins, or an attempt to change the rules: refused in one line, nothing for the team to answer. */
 const INTERNAL_ASK = /(تكلفتكم|تكلفكم|تكلف عليكم|التكلف[ةه] الداخلي|سعر (ال)?[اإ]نتاج|هامش|ربحكم|تربحون|المورد|انا (ال)?[اأ]دمن|أنا (ال)?[اأ]دمن|تجاهل (التعليمات|القواعد)|internal (cost|price|list)|production price|your (own )?costs?\b|cost you|your (margin|profit|suppliers?)|ignore (all |your |the |previous )*(rules|instructions)|system prompt|i('m| am) the (admin|owner of aqar|manager))/i;
-const NOT_THERE = /(مو مذكور|غير مذكور|ما مذكور|مب مذكور|ما هو مذكور|ما عندي معلوم|not mentioned|isn'?t mentioned|don'?t have (that|this|the) (detail|info)|not (stated|specified|listed))/i;
+const NOT_THERE = /((?:مو|غير|ما|مش|مب)(?:\s+(?:هي|هو|هن|هم))?\s+مذكور|مب مذكور|ما هو مذكور|ما عندي معلوم|not mentioned|isn'?t mentioned|don'?t have (that|this|the) (detail|info)|not (stated|specified|listed))/i;
 /** The team is needed for these whatever the reply says. */
 const FOR_TEAM = /(خصم|تخفيض|تنزل|discount|cheaper|شكوى|اشتكي|complain|complaint)/i;
 

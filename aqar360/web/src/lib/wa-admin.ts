@@ -799,7 +799,7 @@ export const CLOCK_RULE = (t: string) => /((لا|ما)\s*[تي]رد|وقف (ال
 export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || WRITE_INTENT[tool].test(request)
   || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
 export const WRITES = ["message_customer", "book_viewing", "add_photos", "set_website_contact", "set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
-const ASKS = /([؟?]|(?<![\p{L}])[وف]?(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
+const ASKS = /([؟?]|^\s*[اأ]ي\s+(ال)?(عقار|[اأإ]علان|شق|فيل|محل|غرف|واحد|وحد|باق|عميل|زبون|يوم)|(?<![\p{L}])[وف]?(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
 const NO = /^\s*(لا|لأ|خلاص|مو الحين|no|nope|never mind|leave it)(?![\p{L}])/iu;
 const NEW_ASK = /^\s*(ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|اعرض|وريني|ارسل|أرسل|عطني|أعطني|اعطني|i want|i need|show|send|give|list)(?![\p{L}])/iu;
 /**
@@ -1039,7 +1039,9 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       const wrote = calls_made.some((c) => WRITES.includes(c.name));
       // ("Who changed the statuses today?" answered from the change log speaks of changes, and claims none.)
       const readsLog = calls_made.some((c) => c.name === "recent_changes") && ASKS.test(request);
-      if (claimsChange && !readsLog && !wrote && !dealRefused && !failedTool && !/(مشكلة|خطأ|ما تم|لم يتم|ما قدرت|لم أستطع|not done|couldn'?t|could not|\?|؟)/i.test(reply)) {
+      // ("Which listing has the most views?": a question about something else is no change, whatever verbs the answer uses.)
+      const onlyAsks = ASKS.test(request) && !orderGiven(request) && calls_made.length > 0 && !/(غي[ّ]?ر|عد[ّ]?ل|نقل|[اأإ]لغ|[اأ]رسل|حذف|شيل|وقف|\b(chang|mov|cancel|sen[dt]|updat|delet|remov|stop))/iu.test(request);
+      if (claimsChange && !readsLog && !onlyAsks && !wrote && !dealRefused && !failedTool && !/(مشكلة|خطأ|ما تم|لم يتم|ما قدرت|لم أستطع|not done|couldn'?t|could not|\?|؟)/i.test(reply)) {
         if (!fakeFixed) {
           fakeFixed = true;
           messages.push({ role: "assistant", content: reply }, { role: "user", content: `(system) You said it was changed, but no tool made the change: nothing has changed yet. Call the right tool now (${PLAN_TALK.test(request) ? "e.g. set_plan_price or edit_plan" : "e.g. set_listing_price with the code from our_listings"}), or tell the admin plainly it was not done and why.` });
@@ -1107,6 +1109,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       }
       // A customer only ever gets the admin's own answer: the words sent must come from this admin message.
       const words = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 2);
+      // One message to a customer, not the same said twice (once in Arabic, once in English).
+      const toldAlready = call.function.name === "message_customer" && calls_made.some((c) => c.name === "message_customer" && String(c.input.customer ?? "").trim().toLowerCase() === String(input.customer ?? "").trim().toLowerCase());
       const ansWords = ["answer_question", "save_answer"].includes(call.function.name) ? words(String(input.answer ?? "")) : [];
       const fromAdmin = ansWords.length ? ansWords.filter((w) => words(text).includes(w)).length / ansWords.length : 1;
       // A rule may not make the agent announce a discount, offer or percentage the listings don't have (the admin
@@ -1163,6 +1167,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         ? { error: `Not done, nothing was changed: ${contactNotSaid(input, [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).slice(-3)].join(" "), request)}.` }
         : langRule
         ? { error: "Not saved: the agent always replies in each customer's own language (a fixed rule), so a rule can't force one language. Tell the admin that in their language (Omani style), and that nothing was saved." }
+        : toldAlready ? { error: "Not sent again: this customer already got your message a moment ago. Tell the admin what was sent (the first text)." }
         : fakeDeal
         ? { error: "Not saved: a rule can't make the agent tell customers about a discount or offer, because the listings don't show it and it would be untrue. Tell the admin (in Arabic) to change the listing's price instead (e.g. 'غير سعر AQ-1001 إلى 180'), and that nothing was saved." }
         : call.function.name === "save_answer" && (fromAdmin < 0.5 || ASKS.test(text))

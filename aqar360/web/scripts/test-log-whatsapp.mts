@@ -108,6 +108,12 @@ try {
   {
     const before = mark, no = await says("خبر سالم ان الشقة نزل سعرها", { name: "message_customer", input: { customer: "Salim", text: "الشقة صارت بـ 150 ريال" } });
     check("a message to a customer never carries a number the admin did not write", !no.rows.length && mark === before, no);
+    let k = 0;
+    const twice = await says("خبر سالم ان الشقة موجودة", null, { chat: async () => ({ choices: [{ finish_reason: "stop", message: k++ < 2 ? { content: null, tool_calls: [{ id: `t${k}`, type: "function", function: { name: "message_customer", arguments: JSON.stringify({ customer: "Salim", text: k === 1 ? "الشقة موجودة" : "The flat is here" }) } }] } : { content: "تم، خبرت سالم." } }] }) as ChatResponse });
+    check("the same news is not sent to a customer twice, in two languages", twice.rows.length === 1, twice);
+    let q = 0;
+    const asks = await says("اي عقار عليه اكثر مشاهدات", null, { chat: async () => ({ choices: [{ finish_reason: "stop", message: q++ === 0 ? { content: null, tool_calls: [{ id: "v1", type: "function", function: { name: "our_listings", arguments: "{}" } }] } : { content: "أكثر واحد عليه مشاهدات المحل، والباقي ما فتحت صفحتهم من يوم نشرت." } }] }) as ChatResponse });
+    check("a question answered from the listings is never turned into 'nothing was changed'", /المحل/.test(String((asks.result as { reply?: string }).reply ?? "")), asks.result);
   }
   await change("انقل معاينة سالم إلى الساعة 5 العصر", { name: "move_viewing", input: { viewing_id: visit.id, new_time: `${day} 17:00` } }, (r) => r.some((x) => x.lines.length === 1 && x.lines[0].from !== x.lines[0].to) && text(r, "Salim"));
   {

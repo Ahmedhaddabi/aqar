@@ -999,7 +999,7 @@ export function sentencesOf(reply: string) {
 /** The whole word the customer used for a feature ("electricity", "الكهرباء"), without "ال". */
 const askWord = (ask: string, re: RegExp) => (ask.match(new RegExp(`[\\p{L}-]*(?:${re.source})[\\p{L}-]*`, "iu"))?.[0] ?? "").replace(/^ال/, "");
 /** "The listing doesn't mention it" (an honest unknown, never a claim). */
-const NOT_MENTIONED = /(مو مذكور|غير مذكور|ما مذكور|مش مذكور|ما يذكر|ما تذكر|لا يذكر|ما ذكر|not mentioned|doesn't (say|mention|state)|does not (say|mention|state)|isn't (stated|listed|mentioned|specified)|not (specified|stated)|unspecified|غير محدد|مو محدد|ما محدد)/i;
+const NOT_MENTIONED = /((?:مو|غير|ما|مش|مب)(?:\s+(?:هي|هو|هن|هم))?\s+مذكور|ما يذكر|ما تذكر|لا يذكر|ما ذكر|not mentioned|doesn't (say|mention|state)|does not (say|mention|state)|isn't (stated|listed|mentioned|specified)|not (specified|stated)|unspecified|غير محدد|مو محدد|ما محدد)/i;
 /** Lower case, Latin digits, no Arabic diacritics/tatweel, alef/ya/ta-marbuta forms unified, no thousands commas. */
 const normFact = (t: string) => LATIN(t).toLowerCase().replace(/[\u064B-\u065F\u0640]/g, "").replace(/[إأآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
   .replace(/(\d),(?=\d{3})/g, "$1").replace(/\*+/g, "");
@@ -1204,6 +1204,8 @@ const ASKS_TEAM = (t: string) => (PROMISES_TEAM.test(t) && /(الفريق|فري
 const HANDS_OVER = /(أحولك|احولك|بحولك|نحولك|حولتك|حوّلتك|حولنا المحادثة|حوّلنا المحادثة|بيتواصل معك (موظف|زميل)|يكلمك (موظف|زميل)|(transfer|connect|pass)(ring)? you to|a colleague will (reply|contact|call))/i;
 /** The customer asks for a person. */
 // ("هي موظفة" / "انا موظف" describes who will live there: a bare "موظف" asks for a person only as the whole message.)
+/** The reply expects an answer from the customer, or says we are here. */
+export const KEEPS_TALKING = /[؟?]|(?<![\p{L}])(قول لي|خبرني|عطني|[اأ]نا (معك|هني|هنا|موجود))(?![\p{L}])|\b(tell me|let me know|i'?m here)\b/iu;
 const WANTS_HUMAN = /(ابي|أبي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|ودي|ممكن|خلني|كلمني|بغيت)\s*(اكلم|أكلم|احاكي|أحاكي|اتكلم مع|أتكلم مع|اتواصل مع|أتواصل مع)?\s*(مع\s+)?(موظف|شخص|انسان|إنسان|بشر|احد من الفريق|أحد من الفريق|مسؤول|المسؤول|المدير)(?![ةاه\p{L}])|\b(talk|speak|chat) (to|with) (a |an )?(human|person|agent|someone|staff|real)|\bhuman (agent|please)\b|^\s*(موظف|موظفة|المسؤول|المدير|شخص حقيقي|real person|human)\s*[؟?!.]*\s*$|(?<![\p{L}])(شخص حقيقي|real person)(?![\p{L}])/iu;
 /** An offer to register ("if you like, we can register your request"), not a claim that it is done. */
 const OFFERS_SAVE = /((إذا|اذا|لو)\s*(تبا|تبي|تبغى|تبغي|حاب|تريد)|تبا\s*(أ|ا|ن)سجل|تبي\s*(أ|ا|ن)سجل|would you like|if you('d)? like|want me to|shall I)/i;
@@ -1657,7 +1659,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     if (/[؟?]\s*$/.test(part.trim())) continue;
     const m = part.match(/(?:قريب[ةه]?\s*(?:من|ل)|بالقرب من|جنب|near(?: to)?\b|close to|next to|minutes from)\s*([^.،,\n]{3,30})/i);
     const mark = m && NEARBY.find(([re]) => re.test(m[1]));
-    if (mark && !mark[1].test(backed) && !/(ما يذكر|مو مذكور|غير مذكور|not (mentioned|say|listed))[^.،,]{0,12}$/i.test(part.slice(0, m!.index))
+    if (mark && !mark[1].test(backed) && !/(ما يذكر|(?:مو|غير|ما|مش|مب)(?:\s+(?:هي|هو|هن|هم))?\s+مذكور|not (mentioned|say|listed))[^.،,]{0,12}$/i.test(part.slice(0, m!.index))
       // ("I can't confirm whether it is near an Indian school" claims nothing.)
       && !/((ما|مو)\s+(أقدر|اقدر|نقدر|عندي|عندنا|أعرف|اعرف|أدري|ادري|ندري|متأكد)|(?<![\p{L}])(إذا|اذا)(?![\p{L}])|سأل(ت|نا)|\b(whether|can'?t (say|confirm|tell)|don'?t (know|have)|not sure|asked)\b)[^.\n]{0,60}$/iu.test(part.slice(0, m!.index))) return `near ${m![1].trim()}`;
   }
@@ -1769,7 +1771,7 @@ const GUESS = /(احتمال\s*(كبير|وارد)?\s*(يكون|انه|إنه|أ
 /** Features and what the rent includes: only known from a tool (description, property_details), never assumed. */
 const AMENITY = /(كهرب|مياه|الماء|ماء\s|انترنت|إنترنت|واي\s?فاي|wifi|wi-fi|مسبح|حمام سباحة|حديق[ةه]|موقف|مواقف|باركنق|مصعد|جيم|نادي|تكييف|مكيف|مكيفات|غاز|بلكون|شرف[ةه]|غرف[ةه] خادم|خادمة|electricity|utilities|\bwater\b|internet|\bpool\b|garden|parking|elevator|\blift\b|\bgym\b|air[- ]?con|\bAC\b|balcony|maid)/i;
 /** "That's not in the listing / I'll ask" framing: an amenity named only to say we don't know it. */
-const UNKNOWN_FRAME = /(ما عند(ي|نا) (تفاصيل|معلوم)|مو مذكور|غير مذكور|ما مذكور|مش مذكور|ما في معلوم|أسأل|اسأل|سألت|أتأكد|اتأكد|بتأكد|الفريق|فريق|not (in the (listing|ad|details)|listed|mentioned|stated)|don't have (that|details|info)|I'll (ask|check)|asked the|team)/i;
+const UNKNOWN_FRAME = /(ما عند(ي|نا) (تفاصيل|معلوم)|(?:مو|غير|ما|مش|مب)(?:\s+(?:هي|هو|هن|هم))?\s+مذكور|ما في معلوم|أسأل|اسأل|سألت|أتأكد|اتأكد|بتأكد|الفريق|فريق|not (in the (listing|ad|details)|listed|mentioned|stated)|don't have (that|details|info)|I'll (ask|check)|asked the|team)/i;
 const LOCATION_ASK = /(وين|موقع|لوكيشن|لوكيشين|location|where|map|خريط)/i;
 const NEAR_TALK = /(قريب[ةه]?\s+(?:من|على|ع)(?![\p{L}])(?!\s*(?:ال)?(?:ميزاني|سعر|طلب|مواصفات|اللي|هالسعر|هالميزاني|\d))|بجانب|جنب\s|بالقرب|مقابل(?!\s*(?:رسوم|مبلغ|إضاف|اضاف|زياد))|دقائق\s+(من|عن)|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|\bnear(by)?\b(?! your (budget|price))|next to|walking distance|minutes? (from|away)|close to(?! (your|the|this|that) (budget|price|amount|range))|opposite)/iu;
 /** Named landmarks (a street, a mall, a hypermarket): never fine without property_details, even next to "nearest listings". */
@@ -3277,9 +3279,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const denied = bare.replace(/\s/g, "").length < text.replace(/https?:\S+/g, "").replace(/\s/g, "").length;
     const what = l ? (lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`) : "";
     // (Also when the reply says the listing doesn't mention it, though it does.)
-    const MISSING = /(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t (mention|say)|isn'?t (mentioned|listed))/i;
+    const MISSING = /((?:مو|غير|ما|مش|مب)(?:\s+(?:هي|هو|هن|هم))?\s+مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t (mention|say)|isn'?t (mentioned|listed))/i;
     // (Two homes compared, "this one doesn't mention a pool, that one has one": right as it is.)
-    const hasForOne = good && bare.split(/\n|(?<=[.!؟?،,])\s+/).some((x) => amenity[1].test(x) && !MISSING.test(x));
+    const hasForOne = bare.split(/\n|(?<=[.!؟?،,])\s+/).some((x) => amenity[1].test(x) && !MISSING.test(x));
     // ("How many parking places?": the listing has parking but gives no number, so "the number isn't mentioned" is right.)
     const noNumber = good && !!line && /(?<![\p{L}])كم(?![\p{L}])|\bhow many\b/iu.test(ctx.lastAsk ?? "") && !/\d/.test(LATIN(line));
     const saysMissing = MISSING.test(bare) && !hasForOne && !noNumber;
@@ -3301,9 +3303,13 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       ctx.photos = [];
       (ctx.guard ??= []).push(`answered from the listing's own line ← ${text.slice(0, 120)}`);
       const maybe = /(يمكن|ممكن|بالإمكان|مقابل|عند الطلب|غير|بدون|لا يوجد|can be|optional|on request|not|without)/i.test(line);
-      text = lang === "ar" ? `${maybe ? "" : "نعم، "}مذكور في إعلان ${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `${maybe ? "The" : "Yes, the"} listing for ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
+      // (What else they asked in the same message and the listing doesn't mention is still answered.)
+      const rest = [...new Set(AMENITY_SYN.filter(([a, src]) => a.test(ctx.lastAsk ?? "") && !src.test(amAbout)).map(([a]) => featureName(askWord(ctx.lastAsk ?? "", a), lang)))];
+      if (rest.length && !ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code, summary: `سؤال العميل عن ${l.code}: ${rest.join("، ")} (مو مذكور في الإعلان؛ أُرسل تلقائيًا).` }, ctx).catch(() => null);
+      text = rest.length ? (lang === "ar" ? `مذكور في إعلان ${what}: ${line}\nوما يذكر شي عن ${rest.join(" و")}، فسألت الفريق وبرد عليك هني.\n${l.link}` : `The listing for ${what} says: ${line}\nIt doesn't mention ${rest.join(" or ")}, so I've asked the team and will reply here.\n${l.link}`)
+        : lang === "ar" ? `${maybe ? "" : "نعم، "}مذكور في إعلان ${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `${maybe ? "The" : "Yes, the"} listing for ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
     } else if (l && !line && !saysMissing && !(good && ASKS_TEAM(bare)) && (amenity[1].test(bare) || !ASKS_TEAM(bare))
-      && !/(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t mention|isn'?t (mentioned|listed))/i.test(bare)) {
+      && !/((?:مو|غير|ما|مش|مب)(?:\s+(?:هي|هو|هن|هم))?\s+مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t mention|isn'?t (mentioned|listed))/i.test(bare)) {
       // Said it has (or hasn't) a pool, garden, lift... though its listing says nothing: either way that is made up.
       // (Or left the question unanswered: the customer still gets "not mentioned, asked the team".)
       ctx.photos = [];
@@ -3342,7 +3348,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const words: string[] = [];
       for (const [askRe, srcRe] of missing) {
         const before = text;
-        text = text.split("\n").map((line) => line.split(/(?<=[.!؟?;])\s+/).filter((x) => /\/properties\//.test(x) || NONE_SUCH.test(x) || /(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t mention|isn'?t (mentioned|listed)|not in the listing|سألت|أسأل|اسأل|ask(ed)? the team)/i.test(x) || !(srcRe.test(x) || askRe.test(x))).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+        text = text.split("\n").map((line) => line.split(/(?<=[.!؟?;])\s+/).filter((x) => /\/properties\//.test(x) || NONE_SUCH.test(x) || /((?:مو|غير|ما|مش|مب)(?:\s+(?:هي|هو|هن|هم))?\s+مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t mention|isn'?t (mentioned|listed)|not in the listing|سألت|أسأل|اسأل|ask(ed)? the team)/i.test(x) || !(srcRe.test(x) || askRe.test(x))).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
         if (text !== before) words.push(askWord(ctx.lastAsk ?? "", askRe));
       }
       // Once one was invented, every feature asked that the listing doesn't mention is named in the note.
@@ -3593,7 +3599,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const onlyDeposit = (ctx.lastAsk ?? "").replace(DEPOSIT, "").replace(/(كم|قديش|شكثر|how much|what'?s|is|the|ال)/gi, "").replace(/[^\p{L}]/gu, "").length < 6;
       const ref = shown[0] ?? catalog.list.find((l) => lastOurs.toUpperCase().includes(String(l.code).toUpperCase()));
       // (Already says it isn't stated: only "the team was asked" is missing.)
-      const saidMissing = /(ما مذكور|مو مذكور|غير مذكور|ما يذكر|not (mentioned|stated|listed)|doesn'?t (mention|state)|isn'?t (mentioned|stated))/i.test(kept) && /(تأمين|تامين|deposit)/i.test(kept);
+      const saidMissing = /(ما مذكور|(?:مو|غير|ما|مش|مب)(?:\s+(?:هي|هو|هن|هم))?\s+مذكور|ما يذكر|not (mentioned|stated|listed)|doesn'?t (mention|state)|isn'?t (mentioned|stated))/i.test(kept) && /(تأمين|تامين|deposit)/i.test(kept);
       if (saidMissing && !onlyDeposit) text = ASKS_TEAM(kept) ? kept : `${kept}\n\n${lang === "ar" ? "وسألت الفريق عن التأمين وبيردون عليك هني إن شاء الله." : "I've asked the team about the deposit and they'll reply here."}`;
       else text = good && ASKS_TEAM(text) && kept.replace(/\s/g, "") === text.replace(/\s/g, "") ? text : onlyDeposit ? `${line}${ref ? `\n${ref.link}` : ""}` : kept ? `${kept.replace(/\n{3,}/g, "\n\n")}\n\n${line}` : line;
     }
@@ -3645,6 +3651,13 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if (text && !ctx.handedOver && !ctx.used?.includes("ask_team") && PROMISES_TEAM.test(text)) {
     await runTool("ask_team", { question: lastIn.body.replace(/^🎤\s*/, "").slice(0, 1000),
       summary: `سؤال العميل (أُرسل تلقائيًا لأن المساعد وعد بالرجوع للفريق). رد المساعد: ${text.slice(0, 400)}` }, ctx).catch((e) => console.error("auto ask_team failed:", (e as Error).message));
+  }
+  // Handed over on the model's own idea while the reply goes on talking ("what are you looking for?", "I'm here"): the team is
+  // told, but the agent stays, or the customer answers into silence. Only a wish for a person, or a reply that ends it, pauses.
+  if (v2 && ctx.handedOver && ctx.used?.includes("handover") && KEEPS_TALKING.test(text) && !WANTS_HUMAN.test(ctx.lastAsk ?? "") && !HANDS_OVER.test(text)) {
+    await tellStaff(ctx, "wa_handover", `${contact.name} may need a person: ${ctx.handedOver}`.slice(0, 200), `wa_hand:${lastIn.id}`);
+    (ctx.guard ??= []).push("team told, agent stays in the chat");
+    ctx.handedOver = null;
   }
   if (ctx.handedOver) {
     await setPaused(contactId, true, ctx.handedOver);
