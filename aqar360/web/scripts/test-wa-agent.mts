@@ -119,7 +119,7 @@ try {
 
   // ---- Arabic conversation: preferences, search, photos -----------------------------------------------------------
   const phone = `+9689${String(Date.now()).slice(-7)}`;
-  const first = await customerSays(phone, "هلا، أبي شقة للإيجار في الخوض بحدود 400 ريال، غرفتين", "سالم");
+  const first = await customerSays(phone, "هلا، أبي شقة للإيجار في الخوض بحدود 400 ريال، غرفتين، ومع الصور لو سمحت", "سالم");
   made.contacts.push(first.contactId);
   check("webhook hands the new message to the agent", !!first.contactId && !!first.messageId);
   // A message Meta retried hours later (e.g. while the webhook was refusing it) is saved but not answered again.
@@ -254,7 +254,7 @@ try {
 
   // ---- Staff-approve mode -------------------------------------------------------------------------------------------
   await setBot({ waBotMode: "approve" });
-  const d = await customerSays(phone, "Any villas for sale in Qurum?");
+  const d = await customerSays(phone, "Any villas for sale in Qurum? Send photos please");
   const sentBefore = sent.length;
   const r5 = await agentReply(first.contactId, d.messageId, { waitMs: 0, chat: fakeAi([
     () => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1`, count: 2 } }] }),
@@ -1184,7 +1184,7 @@ try {
     check(`'${said}': a photography service, not listing photos — the marketing form, no photos`, !(shOut.photos ?? 0) && /market-my-property/.test(shOut.text ?? "") && !/هذي صور/.test(shOut.text ?? ""), `${shOut.photos} ${shOut.text}`);
   }
   {
-    const po = await customerSays("+96890000188", `ابا ${tag}-A1`);
+    const po = await customerSays("+96890000188", `ابا ${tag}-A1 مع صورها`);
     made.contacts.push(po.contactId);
     const poOut = await agentReply(po.contactId, po.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: `الشقة بـ 380 ريال بالشهر.\nhttp://localhost:3000/ar/properties/${tag}-A1\n\nتبا تشوف صورها؟ أو تبا تحدد موعد معاينة؟` })]) });
     const pt = poOut.text ?? "";
@@ -1563,6 +1563,67 @@ try {
     const b = await customerSays("+96890000145", "ما عندكم شي في صحار؟");
     const o2 = await agentReply(b.contactId, b.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "ما عندنا شي في صحار الحين. سأضيف طلبك وببلغك أول ما يتوفر." }), () => ({ text: "ما عندنا شي في صحار الحين. سأضيف طلبك وببلغك أول ما يتوفر." })]) });
     check("'I'll add your request' without adding it becomes a question", !/سأضيف طلبك/.test(o2.text ?? "") && /أسجل طلبك/.test(o2.text ?? ""), JSON.stringify({ t: o2.text, g: o2.guard }));
+  }
+  {
+    // 23 December: the real-AI round after the recharge.
+    let k = 0;
+    const chat = async (lines: string[], ask: string, ai: Parameters<typeof fakeAi>[0], extra: object = {}) => {
+      const ph = `+9689000${String(3100 + k++)}`;
+      const first = await customerSays(ph, lines.length ? "هلا" : ask);
+      made.contacts.push(first.contactId);
+      for (const body of lines) await db.insert(waMessages).values({ contactId: first.contactId, direction: "out", phone: ph, status: "sent", bot: true, body });
+      const last = lines.length ? await customerSays(ph, ask) : first;
+      const out = await agentReply(last.contactId, last.messageId, { waitMs: 0, chat: fakeAi(ai), ...extra });
+      return { ...out, t: out.text ?? "", id: last.contactId };
+    };
+    const url = (c: string, l = "ar") => `${siteUrl}/${l}/properties/${tag}-${c}`;
+    // "٣" after a list with a size bullet above the times booked the wrong one.
+    const free = (await runTool("viewing_times", { code: `${tag}-A2`, all: true }, { ...ctx, v2: true, lang: "ar" }) as { times: { time: string; say: string }[] }).times;
+    const three = [free[1], free[4], free[9]];
+    const list = `شقة للإيجار بـ 450 ريال:\n- 150 م²\n- 3 غرف\n${url("A2")}\n\nالمواعيد المتاحة للمعاينة:\n${three.map((t, i) => `${i + 1}. ${t.say}`).join("\n")}\nأي وقت يناسبك؟`;
+    const p3 = await chat([list], "٣", [() => ({ text: "تمام" })]);
+    const mine = async (id: number) => db.select().from(activities).where(and(eq(activities.contactId, id), eq(activities.type, "viewing"), eq(activities.done, false)));
+    const got = await mine(p3.id);
+    check("'٣' books line 3 of the times, not counting the bullets above them", got.length === 1 && got[0].dueAt?.toISOString() === three[2].time, JSON.stringify({ want: three[2], got: got.map((g) => g.dueAt), t: p3.t }));
+    // "تمام احجزه" about the viewing they already have.
+    const again = await customerSays("+96890003100", "تمام احجزه");
+    let told = "";
+    const o2 = await agentReply(again.contactId, again.messageId, { waitMs: 0, chat: fakeAi([(req) => { told = systemText(req); return { tools: [{ name: "book_viewing", input: { code: `${tag}-A2`, time: three[2].time, customer_agreed: true } }] }; },
+      (req) => ({ text: /already_booked/.test(JSON.stringify(lastToolResults(req))) ? `موعدك ثابت، معاينة الشقة في الخوض يوم ${three[2].say} 👍` : "هالوقت مو فاضي" })]) });
+    check("a viewing they already have stays booked: never 'not free', never booked twice", /ثابت|حجزت/.test(o2.text ?? "") && !/مو فاضي/.test(o2.text ?? "") && (await mine(p3.id)).length === 1, JSON.stringify({ t: o2.text, g: o2.guard }));
+    check("the prompt has the customer's real viewings", told.includes(three[2].say) && /only bookings that exist/.test(told));
+    const no = await customerSays("+96890003100", "لا خلاص ما اريد المعاينة");
+    const o3 = await agentReply(no.contactId, no.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "تمام، ولا يهمك." })]) });
+    check("'I don't want the viewing': the team is told, no new times", /بلغت الفريق/.test(o3.text ?? "") && !/أقرب المواعيد/.test(o3.text ?? ""), JSON.stringify({ t: o3.text, g: o3.guard }));
+    await db.delete(activities).where(and(eq(activities.contactId, p3.id), eq(activities.type, "viewing")));
+    const no2 = await chat([`شقة للإيجار بـ 380 ريال\n${url("A1")}\nتبا أحجز لك معاينة؟`], "لا ما اريد معاينة، بس كم غرفة فيها؟", [() => ({ text: "فيها غرفتين نوم." })]);
+    check("'no viewing, how many rooms?': the answer, not a list of times", /غرفتين/.test(no2.t) && !/المواعيد/.test(no2.t), JSON.stringify({ t: no2.t, g: no2.guard }));
+    // Photos nobody asked for.
+    const ph = await chat([], `كم سعر ${tag}-A1؟`, [() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: `هذي صور الشقة 👇\nالإيجار 380 ريال بالشهر.\n${url("A1")}` })]);
+    check("no photos unless asked, and no 'here are the photos' line", !ph.photos && !/صور/.test(ph.t) && /380/.test(ph.t), JSON.stringify({ t: ph.t, p: ph.photos }));
+    const ph2 = await chat([`الشقة بـ 380 ريال.\n${url("A1")}\nتبا أرسل لك صورها؟`], "ايه", [() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: "هذي صور الشقة 👇" })]);
+    check("a yes to our offer of photos sends them", (ph2.photos ?? 0) > 0, JSON.stringify(ph2));
+    // "الأولى" is the first of OUR list, whatever we listed first.
+    const two = `عندنا خيارين:\n1. شقة بـ 450 ريال\n${url("A2")}\n2. شقة بـ 380 ريال\n${url("A1")}`;
+    const or = await chat([two], "والاولى فيها مصعد؟", [() => ({ text: `نعم، فيها مصعد.\n${url("A2")}` })]);
+    check("'the first one' is the first of our last list", /A2/.test(or.t) && !/A1/.test(or.t) && /مصعد/.test(or.t) && !/ما يذكر/.test(or.t), JSON.stringify({ t: or.t, g: or.guard }));
+    // Registration words.
+    const reqs = async (id: number) => (await db.select().from(requestsT).where(eq(requestsT.contactId, id))).length;
+    const ad = await chat(["ما عندنا شي في صحار الحين."], "ضيف طلبي عندكم وخبروني لو نزل شي", [() => ({ text: "أكيد، بضيف طلبك." }), () => ({ tools: [{ name: "save_request", input: { purpose: "Rent", property_type: "Apartment", customer_agreed: true } }] }), () => ({ text: "تم، سجلت طلبك 👍" })]);
+    check("'add my request, tell me if something comes up' is saved", (await reqs(ad.id)) === 1, JSON.stringify({ t: ad.t, g: ad.guard }));
+    const cr = await chat([], "عندكم سجل تجاري؟", [() => ({ text: "سألت الفريق عن السجل التجاري وبرد عليك هني." })]);
+    check("'do you have a commercial registration?' registers nothing", (await reqs(cr.id)) === 0 && !/سجلت طلبك/.test(cr.t), cr.t);
+    // Does it answer? Checked with the facts, written once more if not.
+    const an = await chat([`شقة بـ 380 ريال\n${url("A1")}`], "طيب كم مساحتها؟", [() => ({ text: `عندنا شقة بـ 380 ريال بالشهر.\n${url("A1")}` }), () => ({ text: '{"unsupported":[],"answers":false}' }), () => ({ text: `مساحتها 120 م².\n${url("A1")}` }), () => ({ text: '{"unsupported":[],"answers":true}' })], { verify: true });
+    check("a reply that does not answer the message is written again", /120/.test(an.t), JSON.stringify({ t: an.t, g: an.guard }));
+    const bad = await chat([`شقة بـ 380 ريال\n${url("A1")}`], "طيب كم مساحتها؟", [() => ({ text: `الشقة بـ 380 ريال بالشهر.\n${url("A1")}` }), () => ({ text: '{"unsupported":[],"answers":false}' }), () => ({ text: "مساحتها 999 م²." }), () => ({ text: '{"unsupported":[],"answers":true}' })], { verify: true });
+    check("the second try is held to the same facts", !/999/.test(bad.t), JSON.stringify({ t: bad.t, g: bad.guard }));
+    // An ID card is no payment question.
+    const id = await chat([`شقة بـ 380 ريال\n${url("A1")}`], "لازم اجيب بطاقتي وقت المعاينة؟", [() => ({ text: "سألت الفريق عن هالشي وبرد عليك هني." })]);
+    check("'do I bring my ID card?' gets no cheque policy", !/شيك/.test(id.t), id.t);
+    // Arabic in Latin letters.
+    const az = await chat([], "salam, 3ndkm sha8a lil ijar?", [() => ({ text: `هلا والله، عندنا شقة بـ 380 ريال بالشهر.\n${url("A1")}` })]);
+    check("Arabic written in English letters is answered in Arabic", /هلا/.test(az.t) && (await botState(az.id)).language === "ar", az.t);
   }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })

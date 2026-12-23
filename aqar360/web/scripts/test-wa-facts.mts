@@ -346,5 +346,17 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   for (const [r, want] of [["تم حجز المعاينة يوم الإثنين الساعة 1:00 م", "wrong"], ["تم الحجز يوم الاثنين ١٤ ديسمبر ٥:٠٠ م", "ok"], ["Your viewing is booked for Monday 14 December at 5 pm", "ok"], ["Booked for Monday at 17:00", "ok"], ["تم الحجز يوم الثلاثاء 5:00 م", "wrong"], ["Booked for Monday 5:00 am", "wrong"], ["تم، حجزت لك 👍", "missing"],
     ["تم يوم الإثنين 5:00 م، نرجو الاتصال على 93331177 قبل الموعد بساعتين", "ok"], ["Booked for Monday at 5:00 pm. Call two hours before.", "ok"]] as const) check(`booking told as ${want}: ${r}`, bookedAs(r, at) === want, bookedAs(r, at));
 }
+{
+  // 23 December: true replies the checks used to stop.
+  const near = { ...src, tools: `${src.tools} "nearby":[{"type":"mosque","distanceM":460},{"type":"shop","distanceM":9640}] 220000 1500`, customer: "" };
+  check("a map distance, as is or rounded, is fine", madeUpFact("المسجد على بعد 460 متر والسوق حوالي 10 كم.", near) === null, String(madeUpFact("المسجد على بعد 460 متر والسوق حوالي 10 كم.", near)));
+  check("a distance nobody gave is still caught", !!madeUpFact("المطار على بعد 25 كم.", near)?.startsWith("distance"));
+  const far = madeUpFact("الفيلا في بوشر بـ 1500 ريال، تبعد عن القرم 27 كم:\nAQ-1005", { ...src, tools: "AQ-1005 1500 27 القرم بوشر", customer: "القرم", listings: L, places: ["القرم", "بوشر"], placeNames: [["القرم", "Qurum"]] });
+  check("'27 km from Qurum' does not place the villa in Qurum", far === null, String(far));
+  const heard = madeUpFact("ما عندنا شي في القرم الحين.", { ...src, customer: "ابا فيلا في الكرم", places: ["القرم"], placeNames: [["القرم", "Qurum"]] });
+  check("'الكرم' in a voice note is Qurum", heard === null, String(heard));
+  check("linkOnce: no half sentence left behind", !/[:：]\s*$/.test(linkOnce("هلا والله! عبّي النموذج هنا وبيتواصلون معك الفريق بأقرب وقت إن شاء الله: http://localhost:3000/ar/market-my-property", "زين", ["http://localhost:3000/ar/market-my-property"])));
+  check("Omani words for borrowed ones", omaniWords("حنا نبيع، وش تبغي؟ أبشر") === "احنا نبيع، ايش تبا؟ حاضر", omaniWords("حنا نبيع، وش تبغي؟ أبشر"));
+}
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

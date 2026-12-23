@@ -43,6 +43,23 @@ try {
   check("'raise it by 50' sent as the worked-out 369 is done, not asked again", (await customer())?.priceOMR === 369, raised);
   await said([{ tool: "set_listing_price", input: { code, rent_price: 340 } }], `ارفع سعر ${code} 50`);
   check("a price that is not the order is still refused", (await customer())?.priceOMR === 369, await customer());
+  // 2026-12-23, real AI: "make it 36" for 369 was taken because the model itself said the admin had confirmed.
+  await said([{ tool: "set_listing_price", input: { code, rent_price: 36, admin_confirmed: true } }], `خل سعر ${code} 36`);
+  check("a price ten times too low is not taken on the model's own 'confirmed'", (await customer())?.priceOMR === 369, await customer());
+  const thanks = await said([{ tool: "numbers", input: { period: "today" } }], "مشكور ما قصرت");
+  check("thanks gets thanks, no figures", !!thanks && !thanks.done.length && !/\d/.test(thanks.reply), thanks);
+  // Two orders in one message, the model stops after the first: it is asked for the rest.
+  let asked2 = 0;
+  const both = await adminAssistant(0, `نزل سعر ${code} 10 وخله محجوز`, { chat: (async (b: { messages: { role: string; content?: unknown }[] }) => {
+    const calls = b.messages.filter((x) => x.role === "tool").length, nudged = String(b.messages.at(-1)?.content ?? "").includes("whole message");
+    if (nudged) asked2++;
+    const t = !calls ? { name: "set_listing_price", arguments: JSON.stringify({ code, change_by: -10 }) } : nudged ? { name: "set_listing_status", arguments: JSON.stringify({ code, status: "reserved" }) } : null;
+    return { choices: [{ message: t ? { content: null, tool_calls: [{ id: `b${calls}`, type: "function", function: t }] } : { content: calls > 1 ? "" : "تم" } }] };
+  }) as never });
+  const [now2] = await db.select().from(properties).where(eq(properties.code, code));
+  check("two orders in one message are both done, and the reply says what", asked2 === 1 && now2.rentPrice === 359 && now2.status === "reserved" && /359|تغير سعر/.test(both?.reply ?? "") && /محجوز/.test(both?.reply ?? ""), { both, asked2, p: now2.rentPrice, s: now2.status });
+  await admin("set_listing_status", { code, status: "available" });
+  await admin("set_listing_price", { code, change_by: 10 });
   const rc = await admin("recent_changes", { period: "today" }) as { changes?: { item: string; from_to?: string[] }[] };
   check("'what changed today?' has the price change, from and to", !!rc.changes?.some((c) => c.from_to?.some((x) => /319.*369/.test(x))), rc);
   const cr = await admin("customer_requests", { kind: "Apartment", purpose: "rent" }) as { looking?: number };

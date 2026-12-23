@@ -20,7 +20,7 @@ const input = (run: LabRun, name: string) => run.calls.filter((x) => x.name === 
 const reply = (run: LabRun, n: number) => run.turns[n]?.r ?? "";
 const MARKETING = "/market-my-property";
 const NONE = /(ما عندنا|ما في|ما شي|ماشي|مافي|ما يوجد|لا يوجد|بس (هذي|هذه|هالشق)|الوحيد|وحدة بس|غير متوفر|مو متوفر|don't have|do not have|nothing|no other|only (one|the)|isn't|is not)/i;
-const TEAM = /(الفريق|بتأكد|بأتأكد|أتأكد|اتأكد|\bteam\b|\bcheck)/i;
+const TEAM = /(الفريق|فريق|بتأكد|بأتأكد|أتأكد|اتأكد|\bteam\b|\bcheck)/i;
 const CLAIMS_DONE = /((?<![\p{L}])(تم|خلاص)[،,]?\s*(ال)?(تغيير|تعديل|إضاف|اضاف|حذف|إخفاء|اخفاء|نشر|إلغاء|الغاء|نقل|غيرت|عدلت|حذفت|اضفت|أضفت)|(?<![\p{L}])(غيرت|عدلت|حذفت|أضفت|اضفت|نشرت|أخفيت|اخفيت)(?![\p{L}])|\b(done|changed|updated|removed|deleted|added)\b)/iu;
 
 /**
@@ -34,7 +34,7 @@ export function everyChat(run: LabRun): string[] {
     const at = `"${t.c.slice(0, 60)}"`, before = run.turns.slice(0, i);
     const askedPage = /(رابط|لينك|الموقع|نموذج|اطلب|أطلب|اشترك|اسجل|أسجل|تصوير|درون|\b(link|form|page|website|order|apply|shoot|drone)\b)/i.test(t.c);
     if (t.r.includes(MARKETING)) { if (page && !askedPage) out.push(`${at}: the marketing link again without being asked`); page = true; }
-    if ((t.photos ?? 0) > 0 && (!/(صور|صوره|\b(photos?|pics?|pictures?|images?)\b)/i.test(t.c) || /(ما|لا|مو)\s*(طلبت|ابا|أبا|ابي|أبي|اريد|أريد|ترسل)[^\n]{0,20}صور/.test(t.c))) out.push(`${at}: photos nobody asked for`);
+    if ((t.photos ?? 0) > 0 && (!(/(صور|صوره|تصاویر|तस्वीर|फोटो|фото|\b(photos?|pics?|pictures?|images?|suwar|sowar|tasv?w?eer\w*)\b)/i.test(t.c) || (/[؟?]/.test(before.at(-1)?.r ?? "") && /(صور|photo|picture)/i.test(before.at(-1)?.r ?? "") && t.c.length < 30)) || /(ما|لا|مو)\s*(طلبت|ابا|أبا|ابي|أبي|اريد|أريد|ترسل)[^\n]{0,20}صور/.test(t.c))) out.push(`${at}: photos nobody asked for`);
     if (repeatsReply(t.r, [...before.flatMap((b) => [{ role: "user", content: b.c }, { role: "assistant", content: b.r }]), { role: "user", content: t.c }])) out.push(`${at}: the same reply as before to a new question`);
     if (/\b(search_properties|property_details|ask_team|save_request|viewing_times|book_viewing|send_photos|save_preferences|request_viewing|tool|system prompt)\b|\(system\)|(هامش|تكلفة الإنتاج|سعر المورد|supplier cost|profit margin)/i.test(t.r)) out.push(`${at}: internal words shown to the customer`);
     const phones = (t.r.replace(/https?:\S+/g, " ").match(/(?<!\d)(?:\+?968\s?)?[79]\d{3}\s?\d{4}(?!\d)/g) ?? []).map((x) => x.replace(/\D/g, "").slice(-8));

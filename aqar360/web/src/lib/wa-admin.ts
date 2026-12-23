@@ -511,7 +511,7 @@ export function plainWords(reply: string): string {
 /** What the admin's own message must say before each write tool may run (Arabic/Gulf and English). */
 const WRITE_INTENT: Record<string, RegExp> = {
   set_listing_price: /(سعر|ايجار|إيجار|بيع|ريال|خصم|نزل|ارفع|price|rent|\d)/i,
-  set_listing_status: /(مؤجر|مأجر|تأجر|انأجر|استأجر|انباع|مباع|بيع|تباع|متاح|متوفر|رجع|اخف|أخف|وقف الإعلان|نشر|انشر|rented|sold|available|publish|hide|status)/i,
+  set_listing_status: /(محجوز|حجز|عربون|reserv|مؤجر|مأجر|تأجر|انأجر|استأجر|انباع|مباع|بيع|تباع|متاح|متوفر|رجع|اخف|أخف|وقف الإعلان|نشر|انشر|rented|sold|available|publish|hide|status)/i,
   edit_listing: /(غي[ّ]?ر|عد[ّ]?ل|حد[ّ]?ث|خل|حط|اكتب|ضيف|أضف|اضف|شيل|احذف|انشر|نشر|اعرض|أظهر|اظهر|اخف|أخف|نز[ّ]?ل|صار|\b(change|edit|update|set|make|add|remove|write|publish|show|hide|unpublish)\b)/i,
   create_listing: /(جديد|جديدة|ضيف|أضف|اضف|نزل|سجل|عقار|إعلان|اعلان|new|add|draft|listing)/i,
   add_instruction: /(قول|تقول|يقول|قل|لا تذكر|ما تذكر|تذكر|خل الوكيل|خلي الوكيل|قاعدة|قاعده|اسلوب|أسلوب|ممنوع|تكلم|يتكلم|رد|يرد|رسمي|مختصر|كن|خلك|rule|say|mention|tell|speak|tone|reply|never|always|avoid|don'?t)/i,
@@ -554,7 +554,29 @@ export function adminLang(text: string, history: { role: string; content?: unkno
 /** Needs no lookup: a greeting on its own, thanks, a yes or no. */
 const SMALL_TALK = /^[\s\p{P}\p{Emoji}]*((السلام عليكم|سلام|وعليكم السلام|هلا( والله)?|مرحبا|اهلا|أهلا|صباح (الخير|النور)|مساء (الخير|النور)|كيف (الحال|حالك)|شكرا|شكرًا|مشكور|تسلم|يعطيك العافية|الله يعافيك|اوكي|أوكي|تمام|زين|ممتاز|نعم|ايه|إيه|اي|لا|لأ|خلاص|hi|hello|hey|good (morning|evening|afternoon)|thanks?( you)?|ok(ay)?|great|perfect|yes|no|nope)[\s\p{P}\p{Emoji}]*)+$/iu;
 const latinDigits = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
-const YES = /^(\s*)(اي|إي|ايه|إيه|ايوه|أيوه|نعم|اوكي|أوكي|تمام|يلا|اوك|ok|okay|yes|yep|sure|go ahead)\b/i;
+const YES = /^(\s*)(اي|إي|ايه|إيه|ايوه|أيوه|نعم|اوكي|أوكي|تمام|يلا|اوك|ok|okay|yes|yep|sure|go ahead|صح|أكيد|اكيد|مؤكد)(?![\p{L}])/iu;
+/** Thanks or a compliment on its own: answered with thanks, never with figures. */
+const THANKS = /^[\s\p{P}\p{Emoji}]*((شكرا|شكرًا|مشكور(ين|ة)?|تسلم(ون|ين)?|يعطيك(م)? العافية|الله يعافيك(م)?|ما قصرت(وا|و)?|كفو|حلو|ممتاز|رهيب|بارك الله فيك(م)?|جزاك الله خير|يا?\s*(غالي|بطل|طيب|اخي|أخي|حبيبي)|على (كل شي|جهودك|المساعدة)|جدا|جدًا|كثير|واجد|لك|لكم|thanks?( you)?|thx|great|perfect|nice|well done|good (job|work)|so much|a lot)[\s\p{P}\p{Emoji}]*)+$/iu;
+/** The separate things one message orders ("نزل سعر الشقة 10 وخل المحل محجوز"): how many changes it asks for. */
+const ORDER_VERB = /(?<![\p{L}])(?:و|ف|ثم\s+|وبعدين\s+)?(?:غي[ّ]?ر|عد[ّ]?ل|خل[يّ]?|حط|نز[ّ]?ل|ارفع|زيد|زود|ضيف|أضف|اضف|شيل|احذف|امسح|سك[ّ]?ر|اقفل|افتح|الغ|ألغ|انقل|أج[ّ]?ل|وق[ّ]?ف|شغ[ّ]?ل|اكتب|ارسل|أرسل|احجز|سج[ّ]?ل)(?:ي|ه|ها|وا|لي|لنا)?(?![\p{L}])|\b(?:change|set|make|raise|lower|add|remove|delete|close|open|cancel|move|stop|start|write|send|mark|put|hide|publish)\b/giu;
+export const ordersIn = (t: string) => (t.match(ORDER_VERB) ?? []).length;
+const STATUS_WORD: Record<string, [string, string]> = { available: ["متاح", "available"], reserved: ["محجوز", "reserved"], rented: ["مؤجر", "rented"], sold: ["مباع", "sold"], hidden: ["مخفي", "hidden"] };
+/** What was really done, in words, when the model says nothing. */
+export function doneText(calls: { name: string; input: Record<string, unknown> }[], lang: "ar" | "en") {
+  const ar = lang === "ar", parts = calls.filter((c) => WRITES.includes(c.name)).map(({ name, input: i }) => {
+    const code = String(i.code ?? "").toUpperCase(), price = i.rent_price ?? i.sale_price;
+    if (name === "set_listing_price") return price != null ? (ar ? `سعر ${code} صار ${price} ريال` : `${code} is now ${price} OMR`) : ar ? `تغير سعر ${code}` : `the price of ${code} changed`;
+    if (name === "set_listing_status") { const w = STATUS_WORD[String(i.status ?? "")]; return ar ? `${code} صار ${w?.[0] ?? i.status}` : `${code} is now ${w?.[1] ?? i.status}`; }
+    if (name === "edit_listing") return ar ? `تعدل إعلان ${code}` : `the listing ${code} was edited`;
+    if (name === "add_instruction") return ar ? "انضافت القاعدة" : "the rule was added";
+    if (name === "remove_instruction") return ar ? "انشالت القاعدة" : "the rule was removed";
+    if (name === "cancel_viewing") return ar ? "التغت المعاينة" : "the viewing was cancelled";
+    if (name === "move_viewing") return ar ? "تغير موعد المعاينة" : "the viewing was moved";
+    if (name === "close_times") return ar ? "تسكرت الأوقات" : "the times were closed";
+    return "";
+  });
+  return parts.length && parts.every(Boolean) ? (ar ? `✅ تم: ${parts.join("، و")}.` : `✅ Done: ${parts.join(", and ")}.`) : ar ? "✅ تم." : "✅ Done.";
+}
 
 export async function adminAssistant(contactId: number, text: string, deps: { chat?: (body: ChatRequest) => Promise<ChatResponse>; now?: Date; download?: AdminCtx["download"]; /** the agent lab: try another model */ model?: string;
   /** The agent lab: runs tool calls instead of runAdminTool (so changes can be simulated). */
@@ -596,11 +618,13 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - Write like a person texting: short natural lines, no bold, no stars, no headings, no tables. When you list listings, give each one's link.
 - If unclear, ask one short question. Plain text, no markdown tables.
 - Answer this message in ${lang === "ar" ? "Arabic (Omani)" : "English"}.` }, ...history, { role: "user", content: request === text ? text : `${text}\n(system: this answers your question; the whole request is: "${request}". Do it now if nothing is missing.)` }];
+  // "مشكور" after an answer is thanks, not a question about the business.
+  if (THANKS.test(text) && !/[؟?]/.test(text) && !YES.test(text) && !/[؟?]\s*$/.test(String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "").trim())) return { reply: say("العفو، حاضرين 🙏", "You're welcome 🙏"), done: [], calls: [] };
   const done: string[] = [];
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
   const batch = `wa${Date.now()}`;
   const lastBotText = String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
-  let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false, told = false, emptied = false, undoPushed = false, viewingFixed = false, viewingsSeen = "", looked = false, counted = false;
+  let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false, told = false, emptied = false, undoPushed = false, restAsked = false, viewingFixed = false, viewingsSeen = "", looked = false, counted = false;
   for (let step = 0; step < 8; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: mustUse ? "required" : "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
     mustUse = false;
@@ -657,6 +681,14 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       if (orderGiven(request) && !done.some((n) => WRITES.includes(n)) && !told && (asksCode || !/[؟?]/.test(reply))) {
         told = mustUse = true;
         messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: `(system) That reply was not sent: the admin gave an order and nothing has been changed yet. The order: "${request}". Call the tool that does it now (find a listing's code with our_listings first if needed), using only the admin's words and numbers. If it cannot be done from this chat, say so plainly in one line.` });
+        continue;
+      }
+      // Two orders in one message and only one done: the rest is asked for once, so nothing the admin wrote is dropped quietly.
+      const didWrites = calls_made.filter((c) => WRITES.includes(c.name));
+      const orders = ordersIn(request);
+      if (!restAsked && step < 6 && didWrites.length && orders >= 2 && didWrites.length < orders) {
+        restAsked = true;
+        messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: `(system) Before that reply is sent: the admin's whole message is "${request}". Done so far: ${didWrites.map((c) => `${c.name} ${JSON.stringify(c.input)}`).join("; ")}. If anything else in that message is not done yet, do it now with the right tool. If all of it is done, reply with one short line per change saying what changed. If a part can't be done, say which and why.` });
         continue;
       }
       // An empty reply, or one that was only about tools: once more, instead of "I didn't understand you".
@@ -751,12 +783,18 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
           ? `${ar ? (open.length === 1 ? "عندك سؤال واحد ينتظر ردك:" : `عندك ${open.length} أسئلة تنتظر ردك:`) : `${open.length} customer question${open.length === 1 ? "" : "s"} waiting for you:`}\n${open.map((q) => `#${q.id}: ${q.question.slice(0, 160)}${q.code ? ` (${q.code})` : ""}`).join("\n")}\n\n${ar ? "رد علي بالجواب وأوصله للعميل." : "Reply with the answer and I'll pass it on."}`
           : ar ? "ما في أسئلة عملاء تنتظر ردك الحين." : "No customer questions are waiting for you right now.";
       }
-      return { reply: fixWeekdays(done.some((n) => /instruction/.test(n)) ? forWhatsApp(plainWords(reply)) : omaniWords(forWhatsApp(plainWords(reply)))) || (calls_made.some((c) => WRITES.includes(c.name)) ? say("✅ تم.", "✅ Done.") : say("ما فهمت عليك، وضّح لي أكثر.", "I didn't get that, could you say it another way?")), done, calls: calls_made };
+      return { reply: fixWeekdays(done.some((n) => /instruction/.test(n)) ? forWhatsApp(plainWords(reply)) : omaniWords(forWhatsApp(plainWords(reply)))) || (calls_made.some((c) => WRITES.includes(c.name)) ? doneText(calls_made, lang) : say("ما فهمت عليك، وضّح لي أكثر.", "I didn't get that, could you say it another way?")), done, calls: calls_made };
     }
     messages.push({ role: "assistant", content: msg?.content ?? null, tool_calls: calls });
     for (const call of calls) {
       let input: Record<string, unknown> = {};
       try { input = JSON.parse(call.function.arguments || "{}"); } catch { /* bad JSON: the tool says what is missing */ }
+      // "Confirmed" is the admin's word, never the model's: only when our last message asked about that very price and they said yes.
+      if (call.function.name === "set_listing_price" && input.admin_confirmed === true) {
+        const v = [input.rent_price, input.sale_price].find((x): x is number => typeof x === "number");
+        const asked = v != null && saidNumbers(lastBotText.replace(/(\d)[,٬](?=\d{3})/g, "$1")).some((x) => x === v || x * 1000 === v) && /[؟?]/.test(lastBotText);
+        if (!(asked && (YES.test(text) || saidNumbers(text).includes(v!)))) delete input.admin_confirmed;
+      }
       // A customer only ever gets the admin's own answer: the words sent must come from this admin message.
       const words = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 2);
       const ansWords = call.function.name === "answer_question" ? words(String(input.answer ?? "")) : [];

@@ -58,8 +58,11 @@ export function linkOnce(text: string, ask: string, before: string[], page = PLA
     if (!l.includes(page)) return;
     const words = l.replace(/https?:\S+/g, "").trim();
     // "شوف التفاصيل هني: <link>" goes whole; a sentence that says more keeps its words.
-    if (words.length <= 60 && !/\d/.test(words)) gone.add(i);
-    else lines[i] = l.replace(/[\s:：(]*https?:\S+[)]?/g, "").trimEnd();
+    // (A greeting or thanks in that line stays: "هلا والله! عبّي النموذج هنا: <link>".)
+    const said = words.split(/(?<=[.!؟?])\s+/), keep = said.slice(0, -1).join(" ");
+    if (words.length <= 60 && !/\d/.test(words)) { if (keep) lines[i] = keep; else gone.add(i); }
+    else if (/(?<![\p{L}])(هنا|هني|هالرابط|here|this link|the link)[^\p{L}]*$/iu.test(words)) lines[i] = words.replace(/\s*(من\s+)?(?<![\p{L}])(هنا|هني|هالرابط|here|this link|the link)[^\p{L}]*$/iu, (/[\u0600-\u06FF]/.test(words) ? " من الرابط اللي أرسلته لك." : " at the link I sent you."));
+    else lines[i] = l.replace(/[\s:：(]*https?:\S+[)]?/g, "").trimEnd().replace(/\s*[:：]$/, ".");
     if (!words && i > 0 && /[:：]\s*$/.test(lines[i - 1]) && lines[i - 1].trim().length <= 60) gone.add(i - 1);
   });
   const out = lines.filter((_, i) => !gone.has(i)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -115,7 +118,7 @@ export function planReplyFault(reply: string, src: { ask: string; said: string; 
   const theirs = digits(src.ask), extra = digits(src.extra ?? "");
   for (const u of text.match(/https?:\/\/[^\s)،]+/g) ?? []) {
     const url = u.replace(/[.,!?؟،]+$/, "");
-    if (!url.startsWith(`${siteUrl}/ar${PLANS_PATH}`) && !url.startsWith(`${siteUrl}/en${PLANS_PATH}`) && url !== siteUrl && !src.orders.some((o) => o.link === url) && !extra.includes(url)) return `link ${url}`;
+    if (!url.startsWith(`${siteUrl}/ar${PLANS_PATH}`) && !url.startsWith(`${siteUrl}/en${PLANS_PATH}`) && !new RegExp(`^${esc(siteUrl)}/(ar|en)/legal/(terms|privacy)([#?].*)?$`).test(url) && url !== siteUrl && !src.orders.some((o) => o.link === url) && !extra.includes(url)) return `link ${url}`;
   }
   const words = text.replace(/https?:\/\/\S+/g, " ");
   if (/\d+(\.\d+)?\s*[%٪]/.test(words) && ![...words.matchAll(/(\d+(?:\.\d+)?)\s*[%٪]/g)].every((m) => extra.includes(m[1]) || theirs.includes(m[1]))) return "a percentage we do not publish";
