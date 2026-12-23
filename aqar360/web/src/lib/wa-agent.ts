@@ -2431,6 +2431,8 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     const WD: [RegExp, number][] = [[/((?:ال|لل)[أا]حد|sunday)/i, 0], [/((?:ال|لل)[إا]ثنين|monday)/i, 1], [/((?:ال|لل)ثلاثاء|tuesday)/i, 2], [/((?:ال|لل)[أا]ربعاء|wednesday)/i, 3], [/((?:ال|لل)خميس|thursday)/i, 4], [/((?:ال|لل)جمع[ةه]|friday)/i, 5], [/((?:ال|لل)سبت|saturday)/i, 6]];
     const wd = WD.find(([re]) => re.test(ask))?.[1];
     const h = Number(ask.match(/(?:الساعة|الساعه|at|@)?\s*(\d{1,2})(?::00)?\s*(?:ص|م|am|pm|الصبح|العصر|المغرب|مساء)?/i)?.[1]);
+    // ("Sunday afternoon", and our list has Sunday at 9 in the morning: that is no pick from it, the afternoon is looked up.)
+    if (wd != null && !h && /(?<![\p{L}])(?:ال|بال|ب|لل)?(?:صبح|صباح[اً]*|ظهر|عصر|مسا[ءً]*|مغرب|ليل)(?![\p{L}])|\b(?:morning|noon|afternoon|evening|night)\b/iu.test(ask)) return null;
     if (wd != null && !h && words <= 4) return { day: wd } as { idx?: number; day?: number; hour?: number; which?: string[] };
     if (wd == null || !h || h > 23) return null;
     const pm = /(\bpm\b|(?<![\p{L}])م(?![\p{L}])|العصر|المغرب|مساء|الليل)/iu.test(ask);
