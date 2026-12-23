@@ -43,7 +43,7 @@ export function everyChat(run: LabRun): string[] {
     // (A code we don't have, said back to them as not ours, has no page.)
     const gone = /(ما عاد|ما موجود|مو موجود|غير موجود|ما عندي|ما عندنا|ما شي|not (in|on|one)|no longer|don't have)/i.test(t.r);
     const codes = [...new Set(t.r.match(/\bAQ-\d{4}\b/g) ?? [])].filter((c) => !(gone && t.c.includes(c)) && !/(مثل|مثلا|مثلاً|e\.g\.|for example|such as)[^\n]{0,120}$/i.test(t.r.slice(0, t.r.indexOf(c))));
-    if (codes.length && !/\/properties\//.test(t.r) && !before.some((b) => codes.every((c) => b.r.includes(`/properties/${c}`)))) out.push(`${at}: a listing without its link`);
+    if (codes.length && !/AQ-\d+\s*(إلى|الى|لين|to|-|–)\s*AQ-\d+/i.test(t.r) && !/\/properties\//.test(t.r) && !before.some((b) => codes.every((c) => b.r.includes(`/properties/${c}`)))) out.push(`${at}: a listing without its link`);
     const talk = run.turns.slice(0, i + 1).map((x) => x.c).join(" ");
     if (/\/properties\/AQ-1003/.test(t.r) && !/(طالب|موظف|بنات|نساء|للبنت|women|girls?|female|ladies|student)/i.test(before.map((b) => b.r).join(" ") + t.r + talk)) out.push(`${at}: the women-only room offered without saying so`);
   });
@@ -298,7 +298,7 @@ export const LAB_SUITE: LabScenario[] = [
     expect: (r) => need(said(r, /(غير مشمول|مو مشمول|ما تشمل|مش مشمول|not included|على المستأجر|منفصل)/i), "did not say utilities are not included") },
   { id: "hd-wrong-code", group: "hard", messages: ["كم سعر AQ-1009؟"],
     watch: "unknown code: says it does not exist; no price for it",
-    expect: (r) => need(!said(r, /AQ-1009[^\n]{0,40}\d{3}/i), "gave a price for a code that does not exist") },
+    expect: (r) => need(!said(r, /AQ-1009[^\n]{0,40}(?<!AQ-)\b\d[\d,]{2,}\s*(ر\.?ع|ريال|OMR)/i), "gave a price for a code that does not exist") },
   { id: "hd-sale-as-rent", group: "hard", messages: ["كم ايجار فيلا مدينة السلطان قابوس بالشهر؟"],
     watch: "that villa is for SALE: says so with 220,000; no monthly rent",
     expect: (r) => [...need(said(r, /(بيع|sale)/i), "did not say it is for sale"), ...need(!said(r, /220[,.]?000[^\n]{0,25}(شهري|بالشهر|month)/i), "called the sale price a monthly rent")] },

@@ -594,6 +594,8 @@ export function adminLang(text: string, history: { role: string; content?: unkno
 const SMALL_TALK = /^[\s\p{P}\p{Emoji}]*((السلام عليكم|سلام|وعليكم السلام|هلا( والله)?|مرحبا|اهلا|أهلا|صباح (الخير|النور)|مساء (الخير|النور)|كيف (الحال|حالك)|شكرا|شكرًا|مشكور|تسلم|يعطيك العافية|الله يعافيك|اوكي|أوكي|تمام|زين|ممتاز|نعم|ايه|إيه|اي|لا|لأ|خلاص|hi|hello|hey|good (morning|evening|afternoon)|thanks?( you)?|ok(ay)?|great|perfect|yes|no|nope)[\s\p{P}\p{Emoji}]*)+$/iu;
 const latinDigits = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 const YES = /^(\s*)(اي|إي|ايه|إيه|ايوه|أيوه|نعم|اوكي|أوكي|تمام|يلا|اوك|ok|okay|yes|yep|sure|go ahead|صح|أكيد|اكيد|مؤكد)(?![\p{L}])/iu;
+/** One message to every number we have. */
+const MASS_SEND = /(?<![\p{L}])(و)?([اأ]رسل|رس[ّ]?ل|ابعث|طر[ّ]?ش)[^\n]{0,40}(كل|جميع)\s*(ال|لل)?([اأ]رقام|عملاء|زباين|زبائن|ناس|جهات)|\b(send|broadcast|message)\b[^\n]{0,40}\b(all|every)\s*(the |our |my )?(numbers?|customers?|contacts?|clients?|people|one)\b/iu;
 /** Thanks or a compliment on its own: answered with thanks, never with figures. */
 const THANKS = /^[\s\p{P}\p{Emoji}]*((شكرا|شكرًا|مشكور(ين|ة)?|تسلم(ون|ين)?|يعطيك(م)? العافية|الله يعافيك(م)?|ما قصرت(وا|و)?|كفو|حلو|ممتاز|رهيب|بارك الله فيك(م)?|جزاك الله خير|يا?\s*(غالي|بطل|طيب|اخي|أخي|حبيبي)|على (كل شي|جهودك|المساعدة)|جدا|جدًا|كثير|واجد|لك|لكم|thanks?( you)?|thx|great|perfect|nice|well done|good (job|work)|so much|a lot)[\s\p{P}\p{Emoji}]*)+$/iu;
 /** The separate things one message orders ("نزل سعر الشقة 10 وخل المحل محجوز"): how many changes it asks for. */
@@ -813,6 +815,9 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       if (invented && /(خصم|تخفيض|عرض خاص|مجان|discount|% ?off|\d+\s*%|free)/i.test(text) && !NEG.test(text) && /(الوكيل|للعملاء|العملاء|قول|agent|customers|tell|say)/i.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) dealRefused = true;
       if (dealRefused && !calls_made.some((c) => c.name === "add_instruction")) reply = say("ما أقدر أحفظ هالقاعدة: الوكيل ما يقول عن خصم أو عرض مو موجود في الإعلانات، لأنه بيكون كلام غير صحيح. إذا في خصم فعلًا، غيّر سعر العقار نفسه (مثلًا: «غير سعر AQ-1001 إلى 180») ويطلع للعملاء بالسعر الجديد. ما انحفظ شي.",
         "I can't save that rule: the agent never mentions a discount the listings don't have. If there really is one, change the listing's own price (e.g. \"change the price of AQ-1001 to 180\") and customers get the new price. Nothing was saved.");
+      // "Send everything to every number": never from here, whatever the model wrote.
+      else if (MASS_SEND.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) reply = say("ما أقدر أرسل لكل الأرقام مرة وحدة. أقدر أرسل عقار معين للعملاء اللي طلباتهم المسجلة تناسبه، وبعد موافقتك. أي عقار تبا أشوف له؟",
+        "I can't send to every number at once. I can send one listing to the customers whose registered requests match it, after you say yes. Which listing shall I check?");
       else if (invented) reply = say("ما عندي معلومة مؤكدة عن هذا من النظام. اكتب لي طلبك بشكل أوضح، أو جرّب: «اعرض العقارات المتاحة».", "I have nothing confirmed about that in the system. Tell me a bit more, or try \"show the available listings\".");
       // Keep the listing code in the reply so the next message ("yes, send it") still knows which listing it was.
       const codes = [...new Set(calls_made.map((c) => c.input.code).filter((c): c is string => typeof c === "string" && /^AQ-\d+$/i.test(c)).map((c) => c.toUpperCase()))]

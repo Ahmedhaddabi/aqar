@@ -2915,7 +2915,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const ours = (n: string) => catalog.list.some((l) => [l.area, ...(l.areaNames ?? []), ...(l.wilayatNames ?? [])].some((x) => !!x && String(x).replace(/\s*\(.*\)/, "").toLowerCase().includes(n.toLowerCase())));
     const empty = placeNames.map((g) => g.find((n) => n.length >= 3 && hasPlace(ask, n.toLowerCase()))).filter((n): n is string => !!n && !ours(n) && !/^(مسقط|muscat|عمان|oman|السلطنة)$/i.test(n.trim()));
     for (const n of [...new Set(empty)].slice(0, 2)) {
-      const said = new RegExp(`(لا يوجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|ما لقيت|don't have|do not have|have no|nothing|no listings|none)[^.\\n]{0,60}${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i").test(text.replace(/[’‘]/g, "'"));
+      const name = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), none = "(لا يوجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|ما لقيت|don't have|do not have|have no|nothing|no listings|none)";
+      const said = new RegExp(`${none}[^.\\n]{0,60}${name}|${name}[^.\\n]{0,30}${none}`, "i").test(text.replace(/[’‘]/g, "'"));
       if (!said) {
         text = `${lang === "ar" ? `ما عندنا شي في ${n} الحين.` : `We don't have anything in ${n} right now.`}\n\n${text}`;
         (ctx.guard ??= []).push(`named place with no listing (${n}) ← ${text.slice(0, 80)}`);
@@ -3104,6 +3105,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         : `${payLine ? `The listing says: ${payLine}\n\n` : ""}${ask2}, so I've asked the team and they'll reply here.${l ? `\n${l.link}` : ""}`;
     }
   }
+  // Cheques are held by the owner's team, never by us.
+  if (v2 && text) text = text.replace(/(شيك[^.،\n]{0,20}\s)(يبقى|يظل|يكون|نخليه|نحتفظ فيه)\s*(عندنا|معنا)/g, "$1$2 عند فريق المالك").replace(/(cheque[^.,\n]{0,20}\s)(stays|is kept|is held|remains) (with|by) us\b/gi, "$1$2 $3 the owner's team");
   // Deposit / insurance amount: only if the listing says it; otherwise the team answers (never "one month" from the model).
   const DEPOSIT = /(تأمين|التامين|تامين|عربون|deposit)/i;
   if (v2 && text && !ctx.handedOver && DEPOSIT.test(ctx.lastAsk ?? "")) {
@@ -3115,7 +3118,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       // A checked sentence whose figures are all in the listing ("cheque 12 is the security cheque") stays; one that pointed at
       // a removed sentence ("this cheque…") goes with it.
       const inListing = (x: string) => good && [...LATIN(x).matchAll(/\d+/g)].every((m) => new RegExp(`(?<!\\d)${m[0]}(?!\\d)`).test(LATIN(known))) && !/(شهر واحد|يعادل|one month|equal)/i.test(x);
-      const kept = text.split(/\n\s*\n/).map((para) => {
+      // "There is no separate deposit" is a claim too when the listing says nothing about one.
+      const NO_DEPOSIT = /(?:(?:ما\s*(?:فيها|فيه|في|عليها|عليه|شي)|مافي|بدون|there'?s no|there is no|no)\s*(?:أي\s*|any\s*|separate\s*|security\s*)*(?:تأمين|تامين|deposit)[^،,:.;\n]{0,20}[،,:.;]\s*(?:و?النظام\s*:?\s*)?)/gi;
+      const kept = text.replace(NO_DEPOSIT, "").split(/\n\s*\n/).map((para) => {
         let cut = false;
         return para.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => {
           if (DEPOSIT.test(x) && !inListing(x)) { cut = true; return false; }
@@ -3296,6 +3301,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     // Already told, and they ask about that listing anyway ("how much is it, is electricity included?"): answer, with a short reminder.
     const reminders: string[] = [];
     const exclude = (l: (typeof catalog.list)[number], note: string, dropIt: () => void) => {
+      // (A checked reply that already says who it is for and that it doesn't suit them needs nothing more.)
+      const forWhom = audienceOf(String(l.about ?? ""), l.type) === "families" ? /(عوائل|عائلات|famil)/i : /(طالبات|موظفات|بنات|نساء|women|female|ladies)/i;
+      if (good && forWhom.test(text) && /(ما|مو|لا)\s*(راح\s*|ب)?(تناسب|يناسب|تصلح|يصلح|تنفع|ينفع|يصير|تصير|نقدر|أقدر|اقدر)|للأسف|won'?t (suit|work)|(isn'?t|not) (suitable|for you|available to)|doesn'?t suit|unfortunately|can'?t/i.test(text)) return;
       if (before.toLowerCase().includes(note.slice(0, 20).toLowerCase()) && text.toUpperCase().includes(String(l.code).toUpperCase())) reminders.push(lang === "ar" ? `للتذكير: ${note.replace(/،? ?فللأسف ما تناسبك\.?$/, ".")}` : `Just a reminder: ${note.replace(/,? so it won't suit you\.?$/, ".")}`);
       else { notes.push(note); dropIt(); }
     };
