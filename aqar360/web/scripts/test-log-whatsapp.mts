@@ -145,7 +145,11 @@ try {
     const out = await adminAssistant(cust, "رد على السؤال المنتظر قول له جرب مرة ثانية", { tool: async () => ({ ok: true, sent: "جرب مرة ثانية" }),
       chat: (async () => ({ choices: [{ message: k++ ? { content: "تم، أرسلت له: جرب مرة ثانية." } : { content: null, tool_calls: [{ id: "a", type: "function", function: { name: "answer_question", arguments: JSON.stringify({ question_id: q2.id, answer: "جرب مرة ثانية" }) } }] } }] })) as never });
     check("an answered question is not called waiting", /أرسلت له/.test(out?.reply ?? "") && !/ينتظر/.test(out?.reply ?? ""), out);
-    await db.delete(agentQuestions).where(eq(agentQuestions.id, q2.id));
+    // "No question is waiting" while this one is: the count is ours to say.
+    const [q3] = await db.insert(agentQuestions).values({ contactId: cust, question: "متى تفتحون؟" }).returning();
+    const none = await adminAssistant(cust, "الوكيل شغال", { chat: (async () => ({ choices: [{ message: { content: "الوكيل شغال ويرد، وما فيه سؤال ينتظر جواب." } }] })) as never });
+    check("'no question is waiting' is put right while one is", /ينتظر جوابك|تنتظر جوابك/.test(none?.reply ?? "") && !/ما فيه سؤال/.test(none?.reply ?? ""), none?.reply);
+    await db.delete(agentQuestions).where(inArray(agentQuestions.id, [q2.id, q3.id]));
   }
   {
     // "Who changed the statuses today?" is answered from the log; it claims no change of its own.

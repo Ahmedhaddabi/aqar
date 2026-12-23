@@ -33,7 +33,7 @@ import { aboutPlans, availabilityReply, declinesMarketing, justTalks, linkOnce, 
 import { repeatsReply } from "./wa-agent-repeat";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer } from "./wa-agent-truth";
 import { plansText, publicPlans } from "./plans";
-import { masculine, fixWeekdays, htmlToText, askedNotChecked, omaniWords } from "./text";
+import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, omaniWords } from "./text";
 import { bookForChat, cancelOnline, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
 import { adminPhones, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, type WaAdmin, parseAdmins, waReady, windowOpen } from "./whatsapp";
 
@@ -275,7 +275,7 @@ type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: 
   /** The whole chat so far (both sides), to check a listing was really talked about. */
   convo?: string;
   /** The customer's last messages (newest first) and our last one, to see which viewing time they really chose. */
-  theySaid?: string[]; weSaid?: string; bookingInCode?: boolean; /** free times written from the calendar for the part of day or hour they asked: nothing replaces them */ timesInCode?: boolean;
+  theySaid?: string[]; weSaid?: string; /** every tool answer of this reply, the ones our code asked for too */ results?: string[]; bookingInCode?: boolean; /** free times written from the calendar for the part of day or hour they asked: nothing replaces them */ timesInCode?: boolean;
   /** The customer asked for photos in this message, or said yes to our offer of them. */
   wantsPhotos?: boolean;
   /** The customer's own upcoming viewings in the calendar. */
@@ -498,6 +498,12 @@ export function cancelsViewing(ask: string, lastOurs: string, own: { code: strin
 }
 
 export async function runTool(name: string, input: Record<string, unknown>, ctx: Ctx): Promise<unknown> {
+  const out = await runToolNow(name, input, ctx);
+  // Kept for the checks: what our own code looked up is as true as what the model did.
+  (ctx.results ??= []).push(JSON.stringify(out ?? null));
+  return out;
+}
+async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx): Promise<unknown> {
   ctx.used?.push(name);
   if (["search_properties", "recommend_properties", "property_details", "compare_properties", "search_projects", "viewing_times", "send_photos", "request_viewing", "book_viewing"].includes(name)) ctx.looked = true;
   if (["property_details", "send_photos", "viewing_times", "request_viewing", "book_viewing"].includes(name) && /^\S+-\S*\d$/.test(String(input.code ?? "").trim())) ctx.focus = String(input.code).trim().toUpperCase();
@@ -1746,6 +1752,8 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     const syn = AMENITY_SYN.find(([ask]) => ask.test(m?.[1] ?? ""));
     // ("Nothing at 150 with water and electricity": the customer's own wish, said back as not available.)
     if (m && NONE_SUCH.test(part) && (syn ? syn[0].test(src.customer) : src.customer.includes(m[1]))) continue;
+    // ("Which one do you mean, so I can see whether it has a balcony?" says nothing about a balcony.)
+    if (m && /(?<![\p{L}])(إذا|اذا|هل|\bif|\bwhether)\s+(كان\s+|كانت\s+)?(في|فيه|فيها|عنده|عندها|له|لها|it has|it'?s got|there(?:'s| is| are)|it comes|they have)?\s*(a |an |any )?$/iu.test(part.slice(0, m.index! + m[0].indexOf(m[1])))) continue;
     if (m && !UNKNOWN_FRAME.test(part) && !/[؟?]\s*$/.test(part.trim()) && !new RegExp(m[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i").test(`${src.tools} ${src.said}`)
       && !(syn && syn[1].test(`${src.tools} ${src.said}`))) return `amenity ${m[1]}`;
   }
@@ -2282,7 +2290,9 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const saysWhich = ASKS_PHOTOS.test(askedBefore) && namesOne && !/[؟?]/.test(ctx.lastAsk ?? "") && (ctx.lastAsk ?? "").trim().split(/\s+/).length <= 7 && !okThenAsks && !NO_PHOTOS.test(ctx.lastAsk ?? "");
   // ("Want details or photos?" → "ok register my request" / "تمام احجز لي": the yes is to something else they name.)
   const yesToOther = /(?<![\p{L}])(register|request|book|viewing|visit|call me|remind|notify|location|سج[ّ]?ل(ني|وني|لي)?|طلبي|[اأ]?حجز(لي|ي)?|معاين[ةه]|موعد|بلغ(ني|وني)|خبر(ني|وني)|اتصل(وا)?|كلم(ني|وني)|اللوكيشن|لوكيشن|الموقع)(?![\p{L}])/iu.test(ctx.lastAsk ?? "");
-  ctx.wantsPhotos = ASKS_PHOTOS.test(ctx.lastAsk ?? "") || saysWhich || (!okThenAsks && !onlyThanks && !dropsIt(ctx.lastAsk ?? "") && !NO_PHOTOS.test(ctx.lastAsk ?? "") && YES_WORD.test(ctx.lastAsk ?? "") && !yesToOther && ctx.weSaid.split(/\n|(?<=[.!])\s+/).some((x) => /[؟?]/.test(x) && PHOTO_WORD.test(x)));
+  // ("Photos, or a viewing?" → "the first one".)
+  const firstOfTwo = /^\s*(ال)?[أا]ول[ىه]?\s*[.!]?$|^\s*(the )?first( one)?\s*[.!]?$/i.test(ctx.lastAsk ?? "") && ctx.weSaid.split(/\n|(?<=[.!؟?])\s+/).some((x) => /[؟?]/.test(x) && PHOTO_WORD.test(x.split(/(?<![\p{L}])(?:ولا|أو|او|or)(?![\p{L}])/iu)[0]) && /(?<![\p{L}])(ولا|أو|او|or)(?![\p{L}])/iu.test(x));
+  ctx.wantsPhotos = firstOfTwo || ASKS_PHOTOS.test(ctx.lastAsk ?? "") || saysWhich || (!okThenAsks && !onlyThanks && !dropsIt(ctx.lastAsk ?? "") && !NO_PHOTOS.test(ctx.lastAsk ?? "") && YES_WORD.test(ctx.lastAsk ?? "") && !yesToOther && ctx.weSaid.split(/\n|(?<=[.!])\s+/).some((x) => /[؟?]/.test(x) && PHOTO_WORD.test(x)));
   // Our last list of several listings, in its order: "الأولى" / "the second one" means that line.
   const lastList = (() => {
     for (const x of [...turns].reverse().filter((t) => t.role === "assistant").slice(0, 3)) {
@@ -2545,9 +2555,11 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const last = body.messages.at(-1), note = String(last?.content ?? "");
     return send(v2 && last?.role === "user" && note.startsWith("(system)") && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(lastIn.body) ? { ...body, messages: [...body.messages.slice(0, -1), { ...last, content: `${note} Write the reply in ${lang === "ar" ? "Omani Arabic" : "English"}.` }] } : body);
   };
+  /** What the tools said, whoever called them (the model or our code), each answer once. */
+  const toolSays = () => [...new Set([...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")), ...(ctx.results ?? []).filter((x) => /"times"|"nearby"|"listings"|"times_free"/.test(x)).map((x) => x.slice(0, 8_000))])];
   /** Everything a reply may be based on, at this moment. */
   const factSrc = () => ({
-    tools: [catalogText, nearbyText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join(" "),
+    tools: [catalogText, nearbyText, ...toolSays()].join(" "),
     said: saidBefore, customer: customerWords,
     rules: String(messages[0]?.content ?? "").replace(catalogText, "").replace(latestText, ""), places, placeNames,
     listings: factListings,
@@ -2571,7 +2583,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     let photoAsk = false, repeatAsk = false, emptyAsk = false;
     let nearAsk = false;
     let aside = ""; // listings written next to a tool call ("here is a flat…" + save_preferences): part of the answer
-    for (let step = 0; step < 7; step++) {
+    // "2", "الأول", "10": one of the times we just listed. The calendar answers that (below), at once and without the model.
+    const quickPick = v2 && !!pickOrd && (pickOrd.idx != null || pickOrd.hour != null) && !ctx.wantsPhotos && !/[؟?]/.test(ctx.lastAsk ?? "") && (ctx.lastAsk ?? "").trim().split(/\s+/).length <= 3;
+    for (let step = quickPick ? 7 : 0; step < 7; step++) {
       // Some models (e.g. DeepSeek) answer property questions from imagination: when the customer asks about property,
       // prices, availability or a viewing, the first step must use a tool.
       // Not every provider takes "required": then the same step runs again with "auto" (the checks below still apply).
@@ -4210,7 +4224,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     && !madeUpFact(checked.text, factSrc()) && !(CLAIMS_BOOKING.test(checked.text) && !ctx.own!.some((v) => bookedAs(checked!.text, v.at) === "ok"))
     && !(NAMES_TIMES.test(checked.text) && VIEWING_TALK.test(checked.text) && !ctx.used?.includes("viewing_times"))) {
     const t1 = Date.now();
-    const pick = await betterReply(checked.text, text, { data: [catalogText, nearbyText, Object.values(catalog.texts).join("\n"), ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join("\n"),
+    const pick = await betterReply(checked.text, text, { data: [catalogText, nearbyText, Object.values(catalog.texts).join("\n"), ...toolSays()].join("\n"),
       rules: String(messages[0]?.content ?? "").replace(catalogText, "").replace(latestText, ""), chat: chatLog, latest: JSON.parse(theirLatest) as string }, ask, verifyModel || model);
     if (pick) (ctx.guard ??= []).push(`${pick.best === "A" ? "checked reply kept over our rewrite" : "our rewrite kept"} (${pick.why}, ${Date.now() - t1} ms) ← ${(pick.best === "A" ? text : checked.text).slice(0, 260)}`);
     if (pick?.best === "A") text = checked.text;
@@ -4220,7 +4234,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if (lang === "en" && /^\s*تم\s*[—–،,.!-]*\s*[A-Za-z]/.test(text)) text = text.replace(/^\s*تم\s*[—–،,.!-]*\s*/, "").replace(/^[a-z]/, (c) => c.toUpperCase());
   // (The mark on a shortened listing text is for the model, with the half sentence before it.)
   text = text.replace(/[^\n•.]*…?\s*\(more in property_details\)/g, "").trim();
-  text = inOneLanguage(fixWeekdays(greetingFirst(omaniWords(askedNotChecked(forWhatsApp(text))))), lang);
+  text = inOneLanguage(fixWeekdays(greetingFirst(omaniWords(noPetNames(askedNotChecked(forWhatsApp(text)))))), lang);
   if (v2 && lang === "ar" && text) text = salamBack(ctx.lastAsk ?? "", text);
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 

@@ -1,5 +1,5 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
-import { askedNotChecked, fixWeekdays, masculine, omaniWords } from "@/lib/text";
+import { noPetNames, askedNotChecked, fixWeekdays, masculine, omaniWords } from "@/lib/text";
 import { CLOCK_RULE, ONE_LISTING, listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
@@ -63,6 +63,8 @@ check("'change the time to 5' is five o'clock; a date or a number of rooms is no
 // 23 December: two villas shown, number 2 spoken of, "and the second?" was taken for number 2 again (and took over a minute).
 check("'the second' after speaking of number 2 is the other of two; else as numbered", meantOf(["A", "B"], 1, ["B"]) === "A" && meantOf(["A", "B"], 1, ["A"]) === "B" && meantOf(["A", "B"], 1, ["A", "B"]) === "B" && meantOf(["A", "B"], 0, ["A"]) === "A"
   && meantOf(["A", "B", "C"], 1, ["B"]) === undefined && meantOf(["A", "B", "C"], 1, ["A"]) === "B" && meantOf([], 1, []) === undefined);
+check("'so I can see whether it has a balcony' claims no balcony", !madeUpFact("أي عقار تقصد بالضبط؟ عشان أشوف لك إذا فيه بلكونة أو لا.", { tools: "flat", said: "", customer: "فيه بلكونة", rules: "" } as never)
+  && !!madeUpFact("الشقة فيها بلكونة واسعة.", { tools: "flat", said: "", customer: "فيه بلكونة", rules: "" } as never), madeUpFact("أي عقار تقصد بالضبط؟ عشان أشوف لك إذا فيه بلكونة أو لا.", { tools: "flat", said: "", customer: "فيه بلكونة", rules: "" } as never));
 { const src = { tools: "suits a coffee shop, restaurant or salon", said: "", customer: "can I open a gym?", rules: "" } as never;
   check("'a gym isn't mentioned' stands, 'it has a gym' does not", !madeUpFact("The listing says it suits a coffee shop — a gym isn't mentioned.", src) && !madeUpFact("The listing doesn't mention a gym.", src) && !!madeUpFact("It has a gym.", src), [madeUpFact("The listing says it suits a coffee shop — a gym isn't mentioned.", src), madeUpFact("The listing doesn't mention a gym.", src)]);
   const real = globalThis.fetch, bodies: { reasoning?: { enabled: boolean } }[] = [];
@@ -79,6 +81,7 @@ check("'the second' after speaking of number 2 is the other of two; else as numb
   globalThis.fetch = real2;
   check("such a reply is asked once more", typeof clean !== "string" && clean.choices?.[0]?.message?.content === "الموضوع انجاوب من قبل" && asked2 === 2, { clean, asked2 }); }
 check("'the same day' is not today", viewingWish("ممكن اشوف الشقة والغرفة بنفس اليوم").rel === -1 && viewingWish("can I see both on the same day").rel === -1 && viewingWish("اليوم الثاني يناسبني").rel === -1 && viewingWish("ابا اشوفها اليوم").rel === 0 && viewingWish("today please").rel === 0);
+check("no حبيبي to a customer", noPetNames("ما فهمت قصدك بـ 4، حبيبي. تبا صور؟") === "ما فهمت قصدك بـ 4. تبا صور؟" && noPetNames("حبيبي، تفضل") === "تفضل" && noPetNames("محبي السباحة") === "محبي السباحة", noPetNames("ما فهمت قصدك بـ 4، حبيبي. تبا صور؟"));
 check("وبردوا عليك is said وبيردون عليك, ردوا عليك stays", omaniWords("سألت الفريق وبردوا عليك هنا") === "سألت الفريق وبيردون عليك هنا" && omaniWords("ردوا عليك أمس") === "ردوا عليك أمس", omaniWords("سألت الفريق وبردوا عليك هنا"));
 check("نجوف is said نشوف, تجويف and الجوف stay", omaniWords("ونجوف لك حل") === "ونشوف لك حل" && omaniWords("في الجوف تجويف") === "في الجوف تجويف", omaniWords("ونجوف لك حل"));
 check("'are you a bot?' is that question; 'are you open?' and 'is this real estate?' are not", ["are you a bot?", "am I talking to a real person", "يعني أنت شخص ولا ويش وضعك ؟", "انت روبوت؟"].every(asksIfBot)

@@ -82,6 +82,8 @@ export function masculine(text: string) {
   return text;
 }
 /** "I've checked with our team and will reply once I hear back": asked, not checked. */
+/** No "حبيبي" to a customer. */
+export const noPetNames = (text: string) => text.replace(/[ ،,]*(?<![\p{L}"«])(?:يا\s+)?(?:حبيبي|حبيبتي)(?![\p{L}"»])/gu, "").replace(/^[ ،,]+/gm, "");
 export const askedNotChecked = (t: string) => t.replace(/\bI(?:'|’)?(?: ha)?ve checked (?:(?:that|this|it) )?with (our|the)( AQAR)? team( on)?(?=[^.!?\n]*\b(?:will|once|hear)\b)/gi, (_a, w: string, q?: string, on?: string) => `I've asked ${w}${q ?? ""} team${on ? " about" : ""}`);
 export function omaniWords(text: string) {
   const end = "(?=[\\s،,.؟?!:؛)]|$)", start = "(?<=^|[\\s(،])";

@@ -475,7 +475,7 @@ export function plansText(plans: PublicPlan[], lang: Lang, site: string) {
       p.prices.length ? `- ${ar ? "السعر النهائي" : "Final price"}: ${p.prices.map((x) => `${P[x.purpose]} ${x.days} ${ar ? "يوم" : "days"} = ${x.total} ${ar ? "ر.ع" : "OMR"}`).join(ar ? "، " : ", ")}`
         : `- ${ar ? "السعر: غير معلن بعد، يحدده الفريق حسب العقار" : "Price: not announced yet, the team confirms it for the property"}`].join("\n")),
     ar ? "وين: عقارات محافظة مسقط فقط" : "Where: properties in Muscat Governorate only",
-    `${ar ? "مدد الباقات اللي لها سعر" : "Periods the packages are priced for"}: 30 / 60 / 90 ${ar ? "يوم" : "days"}. ${ar ? "الطلب من هنا" : "Order here"}: ${site}/${lang}${PLANS_PATH}`,
+    `${plans.some((p) => p.prices.length) ? `${ar ? "مدد الباقات اللي لها سعر" : "Periods the packages are priced for"}: 30 / 60 / 90 ${ar ? "يوم" : "days"}. ` : ""}${ar ? "الطلب من هنا" : "Order here"}: ${site}/${lang}${PLANS_PATH}`,
     ...formText(lang),
   ].join("\n");
 }

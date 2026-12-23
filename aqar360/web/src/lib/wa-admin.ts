@@ -957,6 +957,8 @@ export function answersNothingNamed(text: string, question: string, context: str
   const said = new Set(list(context)), own = new Set(list(text));
   return !list(question).some((w) => w.length > 2 && !own.has(w) && !/^(مسموح|ممكن|يوجد|عميل|عقار|allow|customer)/.test(w) && said.has(w));
 }
+/** "ما فيه سؤال ينتظر جواب", "no questions are waiting": about all customers, not "he has none". */
+const NONE_WAITING = /(?<![\p{L}])(و?)(?:ما\s+(?:في|فيه|شي)|مافي|ماشي|ما\s+عندك|ولا)\s+(?:أي\s+|اي\s+|ولا\s+)?(?:سؤال|أسئل[ةه]|اسئل[ةه])\s+(?:واحد\s+)?(?:ينتظر|تنتظر|منتظر|منتظرة|معلق|معلق[ةه]|واقف|ناطر)(?:\s+(?:رد|جواب|الرد|الجواب)(?:ك)?)?(?![\p{L}])|\b(?:there (?:are|is) )?no (?:open |pending )?questions? (?:is |are )?(?:waiting|pending|open)(?: for (?:your|an) answer)?/iu;
 const LANG_RULE = /((بس|فقط)\s+(بال)?(انجليزي|إنجليزي|انقليزي|عربي))|((بال)?(انجليزي|إنجليزي|انقليزي|عربي)[^.\n]{0,6}(بس|فقط))|(only|just) (in )?(english|arabic)|(english|arabic) only|(reply|respond|answer|talk)[^.\n]{0,20}in (english|arabic)\b/i;
 const MONTH = "(?:يناير|فبراير|مارس|[أا]بريل|مايو|يونيو|يوليو|[أا]غسطس|سبتمبر|[أا]كتوبر|نوفمبر|ديسمبر)", NEXT = "(?:الجاي|الياي|القادم|القادمة|الجاية|الجديدة?|الثاني)";
 /** "Make it 210 from 1 January": a day to come. Changes happen at once, so this one can't be done as asked. */
@@ -1227,6 +1229,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // One language for every customer: a fixed rule, whatever the model wrote about it.
       else if (LANG_RULE.test(text) && !/([اأ]كتب|[اأ]?عطني|سو[ّ]?ي?\s+لي|[اأإ]علان|كابشن|ترجم|\bwrite\b|caption|advert|translate)/i.test(text) && !ASKS.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) reply = say("هذي ما تتغير: الوكيل يرد على كل عميل بلغته، العربي بالعربي والإنجليزي بالإنجليزي. ما تغير شي.",
         "That can't be changed: the agent answers each customer in their own language, Arabic in Arabic and English in English. Nothing was changed.");
+      // "No question is waiting" while one is (23 December): the count is ours to say, not the model's.
+      else if (open.length && NONE_WAITING.test(reply) && !calls_made.some((c) => c.name === "answer_question")) reply = reply.replace(NONE_WAITING, (_m, and?: string) => (and ?? "") + say(open.length === 1 ? "في سؤال واحد ينتظر جوابك" : `في ${open.length} أسئلة تنتظر جوابك`, open.length === 1 ? "1 question is waiting for your answer" : `${open.length} questions are waiting for your answer`));
       // "Done, but which of the six do you mean?": nothing is done yet.
       else if (/^\s*(تم|done)\s*[،,.!]?\s*(بس|لكن|but)(?![\p{L}])/iu.test(reply) && !calls_made.some((c) => WRITES.includes(c.name) || PLAN_WRITES.includes(c.name))) reply = reply.replace(/^\s*(تم|done)\s*[،,.!]?\s*(بس|لكن|but)\s*/iu, "").replace(/^\p{Ll}/u, (c) => c.toUpperCase());
       // A bare "done" says nothing: what was done.
