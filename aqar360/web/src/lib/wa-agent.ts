@@ -165,7 +165,9 @@ export async function catalogFor(lang: "ar" | "en", cap = 30, saved: SavedAnswer
       exactLocation: p.lat != null && p.lng != null && p.showExactLocation ? `https://www.google.com/maps?q=${p.lat},${p.lng}` : "not shared (area only)",
       // The listing's own text (who it is for, what the rent includes, contract terms), shortened.
       about: (() => {
-        const t = (htmlToText((lang === "ar" ? p.descriptionAr || p.descriptionEn : p.descriptionEn || p.descriptionAr) ?? "")).replace(/\s+/g, " ").trim();
+        const t = (htmlToText((lang === "ar" ? p.descriptionAr || p.descriptionEn : p.descriptionEn || p.descriptionAr) ?? "")).trim()
+          // (Each line of the listing stays its own line, or "electric cooker" runs into "water is not included".)
+          .replace(/\s*\n\s*(?:[•-]\s*)?/g, " • ").replace(/\s+/g, " ").trim();
         return !t ? null : t.length <= 420 ? t : `${t.slice(0, 420)}… (more in property_details)`;
       })(),
       // What the team already answered about this listing (kept in the back end, never shown on the site).
@@ -1480,7 +1482,9 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     if (/[؟?]\s*$/.test(part.trim())) continue;
     const m = part.match(/(?:قريب[ةه]?\s*(?:من|ل)|بالقرب من|جنب|near(?: to)?\b|close to|next to|minutes from)\s*([^.،,\n]{3,30})/i);
     const mark = m && NEARBY.find(([re]) => re.test(m[1]));
-    if (mark && !mark[1].test(backed) && !/(ما يذكر|مو مذكور|غير مذكور|not (mentioned|say|listed))[^.،,]{0,12}$/i.test(part.slice(0, m!.index))) return `near ${m![1].trim()}`;
+    if (mark && !mark[1].test(backed) && !/(ما يذكر|مو مذكور|غير مذكور|not (mentioned|say|listed))[^.،,]{0,12}$/i.test(part.slice(0, m!.index))
+      // ("I can't confirm whether it is near an Indian school" claims nothing.)
+      && !/((ما|مو)\s+(أقدر|اقدر|نقدر|عندي|عندنا|أعرف|اعرف|أدري|ادري|ندري|متأكد)|(?<![\p{L}])(إذا|اذا)(?![\p{L}])|سأل(ت|نا)|\b(whether|can'?t (say|confirm|tell)|don'?t (know|have)|not sure|asked)\b)[^.\n]{0,60}$/iu.test(part.slice(0, m!.index))) return `near ${m![1].trim()}`;
   }
   // "We have no flats for rent" while the catalogue has one: a false "nothing".
   if (src.listings?.length) {
@@ -1600,7 +1604,7 @@ const FORMAL_AR = /(يمكنني|نأسف|يا عزيزي|عزيزي العمي�
 const NONE_SUCH = /(?<![\p{L}])(?:ما شي|ماشي|ما عندنا|ماعندنا|ما في|مافي|ما لقيت|ما يتوفر|ما متوفر|لا يوجد|ما موجود)\s+(?:(?:عندنا|عندي|حاليًا|حالياً|حاليا|الحين|للأسف|أي|اي|شي)\s+){0,3}(?:شق|فيل|فل[ةه]|محل|غرف[ةه]? (?:لل|ب)|بيت|مكتب|[أا]رض|عقار|خيار|عرض)|(?:don'?t have|do not have|have no|there(?:'s| is) no)\s+(?:(?:a|an|any)\s+)?(?:[\w-]+\s+)?(?:flat|apartment|villa|shop|room for|house|office|land|propert|option|listing)|\bnothing\s+(?:available|at|within|under|for)\b/iu;
 const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة|pool/i, /مسبح|حمام سباحة|بركة|pool/i], [/حديق|garden/i, /حديق|garden/i], [/موقف|مواقف|باركنق|parking/i, /موقف|مواقف|parking/i],
   [/تكييف|مكيف|(?<![a-z\d])a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
-  [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/مطبخ|kitchen/i, /مطبخ|kitchen/i], [/مشترك|\bshared\b|\bsharing\b/i, /مشترك|shared|sharing|private (room|bath)|غرف[ةه] خاص|حمام خاص|دورة مياه خاص/i], [/بلكون|شرف[ةه]|balcony/i, /بلكون|شرف[ةه]|balcony/i], [/كهرب|electric/i, /كهرب|electric/i], [/(?<!دور(?:ة|ات|تين|تي|ه) (?:ال)?)(?:مياه|الماء|water)/i, /(?<!دور(?:ة|ات|تين|تي|ه) (?:ال)?)(?:مياه|الماء|water)/i],
+  [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/مطبخ|kitchen/i, /مطبخ|kitchen/i], [/مشترك|\bshared\b|\bsharing\b/i, /مشترك|shared|sharing|private (room|bath)|غرف[ةه] خاص|حمام خاص|دورة مياه خاص/i], [/بلكون|شرف[ةه]|balcony/i, /بلكون|شرف[ةه]|balcony/i], [/كهرب|electric/i, /كهرباء?(?!\p{L})|electricity|electric bill/iu], [/(?<!دور(?:ة|ات|تين|تي|ه) (?:ال)?)(?:مياه|الماء|الماي|water)/i, /(?<!دور(?:ة|ات|تين|تي|ه) (?:ال)?)(?:مياه|الماء|water)/i],
   [/كم عمر|عمر (ال)?(بنا|مبنى|المبنى|بيت|فيلا|فله|عمار|شق)|متى (انبن|بني|تبن)|how old|year built|when was it built|age of the/i, /عمر (ال)?(بنا|مبنى)|سنة البناء|بني عام|بناء جديد|جديد[ةه]? (البناء|بالكامل)|built in|year built|years? old|brand new|newly built|new build/i]];
 /** How a feature asked about is named in a note ("the building's age", not "old"). */
 const featureName = (word: string, lang: string) => /(\bold\b|\bage\b|built|عمر|انبن|بني|تبن)/i.test(word) ? (lang === "ar" ? "عمر المبنى" : "the building's age")
@@ -2008,7 +2012,7 @@ ${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available righ
 When the customer asks what we have ("ويش عندكم", "الموجود", "what do you have"), list the matching listings with their links straight away; ask about budget or area only after. When they ask about one listing, answer about that one only; do not repeat the whole list. Each listing's type, area, price, rooms and size belong to that listing only: never move a fact from one listing to another.
 "sizeSqm" is the listed (built-up) size, never the land or plot size. Land or plot size, year built, floors and any detail not in a listing's row: call property_details and answer only from its description; if it is not there, say the listing does not mention it and ask_team.
 Conditions in a listing's "about" (who it is for, e.g. women only; what the rent includes; contract terms) are facts: mention the ones that matter to the customer's question (e.g. a women-only room for someone asking for bachelors).
-A listing's "teamAnswers" are what AQAR's team already answered about it: facts like the rest, for that listing only. When the customer asks the same thing in any words, answer from them straight away; never say it is not mentioned and never ask_team again for it.
+A listing's "teamAnswers" are what AQAR's team already answered about it: facts like the rest, for that listing only. When the customer asks the same thing in any words, answer from them straight away; never say it is not mentioned and never ask_team again for it. Say only what the answer says: nothing that seems to follow from it ("no filming at night" does not say when we film).
 Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
 Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool gave the distance.
 Address the customer in the masculine/neutral form (تبا، قول لي) unless they say they are a woman; never switch to feminine forms on your own.
@@ -2590,7 +2594,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   }
   // They no longer want the viewing: with one in the calendar the team is told; without one the model's own words stand.
   // Never new times to someone who just said no.
-  const noViewing = NO_VIEWING.test(ctx.lastAsk ?? "") && !/(موعد (ثاني|غير)|وقت (ثاني|غير)|يوم ثاني|غير(ه|ها)(?![\p{L}])|another (time|day)|different (time|day)|instead)/iu.test(ctx.lastAsk ?? "");
+  // ("Changed my mind, make it Saturday" moves it.)
+  const movesIt = TIME_WORDS.test(ctx.lastAsk ?? "") && /(?<![\p{L}])(خل[ّ]?(ي|و|نا)?(ه|ها)?|سو[ّ]?ي?(ه|ها)|انقل(ه|ها)?|قد[ّ]?م(ه|ها)?|[اأ]ج[ّ]?ل(ه|ها)?|بد[ّ]?ل(ه|ها)?)(?![\p{L}])|\b(make it|move (it|to)|rather|how about|prefer)\b/iu.test(ctx.lastAsk ?? "");
+  const noViewing = !movesIt && NO_VIEWING.test(ctx.lastAsk ?? "") && !/(موعد (ثاني|غير)|وقت (ثاني|غير)|يوم ثاني|غير(ه|ها)(?![\p{L}])|another (time|day)|different (time|day)|instead)/iu.test(ctx.lastAsk ?? "");
   if (v2 && text && noViewing && !ctx.handedOver && ctx.own!.length && !(ctx.used?.includes("ask_team") && /(معاين|موعد|viewing|appointment)/i.test(text))) {
     if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: ctx.own![0].code,
       summary: `العميل ما عاد يبا المعاينة: ${ctx.own!.map((v) => `${v.code} ${v.say}`).join("، ")} (أُرسل تلقائيًا).` }, ctx).catch(() => null);
@@ -2999,6 +3005,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       if (line) text = `${text}\n\n${lang === "ar" ? `ومذكور في إعلان ${what}: ${line}` : `The listing for ${what} says: ${line}`}${text.includes(String(l.link)) ? "" : `\n${l.link}`}`;
     } else if (l && line && (!claimsIt || saysMissing)) {
       ctx.photos = [];
+      (ctx.guard ??= []).push(`answered from the listing's own line ← ${text.slice(0, 120)}`);
       const maybe = /(يمكن|ممكن|بالإمكان|مقابل|عند الطلب|غير|بدون|لا يوجد|can be|optional|on request|not|without)/i.test(line);
       text = lang === "ar" ? `${maybe ? "" : "نعم، "}مذكور في إعلان ${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `${maybe ? "The" : "Yes, the"} listing for ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
     } else if (l && !line && !saysMissing && !(good && ASKS_TEAM(bare)) && (amenity[1].test(bare) || !ASKS_TEAM(bare))
@@ -3180,7 +3187,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500),
       summary: "العميل يسأل عن المنطقة (الأمان / الجيران / الهدوء)؛ ما عندنا معلومة عنها في الإعلانات (أُرسل تلقائيًا)." }, ctx).catch(() => null);
     const line = lang === "ar" ? "عن المنطقة نفسها (الأمان والجيران) ما أقدر أعطيك رأي من عندي، سألت الفريق وبيردون عليك هني." : "About the area itself (safety, neighbours) I can't give my own opinion; I've asked the team and they'll reply here.";
-    text = good && kept === text.trim() && ASKS_TEAM(kept) ? kept : kept.length > 15 ? `${line}\n\n${kept}` : line;
+    // (Our line says the team is asked: the reply's own sentence saying so goes, or it stands there twice.)
+    const rest = kept.split("\n").map((ln) => ln.split(/(?<=[.!؟?])\s+/).filter((x) => !ASKS_TEAM(x)).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    text = good && kept === text.trim() && ASKS_TEAM(kept) ? kept : rest.length > 15 ? `${line}\n\n${rest}` : line;
   }
   // "Call me on 9xxxxxxx": staff call back; the team gets the request with the number.
   if (v2 && text && !ctx.handedOver && /(تتصلون|اتصلوا|اتصل(وا)? علي|اتصل فيني|كلموني|تكلموني|دقوا علي|call me|ring me|give me a call|call back)/i.test(ctx.lastAsk ?? "")) {
@@ -3192,6 +3201,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   }
   // "Can I pay cash monthly instead of cheques?": an exception only the owner can allow. We say what the listing says and ask the team;
   // never a refusal ("we can't") or an approval from the model.
+  // ("Can you arrange a visa or a school?" is the other kind of visa.)
+  const travelVisa = /(\bvisa\b|(?<![\p{L}])فيزا(?![\p{L}]))/iu.test(ctx.lastAsk ?? "") && /(arrang|sponsor|residen|immigra|school|work|family|wife|husband|kids|tourist|travel|passport|get (me )?a |[اإ]قام[ةه]|كفيل|كفال|زيار|سياح|عمل|زوج|عيال|عايل|عائل|تطلع|تخلص|استخراج|جواز)/iu.test(ctx.lastAsk ?? "")
+    && !/(\bpay|card|master|debit|credit|دفع|بطاق|مدى|ماستر)/iu.test(ctx.lastAsk ?? "");
   const PAY_Q = /((?<![\p{L}])(فيزا|مدى|ماستر ?كارد)(?![\p{L}])|\bvisa\b|master ?card|ابل ?باي|أبل ?باي|apple ?pay|جوجل ?باي|google ?pay|سامسونج ?باي|samsung ?pay|كاش|(?<![\p{L}])نقد[اًا]?(?![\p{L}])|\bcash\b|تحويل بنكي|تحويل|bank transfer|transfer|بطاق[ةه]|\bcard\b|بدل الشيكات|بدون شيكات|بدون شيك|without (a )?cheques?|instead of (the )?cheques?|ادفع كل شهر|أدفع كل شهر|pay (every|each) month|pay monthly|ادفع كل|أدفع كل|ادفع سن|أدفع سن|pay (the )?(whole )?year)/iu;
   const TERM_Q = /(\d+\s*(شهور|شهر|اشهر|أشهر|months?)|نص سن[ةه]|نصف سن[ةه]|half a year|short.?term|(اقل|أقل) من سن[ةه]|less than a year|مد[ةه] العقد|كم مد[ةه]|lease (term|length)|contract (length|period)|شهري بدون عقد)/i;
   // "6 months upfront / مقدم" is about paying ahead (often with an offer), not a shorter lease.
@@ -3199,7 +3211,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   const everyN = LATIN(ctx.lastAsk ?? "").match(/(?:دفع|سدد|شيك|\bpay|cheque)[^\n]{0,30}?(?:كل|every|each)\s*((?:[2-9]|1\d)\s*(?:شهور|شهر|اشهر|أشهر|months?)|شهرين|ثلاث\S* (?:شهور|أشهر|اشهر)|ست\S* (?:شهور|أشهر|اشهر)|two months|three months|six months|quarter)/i)?.[1];
   const termAsk = !everyN && TERM_Q.test(ctx.lastAsk ?? "") && !/(upfront|up front|in advance|advance payment|مقدم|مقدّم|مقدما|مقدمًا|سلف)/i.test(ctx.lastAsk ?? "");
   // An ID card is not a way to pay ("احتاج بطاقتي؟"): the word needs paying next to it.
-  const payAsk = PAY_Q.test((ctx.lastAsk ?? "").replace(/بطاق\S*|\bcard\b/giu, (w) => (/(دفع|ادفع|أدفع|ندفع|اسدد|أسدد|تقبلون|بنك|ائتمان|\bpay|payment|credit|debit|accept)/i.test(ctx.lastAsk ?? "") && !/(هوي[ةه]|شخصي[ةه]|مقيم|\bid\b|identity)/i.test(ctx.lastAsk ?? "") ? w : " ")));
+  const payAsk = PAY_Q.test((ctx.lastAsk ?? "").replace(travelVisa ? /\bvisa\b|فيزا/giu : /(?!)/, " ").replace(/بطاق\S*|\bcard\b/giu, (w) => (/(دفع|ادفع|أدفع|ندفع|اسدد|أسدد|تقبلون|بنك|ائتمان|\bpay|payment|credit|debit|accept)/i.test(ctx.lastAsk ?? "") && !/(هوي[ةه]|شخصي[ةه]|مقيم|\bid\b|identity)/i.test(ctx.lastAsk ?? "") ? w : " ")));
   // The reply already explains it from the policy (cheques, a full year) and answers the message: left as it is.
   const policyTold = good && /(شيك|سن[ةه]|cheque|check|year)/i.test(text);
   if (v2 && text && !ctx.handedOver && !policyTold && !priceTold && !(good && ASKS_TEAM(text)) && (payAsk || termAsk) && !/(عمول|تمويل|قرض|فائدة|فايدة|commission|mortgage|\bloan|financing)/i.test(ctx.lastAsk ?? "")) {
@@ -3211,7 +3223,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const buying = !l && /(شراء|اشتري|أشتري|للبيع|\bbuy|purchase|for sale)/i.test([ctx.lastAsk ?? "", ...(ctx.theySaid ?? [])].join(" ")) && !/(ايجار|إيجار|\brent)/i.test([ctx.lastAsk ?? "", ...(ctx.theySaid ?? [])].join(" "));
     // Only the listing's own lines on what was asked: the lease length for "6 months?", the cheques/payment for "cash?".
     const ABOUT = termAsk ? /(العقد|عقد|سن[ةه]|contract|lease|year)/i : /(شيك|cheque|check|مقدم|advance|payable|يُدفع|يدفع|دفع|payment)/i;
-    const payLine = l ? (String(l.about ?? "").split(/\n+|(?<=[.!؟?])\s+|\s*[•|]\s*|\s+(?=\p{L}{2,15}:\s)/u).map((x) => x.trim()).filter((x) => x && ABOUT.test(x)).join(" ").trim()) : "";
+    const payLine = l ? (String(l.about ?? "").split(/\n+|(?<=[.!؟?])(?<!\bno\.)\s+|\s*[•|]\s*|\s+(?=\p{L}{2,15}:\s)/u).map((x) => x.trim()).filter((x) => x && ABOUT.test(x)).join(" ").trim()) : "";
     // The client's rental policy (in the fixed rules) answers it: no exception, no discussion; cheques are required but
     // the rent may be transferred before the cheque is deposited.
     const rulesTxt = String(messages[0]?.content ?? "");

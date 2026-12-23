@@ -50,6 +50,8 @@ check("'after Asr' is three or later, 'after 4' four or later", !viewingWish("ا
 check("'Sunday morning' and '5pm'", am.fits(at("2026-12-27T09:00")) && !am.fits(at("2026-12-27T14:00")) && viewingWish("at 5pm").hr === 17 && !viewingWish("ابا أشوفها").any);
 const nr = (t: string, tools = "") => madeUpFact(t, { tools, said: "", customer: "فيلا قريبة من المطار", rules: "" });
 check("'Bawshar is close to the airport' from nowhere is caught", !!nr("الإعلان ما يذكر المسافة، لكن بوشر بشكل عام قريبة من المطار.")?.startsWith("near"), String(nr("بوشر بشكل عام قريبة من المطار.")));
+check("'I can't say whether it is near a school' claims nothing, 'it is near a school' does", nr("فيلا بوشر إعلانها ما يذكر مدارس قريبة منها، فما أقدر أأكد لك إذا قريبة من مدرسة هندية ولا لا.") === null && nr("I can't confirm whether it is near an Indian school, so I've asked the team.") === null
+  && !!nr("الفيلا قريبة من مدرسة هندية.") && !!nr("The villa is near an Indian school."));
 check("near something the tools gave is fine", nr("الفيلا قريبة من المطار.", '{"nearby":"Muscat International Airport 9 km"}') === null && nr("تبا فيلا قريبة من المطار؟") === null);
 const tc = toolCallInText('لابfunction<｜tool▁sep｜>viewing_times\njson\n{"code":"AQ-1005"}', 2);
 check("DeepSeek tool markup in the text becomes a real call", tc?.function.name === "viewing_times" && tc.function.arguments.includes("AQ-1005"), JSON.stringify(tc));

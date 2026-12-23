@@ -52,7 +52,8 @@ export function fullPriceOrder(text: string) {
 /** The admin is talking about the packages (not about a listing). */
 export const PLAN_TALK = /(باق[ةه]|الباقات|باقات|(?<!(?:قواعد|تعليمات|شروط|معلومات|قوانين)\s+(?:ال)?)(ال)?(أساسي|اساسي)[ةه]|(ال)?متقدم[ةه]|(ال)?احترافي[ةه]|بريميوم|بيسك|ادفانس|أدفانس|\b(plans?|packages?|basic|advanced|premium)\b|AQ-O-?\d)/i;
 const PLAN_AREA = new RegExp(`${PLAN_TALK.source}|(منص[ةه]|منصات|سناب|يوتيوب|جوجل|قوقل|السوق المفتوح|عمان ريل|تيك توك|دوبيزل|لينكد|انستا|إنستا|فيسبوك|تكلف|تكاليف|رسوم|دولار|نسبة الإدارة|نسبة الادارة|سعر الإنتاج|سعر الانتاج|طلب)|\\b(platforms?|snap(chat)?|youtube|google|opensooq|oman ?real|tiktok|dubizzle|linkedin|instagram|facebook|costs?|fees?|usd|dollar|management|production|orders?)\\b`, "i");
-const PLAN_VERB = /(غي[ّ]?ر|عد[ّ]?ل|خل|حط|نز[ّ]?ل|ارفع|رفع|زيد|زو[ّ]?د|نق[ّ]?ص|قل[ّ]?ل|خف[ّ]?ض|انشر|نشر|ينشر|تنشر|اعرض|يظهر|تظهر|اظهر|أظهر|بي[ّ]?ن|اخف|أخف|خف[يِ]|شيل|احذف|امسح|ضيف|أضف|اضف|بد[ّ]?ل|سم[ّ]?|رج[ّ]?ع|تراجع|الغ|ألغ|شغ[ّ]?ل|وق[ّ]?ف|أوقف|اوقف|انقل|ابدأ|ابدا|ابدي|كن?سل|سو[ّ]?|اعتمد|استخدم|صار|يصير|\b(change|set|make|update|raise|lower|increase|decrease|publish|unpublish|show|hide|add|remove|delete|rename|call|undo|revert|cancel|start|stop|move|use|put)\b)/i;
+// (Each at the start of a word: "التسويق" and "استرجاع" are no orders.)
+const PLAN_VERB = /(?<![\p{L}])(?:[وف]?[يتنأا]?|بن?|ون)(غي[ّ]?ر|عد[ّ]?ل|خل|حط|نز[ّ]?ل|ارفع|رفع|زيد|زو[ّ]?د|نق[ّ]?ص|قل[ّ]?ل|خف[ّ]?ض|انشر|نشر|ينشر|تنشر|اعرض|(?<=[يت])عرض|يظهر|تظهر|اظهر|أظهر|بي[ّ]?ن|اخف|أخف|خف[يِ]|شيل|احذف|امسح|ضيف|أضف|اضف|بد[ّ]?ل|سم[ّ]?|رج[ّ]?ع|تراجع|الغ|ألغ|شغ[ّ]?ل|وق[ّ]?ف|أوقف|اوقف|انقل|ابدأ|ابدا|ابدي|كن?سل|سو[ّ]?(?!ي?ق)|اعتمد|استخدم|صار|يصير|\b(change|set|make|update|raise|lower|increase|decrease|publish|unpublish|show|hide|add|remove|delete|rename|call|undo|revert|cancel|start|stop|move|use|put)\b)/iu;
 /** "سعر الأساسية 300": a bare statement with the new number is a change; a question never is. */
 const STATES = /(سعر|السعر|price|رسوم|نسب[ةه]|دولار|dollar|rate|fee|cost)[^\n]*[\d٠-٩]/i;
 const QUESTION = /([؟?]|(?<![\p{L}])(كم|بكم|ايش|شو|ويش|هل|متى)(?![\p{L}])|\b(what|how much|which|when)\b)/iu;
@@ -64,8 +65,10 @@ export function planWriteAsked(name: string, text: string, lastBot: string) {
   const about = PLAN_AREA.test(text) || PLAN_AREA.test(lastBot);
   return about && (PLAN_VERB.test(text) || YES.test(text) || (STATES.test(text) && !QUESTION.test(text)) || (/^\s*[\d٠-٩.,٬]+\s*(ريال|omr|%|٪)?\s*$/i.test(text) && /[؟?]/.test(lastBot)));
 }
+/** "ما نرجع المبلغ", "لا يتم تغيير…": told, not ordered. */
+const SAID_NOT = /(?<![\p{L}])و?(ما\s+[نيت]\p{L}+|لا\s+(ن\p{L}+|يتم\s+\p{L}+))/giu;
 /** A clear order about the packages ("add…", "remove…", "hide…"), not a question: it must end in a change, a question back, or a plain "not done". */
-export const planChangeAsked = (text: string) => PLAN_TALK.test(text) && !/AQ-\d/i.test(text) && PLAN_VERB.test(text) && !QUESTION.test(text);
+export const planChangeAsked = (text: string) => PLAN_TALK.test(text) && !/AQ-\d/i.test(text) && PLAN_VERB.test(text.replace(SAID_NOT, " ")) && !QUESTION.test(text);
 const latin = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/٫/g, ".").replace(/(\d)[,٬](?=\d{3})/g, "$1");
 const SPOKEN = [/(واحد|غرفة نوم|\bone\b)/i, /(غرفتين|حمامين|اثنين|ثنتين|\btwo\b)/i, /(ثلاث|\bthree\b)/i, /([أا]ربع|\bfour\b)/i, /(خمس|\bfive\b)/i, /((?<![\p{L}])ست(?!ود|ي)|\bsix\b)/iu, /(سبع|\bseven\b)/i, /(ثمان|\beight\b)/i];
 const WORDS: [RegExp, number][] = [[/^عشرين$|^twenty$/i, 20], [/^ثلاثين$|^thirty$/i, 30], [/^[أا]ربعين$|^forty$/i, 40], [/^خمسين$|^fifty$/i, 50], [/^ستين$|^sixty$/i, 60], [/^سبعين$|^seventy$/i, 70], [/^ثمانين$|^eighty$/i, 80], [/^تسعين$|^ninety$/i, 90],

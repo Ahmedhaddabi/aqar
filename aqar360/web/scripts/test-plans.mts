@@ -242,6 +242,15 @@ try {
     const r = (await adminAssistant(m.contactId, words, { tool: async (name) => { did.push(name); return { ok: true, sent: true }; },
       chat: ai({ tools: [{ name: "answer_question", input: { question_id: 1, answer: words } }] }, { text: "تم، وصل جوابك للعميل." }) }))!;
     check("admin chat: an answer to a customer about the packages is no unfinished order", did.join() === "answer_question" && /وصل/.test(r.reply) && !/ما تم/.test(r.reply), { r, did });
+    // The same words with no question waiting any more: an answer to keep for everyone, never "nothing was changed".
+    for (const w of ["هلا أخ أحمد، باقات التسويق تغطي تكاليف الإعلان والترويج. ولكن الباقة لا تضمن بيع العقار، لذلك لا يتم استرجاع مبلغ الباقة في حال عدم بيع العقار، طالما تم تنفيذ الخدمات التسويقية المتفق عليها", "الباقة ما تضمن البيع وما نرجع المبلغ بعد ما نبدأ التصوير والإعلان"]) {
+      did.length = 0; const seenSys: string[] = [];
+      const m2 = await says(phones[2], w), play = ai({ text: "تم، فهمت عليك." }, { tools: [{ name: "show_plans", input: {} }] }, { text: "الباقات ما تضمن البيع." }, { tools: [{ name: "save_answer", input: { code: "all", question: "هل ترجعون فلوس الباقة؟", answer: w } }] }, { text: "تم، حفظت الجواب." });
+      const k = (await adminAssistant(m2.contactId, w, { tool: async (name) => { did.push(name); return { ok: true }; }, chat: async (b) => { seenSys.push(String(b.messages.at(-1)?.content ?? "")); return play(b); } }))!;
+      check("admin chat: a policy told with no question waiting is kept, not called undone", did.includes("save_answer") && /حفظت/.test(k.reply) && !/ما تم/.test(k.reply) && seenSys.some((x) => /not ordering a change/.test(x)), { w, k, did });
+    }
+    check("admin chat: package orders are still orders, told policies are not", ["شيل سناب شات من الباقة المتقدمة", "الباقة الأساسية نزل سعرها إلى 300", "سوي الباقة الأساسية 300", "وغير اسم الباقة المتقدمة", "لا تعرض سعر الباقة الأساسية", "please hide the premium package"].every(planChangeAsked)
+      && !["ما نرجع مبلغ الباقة إذا ما انباع العقار", "باقات التسويق تغطي تكاليف الإعلان", "لا يتم استرجاع مبلغ الباقة"].some(planChangeAsked));
     const l = await learnFrom({ question: "إذا ما انباعت الشقة، هل ترجعون فلوس الباقة؟", propertyCode: null }, words, { saved: [], waiting: [] }, async () => '{"answers":true,"about":"company","question":"هل ترجعون فلوس الباقة إذا ما انباعت الشقة؟"}');
     check("kept answers: a package answer is for everyone, without that customer's name", l.keep === "all" && fullAnswer(words, null).startsWith("باقات التسويق تغطي"), l);
   }

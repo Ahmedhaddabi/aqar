@@ -1757,6 +1757,18 @@ try {
     check("'is the pool clean?' is never answered 'yes, it has a pool'", !/نعم/.test(pool.t) && /الفريق/.test(pool.t), JSON.stringify({ t: pool.t, g: pool.guard }));
     check("'does it have a pool?' still is", /نعم/.test(pool2.t) && /مسبح/.test(pool2.t), JSON.stringify({ t: pool2.t, g: pool2.guard }));
     check("'كهربتها' is named 'الكهرباء' in our note", !/الكهربتها/.test(elec.t) && !/50/.test(elec.t), JSON.stringify({ t: elec.t, g: elec.guard }));
+    // 23 December: "water and electricity on you?" got the electric cooker, "visa or school" got the card payment rules.
+    const [flatA1] = await db.select().from(properties).where(eq(properties.code, `${tag}-A1`));
+    await db.update(properties).set({ descriptionAr: "شقة للإيجار\n• ثلاجة ومايكروويف وطباخة كهربائية\n\nالماء والكهرباء والإنترنت غير مشمولة في الإيجار.", descriptionEn: "Flat for rent\n• Fridge and electric hob\n\nWater, electricity and internet are not included. First month in advance, then 11 rent cheques plus cheque no. 12." }).where(eq(properties.id, flatA1.id));
+    const util = await chat([`شقة بـ 380 ريال\n${url("A1")}`], "الكهربا والماي عليكم؟", [() => ({ text: "تبا أرتب لك معاينة؟" })]);
+    const visa = await chat([`Flat at 380 OMR a month\n${url("A1")}`], "can you arrange visa or school", [() => ({ tools: [{ name: "ask_team", input: { question: "visa or school", summary: "visa" } }] }), () => ({ text: "Visas and school places aren't something I have details on, so I've asked the AQAR team and will reply here." })]);
+    const card = await chat([`Flat at 380 OMR a month\n${url("A1")}`], "do you take visa?", [() => ({ text: "Yes, visa is fine." })]);
+    const safe = await chat([`Flat at 380 OMR a month\n${url("A1")}`], "is the area safe?", [() => ({ tools: [{ name: "ask_team", input: { question: "is it safe", summary: "safe" } }] }), () => ({ text: "That one I can't answer from what I have, so I've asked the AQAR team and will come back to you here.\n\nThe flat is 380 OMR a month." })]);
+    await db.update(properties).set({ descriptionAr: flatA1.descriptionAr, descriptionEn: flatA1.descriptionEn }).where(eq(properties.id, flatA1.id));
+    check("'water and electricity on you?' is answered from the bills line, not the electric cooker", /غير مشمولة/.test(util.t) && !/نعم|طباخة/.test(util.t), JSON.stringify({ t: util.t, g: util.guard }));
+    check("'can you arrange a visa' is not about paying by card", !/cheque|card/i.test(visa.t) && /team/.test(visa.t), JSON.stringify({ t: visa.t, g: visa.guard }));
+    check("'do you take visa?' still is, and 'cheque no. 12' is not cut", !/visa is fine/i.test(card.t) && /cheque/i.test(card.t) && !/no\.(?!\s*12)/.test(card.t), JSON.stringify({ t: card.t, g: card.guard }));
+    check("'is the area safe?' says once that the team is asked", (safe.t.match(/asked the/g) ?? []).length === 1, JSON.stringify({ t: safe.t, g: safe.guard }));
     const none = await chat([bare], "كنسل الموعد", [() => ({ text: "تمام، ألغيته." })]);
     check("'cancel the viewing' with none booked: said so, nobody is called", /ما في موعد محجوز/.test(none.t) && none.status === "sent", JSON.stringify({ t: none.t, s: none.status }));
     check("'المحل تجاري … لـمطعم' reads right", omaniWords("المحل تجاري في الخوض ما يصلح لـمطعم") === "المحل التجاري في الخوض ما يصلح لمطعم");
@@ -1770,6 +1782,13 @@ try {
     const mvo = await agentReply(mvm.contactId, mvm.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A2`, time: later.time, customer_agreed: true } }] }), () => ({ text: "تم." })]) });
     const mvs = await mine(mv.id);
     check("'no, make it ten' moves the viewing: one booking, the new time, and the reply says it", mvs.length === 1 && mvs[0].dueAt?.toISOString() === later.time && (mvo.text ?? "").includes(later.say), JSON.stringify({ t: mvo.text, n: mvs.map((x) => x.dueAt), want: later, g: mvo.guard }));
+    // "Changed my mind, make it Saturday" wants another day; "changed my mind" on its own wants none.
+    const sat = await customerSays(`+9689000${String(3100 + k - 1)}`, "لا غيرت رايي خليها السبت");
+    const sato = await agentReply(sat.contactId, sat.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), () => ({ text: "أي وقت يناسبك يوم السبت؟" })]) });
+    check("'changed my mind, make it Saturday' is not a cancellation", !/ما عاد تبا/.test(sato.text ?? ""), JSON.stringify({ t: sato.text, g: sato.guard }));
+    const noMore = await customerSays(`+9689000${String(3100 + k - 1)}`, "غيرت رايي ما اريد المعاينة");
+    const noMoreO = await agentReply(noMore.contactId, noMore.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "المواعيد يوم السبت ٣ م." })]) });
+    check("'changed my mind, no viewing' still tells the team", /ما عاد تبا/.test(noMoreO.text ?? ""), JSON.stringify({ t: noMoreO.text, g: noMoreO.guard }));
     await db.delete(activities).where(and(eq(activities.contactId, mv.id), eq(activities.type, "viewing")));
     // A checked, correct answer stands: a keyword in the question never puts a price in its place.
     const okFc = () => ({ text: '{"unsupported":[],"answers":true}' });

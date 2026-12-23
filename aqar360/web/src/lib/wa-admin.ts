@@ -97,7 +97,7 @@ const TOOLS: Tool[] = [
     parameters: obj({ area: { type: "string" }, purpose: { type: "string", enum: ["rent", "sale"] }, kind: { type: "string" }, bedrooms: { type: "integer" } }, ["area", "purpose"]) },
   { name: "saved_answers", description: "What the team already answered and the customer agent uses again (pets, water and electricity, who may buy…), for one listing or all. Not shown on the website.",
     parameters: obj({ code: { type: "string" } }) },
-  { name: "save_answer", description: "Keep a fact for the customer agent that is not in the listing's public text and that the admin tells you ('pets are allowed in the Bawshar villa', 'the villa has no pool, tell whoever asks'): saved in the back end only, used when a customer asks. Give the listing's code, or 'all' only if the admin says it holds for every property. The same question again replaces the old answer.",
+  { name: "save_answer", description: "Keep a fact for the customer agent that is not in the listing's public text and that the admin tells you ('pets are allowed in the Bawshar villa', 'the villa has no pool, tell whoever asks'): saved in the back end only, used when a customer asks. Give the listing's code; 'all' for the company itself, the marketing packages, refunds and general policies, or when the admin says it holds for every property. The same question again replaces the old answer.",
     parameters: obj({ code: { type: "string" }, question: { type: "string", description: "the question a customer would ask, short, in the admin's language" }, answer: { type: "string", description: "the admin's own words" }, replaces: { type: "array", items: { type: "integer" }, description: "ids of kept answers this one takes the place of" } }, ["code", "question", "answer"]) },
   { name: "forget_answer", description: "Stop using a kept answer (id from saved_answers).", parameters: obj({ answer_id: { type: "integer" } }, ["answer_id"]) },
   { name: "answer_question", description: "Send the admin's answer to a customer's waiting question (ids in the context).",
@@ -678,9 +678,11 @@ export async function adminAssistant(contactId: number, text: string, deps: { ch
   if ((!ai && !deps.chat) || !model) return null;
   const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
   const now = deps.now ?? new Date();
-  const [open, recent] = await Promise.all([
+  const [open, answeredLately, recent] = await Promise.all([
     db.select({ id: agentQuestions.id, question: agentQuestions.question, code: agentQuestions.propertyCode }).from(agentQuestions)
       .where(eq(agentQuestions.status, "open")).orderBy(desc(agentQuestions.id)).limit(5),
+    db.select({ question: agentQuestions.question, code: agentQuestions.propertyCode }).from(agentQuestions)
+      .where(and(eq(agentQuestions.status, "sent"), gte(agentQuestions.answeredAt, new Date(now.getTime() - 24 * 3_600_000)))).orderBy(desc(agentQuestions.answeredAt)).limit(5),
     db.select().from(waMessages).where(and(eq(waMessages.contactId, contactId), gte(waMessages.createdAt, new Date(now.getTime() - 6 * 3_600_000))))
       .orderBy(desc(waMessages.id)).limit(12),
   ]);
@@ -696,6 +698,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - To move or cancel a viewing, find it with list_viewings first unless the id is given; if several match, ask which.
 - Times are Muscat time. Now in Muscat: ${new Date(now.getTime() + OFFSET).toISOString().slice(0, 16).replace("T", " ")} (${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(now.getTime() + OFFSET).getUTCDay()]}). Turn "tomorrow 5pm", "Thursday" etc. into exact times.
 - A fact about a property for customers who ask, that is not for the public listing (pets, bills, who may rent or buy, how to pay…): save_answer. To change the public listing text itself they say so ("in the description", "on the site"): edit_listing.
+- An explanation written as if to a customer ("هلا أخ أحمد، ما نرجع مبلغ الباقة…") when no waiting question fits it, or a fact the agent should tell ("tell them all our flats have AC"): it is an answer for customers, not an order and not a rule. Keep it with save_answer in the admin's own words${answeredLately.length ? ` (answered in the last day, for the question's wording: ${answeredLately.map((q) => `"${q.question.slice(0, 120)}"${q.code ? ` (${q.code})` : ""}`).join(" | ")})` : ""}.
 - If the message looks like an answer to a waiting customer question, use answer_question. Waiting questions: ${open.length ? open.map((q) => `#${q.id}: ${q.question.slice(0, 120)}${q.code ? ` (${q.code})` : ""}`).join(" | ") : "none"}.
 - Several people can be admin, each from their own number. Admin numbers are added or removed only in the CRM by a signed-in manager: WhatsApp page, Agent settings, Admin WhatsApp numbers. If asked to add or remove one here, say that.
 - The agent's fixed safety rules (no invented listings or prices, privacy, language) cannot be changed from here; say so if asked.
@@ -712,6 +715,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - Answer this message in ${lang === "ar" ? "Arabic (Omani)" : "English"}.` }, ...history, { role: "user", content: request === text ? text : `${text}\n(system: this answers your question; the whole request is: "${request}". Do it now if nothing is missing.)` }];
   // "مشكور" after an answer is thanks, not a question about the business.
   if (THANKS.test(text) && !/[؟?]/.test(text) && !YES.test(text) && (/(شكر|مشكور|تسلم|قصرت|عافي|thank|thx)/i.test(text) || !/[؟?]\s*$/.test(String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "").trim()))) return { reply: say("العفو، حاضرين 🙏", "You're welcome 🙏"), done: [], calls: [] };
+  // Told as if to a customer, a sentence or more that is no question and no order: an answer to pass on or to keep.
+  const toldUs = text.split(/\s+/).length >= 8 && !ASKS.test(text) && !orderGiven(request) && !planChangeAsked(request) && !undoAsked(text);
   const done: string[] = [];
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
   const batch = `wa${Date.now()}`;
@@ -734,6 +739,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         looked = mustUse = true;
         messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: `(system) That reply was not sent: you used no tool, so nothing in it is from the system and nothing was done. ${orderGiven(request)
           ? `The admin gave an order: "${request}". Do it now with the right tool. If they named a listing by its type or area ("the shop", "شقة الموالح"), find it with our_listings first and then make the change; never ask for its code when only one fits.`
+          : toldUs ? "The admin states something. If it answers a waiting customer question, answer_question; if it is a fact or policy for customers, save_answer; if it is news about a listing, a viewing or the agent, make that change; otherwise ask in one line what to do with it."
           : "Read the answer with the right tool now (numbers for counts and how business is going, our_listings for listings, list_viewings for viewings, customer_requests for who is looking for what, recent_changes for what was changed, show_instructions for the rules, show_plans for packages), then answer from its result only."}` });
         continue;
       }
@@ -756,6 +762,11 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // one?") written without looking is the model's own idea of what exists.
       // (Their message was the answer to a customer, about packages or anything else, and it went out: nothing was left undone.)
       const answered = calls_made.some((c) => c.name === "answer_question" || c.name === "save_answer");
+      if (!answered && toldUs && PLAN_TALK.test(request) && !lookup) {
+        lookup = mustUse = true;
+        messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: "(system) That reply was not sent. The admin is not ordering a change to a package: they explain something about the packages for customers. Pass it on with answer_question if it answers a waiting question, otherwise keep it with save_answer, code \"all\", in their own words." });
+        continue;
+      }
       if (!answered && PLAN_TALK.test(request) && !/AQ-\d/i.test(request) && !lookup && !done.some(isPlanTool)) {
         lookup = mustUse = true;
         messages.push({ role: "assistant", content: reply }, { role: "user", content: `(system) You answered about the marketing packages without looking at them, so that reply was not sent. ${fullPriceOrder(request) ? "The admin's message has the package, sale or rent, the days and the number: call set_plan_price now." : "Make the change with the right package tool, or read show_plans (or plan_orders) first, then answer only from it."}` });
