@@ -1021,7 +1021,32 @@ export type ChatRequest = { model: string; messages: ChatMessage[]; tools?: type
   provider: { require_parameters: boolean }; response_format?: { type: "json_object" }; /** thinking tokens count as output: off where a short JSON verdict is asked */ reasoning?: { enabled: boolean } };
 export type ChatResponse = { choices?: { finish_reason?: string; message?: { content?: string | null; tool_calls?: ToolCall[] } }[]; error?: { code?: number | string; message?: string } };
 
+/**
+ * A word of another alphabet in the middle of an Arabic or English reply ("موضوع الحيوانات 已回答 من قبل", 23 December): the
+ * model slipped. Not when the chat itself uses that alphabet (a Hindi or Russian customer, a name), nor when the whole reply does.
+ */
+export function strayLetters(text: string, chat: string): RegExp | null {
+  const foreign = [...text.matchAll(/(?![\p{Script=Arabic}\p{Script=Latin}\p{Script=Common}\p{Script=Inherited}])\p{L}/gu)].map((m) => m[0]);
+  if (!foreign.length || foreign.length > (text.match(/\p{L}/gu)?.length ?? 0) * 0.3) return null;
+  const SCRIPTS = [/\p{Script=Han}|\p{Script=Hiragana}|\p{Script=Katakana}/u, /\p{Script=Hangul}/u, /\p{Script=Cyrillic}/u, /\p{Script=Devanagari}/u, /\p{Script=Thai}/u, /\p{Script=Bengali}/u];
+  const hit = SCRIPTS.find((re) => foreign.some((c) => re.test(c)) && !re.test(chat));
+  return hit ? new RegExp(`[ ]?(?:${hit.source})+`, "gu") : null;
+}
+
 export async function openRouterChat(apiKey: string, body: ChatRequest, attempt = 0): Promise<ChatResponse> {
+  const res = await openRouterTry(apiKey, body, attempt);
+  const said = res.choices?.[0]?.message, chat = body.messages.filter((m) => m.role !== "assistant").map((m) => m.content ?? "").join("\n");
+  const all = `${said?.content ?? ""} ${(said?.tool_calls ?? []).map((c) => c.function.arguments).join(" ")}`;
+  if (attempt || body.response_format || !strayLetters(all, chat)) return res;
+  console.warn("a word of another alphabet in the reply, asked again");
+  const again = await openRouterTry(apiKey, body, 1).catch(() => null), two = again?.choices?.[0]?.message;
+  if (two && (two.content || two.tool_calls?.length) && !strayLetters(`${two.content ?? ""} ${(two.tool_calls ?? []).map((c) => c.function.arguments).join(" ")}`, chat)) return again;
+  const cut = strayLetters(said?.content ?? "", chat);
+  if (cut && said?.content) said.content = said.content.replace(cut, "");
+  return res;
+}
+
+async function openRouterTry(apiKey: string, body: ChatRequest, attempt = 0): Promise<ChatResponse> {
   try {
     const res = await openRouterOnce(apiKey, body);
     // Cut off in the middle ("ما عنده سؤال منتظر، فما"): the model's thinking used up the room. Asked once more with enough of it.
@@ -1033,10 +1058,10 @@ export async function openRouterChat(apiKey: string, body: ChatRequest, attempt 
     const msg = String((e as Error)?.message ?? e);
     const transient = /^ai_(429|502|503|504|408)\b/.test(msg) || /(fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|network)/i.test(msg), slow = /(timeout|aborted)/i.test(msg) && !transient;
     // No answer in 20 seconds: once more, answering straight away.
-    if (slow && attempt === 0) { console.warn("ai answer took too long, asked again without thinking"); return openRouterChat(apiKey, { ...body, reasoning: { enabled: false } }, 2); }
+    if (slow && attempt === 0) { console.warn("ai answer took too long, asked again without thinking"); return openRouterTry(apiKey, { ...body, reasoning: { enabled: false } }, 2); }
     if (!transient || attempt >= 2) throw e;
     await new Promise((r) => setTimeout(r, attempt === 0 ? 1200 : 3000));
-    return openRouterChat(apiKey, body, attempt + 1);
+    return openRouterTry(apiKey, body, attempt + 1);
   }
 }
 

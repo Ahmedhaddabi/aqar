@@ -3,7 +3,7 @@ import { askedNotChecked, fixWeekdays, masculine, omaniWords } from "@/lib/text"
 import { CLOCK_RULE, ONE_LISTING, listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { forAWoman, hourPicked, meantOf, asksIfBot, cancelsViewing, KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
+import { strayLetters, forAWoman, hourPicked, meantOf, asksIfBot, cancelsViewing, KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -67,6 +67,14 @@ check("'the second' after speaking of number 2 is the other of two; else as numb
   const late = await openRouterChat("k", { model: "m", messages: [], max_tokens: 2500, temperature: 0, provider: { require_parameters: true } }).catch((e) => String(e));
   globalThis.fetch = real;
   check("no answer in 20 seconds: asked once more without the thinking", typeof late !== "string" && late.choices?.[0]?.message?.content === "ok" && bodies.length === 2 && bodies[1].reasoning?.enabled === false, { late, bodies }); }
+{ const cut = (t: string, chat = "") => { const re = strayLetters(t, chat); return re ? t.replace(re, "") : t; };
+  check("a Chinese word in an Arabic reply is a slip; a Russian name or a Hindi reply is not", cut("وموضوع الحيوانات已回答 من قبل") === "وموضوع الحيوانات من قبل" && !!strayLetters("The villa 可以 is free now, tell me", "is it free")
+    && !strayLetters("تم، حجزت للعميل Иван السبت", "احجز Иван السبت") && !strayLetters("जी हाँ, एक फ्लैट उपलब्ध है AQ-1001", "koi flat hai") && !strayLetters("هلا والله 👋 200 ر.ع", ""), cut("وموضوع الحيوانات已回答 من قبل"));
+  const real2 = globalThis.fetch; let asked2 = 0;
+  globalThis.fetch = (async () => { asked2++; return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: asked2 === 1 ? "الموضوع已回答 من قبل" : "الموضوع انجاوب من قبل" } }] }), { status: 200 }); }) as never;
+  const clean = await openRouterChat("k", { model: "m", messages: [{ role: "user", content: "هلا" }], max_tokens: 2500, temperature: 0, provider: { require_parameters: true } }).catch((e) => String(e));
+  globalThis.fetch = real2;
+  check("such a reply is asked once more", typeof clean !== "string" && clean.choices?.[0]?.message?.content === "الموضوع انجاوب من قبل" && asked2 === 2, { clean, asked2 }); }
 check("'the same day' is not today", viewingWish("ممكن اشوف الشقة والغرفة بنفس اليوم").rel === -1 && viewingWish("can I see both on the same day").rel === -1 && viewingWish("اليوم الثاني يناسبني").rel === -1 && viewingWish("ابا اشوفها اليوم").rel === 0 && viewingWish("today please").rel === 0);
 check("نجوف is said نشوف, تجويف and الجوف stay", omaniWords("ونجوف لك حل") === "ونشوف لك حل" && omaniWords("في الجوف تجويف") === "في الجوف تجويف", omaniWords("ونجوف لك حل"));
 check("'are you a bot?' is that question; 'are you open?' and 'is this real estate?' are not", ["are you a bot?", "am I talking to a real person", "يعني أنت شخص ولا ويش وضعك ؟", "انت روبوت؟"].every(asksIfBot)
