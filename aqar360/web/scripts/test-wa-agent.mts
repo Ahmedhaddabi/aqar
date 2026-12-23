@@ -1937,6 +1937,9 @@ try {
     const sat = await customerSays(`+9689000${String(3100 + k - 1)}`, "لا غيرت رايي خليها السبت");
     const sato = await agentReply(sat.contactId, sat.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), () => ({ text: "أي وقت يناسبك يوم السبت؟" })]) });
     check("'changed my mind, make it Saturday' is not a cancellation", !/ما عاد تبا/.test(sato.text ?? ""), JSON.stringify({ t: sato.text, g: sato.guard }));
+    // ...and with the model only looking at the calendar, the viewing is moved there, at its hour, without calling the team.
+    const sats = await mine(mv.id);
+    check("'make it Saturday' moves the viewing though the model only read the calendar", sats.length === 1 && mus(sats[0].dueAt!.toISOString()).getUTCDay() === 6 && mus(sats[0].dueAt!.toISOString()).getUTCHours() === 10 && !sato.handedOver && (mus(other.time).getUTCDay() === 6 || /غيرت لك موعد/.test(sato.text ?? "")), JSON.stringify({ t: sato.text, at: sats.map((x) => x.dueAt), g: sato.guard }));
     const noMore = await customerSays(`+9689000${String(3100 + k - 1)}`, "غيرت رايي ما اريد المعاينة");
     const noMoreO = await agentReply(noMore.contactId, noMore.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "المواعيد يوم السبت ٣ م." })]) });
     check("'changed my mind, no viewing' still tells the team", /ما عاد تبا/.test(noMoreO.text ?? ""), JSON.stringify({ t: noMoreO.text, g: noMoreO.guard }));

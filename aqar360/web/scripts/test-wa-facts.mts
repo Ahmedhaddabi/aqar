@@ -1,9 +1,9 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
 import { kindInWords, noPetNames, plainNegation, askedNotChecked, fixWeekdays, masculine, omaniWords } from "@/lib/text";
 import { CLOCK_RULE, ONE_LISTING, listingDescription } from "@/lib/wa-admin";
-import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
+import { ASKED_TEAM, declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { codesOf, addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { strayLetters, saidMissing, OFFERS_REGISTER, dayLines, forAWoman, hourPicked, meantOf, asksIfBot, cancelsViewing, KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
+import { strayLetters, WANTS_HUMAN, saidMissing, OFFERS_REGISTER, dayLines, forAWoman, hourPicked, meantOf, asksIfBot, cancelsViewing, KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -91,6 +91,8 @@ check("kinds in words", kindInWords("viewing of the Commercial in Al Khoudh") ==
   check("'floors not mentioned' while the listing says 5 floors", saidMissing("بس ما مذكور فيها غرفة خدامة، ولا مذكور عدد الطوابق. أتأكد لك من الفريق.", V).join().includes("5 طوابق"), saidMissing("بس ما مذكور فيها غرفة خدامة، ولا مذكور عدد الطوابق. أتأكد لك من الفريق.", V));
   check("what really is missing stays missing", !saidMissing("ما مذكور فيها غرفة خدامة", V).length && !saidMissing("الإعلان ما يذكر عمق المسبح", V).length && !saidMissing("عدد المواقف ما مذكور", V).length && !saidMissing("فيها بركة خاصة، بس المصعد مو مذكور", V).length && !saidMissing("الإعلان ما يذكر قيمة الكهرباء", V).length, [saidMissing("عدد المواقف ما مذكور", V), saidMissing("فيها بركة خاصة، بس المصعد مو مذكور", V)]);
 }
+check("'وسالنا الفريق' says the team was asked, so it is", ASKED_TEAM.test("وسالنا الفريق بخصوص موضوع الأرض وأرد عليك هنا") && ASKED_TEAM.test("رفعت طلبك للفريق") && !ASKED_TEAM.test("السعر يحدده الفريق حسب العقار"));
+check("'are you a real person?' asks for nobody; 'I want a real person' does", !WANTS_HUMAN.test("are you a real person") && !WANTS_HUMAN.test("am I talking to a real person?") && WANTS_HUMAN.test("i want to talk to a real person") && WANTS_HUMAN.test("ابا اكلم شخص") && WANTS_HUMAN.test("are you a bot? let me talk to a human"));
 check("no حبيبي to a customer", noPetNames("ما فهمت قصدك بـ 4، حبيبي. تبا صور؟") === "ما فهمت قصدك بـ 4. تبا صور؟" && noPetNames("حبيبي، تفضل") === "تفضل" && noPetNames("محبي السباحة") === "محبي السباحة", noPetNames("ما فهمت قصدك بـ 4، حبيبي. تبا صور؟"));
 check("وبردوا عليك is said وبيردون عليك, ردوا عليك stays", omaniWords("سألت الفريق وبردوا عليك هنا") === "سألت الفريق وبيردون عليك هنا" && omaniWords("ردوا عليك أمس") === "ردوا عليك أمس", omaniWords("سألت الفريق وبردوا عليك هنا"));
 check("نجوف is said نشوف, تجويف and الجوف stay", omaniWords("ونجوف لك حل") === "ونشوف لك حل" && omaniWords("في الجوف تجويف") === "في الجوف تجويف", omaniWords("ونجوف لك حل"));

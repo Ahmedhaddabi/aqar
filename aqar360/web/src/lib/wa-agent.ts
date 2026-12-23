@@ -1334,7 +1334,9 @@ export function beforeQuestion(text: string, lines: string, intro: string) {
 }
 /** The reply expects an answer from the customer, or says we are here. */
 export const KEEPS_TALKING = /[؟?]|(?<![\p{L}])(قول لي|خبرني|عطني|[اأ]نا (معك|هني|هنا|موجود))(?![\p{L}])|\b(tell me|let me know|i'?m here)\b/iu;
-const WANTS_HUMAN = /(ابي|أبي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|ودي|ممكن|خلني|كلمني|بغيت)\s*(اكلم|أكلم|احاكي|أحاكي|اتكلم مع|أتكلم مع|اتواصل مع|أتواصل مع)?\s*(مع\s+)?(موظف|شخص|انسان|إنسان|بشر|احد من الفريق|أحد من الفريق|مسؤول|المسؤول|المدير)(?![ةاه\p{L}])|\b(talk|speak|chat) (to|with) (a |an )?(human|person|agent|someone|staff|real)|\bhuman (agent|please)\b|^\s*(موظف|موظفة|المسؤول|المدير|شخص حقيقي|real person|human)\s*[؟?!.]*\s*$|(?<![\p{L}])(شخص حقيقي|real person)(?![\p{L}])/iu;
+const HUMAN_WORDS = /(ابي|أبي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|ودي|ممكن|خلني|كلمني|بغيت)\s*(اكلم|أكلم|احاكي|أحاكي|اتكلم مع|أتكلم مع|اتواصل مع|أتواصل مع)?\s*(مع\s+)?(موظف|شخص|انسان|إنسان|بشر|احد من الفريق|أحد من الفريق|مسؤول|المسؤول|المدير)(?![ةاه\p{L}])|\b(talk|speak|chat) (to|with) (a |an )?(human|person|agent|someone|staff|real)|\bhuman (agent|please)\b|^\s*(موظف|موظفة|المسؤول|المدير|شخص حقيقي|real person|human)\s*[؟?!.]*\s*$|(?<![\p{L}])(شخص حقيقي|real person)(?![\p{L}])/iu;
+/** Asks for a person. "Are you a real person?" only asks what we are. */
+export const WANTS_HUMAN = { test: (t: string) => HUMAN_WORDS.test(t) && !(asksIfBot(t) && !/(?<![\p{L}])([اأ]ب[اىي]|[اأ]بغ[اىي]|[اأ]ريد|بغيت|ودي|خل(ني|وني)|[اأ]كلم|[اأ]حاكي|حول(ني|وني))(?![\p{L}])|\b(want|need|let me|connect|transfer|pass me|(talk|speak|chat) (to|with)|give me)\b/iu.test(t)) };
 /** An offer to register ("if you like, we can register your request"), not a claim that it is done. */
 /** "Shall I register your request?": only an offer to register, not any other question. */
 export const OFFERS_REGISTER = /(تبا(ني)?|تبي(ني)?|تبغى|تحب|حاب|تريد|إذا|اذا|لو)[^.؟?\n]{0,25}(?<![\p{L}])[أان]?سج[ّ]?ل[^.؟?\n]{0,8}(طلب|رقم)|(would you like|want me to|shall (I|we)|should (I|we)|if you('d)? like)[^.?\n]{0,40}(register|save|note)( down)? (your|the|this) (request|search)/iu;
@@ -2730,11 +2732,13 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         }
         // Says something isn't mentioned that the listing does say: once more, with the listing's own lines.
         const oneCode = [...new Set(catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase())).map((l) => l.code))];
-        const told = v2 && !missAsk && step < 5 && NOT_MENTIONED.test(text) && oneCode.length === 1 ? saidMissing(text, String(catalog.texts[oneCode[0]] ?? "")) : [];
+        // (Several listings: only a denial about all of them, "neither listing mentions the floors", not one that names its listing.)
+        const unnamed = oneCode.length < 2 ? text : text.split("\n").map((ln) => ln.split(/(?<=[.!؟?])\s+/).filter((x) => /(إعلانين|اعلانين|الإعلانات|الاعلانات|إعلاناتنا|\b(both|neither|either|any of)\b)/iu.test(x)).join(" ")).join("\n");
+        const told = v2 && !missAsk && step < 5 && oneCode.length && oneCode.length <= 3 && NOT_MENTIONED.test(unnamed) ? oneCode.flatMap((c) => saidMissing(unnamed, String(catalog.texts[c] ?? "")).map((x) => `${c}: ${x}`)) : [];
         if (told.length) {
           missAsk = true;
           (ctx.guard ??= []).push(`said not mentioned, it is (${told.join("; ")}) ← ${text.slice(0, 160)}`);
-          messages.push({ role: "assistant", content: text }, { role: "user", content: `(system) The listing ${oneCode[0]} does say: ${told.join("; ")}. Write the same reply again with that right, and only what really is not in the listing as not mentioned.` });
+          messages.push({ role: "assistant", content: text }, { role: "user", content: `(system) The listing does say: ${told.join("; ")}. Write the same reply again with that right, and only what really is not in the listing as not mentioned.` });
           continue;
         }
         // Says the request is (or will be) registered without save_request: ask once to really call it.
@@ -3318,8 +3322,32 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         : "Done, your request is registered; the team will contact you here as soon as something fits.";
     }
   }
+  // "Can I change it to Monday?" with one viewing booked, and the model only looked at the calendar: the same hour that day
+  // when it is free, else the free times to choose from. Nobody has to be called for that.
+  let movedHere = false;
+  if (v2 && text && !noViewing && !ctx.handedOver && !ctx.bookedAt && ctx.own!.length === 1 && ctx.own![0].id && MOVES.test(ctx.lastAsk ?? "") && !/(الغ|إلغ|ألغ|كنسل|cancel)/i.test(ctx.lastAsk ?? "") && !ASKS_ABOUT_IT.test(LATIN(ctx.lastAsk ?? ""))) {
+    const own = ctx.own![0], wish = viewingWish(ctx.lastAsk ?? "", own.at);
+    if (wish.any && wish.hr >= 0 && !wish.fits({ time: own.at.toISOString() })) {
+      ctx.pickInCode = false; ctx.bookingInCode = true;
+      const b = await runTool("book_viewing", { code: own.code, time: own.at.toISOString(), customer_agreed: true }, ctx).catch(() => null) as { ok?: boolean; booked_time?: string; see_or_change?: string } | null;
+      if (b?.ok && ctx.bookedMoved && b.booked_time) {
+        (ctx.guard ??= []).push(`viewing moved in code ← ${text.slice(0, 100)}`);
+        text = bookedText(own.code, b.booked_time, b.see_or_change); movedHere = true;
+      }
+    }
+    if (!movedHere) {
+      const r = await runTool("viewing_times", { code: own.code }, ctx).catch(() => null) as { times?: { say: string }[] } | null;
+      const list = (r?.times ?? []).slice(0, 4).map((t, i) => `${i + 1}. ${t.say}`).join("\n");
+      if (good && (timesIn(text).length || /[؟?]/.test(text))) movedHere = true; // (the checked reply already offers times or asks which)
+      else if (list) {
+        ctx.timesInCode = true; movedHere = true;
+        (ctx.guard ??= []).push(`change asked, free times given ← ${text.slice(0, 100)}`);
+        text = lang === "ar" ? `أكيد. معاينتك الحين ${own.say}، وهذي الأوقات الفاضية:\n${list}\n\nأي وقت يناسبك أنقلها عليه؟` : `Sure. Your viewing is now on ${own.say}. These times are free:\n${list}\n\nWhich one should I move it to?`;
+      }
+    }
+  }
   // Cancelling or changing a booking is staff work: if nothing reached them, a person takes over (staff are alerted).
-  if (v2 && text && !ctx.handedOver && !ctx.bookedAt && /(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|أأجل|أجل|reschedule|postpone)/i.test(ctx.lastAsk ?? "")
+  if (v2 && text && !movedHere && !ctx.handedOver && !ctx.bookedAt && /(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|أأجل|أجل|reschedule|postpone)/i.test(ctx.lastAsk ?? "")
     && /(موعد|معاين|زيار|حجز|viewing|visit|appointment|booking)/i.test(ctx.lastAsk ?? "") && !ctx.used?.includes("ask_team") && !ASKS_ABOUT_IT.test(LATIN(ctx.lastAsk ?? ""))) {
     // Nothing booked and nothing requested in this chat: there is nothing to cancel, and nobody is called for it.
     const hadOne = ctx.own!.length || turns.some((x) => x.role === "assistant" && /(حجزت|محجوز|طلب (ال)?معاين|بيأكدون|booked|viewing request|they'?ll confirm)/i.test(String(x.content ?? "")))
@@ -4046,7 +4074,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   }
   // "Are you a bot?" gets a plain yes, never a way around it.
   if (v2 && text.trim() && asksIfBot(ctx.lastAsk ?? "") && !SAYS_BOT.test(text)) {
-    text = `${lang === "ar" ? "أنا مساعد آلي تابع لعقار، مو شخص." : "Yes, I'm AQAR's automated assistant, not a person."}\n\n${text}`;
+    text = `${lang === "ar" ? "أنا مساعد آلي تابع لعقار، مو شخص." : "I'm AQAR's automated assistant, not a person."}\n\n${text}`;
     (ctx.guard ??= []).push("said it is a bot");
   }
   // The customer told us who they are (single man, man) and a listing we offer excludes them: say so plainly first.
