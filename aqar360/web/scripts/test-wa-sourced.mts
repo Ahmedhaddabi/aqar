@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { COUNTS, whichVisit, sameAgain, asMessage, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -44,6 +44,9 @@ check("a line for the team about the same listing does not swallow its page", as
   check("what somebody else may have meant is a guess", !!lineFault(L("الـ 300 متر ما هي مساحة هذي الشقة، يمكن يقصدون أرض أو عقار ثاني", ["AQ-1.size"]), by, none, "") && !!lineFault(L("They might mean another flat", [], "talk"), by, none, "") && !lineFault(L("ما عندنا عقار بهذا الكود، يمكن يكون الكود غلط", [], "talk"), by, none, "") && !lineFault(L("يمكن تكون الشقة مناسبة لك؟", [], "talk"), by, none, ""));
   check("a label whose link is only named as its source gets the link, once", tidy([L("شقة الموالح:", ["AQ-1.link"])], by)[0].t === "شقة الموالح: {AQ-1.link}" && tidy([L("هذي صفحتها 👇", ["AQ-1.link"]), L("{AQ-1.link}")], by)[0].t === "هذي صفحتها 👇");
   check("available is not 'empty and ready tonight'", !!lineFault(L("عندنا خيارات إيجار متاحة الحين، وكلها فاضية وجاهزة", [], "talk"), by, none, "") && !!lineFault(L("The flat is move-in ready", ["AQ-1.what"]), by, none, "") && !lineFault(L("عندنا أوقات فاضية يوم الأحد", ["V1.1"]), by, none, "") && !lineFault(L("أنا جاهز أساعدك", [], "talk"), by, none, ""));
+  check("they chat, not we: 'تفضل سولف'", filled(L("حياك الله، تفضل اسولف براحتك", [], "talk"), by) === "حياك الله، تفضل سولف براحتك");
+  const act = "ايش النشاط اللي تبا تفتحه؟ عشان أرشح لك الأنسب", two = [{ role: "assistant", content: `عندنا محلين\n${act}` }, { role: "user", content: "تأجير" }, { role: "assistant", content: `زين، الاثنين إيجار\n${act}` }];
+  check("a question left unanswered twice is not asked a third time", askedBefore(`تمام، الاثنين في الخوض\n${act}`, two, "الخوض").length === 1 && !askedBefore(act, two.slice(2), "الخوض").length && !askedBefore("تبا نرتب لك معاينة؟", two, "الخوض").length);
   check("'the card is no condition of ours' needs a source too", !!lineFault(L("البطاقة ما هي شرط من عندنا", [], "talk"), by, none, ""));
   const top = asMessage([L("هلا والله", [], "talk"), L("{AQ-1.link}"), L("عندنا شقة في الموالح", ["AQ-1.what"]), L("تبا معاينة؟", [], "talk")], by, [], "");
   check("a link that came before its property goes under the line that names it", top === `هلا والله\nعندنا شقة في الموالح\n${A}\nتبا معاينة؟`, top);

@@ -60,6 +60,17 @@ const WORDS: [number, RegExp][] = [...ONES.map((w, i) => [i + 1, w] as const), .
 /** Numbers a source writes in words: "the thirteenth month" is month 13. */
 const HUNDREDS: [number, RegExp][] = ([["مي[ةه]|مئ[ةه]|مائ[ةه]|(?:one |a )?hundred", 100], ["ميتين|مئتين|مائتين|two hundred", 200], ["ثلاث ?م[يئ][ةه]|ثلاثمائ[ةه]|three hundred", 300], ["[أا]ربع ?م[يئ][ةه]|[أا]ربعمائ[ةه]|four hundred", 400], ["خمس ?م[يئ][ةه]|خمسمائ[ةه]|five hundred", 500], ["ست ?م[يئ][ةه]|ستمائ[ةه]|six hundred", 600],
   ["سبع ?م[يئ][ةه]|سبعمائ[ةه]|seven hundred", 700], ["ثمان ?م[يئ][ةه]|ثمانمائ[ةه]|eight hundred", 800], ["تسع ?م[يئ][ةه]|تسعمائ[ةه]|nine hundred", 900], ["[أا]لف|(?:one |a )?thousand", 1000], ["[أا]لفين|two thousand", 2000]] as [string, number][]).map(([w, n]) => [n, new RegExp(`(?<![\\p{L}])(?:ال|و|ب)?(?:${w})(?![\\p{L}])`, "iu")]);
+const TENS: [string, number][] = [["عشرين|twenty", 20], ["ثلاثين|thirty", 30], ["[أا]ربعين|forty", 40], ["خمسين|fifty", 50], ["ستين|sixty", 60], ["سبعين|seventy", 70], ["ثمانين|eighty", 80], ["تسعين|ninety", 90]];
+/** Money said in words, as voice notes come: "بحدود أربعمية ريال" is 400, "مية وخمسين ألف" 150 ألف. ("مية" alone may be water.) */
+export function spokenMoney(text: string): string {
+  let t = text;
+  for (const [n, re] of HUNDREDS) {
+    if (n === 1000) { t = t.replace(/(?<![\p{L}\d])(?<!\d\s)(?:[أا]لف|(?:one |a )thousand)(?=\s*(?:ريال|omr|rial))/giu, "1000"); continue; }
+    t = t.replace(new RegExp(`${re.source}(?:\\s+(?:و|and )\\s*(${TENS.map(([w]) => w).join("|")})(?![\\p{L}]))?${n === 100 ? "(?=\\s*(?:ريال|[أا]لف|omr|rial|thousand))" : ""}`, "giu"), (all, ten?: string) =>
+      `${/^و/.test(all) && !/^و(?:احد)/.test(all) ? "و" : ""}${n + (ten ? TENS.find(([w]) => new RegExp(`^(?:${w})$`, "iu").test(ten))?.[1] ?? 0 : 0)}`);
+  }
+  return t;
+}
 const numbersInWords = (t: string) => [...WORDS, ...HUNDREDS].filter(([, re]) => re.test(t)).map(([n]) => n);
 const KIND: Record<string, string> = { apartment: "شقة", villa: "فيلا", room: "غرفة", shop: "محل", office: "مكتب", land: "أرض", commercial: "مساحة تجارية", building: "بناية", house: "بيت", townhouse: "تاون هاوس", warehouse: "مخزن", showroom: "معرض", farm: "مزرعة" };
 /** A listing that is not for everyone: families, or women who study or work. */
@@ -195,6 +206,7 @@ export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (a
   .replace(/(\S[^\n]{11,60}?)[ ،,]+\1(?![\p{L}\d])/gu, "$1")
   // ("Shall you arrange a viewing for you?": we do. "Sorry, I mean the flat": the customer meant it.)
   .replace(/(?<![\p{L}])(تبا|تبي|تحب|ولا|أو|او) ترتب (?=لك)/gu, "$1 نرتب ").replace(/(معذرة|آسف|العفو)([^\n\p{L}]{1,4})[أا]قصد(?= ال)/gu, "$1$2تقصد")
+  .replace(/(?<![\p{L}])(تفضل[ي]?|[أا]كيد|حياك الله|حيّاك الله)([،,]?\s+)[أا]سولف(?![\p{L}])/gu, "$1$2سولف")
   .replace(/لل(سبت|أحد|اثنين|ثلاثاء|أربعاء|خميس|جمعة)[،,]?\s+(?=ال\1)/gu, "إلى ")
   // ("About 8% about 8%": the writer's words and the value filled in.)
   .replace(/(?<!\S)((?:\p{L}+ )?[^\s]*\d[^\s]*) \1(?!\S)/gu, "$1")
@@ -406,6 +418,15 @@ export function sameAgain(lines: Line[], by: Map<string, Source>, turns: { role:
   const now = new Set(lines.filter((l) => l.k === "fact").flatMap((l) => sourcesOf(l, by).filter((s) => /\.(price|link)$/.test(s.id)).map((s) => s.code!.toUpperCase())));
   return now.size >= 2 && [...now].every((c) => had.has(c)) ? ["your last messages already showed these very listings: don't send them again; say in one line what their answer means for them, then the next step"] : [];
 }
+/** "What will you open there?", asked in our last message and not answered: asking it once more reads as if nobody listens. */
+export function askedBefore(text: string, turns: { role: string; content: string }[], latest: string) {
+  if (/[؟?]/.test(latest)) return [];
+  const words = (t: string) => new Set(t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 2));
+  const asks = (t: string) => (t.replace(/https?:\S+/g, " ").match(/[^\n؟?.!]+[؟?]/g) ?? []).filter((q) => /(?<![\p{L}])(?:[اإ]يش|ويش|شو|كم|[أا]ي|وين|متى|كيف)(?![\p{L}])|\b(?:what|which|where|how|when)\b/iu.test(q) && !/(موعد|وقت|واحد يناسب|معاين|viewing|time|suits)/iu.test(q));
+  const last = turns.filter((t) => t.role === "assistant").slice(-2), had = last.map((t) => asks(t.content));
+  const again = asks(text).find((q) => { const a = words(q); return a.size >= 3 && had.length === 2 && had.every((qs) => qs.some((h) => { const b = words(h), both = [...a].filter((w) => b.has(w)).length; return both / Math.min(a.size, b.size) >= 0.7; })); });
+  return again ? [`"${again.trim().slice(0, 80)}" was asked in our last two messages and they did not answer it: don't ask it again, take the next step without it (offer photos or a viewing)`] : [];
+}
 /** A draft judged: what code sees, then what the reader sees. One reading can be wrong as well: a line it refuses is read once more
  * on its own, and only two refusals count. */
 export async function judge(lines: Line[], by: Map<string, Source>, okTools: Set<string>, input: Pick<SourcedInput, "rules" | "turns" | "latest" | "taught">, deps: Pick<SourcedDeps, "ask" | "model">, guard: string[] = [], /** the lines that are new; the others were judged before */ only?: Set<number>) {
@@ -422,7 +443,7 @@ export async function judge(lines: Line[], by: Map<string, Source>, okTools: Set
   if (!v) { guard.push("line check did not run"); return { bad, missed: [...which, ...rules] }; }
   const doubt = new Set([...v.bad.keys()].filter((i) => !bad.has(i)));
   if (doubt.size) { const again = await readBy(lines, by, input, deps, doubt); for (const i of doubt) if (!again || again.bad.has(i)) bad.set(i, again?.bad.get(i) ?? v.bad.get(i)!); }
-  return { bad, missed: [...v.missed, ...which, ...rules, ...sameAgain(lines, by, input.turns, input.latest), ...(v.wrong ? ["they mean something else now: read their latest message again"] : [])] };
+  return { bad, missed: [...v.missed, ...which, ...rules, ...sameAgain(lines, by, input.turns, input.latest), ...askedBefore(lines.map((l) => filled(l, by)).join("\n"), input.turns, input.latest), ...(v.wrong ? ["they mean something else now: read their latest message again"] : [])] };
 }
 /** The lines after a repair ({"fix":[{"n":2,…}]}): line n written again, n + 0.5 a new line after it, an empty text takes it away. */
 export function fixLines(raw: string, base: Line[]): { lines: Line[]; changed: Set<number> } | null {

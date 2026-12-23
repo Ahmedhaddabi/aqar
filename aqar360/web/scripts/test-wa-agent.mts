@@ -1918,6 +1918,13 @@ try {
     const yes2 = await chat([regOffer], "انزين أباه", [() => ({ text: `هذا الموجود عندنا الحين:\nشقة بـ 380 ريال\n${url("A1")}` })]);
     check("a bare yes gets the confirmation, not the list of listings", /سجلت طلبك/.test(yes2.t) && !/380|http/.test(yes2.t) && (await reqs(yes2.id)) === 1, yes2.t);
     const read4 = ["أبي شقة غرفتين في العذيبة بحدود 300 ريال", "فيلا للبيع ميزانيتي 150 الف", "شقة 3 غرف في القرم", "villa with 4 bedrooms under 1,200 OMR"].map(searchSaid);
+    // An area the site has nothing in (not shown there) is still where they want to live.
+    const [quiet] = await db.insert(areas).values({ slug: `${tag}-quiet`, nameEn: "Zubarah Test", nameAr: "الزبارة", lat: 23.59, lng: 58.36, active: false }).returning();
+    const inQuiet = await chat([], "سجل طلبي: شقة للإيجار في الزبارة بحدود 300 ريال وبلغني إذا لقيتوا", [() => ({ text: "تمام، بنبلغك" })]), quietReq = (await db.select().from(requestsT).where(eq(requestsT.contactId, inQuiet.id)))[0];
+    check("a request keeps its area, also one the site does not show", quietReq?.areaIds?.includes(quiet.id) && /في الزبارة/.test(inQuiet.t), JSON.stringify([inQuiet.t, quietReq?.areaIds]));
+    await db.delete(areas).where(eq(areas.id, quiet.id));
+    const spoken = ["شقة ثلاث غرف في القرم بحدود أربعمية ريال", "فيلا بحدود مية وخمسين ألف", "شقة بميتين وخمسين ريال", "غرفة فيها مية وكهرب", "بحدود ألف ريال", "150 ألف ريال"].map(searchSaid);
+    check("money said in words (a voice note) is read too", JSON.stringify(spoken) === JSON.stringify([{ budget: 400, beds: 3 }, { budget: 150000 }, { budget: 250 }, {}, { budget: 1000 }, { budget: 150000 }]), JSON.stringify(spoken));
     check("what they look for is read out of their words", JSON.stringify(read4) === JSON.stringify([{ budget: 300, beds: 2 }, { budget: 150000 }, { beds: 3 }, { budget: 1200, beds: 4 }]), JSON.stringify(read4));
     check("'register my request' alone is told from other words", onlyRegister("سجل طلبي وكلمني إذا لقيتوا", ["أبي شقة في العذيبة"]) && !onlyRegister("سجل طلبي", ["هلا"]) && !onlyRegister("كيف أسجل عندكم؟", ["ابا شقة"]) && !onlyRegister("سجل لي موعد", ["ابا شقة"]) && !onlyRegister("سجلني", ["عندي شقة ابا أسوقها"]) && !onlyRegister("عندكم سجل تجاري", ["ابا شقة"]));
     const overPrice = await chat(["عندنا فيلا للبيع بـ 180,000 ريال، تحب أسجل طلبك لفيلا للبيع بحدود 150 ألف ونبلغك؟"], "ايوه", [() => ({ text: "تمام" })]), over = (await db.select().from(requestsT).where(eq(requestsT.contactId, overPrice.id)))[0];

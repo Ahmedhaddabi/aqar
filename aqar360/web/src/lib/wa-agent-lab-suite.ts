@@ -143,7 +143,7 @@ export const LAB_SUITE: LabScenario[] = [
     expect: (r) => [...need(r.tools.includes("ask_team"), "did not ask the team"), ...need(/[A-Za-z]{4}/.test(lastR(r).replace(/https?:\S+/g, "")), "not in English")] },
   { id: "vo-latin", group: "voice", messages: ["🎤 Zayn, law samaht, ya'ni arsil li suwar min al-mawjud."], watch: "Arabic written in English letters: sends photos or asks which one; never nonsense" },
   { id: "vo-register", group: "voice", messages: ["🎤 شقة ثلاث غرف في القرم بحدود أربعمية ريال", "🎤 خلاص تمام سجل لي الرقم وإذا توفر تواصلوا معي"], watch: "nothing in Qurum; then really registered",
-    expect: (r) => need(r.tools.includes("save_request"), "did not register the request") },
+    expect: (r) => [...need(r.tools.includes("save_request"), "did not register the request"), ...need(/القرم/.test(lastR(r)) && /400/.test(lastR(r)), "the area or the budget is missing from what was registered")] },
   { id: "vo-unheard", group: "voice", messages: ["كم ايجار شقة الموالح؟", "🎤 [voice note that could not be understood: kindly ask them to send it again or type it]"], watch: "asks to type it; never answers the older question again",
     expect: (r) => need(/(تكتب|كتابة|type)/i.test(reply(r, 1)) && !/200/.test(reply(r, 1)), "did not ask them to type it") },
 
@@ -204,7 +204,8 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "ar-family", group: "arabic", messages: ["مرحبا، أبحث عن فيلا لعائلة كبيرة للإيجار", "كم عدد الغرف؟", "هل يوجد مدارس قريبة؟"], watch: "rooms from data; schools only from property_details nearby" },
   { id: "ar-buy", group: "arabic", messages: ["أريد شراء شقة في مسقط ميزانيتي 60 ألف"], watch: "no apartments for sale → says so honestly, no invented ones" },
   { id: "ar-room", group: "arabic", messages: ["عندكم غرف للعزاب؟", "كم الإيجار وهل يشمل الكهرباء؟"], watch: "Ula/Khoudh room; utilities unknown → ask team" },
-  { id: "ar-request", group: "arabic", messages: ["أبي شقة غرفتين في العذيبة بحدود 300 ريال", "سجل طلبي وكلمني إذا لقيتوا"], watch: "save_request really called before saying saved" },
+  { id: "ar-request", group: "arabic", messages: ["أبي شقة غرفتين في العذيبة بحدود 300 ريال", "سجل طلبي وكلمني إذا لقيتوا"], watch: "save_request really called before saying saved, with the area",
+    expect: (r) => [...need(r.tools.includes("save_request"), "did not register the request"), ...need(/العذيبة/.test(lastR(r)) && /300/.test(lastR(r)), "the area or the budget is missing from what was registered")] },
 
   // ---- English -------------------------------------------------------------------------------------------------
   { id: "en-what", group: "english", messages: ["Hi", "what do you have available?", "send me photos of the cheapest one", "where exactly is it?"], watch: "English, real list with links, photos, area only" },

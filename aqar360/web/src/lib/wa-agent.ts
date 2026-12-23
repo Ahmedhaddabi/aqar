@@ -33,7 +33,7 @@ import { siteContact } from "./public-data";
 import { aboutPlans, availabilityReply, declinesMarketing, greets, justTalks, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
 import { repeatsReply } from "./wa-agent-repeat";
 import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, dropServices, hello, helloOnce, gather, ignoreThat, MANNER_RULES, moreComes, noManner, nonAnswer, photosAsLinks, photosOnPage, replyFrom, saidSoFar, spokenRule, talkStart } from "./wa-agent-truth";
-import { type Listing, sourcedReply } from "./wa-sourced";
+import { type Listing, sourcedReply, spokenMoney } from "./wa-sourced";
 import { plansText, publicPlans } from "./plans";
 import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords, chattyAr } from "./text";
 import { bookForChat, cancelOnline, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
@@ -878,6 +878,11 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
   if (name === "save_request") {
     // They registered this search in the chat a little while ago and now say more ("my budget is 300, in Al Khoudh"): it
     // goes on that request, without asking for their agreement again and without a second request.
+    // (Areas we have nothing in have no id in the lists the agent sees: the one they named last is read from their words.)
+    if (ctx.v2 && !ids(input.area_ids).length) {
+      const every = await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas);
+      input = { ...input, area_ids: ([String(input.notes ?? ""), ...(ctx.theySaid ?? [])].map((t) => areasNamed(t.toLowerCase(), every)).find((x) => x.length) ?? []).slice(0, 4).map((a) => a.id) };
+    }
     const areaIds = ids(input.area_ids), wants = { budgetMax: num(input.budget_max), bedroomsMin: num(input.bedrooms), timing: typeof input.timing === "string" ? input.timing : undefined, notes: String(input.notes ?? "").trim() };
     const [mine] = ctx.v2 ? await db.select().from(requests).where(and(eq(requests.contactId, ctx.contact.id), eq(requests.kind, "search"), eq(requests.sourcePage, "whatsapp_agent"),
       inArray(requests.status, [...OPEN_STATUSES]), gte(requests.createdAt, new Date(Date.now() - 14 * 86_400_000)))).orderBy(desc(requests.id)).limit(1) : [];
@@ -1380,7 +1385,7 @@ const OFFERED_SAVE = /(?:تبا|تبي|تبغى|تبغي|تحب|حاب|تريد|
 const SAYS_YES = /^[\s،,.!]*(?:انزين|زين|طيب|أوكي|اوكي|اوك|تمام|خلاص)?[\s،,.!]*(?:[إأاآ]ي(?:و[هاة]?|ه)?|هيه|[أا]يوا|نعم|[أا]كيد|يب|يلا|موافق|بالتأكيد|زين|تمام|طيب|اوكي|أوكي|اوك|ياليت|يا ليت|يا ريت|ياريت|yes|yeah|yep|yup|ok|okay|sure|please|go ahead|aywa|eywa|ee|na3am|(?:[أا]با|[أا]بي|[أا]بغى|[أا]بغي|[أا]ريد|[أا]باه|[أا]باها|[أا]بيه|[أا]بيها|[أا]ريده|[أا]ريدها|سجل|سجله|سجلني|سجلها)(?=[\s.!،,]*$))(?![\p{L}])/iu;
 /** The budget and the bedrooms a customer wrote ("بحدود 150 ألف", "غرفتين"). */
 export function searchSaid(said: string): { budget?: number; beds?: number } {
-  const t = LATIN(said).replace(/(\d)[,٬](?=\d{3})/g, "$1");
+  const t = spokenMoney(LATIN(said)).replace(/(\d)[,٬](?=\d{3})/g, "$1");
   const k = /(\d+(?:\.\d+)?)\s*(?:ألف|الف|آلاف|الاف|k\b|thousand)/iu.exec(t), plain = /(\d{2,8})\s*(?:ريال|ر\.ع|omr|rials?\b)/iu.exec(t) ?? /(?:حدود|ميزاني[^\s\d]*|budget|under|up to|max|[أا]قل من)\D{0,14}?(\d{2,8})(?!\d|\s*(?:غرف|م²|متر|شهر|سن|bed|m))/iu.exec(t);
   const budget = k ? Number(k[1]) * 1000 : plain ? Number(plain[1]) : undefined;
   const words: [RegExp, number][] = [[/غرفتين|two bed/i, 2], [/(?:ثلاث|تلات)[ةه]? غرف|three bed/i, 3], [/[أا]ربع[ةه]? غرف|four bed/i, 4], [/خمس[ةه]? غرف|five bed/i, 5]];
@@ -2350,7 +2355,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   let savedWhat = "";
   const saveFromChat = async (said: string) => {
     const kinds: [RegExp, string, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "Apartment", "شقة"], [/فيل[اه]|فلل|villa/i, "Villa", "فيلا"], [/محل|shop/i, "Shop", "محل"], [/ارض|أرض|land/i, "Land", "أرض"], [/مكتب|office/i, "Office", "مكتب"], [/غرف[ةه]|room/i, "Room", "غرفة"]];
-    const places = areasNamed(said, await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas).where(eq(areas.active, true))).slice(0, 4);
+    const places = areasNamed(said, await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas)).slice(0, 4); // (Also an area the site has nothing in today: that is why they register.)
     const { budget, beds } = searchSaid(said), kind = kinds.find(([re]) => re.test(said)), buy = /(شراء|اشتري|أشتري|للبيع|buy|for sale)/i.test(said) || (budget ?? 0) >= 15_000;
     const r = await runTool("save_request", { ...(places.length ? { area_ids: places.map((a) => a.id) } : {}), purpose: buy ? "Buy" : "Rent", property_type: kind?.[1] ?? "Other",
       customer_agreed: true, notes: said.slice(0, 500), budget_max: budget, ...(beds && kind?.[1] !== "Room" ? { bedrooms: beds } : {}) }, ctx).catch(() => null) as { ok?: boolean; request_number?: string } | null;
