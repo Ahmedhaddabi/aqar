@@ -28,7 +28,7 @@ import { changeLog } from "./change-log";
 import { mapLinksIn, pointFromMapLink } from "./map-link";
 import { fixWeekdays, htmlToText, omaniWords, textToHtml } from "./text";
 import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, lastOther, numbersNotSaid, orderGiven, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool, undoAsked, saidNumbers } from "./wa-admin-plans";
-import { asksWhyAgent, corrects, dislikes, endsTrial, GIVES_REASON, ignoreThat, sameRule, smallTalk, startsTrial, takenOut, teaches, trialChat, wantsLook, wantsToTrain } from "./wa-agent-truth";
+import { asksWhyAgent, ownWords, corrects, dislikes, endsTrial, GIVES_REASON, ignoreThat, sameRule, smallTalk, startsTrial, takenOut, teaches, trialChat, wantsLook, wantsToTrain } from "./wa-agent-truth";
 import { ADMIN_LINES, filled, judge, type Line, linesOf, readLines, refusal, resultSources, show as showSources, type Source } from "./wa-sourced";
 import { adminPhones, downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
@@ -1463,7 +1463,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       const asked = WRITE_INTENT[call.function.name];
       const planWrite = PLAN_WRITES.includes(call.function.name);
       const unasked = planWrite ? !planWriteAsked(call.function.name, request, lastBotText) : !writeAsked(call.function.name, request) && !(call.function.name === "send_listing" && YES.test(text))
-        && !(taken && WRITE_INTENT[call.function.name]?.test(taken));
+        && !(taken && WRITE_INTENT[call.function.name]?.test(taken))
+        && !(call.function.name === "add_instruction" && !calls_made.some((c) => WRITES.includes(c.name)) && ownWords(String(input.text ?? ""), text));
       const tooMany = planWrite ? calls_made.filter((c) => PLAN_WRITES.includes(c.name)).length >= 12 : !!asked && !unasked && calls_made.filter((c) => WRITE_INTENT[c.name]).length >= (EVERY_LISTING.test(request) && /^set_listing_(price|status)$/.test(call.function.name) ? 40 : 3);
       // "Change the Basic package price": never a listing's price; and package numbers are the admin's own, never worked out by the model.
       const wrongKind = call.function.name === "set_listing_price" && PLAN_TALK.test(request) && !/AQ-\d/i.test(request);

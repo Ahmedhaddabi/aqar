@@ -40,6 +40,10 @@ const DOES = "(?:تعرض|ترسل|تطرش|تعطي|توفر|تقول|تقول�
 const TEACHES = [
   new RegExp(`(?<![\\p{L}])[وف]?(?:[إا]?ل+ي|والس|من|[إا]ذا|لو|لما|كل من|[أا]ي (?:حد|[أا]حد|عميل|زبون|شخص|واحد)|(?:ال)?عميل|(?:ال)?زبون|حد|[أا]حد)\\s+(?:(?:حد|[أا]حد|عميل|زبون|واحد|شخص|ال(?:عميل|زبون))\\s+)?(?:يس[أا]ل|س[أا]ل|يكلم|كلم|يقول|قال|يطلب|طلب|يبا|يبغى|يبي|يريد|يدور|يسلم|سلم|يستفسر|استفسر|يتواصل|تواصل)(?:ك|وك|كم)?(?![\\p{L}])[^\\n]{0,80}?(?<![\\p{L}])[وف]?${DOES}(?![\\p{L}])`, "iu"),
   new RegExp(`(?<![\\p{L}])(?:المفروض|لازم|دايم[اًا]*|دائم[اًا]*|من اليوم|من الحين)\\s+[^\\n]{0,60}?(?<![\\p{L}])${DOES}(?![\\p{L}])`, "iu"),
+  // "لما ترسل رابط الغرفة ارسل معاه الفيديوهات", "مع كل رابط ارسل الصور": what goes with what the agent does itself (not "to me").
+  new RegExp(`(?<![\\p{L}])[وف]?(?:لما|[إا]ذا|لو|كل\\s?ما|وقت ما|يوم)\\s+(?:ت[\\p{L}]{2,}|أنت [\\p{L}]+|انت [\\p{L}]+)(?!\\s+(?:لي|لنا|الي)(?![\\p{L}]))[^\\n]{0,80}?(?<![\\p{L}])[وف]?${DOES}(?!\\s+(?:لي|لنا|الي)(?![\\p{L}]))(?![\\p{L}])`, "iu"),
+  new RegExp(`(?<![\\p{L}])(?:مع|عند|في)\\s+كل\\s+[^\\n]{0,40}?(?<![\\p{L}])${DOES}(?!\\s+(?:لي|لنا|الي)(?![\\p{L}]))(?![\\p{L}])`, "iu"),
+  /\b(?:when|whenever|every time) you (?:send|show|give|answer|reply|list)\b[^\n]{0,80}\b(?:show|send|tell|give|say|add|include|attach|ask)\b(?! me\b)/iu,
   // "احسن ترسل له كامل التفاصيل في رسالة واحدة" (to the customer, not "to me").
   new RegExp(`(?<![\\p{L}])(?:[أا]حسن|ال[أا]حسن|ال[أا]فضل|[أا]فضل|يفضل|[أا]ب[اي]ك|[أا]بغاك|[أا]ريدك|يا ?ريت)\\s+(?:لو\\s+|[إا]نك\\s+|[أا]ن\\s+)?[^\\n]{0,30}?(?<![\\p{L}])${DOES}(?!\\s+(?:لي|لنا|الي)(?![\\p{L}]))(?![\\p{L}])`, "iu"),
   /(?<![\p{L}])خل[ّ]?ي?\s+(?:ال)?(?:رد|ردود|رسال[ةه]|رسائل|رسايل|كلام|جواب|[أا]سلوب|تفاصيل)(?:ك|ه|ها)?\s+\p{L}{3,}/iu,
@@ -168,6 +172,15 @@ const SEND_NOW = /^[\s\p{P}\p{S}]*(?:(?:خلاص|تمام|زين|طيب|يلا|�
 const ENDS_SEND = /(?:^|[\s،,.])(?:[أا]رسل|طرش|وص[ّ]?ل|حو[ّ]?ل|send)(?:ه|ها|هم|هن)?\s*(?:له|لها|لهم|للعميل|للزبون|(?:it |them )?to (?:him|her|them|the customer))[\s\p{P}\p{S}]*$/iu;
 const LATER = /(?<![\p{L}])(?:بعدين|لما|بعد ما|قبل|لا|لاحق[اً]*|ب?[أان]?جم[ّ]?ع(?:هم|ها|ه)?)(?![\p{L}])|\b(?:later|don'?t|when|before|after)\b/iu;
 const NAMES_LINK = /(فيديو|رابط|صور|مقطع|جول[ةه]|[أا]ول|ثاني|ثالث|رابع|غرف|صال|مطبخ|حمام|video|photo|link|tour|first|second|third)/iu;
+/**
+ * A rule the model wants to keep that no pattern of ours knows: it is the admin's own when it is made of their words, from a
+ * message long enough to be an order and that asks nothing.
+ */
+export const ownWords = (rule: string, said: string) => {
+  const stems = (t: string) => norm(t).split(/[^\p{L}\p{N}]+/u).map((w) => w.replace(/^(?:وال|فال|بال|ال|لل|و|ف|ب|ل)(?=[\p{L}]{3})/u, "").slice(0, 4)).filter((w) => w.length > 2);
+  const theirs = stems(said), its = stems(rule);
+  return !/[؟?]/.test(said) && theirs.length >= 4 && its.length >= 3 && its.filter((w) => theirs.some((x) => x.startsWith(w) || w.startsWith(x) || x.slice(1) === w.slice(0, 3) || w.slice(1) === x.slice(0, 3))).length / its.length >= 0.6;
+};
 /** One link however it was pasted: a full stop after it or Instagram's own tracking makes no second one. */
 const sameLink = (u: string) => (/instagram\.com/i.test(u) ? u.replace(/\?.*$/, "") : u).replace(/\/+$/, "").toLowerCase();
 /** What the admin wrote since they promised links: the links with their labels, and what the last message asks for.
