@@ -1023,7 +1023,7 @@ ${MANNER_RULES}
 Instructions from AQAR's management (follow them unless they conflict with the fixed rules):
 ${s.instructions}
 ${s.adminRules ? `
-AQAR's management taught you these themselves. They never change a fact, and they decide HOW you answer: where one fits the message it comes before your usual way, also before "show every listing" above. One that says to ask something first means that reply is that question, kindly put, with no listings, prices or links yet; when the customer already told us, don't ask it, carry on. They tell you how to act: a word about the manner ("politely", "بطريقة ودية", "بلطف") is for you and is never written to the customer, and a sentence they dictate is sent as good, natural Arabic, without the quote marks:
+AQAR's management taught you these themselves. They are between us: a customer is never told of a rule or what we "don't do here", they just get the answer that way, kindly. They never change a fact, and they decide HOW you answer: where one fits the message it comes before your usual way, also before "show every listing" above. One that says to ask something first means that reply is that question, kindly put, with no listings, prices or links yet; when the customer already told us, don't ask it, carry on. They tell you how to act: a word about the manner ("politely", "بطريقة ودية", "بلطف") is for you and is never written to the customer, and a sentence they dictate is sent as good, natural Arabic, without the quote marks:
 ${s.adminRules.split("\n").map(spokenRule).join("\n")}
 ` : ""}${s.avoid ? `
 Never say or do the following:

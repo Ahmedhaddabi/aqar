@@ -193,7 +193,7 @@ export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (a
   // (The same day and hour twice in a row: said once.)
   .replace(/(\S[^\n]{11,60}?)[ ،,]+\1(?![\p{L}\d])/gu, "$1")
   // (The value of a price says its currency and month itself.)
-  .replace(/\bOMR\s+(?=OMR\b)/g, "").replace(/(?<![\p{L}])((?:ال|يوم ال)?(?:السبت|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|الجمعة)|Saturday|Sunday|Monday|Tuesday|Wednesday|Thursday|Friday)[،,]?\s+\1(?![\p{L}])/gu, "$1").replace(/((?:ريال|ر\.ع\.?)(?: عماني)? (?:بالشهر|شهري[اًا]*|في الشهر))(?:\s+(?:ريال|ر\.ع\.?)(?: عماني)?)?(?:\s+(?:بالشهر|شهري[اًا]*|في الشهر))?/g, "$1").replace(/ريال ريال/g, "ريال").replace(/(per month)(\s*(per month|a month|\/ ?month|monthly))+/gi, "$1");
+  .replace(/^(\s*)(نعم|أكيد|yes)[\s،,]+\2(?![\p{L}])/iu, "$1$2").replace(/\bOMR\s+(?=OMR\b)/g, "").replace(/(?<![\p{L}])((?:ال|يوم ال)?(?:السبت|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|الجمعة)|Saturday|Sunday|Monday|Tuesday|Wednesday|Thursday|Friday)[،,]?\s+\1(?![\p{L}])/gu, "$1").replace(/((?:ريال|ر\.ع\.?)(?: عماني)? (?:بالشهر|شهري[اًا]*|في الشهر))(?:\s+(?:ريال|ر\.ع\.?)(?: عماني)?)?(?:\s+(?:بالشهر|شهري[اًا]*|في الشهر))?/g, "$1").replace(/ريال ريال/g, "ريال").replace(/(per month)(\s*(per month|a month|\/ ?month|monthly))+/gi, "$1");
 /** Ids as the writer meant them: a bare listing code is that listing, a value written in braces or named as the source is the one that has it. */
 const tidy = (lines: Line[], by: Map<string, Source>): Line[] => lines.map((l) => {
   const named = l.s.map((id) => (by.has(id) ? id : by.has(`${id}.what`) ? `${id}.what` : /^[A-Z]+-\w+\.[a-z]+$/i.test(id) && by.has(`${id.split(".")[0]}.what`) ? `${id.split(".")[0]}.what` : [...by.values()].find((x) => x.value === id)?.id ?? id));
@@ -224,7 +224,11 @@ const saysNone = (typed: string, own: Source[]) => {
 };
 const HAS_NOT = /(?<![\p{L}])(?:ما فيها|ما فيه|ما بها|ما به|ما تحتوي)(?!\s*(?:شي\s+)?(?:مشكل|تلف|داعي|مانع))(?![\p{L}])|\b(?:doesn'?t|does not) have\b|\bhas no\b/iu;
 /** "No, that isn't required": a rule about them that somebody must have written ("no ID needed" with nothing about IDs in its sources). */
-const NOT_NEEDED = /(?<![\p{L}])(?:ما شي|ماشي|ما في|مافي|لا يوجد)\s+شرط\s+|(?<![\p{L}])(?:مو|مب|غير|ما هو|ليس)\s*(?:شرط|لازم|ضروري|مطلوب|إلزامي|الزامي)(?:[ةه])?\s*|\b(?:not|isn'?t|aren'?t) (?:required|necessary|needed|mandatory)\b|\bno need for\b/iu;
+const NOT_NEEDED = /(?<![\p{L}])(?:ما|مش)\s+(?:هو\s+)?شرط(?![\p{L}])|(?<![\p{L}])(?:ما شي|ماشي|ما في|مافي|لا يوجد)\s+شرط\s+|(?<![\p{L}])(?:مو|مب|غير|ما هو|ليس)\s*(?:شرط|لازم|ضروري|مطلوب|إلزامي|الزامي)(?:[ةه])?\s*|\b(?:not|isn'?t|aren'?t) (?:required|necessary|needed|mandatory)\b|\bno need for\b/iu;
+/** "The owner's team sometimes asks for it", "usually quiet": what is usual is a guess unless a source says so itself. */
+const USUAL = /(?<![\p{L}])(?:[أا]حيان[اًا]*|عاد[ةه]ً?|بالعاد[ةه]|في العاد[ةه]|غالب[اًا]*|في الغالب|يمكن يطلب[\p{L}]*)(?![\p{L}])|\b(?:usually|sometimes|normally|typically|generally|often)\b/iu;
+/** "A colleague will write to you here": true only when somebody was told. */
+const WILL_CONTACT = /(?<![\p{L}])(?:ال)?(?:زميل[\p{L}]*|فريق[\p{L}]*|موظف[\p{L}]*|حد|[أا]حد|شخص)\s+(?:\S+\s+){0,2}?(?:ب|س|راح\s+|بي)?ي?(?:وصل|رد|تواصل|كلم|راسل|تصل|جاوب|خبر|رجع)[\p{L}]*|\b(?:colleague|team|someone|agent)\b[^\n.?]{0,20}\b(?:will|'ll|is going to)\s+(?:\w+\s+)?(?:contact|reply|reach|call|message|write|get back|be in touch|answer)\b/iu;
 /** What code alone can see is wrong with a line; null when nothing is. */
 export function lineFault(l: Line, by: Map<string, Source>, /** tool results that succeeded in this turn */ okTools: Set<string>, customer: string): string | null {
   if (!l.t.trim()) return null;
@@ -240,6 +244,7 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (l.k === "fact" && !own.length) return "states something but names no source";
   if (l.k === "done" && !own.some((s) => okTools.has(s.id))) return "says something was done, but no tool did it in this turn: call the tool, or don't say it";
   if (l.k !== "done" && l.k !== "unknown" && l.k !== "team" && DONE_WORDS.test(typed) && !own.some((s) => okTools.has(s.id) || /^(B\d|T\d|R\d|YOU|TEAM|BOOKED|REQUEST|[A-Z]+-[^.]+\.(t|a)\d)/.test(s.id))) return "says something was booked, registered or changed: that is \"done\", with the tool result as its source";
+  if (l.k !== "unknown" && l.k !== "team" && USUAL.test(typed) && !/[؟?]/.test(typed) && !own.some((s) => USUAL.test(s.text) || s.id === "YOU")) return "says what is usual or happens sometimes, and no source says that: it is a guess, leave it out";
   if (OFFERS_ASK.test(typed)) return "offers to ask the team: don't offer, ask. Say it isn't mentioned and that you've asked them (kind \"unknown\" with its topic)";
   if (MOMENT.test(typed)) return "tells them to wait while you look: look it up now with the tool, or leave the line out";
   if (/[؟?]\s*(?:لا|نعم|إيوا|ايوا|ايوه|no|yes)\s*[،,.]/iu.test(typed)) return "asks itself a question and answers it: just say what is known";
@@ -329,6 +334,8 @@ export async function judge(lines: Line[], by: Map<string, Source>, okTools: Set
   if (!lines.some((l) => l.k === "unknown" || l.k === "team")) lines.forEach((l, i) => { if (!bad.has(i) && NO_WORD.test(l.t) && !HOLE_ONE.test(l.t) && !/[؟?]/.test(l.t) && sourcesOf(l, by).some((s) => s.code)) bad.set(i, "says it isn't mentioned: that is \"unknown\" with its topic: say it isn't mentioned and that you've asked the team (it is asked for you); don't offer to ask"); });
   // ...and "I'll check with the team" is only said when the team is really asked.
   if (!lines.some((l) => l.k === "unknown" || l.k === "team") && ![...okTools].some((id) => /^(ask_team|handover)/.test(by.get(id)?.text ?? ""))) lines.forEach((l, i) => { if (!bad.has(i) && TELLS_ASK.test(l.t) && !/[؟?]|(?<![\p{L}])(?:إذا|اذا|لو)(?![\p{L}])|\bif\b/iu.test(l.t)) bad.set(i, "says the team is asked, but nothing goes to them: make it \"unknown\" (or \"team\") with its topic if they must be asked, else leave it out"); });
+  // ...nor is it said that somebody will write or call when nobody was told.
+  if (by.has("ALL") && !lines.some((l) => l.k === "unknown" || l.k === "team") && !okTools.size) lines.forEach((l, i) => { if (!bad.has(i) && WILL_CONTACT.test(l.t) && !/[؟?]|(?<![\p{L}])(?:إذا|اذا|لو|لما)(?![\p{L}])|\b(?:if|when|once)\b/iu.test(l.t) && !sourcesOf(l, by).some((s) => WILL_CONTACT.test(s.text))) bad.set(i, "says somebody will write to them, but nobody was told: make it \"team\" with what the team should know (it is passed on for you)"); });
   const v = await readBy(lines, by, input, deps, only), which = whichVisit(lines, by, input.turns);
   if (!v) { guard.push("line check did not run"); return { bad, missed: which }; }
   const doubt = new Set([...v.bad.keys()].filter((i) => !bad.has(i)));
@@ -389,7 +396,8 @@ const HELLO_THEIRS = /(سلام|مرحبا|هلا|صباح|مساء|\b(?:hi|hell
 export function asMessage(lines: Line[], by: Map<string, Source>, before: string[], ask: string): string {
   const out: string[] = [], sent = before.join("\n"), last = before.at(-1) ?? "", wantsLink = /(رابط|لينك|الموقع|تفاصيل|link|url|website|details)/i.test(ask);
   const linkOf = (c: string) => by.get(`${c}.link`)?.value;
-  const codes = lines.map((l) => l.s.some((x) => /^R\d/.test(x)) ? [] : [...new Set(sourcesOf(l, by).filter((s) => /\.(what|who|price|rent|rooms|size|link|t\d+)$/.test(s.id)).map((s) => s.code!))]);
+  // (Named by its code is spoken of too, whatever the line rests on: its viewing times, our rule on offers.)
+  const codes = lines.map((l) => [...new Set([...(l.s.some((x) => /^R\d/.test(x)) ? [] : sourcesOf(l, by).filter((s) => /\.(what|who|price|rent|rooms|size|link|t\d+)$/.test(s.id)).map((s) => s.code!)), ...[...filled(l, by).matchAll(/\b[A-Z]{2,6}-\d+\b/g)].map((m) => m[0]).filter((c) => by.has(`${c}.link`))])]);
   const all = lines.map((l) => filled(l, by)).join("\n"), many = new Set(codes.flat()).size > 1;
   const added = new Set<string>();
   lines.forEach((l, i) => {
@@ -434,7 +442,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   const ready = (input.ready ?? []).map((x) => { const got = add(toolSources(x.name, x.out, ++n, input.lang, (c) => by.has(`${c}.what`), x.asked)); if ((x.out as { ok?: unknown })?.ok === true) for (const s of got) okTools.add(s.id); return show(got); }).join("\n");
   // (What is the same for every customer comes first: the provider then reads it only once.)
   const system = `${rules.shown}\n\nOUR LISTINGS (the only properties that exist)\n${listings.map(show).join("\n\n")}\n\n${RULES}\n\n${guide.shown}\n\n${show([...everything, ...none, ...mine, ...team])}${near.shown.trim() ? `\n\nPLACES AND DISTANCES\n${near.shown}` : ""}${ready ? `\n\nLOOKED UP JUST NOW FOR THIS MESSAGE (done already: no need to do it or look it up again)\n${ready}` : ""}`;
-  const messages: ChatMessage[] = [{ role: "system", content: system }, ...input.turns.map((t) => (t.role === "assistant" ? { ...t, content: JSON.stringify({ sent: t.content.split("\n") }) } : t)), { role: "user", content: `(system) Answer this now, everything before it is answered already: ${JSON.stringify(input.latest)}. Use a tool if one is needed, else hand the reply over as {"lines":[{"t":"…","k":"…","s":[…]}, …]} ("sent" above is what they already got from us).${input.taught?.length ? ` Management's own rules on how to answer, where they fit this message they come first: ${JSON.stringify(input.taught)}.` : ""}` }];
+  const messages: ChatMessage[] = [{ role: "system", content: system }, ...input.turns.map((t) => (t.role === "assistant" ? { ...t, content: JSON.stringify({ sent: t.content.split("\n") }) } : t)), { role: "user", content: `(system) Answer this now, everything before it is answered already: ${JSON.stringify(input.latest)}. Use a tool if one is needed, else hand the reply over as {"lines":[{"t":"…","k":"…","s":[…]}, …]} ("sent" above is what they already got from us).${input.taught?.length ? ` Management's own rules on how to answer, where they fit this message they come first: ${JSON.stringify(input.taught)}. They are between us: never tell the customer about a rule or what we "don't do here"; just answer that way, kindly.` : ""}` }];
   // All we have stands above: searching it again would only cost time. Asking the team and keeping their wishes go with the lines.
   const tools = deps.tools?.filter((t) => !["ask_team", "save_preferences", ...(input.complete ? ["search_properties", "recommend_properties"] : [])].includes(t.function.name));
   const t0 = Date.now(), spent: string[] = [], timed = async <T,>(what: string, p: Promise<T>) => { const a = Date.now(); try { return await p; } finally { spent.push(`${what} ${Date.now() - a}`); } };

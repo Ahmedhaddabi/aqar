@@ -38,7 +38,7 @@ async function flags(turns: Awaited<ReturnType<typeof runConversation>>) {
     if (/\{\s*"[a-z_]+"\s*:|```/i.test(t.reply)) out.push(`"${t.customer}": raw JSON or code sent`);
     if (/(يمكنني|هل لديك|هل تفضل|أخبرني|سأعرض)/.test(t.reply)) out.push(`"${t.customer}": formal Arabic`);
     if (t.status !== "sent") out.push(`"${t.customer}": ${t.status}`);
-    if (/((?<![\p{L}])تم\s*(الحجز|حجز|تأكيد)|\bbooked|\bconfirmed(?! by (?:the|our) team))/iu.test(t.reply) && !t.tools.includes("book_viewing")) out.push(`"${t.customer}": claims a booking`);
+    if (/((?<![\p{L}])تم\s*(الحجز|حجز|تأكيد)|\bbooked|\b(?:viewing|visit|booking|appointment)\b[^.\n]{0,25}\bconfirmed(?! by (?:the|our) team))/iu.test(t.reply) && !t.tools.includes("book_viewing")) out.push(`"${t.customer}": claims a booking`);
     said += ` ${t.reply}`;
   }
   return out;

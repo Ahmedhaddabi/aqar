@@ -1322,6 +1322,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       }
       // A price or listing in the reply that no tool returned is invented: ask once more, then refuse to send it.
       // (The admin's own words count as a source here: "set AQ-1001 to 400" may be repeated back.)
+      // ("What the customer sends" where it is what we send them.)
+      reply = reply.replace(/(?<![\p{L}])((?:اللي|الي)\s+)(?:بي|ي)رسله\s+العميل(?=\s+(?:لما|لو|إذا|اذا))/gu, "$1ينرسل للعميل");
       const madeUp = (t: string) => madeUpFact(t, {
         tools: messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")).join(" "),
         said: [...history.map((x) => String(x.content ?? "")), text].join(" "),

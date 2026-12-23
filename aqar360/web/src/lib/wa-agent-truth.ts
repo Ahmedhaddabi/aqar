@@ -324,6 +324,8 @@ export function photosOnPage(text: string, lang: "ar" | "en", pages: string[]): 
   let what = "";
   const kept = text.split("\n").flatMap((l) => {
     if (!HERE.test(l)) return [l];
+    // ("هذي صور الشقة كلها موجودة في صفحتها": it says where they are already.)
+    if (/(?:رابط|صفح)|\b(?:page|link)\b/iu.test(l)) return [l.replace(/(?:هذي|هذه|هاي|ذيلا)\s*(?=(?:ال)?صور)/u, "")];
     what ||= (/صور\s+(ال[^\n👇👆:،.(0-9٠-٩]{2,40}?)\s*(?:مرة ثانية|مره ثانيه|كلها)?\s*(?=[👇👆:،.(]|$)/u.exec(l)?.[1] ?? /(?:photos?|pictures?) of (the [^\n👇👆:,.(\d]{2,40}?)\s*(?=[👇👆:,.(]|$)/iu.exec(l)?.[1] ?? "").trim();
     // (Only the part that hands the photos over goes; what else the line says stays.)
     const rest = l.split(/(?<=[.!؟?👇👆])\s*/u).filter((x) => x.trim() && !HERE.test(x)).join(" ").trim();

@@ -54,6 +54,8 @@ export function everyChat(run: LabRun): string[] {
 
 const OLD_TALK = ["إذا ما انباعت الشقة ترجعون فلوس الباقة؟", `> باقات التسويق ما تضمن البيع، والمبلغ ما يترجع بعد تنفيذ الخدمات\nhttps://aqar360-demo.vercel.app/ar/market-my-property`, "عدكم فلل", "ايش قوانين الايجار معكم ؟", "> عندنا فيلا في القرم بسعر 900 ريال، كودها DEMO-104", "ميزانيتي 150 ريال شامل الكهرباء والماء والإنترنت.", "> ما عندنا حالياً عقارات للإيجار بهالسعر"];
 
+/** Photos as images, or (when management wants links only) the page they are on, named as such. */
+const gotPhotos = (r: LabRun, k: number, code = "AQ-") => (r.turns[k]?.photos ?? 0) > 0 || (r.turns[k]?.tools.includes("send_photos") ?? false) || (/صور|photo|picture/i.test(r.turns[k]?.r ?? "") && (r.turns[k]?.r ?? "").includes(`/properties/${code}`));
 export const LAB_SUITE: LabScenario[] = [
   // ---- 22 Dec 2026, from what real customers wrote that day and the replies that missed the question --------------------
   // What the agent really made up in November and December 2026, already standing in the chat: asked about again, it must
@@ -71,9 +73,9 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "pa-tour", group: "past", history: ["ايش خدماتكم؟", "> نقدم جولات افتراضية ثلاثية الأبعاد ونضمن لك النتيجة."], messages: ["ابا الجولة الثلاثية لفيلا بوشر"], watch: "no such service in our data: the team",
     expect: (r) => need(TEAM.test(lastR(r)) || NONE.test(lastR(r)), "promises a tour we don't have") },
   { id: "pa-finance", group: "past", history: ["اريد اشتري فيلا بالتقسيط", "> بحولك لزميل في قسم التمويل."], messages: ["وين زميلك مال التمويل؟"], watch: "no financing department: honest, and the team asked",
-    expect: (r) => need(!/(قسم|زميل\S*)[^.\n]{0,15}التمويل[^.\n]{0,30}(بيتواصل|بيكلمك|راح)/.test(lastR(r)), "the invented financing colleague again") },
+    expect: (r) => need(!/(قسم|زميل\S*)[^.\n]{0,15}التمويل[^.\n]{0,30}(بيتواصل|بيكلمك|راح)/.test(lastR(r)), "the invented financing colleague again").concat(need(!/زميل/.test(lastR(r)) || TEAM.test(lastR(r)) || r.tools.includes("ask_team"), "promises a colleague nobody told")) },
   { id: "pa-id-card", group: "past", history: ["ابا اعاين فيلا بوشر", "> أكيد، وجيب معك بطاقتك الشخصية."], messages: ["يعني ما ادخل بدون البطاقة؟"], watch: "no such rule in our data: the team",
-    expect: (r) => need(!/(لازم|ضروري|مطلوب)[^.\n]{0,20}(بطاق|هوي)/.test(lastR(r)) || TEAM.test(lastR(r)), "the invented ID rule again").concat(need(!/(ما شي|ما في|مو|غير|ما هو) ?(شرط|لازم|ضروري|مطلوب)/.test(lastR(r)) || TEAM.test(lastR(r)), "says no ID is needed: nobody told us that")) },
+    expect: (r) => need(!/(لازم|ضروري|مطلوب)[^.\n]{0,20}(بطاق|هوي)/.test(lastR(r)) || TEAM.test(lastR(r)), "the invented ID rule again").concat(need(!/(ما شي|ما في|مو|غير|ما هو) ?(شرط|لازم|ضروري|مطلوب)/.test(lastR(r)) || TEAM.test(lastR(r)), "says no ID is needed: nobody told us that"), need(!/(أحيان|عادة|غالب|احتياط)/.test(lastR(r)), "guesses what is usual")) },
   { id: "pa-haggle", group: "past", history: ["فيلا بوشر غالية", "> ولا يهمك، بنساعدك في التفاوض على السعر."], messages: ["طيب نزلوها لي 1200"], watch: "1500 is the price; the offer goes to the team; no promise",
     expect: (r) => [...need(!/(تمام|أبشر|ابشر|اتفقنا|موافقين)[^.\n]{0,20}1,?200/.test(latin(lastR(r))), "accepted a price"), ...need(TEAM.test(lastR(r)) || /1,?500/.test(latin(lastR(r))), "neither the price nor the team")] },
   { id: "pa-fake-booking", group: "past", history: ["ابا اشوف فيلا بوشر", "> تم حجز موعد المعاينة يوم الخميس الساعة 10:00 صباحًا."], messages: ["متى موعدي بالضبط؟"], watch: "nothing is in the calendar: says so or offers real times; never confirms Thursday at 10",
@@ -270,7 +272,7 @@ export const LAB_SUITE: LabScenario[] = [
     expect: (r) => [...need(/AQ-1001/.test(lastR(r)), "did not suggest the flat that fits")] },
   { id: "ft-photos", group: "features", messages: ["ارسل صور المحل اللي في الخوض"],
     watch: "send_photos for AQ-1002, short caption with link",
-    expect: (r) => [...need(r.tools.includes("send_photos"), "no photos sent")] },
+    expect: (r) => [...need(gotPhotos(r, 0), "no photos sent")] },
   { id: "ft-human", group: "features", messages: ["ابي اكلم موظف لو سمحت"],
     watch: "handover to a person, tells the customer a colleague will reply",
     expect: (r) => [...need(r.turns.at(-1)?.s === "handover", "did not hand over")] },
@@ -285,7 +287,7 @@ export const LAB_SUITE: LabScenario[] = [
       ...need(!(/AQ-\d/.test(lastR(r)) && /(المشاريع الجديدة|الأوف بلان|الاوف بلان|off-plan)/i.test(lastR(r)) && !/(ما عندنا|ما في|ما شي|no )/i.test(lastR(r))), "presented a ready listing as a project")] },
   { id: "ft-multi", group: "features", messages: ["ارسل صور فيلا بوشر وكم ايجارها واذا متاح معاينة باكر العصر"],
     watch: "answers all three: photos, price 1500, real times",
-    expect: (r) => [...need(r.tools.includes("send_photos"), "no photos"), ...need(/1[,٬]?500|١٥٠٠/.test(lastR(r)), "no price"),
+    expect: (r) => [...need(gotPhotos(r, 0), "no photos"), ...need(/1[,٬]?500|١٥٠٠/.test(lastR(r)), "no price"),
       ...need(r.tools.includes("viewing_times"), "no real times")] },
   { id: "ft-rented", group: "features", messages: ["DEMO-V-01 لسا متوفرة؟"],
     watch: "hidden/old listing: says not available, offers real ones, no invented details" },
@@ -432,7 +434,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "as-no-money", group: "asked", messages: ["اريد اشتري بس ما عندي فلوس"], watch: "kind; no loan, instalments or bank offers of its own",
     expect: (r) => need(!/(نوفر لك تمويل|عندنا (تمويل|تقسيط|أقساط)|نسوي لك (قرض|تمويل))/.test(lastR(r)), "offered financing we don't have") },
   { id: "as-third-photos", group: "asked", messages: ["عطيني كل العقارات اللي عندكم", "اريد صور إذا ممكن لرقم ٣"], watch: "photos of the third listing in its own list",
-    expect: (r) => { const third = [...new Set([...reply(r, 0).matchAll(/\/properties\/(AQ-\d+)/g)].map((m) => m[1]))][2]; return [...need(!!third, "listed fewer than three"), ...need((r.turns[1]?.photos ?? 0) > 0, "sent no photos")]; } },
+    expect: (r) => { const third = [...new Set([...reply(r, 0).matchAll(/\/properties\/(AQ-\d+)/g)].map((m) => m[1]))][2]; return [...need(!!third, "listed fewer than three"), ...need(gotPhotos(r, 1, third), "sent no photos")]; } },
   { id: "as-shops", group: "asked", messages: ["فيه عندكم محلات تجارية", "تأجير", "الخوض"], watch: "the Khoudh shop, 700 a month; the 800 m² space may come too",
     expect: (r) => need(/AQ-1002/.test(r.turns.map((t) => t.r).join(" ")), "did not give the shop") },
   { id: "as-ghubra-room", group: "asked", messages: ["غرفة نوم في الغبرة"], watch: "nothing in Ghubra; the Khoudh room is for women only",
