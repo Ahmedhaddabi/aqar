@@ -212,6 +212,8 @@ export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (a
   .replace(/لل(سبت|أحد|اثنين|ثلاثاء|أربعاء|خميس|جمعة)[،,]?\s+(?=ال\1)/gu, "إلى ")
   // ("About 8% about 8%": the writer's words and the value filled in.)
   .replace(/(?<!\S)((?:\p{L}+ )?[^\s]*\d[^\s]*) \1(?!\S)/gu, "$1")
+  // (Nobody says "it is 1789 metres away".)
+  .replace(/^(?=[^\n]*(?:[يت]بعد|بعيد|مسافة|away|from|distance))([^\n]*?)(?<![\d,.])(\d{4,5})\s*(متر|م|metres?|meters?|m)(?![\p{L}²\d])(?!\s*(?:²|2|مربع))/gimu, (_, a: string, n: string, u: string) => `${a}${Math.round(Number(n) / 100) / 10} ${/^m/i.test(u) ? "km" : "كم"}`)
   // (The value of a price says its currency and month itself.)
   .replace(/^(\s*)(نعم|أكيد|yes)[\s،,]+\2(?![\p{L}])/iu, "$1$2").replace(/\bOMR\s+(?=OMR\b)/g, "").replace(/(?<![\p{L}])((?:ال|يوم ال)?(?:السبت|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|الجمعة)|Saturday|Sunday|Monday|Tuesday|Wednesday|Thursday|Friday)[،,]?\s+\1(?![\p{L}])/gu, "$1").replace(/((?:ريال|ر\.ع\.?)(?: عماني)? (?:بالشهر|شهري[اًا]*|في الشهر))(?:\s+(?:ريال|ر\.ع\.?)(?: عماني)?)?(?:\s+(?:بالشهر|شهري[اًا]*|في الشهر))?/g, "$1").replace(/ريال ريال/g, "ريال").replace(/(per month)(\s*(per month|a month|\/ ?month|monthly))+/gi, "$1");
 /** Ids as the writer meant them: a bare listing code is that listing, a value written in braces or named as the source is the one that has it. */
@@ -270,6 +272,8 @@ const wrongSize = (typed: string, own: Source[]) => {
   }
   return null;
 };
+/** An advert on another site: we can't see it, so never "yes, that's ours". */
+const OTHER_SITE = /السوق المفتوح|دوبيزل|\b(?:open ?sooq|dubizzle)\b/iu, OURS = /\b(?:that|this|it)(?:'?s| is| was)\s+(?:one of )?(?:our|ours)\b|(?<![\p{L}])(?:هذ[يا]ك?|هي|هو)\s+(?:هي\s+|هو\s+)?(?:شقتنا|[إا]علاننا|عقارنا|غرفتنا|فيلتنا|مالنا|حقنا|من عندنا)(?![\p{L}])/iu;
 /** "The cheapest we have" beside a cheaper one; "bigger", "cheaper per m²" where one of the two has no stated size. */
 const CHEAPEST = /(?<!ثاني\s)(?<![\p{L}])(?:و|ف)?[أا]رخص\s+(شي|شيء|واحد[ةه]?|خيار|عقار|[إا]يجار|سعر|سكن|بيت|غرف[ةه]|شق[ةه]|فيلا|محل|مكتب|[أا]رض)(?![\p{L}])((?:\s+\S+){0,2})|\b(?<!second[- ])cheapest(?:\s+(room|flat|apartment|villa|shop|office|land|\w+))?((?:\s+\S+){0,2})/iu;
 const BIGGER = /(?<![\p{L}])(?:و|ف)?[أا](?:كبر|صغر|وسع)(?![\p{L}])|\b(?:bigger|larger|smaller|more spacious)\b/iu, PER_METRE = /\bper (?:m²|m2|sqm|square met)|(?:لل|بال|سعر ال)متر(?![\p{L}])/iu;
@@ -314,6 +318,7 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (service && !own.some((s) => `${s.text} ${s.value ?? ""}`.toLowerCase().includes(service))) return "says we have none of it, but no source speaks of it: \"not mentioned\" is not \"no\"; make it \"unknown\" with its topic if they asked, else leave it out";
   if (l.k !== "unknown" && l.k !== "team" && MAYBE.test(typed) && !/[؟?]/.test(typed) && !/(كود|رمز|رابط|\b(?:code|link|typo)\b)/iu.test(typed) && !own.some((s) => MAYBE.test(s.text))) return "guesses what somebody meant or what may be: say only what is known";
   if (l.k !== "unknown" && l.k !== "team" && READY.test(typed) && !/[؟?]|موعد|مواعيد|وقت|[أا]وقات|\b(?:time|slot|viewing)s?\b/iu.test(typed) && !own.some((s) => READY.test(s.text))) return "says it is empty or ready to move into: all we know is that it is available, say that";
+  if (l.k !== "team" && OTHER_SITE.test(customer) && OURS.test(typed)) return "says the advert they saw on another site is ours: we can't see it. Name what we have that fits and ask if that is the one";
   const compared = l.k === "unknown" || l.k === "team" || /[؟?]/.test(typed) ? null : falseCompare(typed, own, by);
   if (compared) return compared;
   if (OUR_WAY.test(typed)) return "tells them how we do things inside (photos not sent as images): just give the page with the photos, warmly";

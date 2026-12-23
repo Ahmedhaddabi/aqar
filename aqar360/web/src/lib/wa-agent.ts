@@ -1575,7 +1575,7 @@ export const salamBack = (theirs: string, reply: string) => !/(?<!\p{L})(ال)?�
   : `وعليكم السلام ورحمة الله${/^\s*(هلا|أهلا|اهلا|مرحبا|حيّاك|حياك)/.test(reply) ? "، " : ".\n\n"}${reply.trim()}`;
 
 /** How far a place is, and whether that is a walk (up to about 10 minutes). */
-const walk = (distanceM: number) => ({ distanceM, walkable: distanceM <= 800 });
+const walk = (distanceM: number) => ({ distanceM, ...(distanceM >= 1_000 ? { distanceKm: Math.round(distanceM / 100) / 10 } : {}), walkable: distanceM <= 800 });
 
 /** An area's name without what stands in brackets behind it. */
 const bareArea = (n: string | null) => String(n ?? "").replace(/\s*\(.*\)/, "").trim();
