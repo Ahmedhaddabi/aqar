@@ -954,7 +954,9 @@ export type ChatResponse = { choices?: { finish_reason?: string; message?: { con
 
 export async function openRouterChat(apiKey: string, body: ChatRequest, attempt = 0): Promise<ChatResponse> {
   try {
-    return await openRouterOnce(apiKey, body);
+    const res = await openRouterOnce(apiKey, body);
+    // Cut off in the middle ("ما عنده سؤال منتظر، فما"): the model's thinking used up the room. Asked once more with enough of it.
+    return res.choices?.[0]?.finish_reason === "length" && body.max_tokens < 6000 ? await openRouterOnce(apiKey, { ...body, max_tokens: 6000 }).catch(() => res) : res;
   } catch (e) {
     // A busy provider (429), a gateway hiccup (502/503/504) or a dropped connection: the same model again, shortly,
     // up to twice, so a customer is not left without a reply because of one bad second at the provider.
@@ -2257,7 +2259,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const far = all.map((p) => { const lat = p.exact && p.lat != null ? p.lat : p.aLat, lng = p.exact && p.lng != null ? p.lng : p.aLng;
           return lat == null || lng == null || p.areaId === n.id ? null : { code: p.code, distanceKm: Math.max(1, Math.round(metres(n.lat!, n.lng!, lat, lng) / 1000)) }; })
           .filter((x): x is { code: string; distanceKm: number } => !!x && x.distanceKm <= FAR_KM).sort((x, y) => x.distanceKm - y.distanceKm);
-        if (far.length) nearbyText += `${nearbyText ? "\n" : ""}DISTANCES from ${(lang === "ar" ? n.nameAr : n.nameEn) ?? n.nameAr}, straight line, nearest first (say "about N km in a straight line"; for a home near their work or school offer homes only, nearest first): ${JSON.stringify(far)}`;
+        if (far.length) nearbyText += `${nearbyText ? "\n" : ""}DISTANCES from ${(lang === "ar" ? n.nameAr : n.nameEn) ?? n.nameAr}, straight line, nearest first (these ARE known: never say the distance is not mentioned; say "about N km in a straight line"; for a home near their work or school offer homes only, nearest first): ${JSON.stringify(far)}`;
       }
     }
   }
@@ -2288,7 +2290,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   const safeTurns = history === rows ? turns : toTurns(pending.length ? [...history.filter((m) => !pending.includes(m)), ...pending] : history);
   const saidBefore = safeTurns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")).join(" ");
   // The chat for the fact check, with who said what: only a colleague's or a confirmed line is evidence there.
-  const isTeam = (m: (typeof rows)[number]) => m.direction === "out" && (!!m.userId || confirmed.includes(m.body.trim()));
+  const isTeam = (m: (typeof rows)[number]) => m.direction === "out" && (!!m.userId || !m.bot || confirmed.includes(m.body.trim()));
   const chatLog = history.filter((m) => m.body.trim() && m.status !== "draft" && m.status !== "discarded")
     .map((m) => `${m.direction === "in" ? "Customer" : isTeam(m) ? "AQAR team (confirmed)" : "AQAR"}: ${m.body}`).join("\n");
   const chatFacts = history.filter((m) => m.direction === "in" || isTeam(m) || (NAMES_TIMES.test(m.body) && VIEWING_TALK.test(m.body))).map((m) => m.body).join("\n");

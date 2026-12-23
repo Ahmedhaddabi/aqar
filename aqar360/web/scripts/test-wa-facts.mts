@@ -255,6 +255,11 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   globalThis.fetch = (async () => { n++; return new Response(JSON.stringify({ error: { code: 400, message: "bad" } }), { status: 400 }); }) as typeof fetch;
   const r2 = await openRouterChat("k", { model: "m", messages: [], max_tokens: 10, temperature: 0, provider: { require_parameters: true } }).catch((e) => String(e));
   check("a 400 is not retried", n === 1 && /ai_400/.test(String(r2)), String(r2));
+  const asked: number[] = [];
+  globalThis.fetch = (async (_u: unknown, o: { body: string }) => { const max = JSON.parse(o.body).max_tokens as number; asked.push(max);
+    return new Response(JSON.stringify({ choices: [max < 6000 ? { finish_reason: "length", message: { content: "ما عنده سؤال، فما" } } : { finish_reason: "stop", message: { content: "ما عنده سؤال، فما ارسلت شي." } }] }), { status: 200 }); }) as unknown as typeof fetch;
+  const cut = await openRouterChat("k", { model: "m", messages: [], max_tokens: 2500, temperature: 0, provider: { require_parameters: true } });
+  check("a reply cut off in the middle is asked again with more room, once", asked.join() === "2500,6000" && /شي\.$/.test(cut.choices?.[0]?.message?.content ?? ""), JSON.stringify([asked, cut]));
   globalThis.fetch = real;
 }
 {

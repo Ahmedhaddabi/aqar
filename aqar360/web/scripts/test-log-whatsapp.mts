@@ -104,6 +104,11 @@ try {
     check("...the viewing is in the calendar", act?.type === "viewing" && act.propertyId === prop.id && !act.done, act);
     await db.delete(activities).where(eq(activities.contactId, guest.id)); await db.delete(contacts).where(eq(contacts.id, guest.id));
   }
+  await change("خبر سالم ان الشقة باقي متوفرة", { name: "message_customer", input: { customer: "Salim", text: "الشقة باقي متوفرة" } }, (r) => text(r, "الشقة باقي متوفرة"));
+  {
+    const before = mark, no = await says("خبر سالم ان الشقة نزل سعرها", { name: "message_customer", input: { customer: "Salim", text: "الشقة صارت بـ 150 ريال" } });
+    check("a message to a customer never carries a number the admin did not write", !no.rows.length && mark === before, no);
+  }
   await change("انقل معاينة سالم إلى الساعة 5 العصر", { name: "move_viewing", input: { viewing_id: visit.id, new_time: `${day} 17:00` } }, (r) => r.some((x) => x.lines.length === 1 && x.lines[0].from !== x.lines[0].to) && text(r, "Salim"));
   {
     const on = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"], d = at(3, 10).getUTCDay();

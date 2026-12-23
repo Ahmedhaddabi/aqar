@@ -5,7 +5,7 @@
 import { and, asc, desc, eq, gte, ilike, inArray, isNull, like, lt, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, agentQuestions, areas, chatUsage, contacts, images, marketListings, matches, OPEN_STATUSES, properties, requests, settings, waMessages } from "@/db/schema";
+import { activities, agentQuestions, areas, chatUsage, contacts, images, marketListings, matches, OPEN_STATUSES, properties, propertyViews, requests, settings, waMessages } from "@/db/schema";
 
 import { guessArea } from "./agent-web";
 import { actor, asActor } from "./actor";
@@ -82,7 +82,7 @@ const showDay = (at: Date) => `${new Intl.DateTimeFormat("en-GB", { weekday: "lo
 type Tool = { name: string; description: string; parameters: Record<string, unknown> };
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required });
 const TOOLS: Tool[] = [
-  { name: "show_instructions", description: "The customer agent's current instructions and never-say list, numbered line by line.", parameters: obj({}) },
+  { name: "show_instructions", description: "What the customer agent is told to say and never say: its main instructions (commission, contracts, cheques, pets…) and the lines added here. For 'what does the agent say about X?' read this and saved_answers.", parameters: obj({}) },
   { name: "add_instruction", description: "Add one rule for the customer agent. kind 'avoid' for something it must never say or do (a word, a topic, a promise); 'instruction' for how to talk or what to do.",
     parameters: obj({ kind: { type: "string", enum: ["instruction", "avoid"] }, text: { type: "string" } }, ["kind", "text"]) },
   { name: "remove_instruction", description: "Remove one numbered line (from show_instructions).",
@@ -95,6 +95,8 @@ const TOOLS: Tool[] = [
     parameters: obj({ viewing_id: { type: "integer" }, tell_customer: { type: "boolean" } }, ["viewing_id"]) },
   { name: "book_viewing", description: "Book a new viewing for a customer (Muscat time). customer = their name as saved, or phone number. The customer is told on WhatsApp unless tell_customer is false.",
     parameters: obj({ customer: { type: "string" }, code: { type: "string" }, time: { type: "string", description: "YYYY-MM-DD HH:MM" }, tell_customer: { type: "boolean" } }, ["customer", "code", "time"]) },
+  { name: "message_customer", description: "Send one customer a WhatsApp message the admin dictates ('tell Ahmed the flat is still available', 'خبر سالم …'). Not for a waiting question of theirs (answer_question), a booking (book_viewing, move_viewing) or a listing sent to all who match (send_listing).",
+    parameters: obj({ customer: { type: "string", description: "their name as saved, or phone number" }, text: { type: "string", description: "the message to the customer in the admin's meaning and nothing added, in the language the customer writes in" } }, ["customer", "text"]) },
   { name: "close_times", description: "Stop anyone booking viewings between two times (Muscat, 'YYYY-MM-DD HH:MM'). Existing viewings in that time are listed, not cancelled.",
     parameters: obj({ from: { type: "string" }, to: { type: "string" }, note: { type: "string" } }, ["from", "to"]) },
   { name: "list_closed_times", description: "The normal viewing hours and days, and the times closed for booking, numbered.", parameters: obj({}) },
@@ -122,7 +124,7 @@ const TOOLS: Tool[] = [
     parameters: obj({ code: { type: "string" } }, ["code"]) },
   { name: "send_listing", description: "Send a listing to the matching customers listed by matching_customers. ONLY after the admin replied yes to that exact list in this chat.",
     parameters: obj({ code: { type: "string" }, admin_confirmed: { type: "boolean" } }, ["code", "admin_confirmed"]) },
-  { name: "our_listings", description: "AQAR's own listings with code, type, area, rent/sale price, status and link. Filters optional. The ONLY source for naming listings or prices.",
+  { name: "our_listings", description: "AQAR's own listings with code, type, area, rent/sale price, status, photos, how often their page was opened on the website, and link. Filters optional. The ONLY source for naming listings or prices.",
     parameters: obj({ purpose: { type: "string", enum: ["rent", "sale", "any"] }, code: { type: "string", description: "one listing, with its full text" }, kind: { type: "string" }, area: { type: "string" }, include_unpublished: { type: "boolean" } }) },
   { name: "numbers", description: "Counts for today, this week or this month: new requests (rent / buy), viewings, WhatsApp chats, waiting questions, listings available; for today also how many replies the agent sent and has left.",
     parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
@@ -156,6 +158,13 @@ async function viewingRow(id: number) {
   return row ?? null;
 }
 
+/** The customers (never an admin) with this name or phone number, one per phone. */
+async function customersNamed(who: string) {
+  const digits = latinDigits(who).replace(/\D/g, "").replace(/^(00)?968(?=\d{8}$)/, ""), admins = (await adminPhones()).map((a) => `+${a.phone}`);
+  const found = who.length < 2 ? [] : await db.select().from(contacts).where(and(sql`${contacts.phone} not like '+96800%'`, admins.length ? or(isNull(contacts.phone), notInArray(contacts.phone, admins)) : undefined,
+    digits.length >= 8 ? like(contacts.phone, `%${digits}`) : ilike(contacts.name, `%${who.replace(/[%_\\]/g, "")}%`))).orderBy(desc(contacts.id)).limit(8);
+  return found.filter((c, k) => !c.phone || found.findIndex((x) => x.phone === c.phone) === k);
+}
 /** Tells the customer on WhatsApp when the 24-hour window is open; otherwise says so, so the admin can call them. */
 async function tellCustomer(row: NonNullable<Awaited<ReturnType<typeof viewingRow>>>, ar: string, en: string) {
   if (!row.c?.phone || !row.a.contactId) return "no phone saved for this customer";
@@ -313,7 +322,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
   const s = await botSettings();
   if (name === "show_instructions") {
     return { added_from_whatsapp: lines(s.adminRules).map((l, i) => `${i + 1}. ${l}`), never_say: lines(s.avoid).map((l, i) => `${i + 1}. ${l}`),
-      main_instructions: "locked (edited only on the website: Admin → WhatsApp → Agent settings)" };
+      main_instructions: s.instructions.slice(0, 9000), note: "added_from_whatsapp and never_say are the lines they can change here; main_instructions (commission, contract, cheques, pets, viewings…) are edited only on the website: Admin → WhatsApp → Agent settings. Asked what the agent says about something: answer from these lines, in a sentence or two, only about what was asked; never list them all. ask_team in them means the agent asks the admin." };
   }
   if (name === "add_instruction") {
     const text = String(input.text ?? "").replace(/\s+/g, " ").trim();
@@ -356,14 +365,11 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     return { viewings: rows.map(({ a, c, p }) => ({ id: a.id, time: showDay(a.dueAt!), customer: c?.name ?? "", property: p?.code ?? "" })) };
   }
   if (name === "book_viewing") {
-    const who = String(input.customer ?? "").trim(), digits = latinDigits(who).replace(/\D/g, "").replace(/^(00)?968(?=\d{8}$)/, ""), at = muscatMoment(String(input.time));
+    const who = String(input.customer ?? "").trim(), at = muscatMoment(String(input.time));
     if (!at || at.getTime() < Date.now()) return { error: "time must be a future time like 2026-12-24 17:00" };
     const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = ${String(input.code ?? "").trim().toUpperCase()}`);
     if (!p) return { error: "No listing with that code. Find it with our_listings first." };
-    const admins = (await adminPhones()).map((a) => `+${a.phone}`);
-    const found = who.length < 2 ? [] : await db.select().from(contacts).where(and(sql`${contacts.phone} not like '+96800%'`, admins.length ? or(isNull(contacts.phone), notInArray(contacts.phone, admins)) : undefined,
-      digits.length >= 8 ? like(contacts.phone, `%${digits}`) : ilike(contacts.name, `%${who.replace(/[%_\\]/g, "")}%`))).orderBy(desc(contacts.id)).limit(8);
-    const people = found.filter((c, k) => !c.phone || found.findIndex((x) => x.phone === c.phone) === k);
+    const people = await customersNamed(who);
     if (!people.length) return { error: `Not booked: no customer saved as "${who}". A name may be saved in other letters (احمد = Ahmed): try that once, else ask the admin for the customer's phone number, or say they are not in the system.` };
     if (people.length > 1) return { error: "Not booked: several customers have that name. Ask the admin which one.", customers: people.map((c) => ({ name: c.name, phone: c.phone })) };
     const c = people[0], coming = await db.select({ a: activities, p: properties }).from(activities).leftJoin(properties, eq(activities.propertyId, properties.id))
@@ -376,6 +382,26 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       `تم حجز معاينة العقار ${p.code} لك: ${show(at)}. إذا لم يناسبك الموعد ردّ علينا هنا.`, `Your viewing of ${p.code} is booked: ${show(at)}. If that time does not suit you, reply here.`);
     const same = coming.find((x) => x.a.propertyId === p.id && x.a.dueAt!.getTime() === at.getTime());
     return { ok: true, id: a.id, time: showDay(at), customer: c.name, property: p.code, customer_note: told, ...(p.status !== "available" ? { warning: `this listing is ${p.status} at the moment` } : {}), ...(same ? { warning_time: "another customer views the same property at that time" } : {}) };
+  }
+  if (name === "message_customer") {
+    const who = String(input.customer ?? "").trim(), text = String(input.text ?? "").trim();
+    if (text.length < 2 || text.length > 900) return { error: "Not sent: write the message (under 900 characters)." };
+    // Only what the admin said goes out in their name: no price, time or number they did not write.
+    const own = latinDigits(ctx.said ?? ""), extra = ctx.said === undefined ? [] : (latinDigits(text).replace(/https?:\S+|\bAQ-\d+/gi, "").match(/\d+/g) ?? []).filter((n) => !new RegExp(`(?<!\\d)${n}(?!\\d)`).test(own));
+    if (extra.length) return { error: `Not sent: the admin did not write ${extra.join(", ")}. Send only what they said, or ask them.` };
+    const people = await customersNamed(who);
+    if (!people.length) return { error: `Not sent: no customer saved as "${who}". A name may be saved in other letters (احمد = Ahmed): try that once, else ask the admin for the customer's phone number.` };
+    if (people.length > 1) return { error: "Not sent: several customers have that name. Ask the admin which one.", customers: people.map((c) => ({ name: c.name, phone: c.phone })) };
+    const c = people[0];
+    if (!c.phone) return { error: `Not sent: no phone number is saved for ${c.name}.` };
+    // (One person can be saved twice under one number: the chat they last wrote in counts.)
+    const [chat] = await db.select({ id: waMessages.contactId }).from(waMessages).innerJoin(contacts, eq(contacts.id, waMessages.contactId)).where(and(eq(contacts.phone, c.phone), eq(waMessages.direction, "in"))).orderBy(desc(waMessages.id)).limit(1);
+    if (!chat?.id || !(await windowOpen(chat.id))) return { error: `Not sent: WhatsApp allows a free message only within 24 hours of the customer's last one, and ${c.name} has not written since. Tell the admin to call or message them on ${c.phone}.` };
+    const result = await sendText(c.phone, text);
+    await recordOut(chat.id, c.phone, text, result);
+    if (!result.ok) return { error: `Not sent: WhatsApp refused it (${result.error}).` };
+    await audit("wa_admin_customer_messaged", "contact", chat.id, { customer: c.name, text: text.slice(0, 300) });
+    return { ok: true, customer: c.name, sent_exactly: text };
   }
   if (name === "move_viewing") {
     const row = await viewingRow(Number(input.viewing_id));
@@ -544,10 +570,12 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const code = String(input.code ?? "").trim().toUpperCase();
     const list = rows.filter(({ p, a }) => (!code || p.code.toUpperCase() === code) && (input.purpose === "rent" ? p.purpose !== "sale" : input.purpose === "sale" ? p.purpose !== "rent" : true)
       && (!kind || kindMatches(p.kind, kind)) && (!area || `${a?.nameEn ?? ""} ${a?.nameAr ?? ""}`.toLowerCase().includes(area)));
+    const views = await db.select({ id: propertyViews.propertyId, all: sql<number>`sum(${propertyViews.count})::int`, month: sql<number>`coalesce(sum(${propertyViews.count}) filter (where ${propertyViews.day} >= ${muscatDay(new Date(Date.now() - 30 * 86_400_000))}), 0)::int` }).from(propertyViews).groupBy(propertyViews.propertyId);
+    const seen = (id: number) => { const v = views.find((x) => x.id === id); return { website_views: v?.all ?? 0, views_last_30_days: v?.month ?? 0 }; };
     const pics = await db.select({ id: images.ownerId, n: sql<number>`count(*)::int` }).from(images).where(eq(images.ownerType, "property")).groupBy(images.ownerId);
     // (A few listings: with their own text, where the rent a villa for sale brings in, the plot or the year stand.)
     const about = (p: typeof properties.$inferSelect) => (list.length <= 3 ? { about: htmlToText(p.descriptionAr || p.descriptionEn || "").slice(0, 1500) } : {});
-    return { count: list.length, ...(list.length > 3 ? { note: "Details such as plot size, what the rent includes or the income of a rented villa are in a listing's own text: ask again with its code to read it." } : {}), listings: list.slice(0, 40).map(({ p, a }) => ({ ...about(p), photos: pics.find((x) => x.id === p.id)?.n ?? 0, code: p.code, type: p.kind, area: (ctx.lang === "en" ? a?.nameEn ?? a?.nameAr : a?.nameAr ?? a?.nameEn) ?? "", purpose: p.purpose,
+    return { count: list.length, ...(list.length > 3 ? { note: "Details such as plot size, what the rent includes or the income of a rented villa are in a listing's own text: ask again with its code to read it." } : {}), listings: list.slice(0, 40).map(({ p, a }) => ({ ...about(p), photos: pics.find((x) => x.id === p.id)?.n ?? 0, ...seen(p.id), code: p.code, type: p.kind, area: (ctx.lang === "en" ? a?.nameEn ?? a?.nameAr : a?.nameAr ?? a?.nameEn) ?? "", purpose: p.purpose,
       rent: p.rentPrice ? Number(p.rentPrice) : null, sale: p.salePrice ? Number(p.salePrice) : null, bedrooms: p.bedrooms, sizeSqm: p.sizeSqm, status: p.status, public: p.public,
       link: `${siteUrl}/${ctx.lang ?? "ar"}/properties/${encodeURIComponent(p.code)}` })), ...(list.length > 40 ? { more: list.length - 40 } : {}) };
   }
@@ -717,6 +745,7 @@ const WRITE_INTENT: Record<string, RegExp> = {
   set_listing_price: /(سعر|ايجار|إيجار|بيع|ريال|خصم|نزل|ارفع|price|rent|\d)/i,
   set_listing_status: /(محجوز|حجز|عربون|reserv|مؤجر|مأجر|تأجر|انأجر|استأجر|انباع|مباع|بيع|تباع|متاح|متوفر|رجع|اخف|أخف|وقف الإعلان|نشر|انشر|rented|sold|available|publish|hide|status)/i,
   edit_listing: /(غي[ّ]?ر|عد[ّ]?ل|حد[ّ]?ث|خل|حط|اكتب|ضيف|أضف|اضف|شيل|احذف|انشر|نشر|اعرض|أظهر|اظهر|اخف|أخف|نز[ّ]?ل|صار|\b(change|edit|update|set|make|add|remove|write|publish|show|hide|unpublish)\b)/i,
+  message_customer: /(قول|(?<![\p{L}])قل|خب[ّ]?ر|بل[ّ]?غ|[اأ]رسل|رس[ّ]?ل|[اأ]بعث|طر[ّ]?ش|(?<![\p{L}])رد|رسال[ةه]|[اأ]كتب|كل[ّ]?م|\b(tell|send|message|write|reply|inform|let|text|answer|say)\b)/iu,
   add_photos: /(صور|تصوير|photo|pic|image)/i,
   create_listing: /(جديد|جديدة|ضيف|أضف|اضف|نزل|سجل|عقار|إعلان|اعلان|new|add|draft|listing)/i,
   add_instruction: /(قول|تقول|يقول|قل|لا تذكر|ما تذكر|تذكر|خل الوكيل|خلي الوكيل|قاعدة|قاعده|اسلوب|أسلوب|ممنوع|تكلم|يتكلم|رد|يرد|رسمي|مختصر|كن|خلك|rule|say|mention|tell|speak|tone|reply|never|always|avoid|don'?t)/i,
@@ -769,7 +798,7 @@ export const CLOCK_RULE = (t: string) => /((لا|ما)\s*[تي]رد|وقف (ال
   && /(الساع[ةه]\s*\d|(بعد|قبل|من)\s*(ال)?(ساع[ةه]\s*)?[\d٠-٩]{1,2}(?!\s*(ر|عق|سؤ|رس))|بالليل|الليل|منتصف الليل|\b(after|before|from)\s+\d{1,2}\b|\d\s*(am|pm)\b|at night|midnight)/iu.test(t);
 export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || WRITE_INTENT[tool].test(request)
   || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
-export const WRITES = ["book_viewing", "add_photos", "set_website_contact", "set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
+export const WRITES = ["message_customer", "book_viewing", "add_photos", "set_website_contact", "set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
 const ASKS = /([؟?]|(?<![\p{L}])[وف]?(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
 const NO = /^\s*(لا|لأ|خلاص|مو الحين|no|nope|never mind|leave it)(?![\p{L}])/iu;
 const NEW_ASK = /^\s*(ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|اعرض|وريني|ارسل|أرسل|عطني|أعطني|اعطني|i want|i need|show|send|give|list)(?![\p{L}])/iu;
@@ -816,6 +845,7 @@ export function doneText(calls: { name: string; input: Record<string, unknown> }
     if (name === "set_listing_price") return price != null ? (ar ? `سعر ${code} صار ${price} ريال` : `${code} is now ${price} OMR`) : ar ? `تغير سعر ${code}` : `the price of ${code} changed`;
     if (name === "set_listing_status") { const w = STATUS_WORD[String(i.status ?? "")]; return ar ? `${code} صار ${w?.[0] ?? i.status}` : `${code} is now ${w?.[1] ?? i.status}`; }
     if (name === "edit_listing") return ar ? `تعدل إعلان ${code}` : `the listing ${code} was edited`;
+    if (name === "message_customer") return ar ? "انرسلت الرسالة للعميل" : "the message went to the customer";
     if (name === "add_photos") return ar ? `انضافت الصور إلى ${code}` : `the photos were added to ${code}`;
     if (name === "add_instruction") return ar ? "انضافت القاعدة" : "the rule was added";
     if (name === "remove_instruction") return ar ? "انشالت القاعدة" : "the rule was removed";
@@ -853,7 +883,7 @@ export async function adminAssistant(contactId: number, text: string, deps: { ch
   const lang = adminLang(text, history), request = wholeRequest(text, history);
   const say = (ar: string, en: string) => (lang === "ar" ? ar : en);
   const messages: ChatMessage[] = [{ role: "system", content: `You are AQAR's control assistant on the admin's own WhatsApp. The admin manages the company's customer WhatsApp agent and its viewing calendar through you, in plain words (Arabic or English, voice notes arrive as 🎤 text).
-What you can do, with your tools: mark listings rented/sold/available, change prices, change what a listing shows (description, rooms, size, furnishing) and put it on or off the website, add the photos they send here to an existing listing (add_photos), create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, book (for a customer), move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
+What you can do, with your tools: mark listings rented/sold/available, change prices, change what a listing shows (description, rooms, size, furnishing) and put it on or off the website, add the photos they send here to an existing listing (add_photos), create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; send one customer a message the admin dictates (message_customer); add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, book (for a customer), move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
 - Do what the admin asks with the tools, then confirm in one or two short lines what changed (in the admin's language), with line numbers or ids so they can undo it ("شيل القاعدة رقم 4").
 - Arabic replies in Omani (Muscat) style, short and friendly like a colleague ("تم، غيرت السعر", "ما عندك مواعيد باكر"), not formal Arabic. Speak to the admin in the masculine ("تبا", "قول لي", never "تبين", "قولي"). Never name tools, settings or fields (remove_instruction, kind avoid, waBotAvoid…): say it in plain words.
 - "Don't say / don't mention X" → add_instruction kind avoid. "Talk like / always / tell customers" → kind instruction. One rule per line: a clear short sentence keeping the admin's exact meaning and words (quote the word or phrase they named); never add anything they did not say, never merge or rewrite other lines. Then tell the admin the exact line you saved (saved_exactly) and its number.
