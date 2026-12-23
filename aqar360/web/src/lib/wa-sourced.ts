@@ -432,6 +432,30 @@ export function proven(quote: string, line: string, data: string): boolean {
 }
 /** "We have no land there, all we have is in Muscat", resting on the list of everything alone: only a listing of ours can show it wrong. */
 const noneOnly = (l: Line) => l.k === "fact" && NOTHING.test(l.t) && l.s.includes("ALL") && l.s.every((id) => id === "ALL" || id === "YOU") && !/\d/.test(l.t);
+const DENIED_KINDS: [RegExp, RegExp][] = [[/شق[ةه]|شقق|\b(?:flat|apartment)s?\b/iu, /apartment|flat/i], [/فيل[اه]|فلل|فيلات|\bvillas?\b/iu, /villa/i], [/محل|\bshops?\b/iu, /shop|commercial|showroom/i], [/مكتب|مكاتب|\boffices?\b/iu, /office/i], [/(?<![\p{L}])(?:ال)?(?:[أا]رض|[أا]راضي)(?![\p{L}])|\b(?:land|plot)s?\b/iu, /land|plot/i],
+  [/مزرع[ةه]|مزارع|\bfarms?\b/iu, /farm/i], [/بناي[ةه]|بنايات|عمار[ةه]|\bbuildings?\b/iu, /building/i], [/مخزن|مخازن|مستودع|\bwarehouses?\b/iu, /warehouse/i], [/بيت|بيوت|منزل|منازل|\bhouses?\b/iu, /house|villa/i], [/تجاري|\bcommercial\b/iu, /shop|commercial|showroom|office/i], [/(?<![\p{L}])(?:ال)?غرف[ةه]?(?![\p{L}])|\brooms?\b/iu, /room/i]];
+const WILAYAT: [RegExp, RegExp][] = [[/بوشر/u, /baw?shar|bausher|bousher/i], [/سيب/u, /seeb/i], [/مطرح/u, /mu?ttrah|mutrah/i], [/عامرات/u, /am[ei]rat/i], [/قريات/u, /quri?y+at/i]];
+/** Does this listing of ours show "we have no land for sale in Barka" wrong? A villa in Bawshar doesn't: kind, sale or rent, and place all have to fit. */
+export function showsWrong(line: string, what: string): boolean {
+  const flat = (t: string) => t.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/[^\p{L}\d]+/gu, " ");
+  const at = NOTHING.exec(line); if (!at) return true;
+  const after = line.slice(at.index), end = after.search(/[،,.؛;\n]|\s(?:بس|لكن|but)\s/u), denied = end < 0 ? after : after.slice(0, end), rest = `${line.slice(0, at.index)} ${end < 0 ? "" : after.slice(end)}`.replace(/(?<![\p{L}])ولا(?![\p{L}])[^،,.\n]*|\bnor\b[^,.\n]*/giu, " ");
+  const kind = /^[^,(]*/.exec(what)![0].replace(/\bfor (?:sale|rent).*/i, ""), named = (t: string) => { const k = DENIED_KINDS.filter(([re]) => re.test(t)); return k.length > 1 ? k.filter(([, en]) => !en.test("room")) : k; };
+  const kinds = named(denied), sale = /للبيع|شراء|\b(?:for sale|to buy)\b/iu.test(denied), rent = /لل?[إا]يجار|\b(?:for rent|to rent)\b/iu.test(denied);
+  // ("...all we have are flats": wrong when this one is no flat.)
+  const others = named(rest), wrongRest = /كل(?:ها|هم)?(?![\p{L}])|(?<![\p{L}])(?:فقط|بس)(?![\p{L}])|\b(?:all|only)\b/iu.test(rest) && others.length > 0 && !others.some(([, en]) => en.test(kind));
+  if (kinds.length && !kinds.some(([, en]) => en.test(kind))) return wrongRest;
+  if (sale !== rent && !new RegExp(sale ? "for sale" : "for rent", "i").test(what)) return wrongRest;
+  const place = /(?:(?<![\p{L}])في\s+|\bin\s+)(?!(?:أي|اي|ال?قائم|موقع|الوقت|هذا|ميزاني|حدود|any\b|our\b|the list|stock)|(?:محافظة\s+)?(?:مسقط|عمان)|muscat|oman)([^\n]+)/iu.exec(denied)?.[1];
+  if (!place) return true;
+  const here = flat(place), names = flat(/area: ([^]*?)(?:\. |$)/.exec(what)?.[1] ?? "").split(" ").map((w) => w.replace(/^ال/, "")).filter((w) => w.length >= 3 && !/^(?:مدينه|city|area|wilayat|not|stated|the)$/.test(w));
+  return names.some((w) => here.includes(/[a-z]/.test(w) ? w.slice(0, 5) : w)) || WILAYAT.some(([ar, en]) => (ar.test(place) || en.test(place)) && (ar.test(what) || en.test(what))) || wrongRest;
+}
+/** Their link doesn't open, and the reply holds neither the link nor a word to the team. */
+export function linkDead(latest: string, lines: Line[], by: Map<string, Source>): string[] {
+  if (!/(?:رابط|روابط|لينك|صفح[ةه]|\b(?:link|page|url)\b)/iu.test(latest) || !/(?<![\p{L}])(?:ما|مو|مب|مش)\s*(?:ي|ت|راضي\s+ي)?(?:فتح|شتغل|شغال|طلع|ضبط)|خرب|(?:\bnot|n't)\s+(?:\w+\s+)?(?:open|work|load)|\bbroken\b|\bdead\b/iu.test(latest)) return [];
+  return lines.some((l) => l.k === "team" || l.k === "unknown" || /https?:/.test(filled(l, by))) ? [] : ["the link they say doesn't open: say sorry, send it once more in the message ({…link}), and tell them its main facts here in words"];
+}
 /** Reads each line next to its own sources. Null when the check could not run. */
 async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<SourcedInput, "rules" | "turns" | "latest" | "taught">, deps: Pick<SourcedDeps, "ask" | "model">, only?: Set<number>): Promise<Verdict | null> {
   const codes = [...new Set(lines.flatMap((l) => sourcesOf(l, by).map((s) => s.code)).filter((c): c is string => !!c))];
@@ -446,7 +470,7 @@ async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<Source
     const o = parse(res?.choices?.[0]?.message?.content ?? "");
     if (!Array.isArray(o?.lines) && !Array.isArray(o?.bad)) continue;
     const bad = new Map<number, string>();
-    for (const x of [...(Array.isArray(o!.lines) ? o!.lines : []), ...(Array.isArray(o!.bad) ? o!.bad.map((b) => ({ ...(typeof b === "object" ? b : { n: b }), ok: false })) : [])] as { n?: unknown; ok?: unknown; why?: unknown; quote?: unknown }[]) { const i = Number(x.n) - 1; if (x.ok === false && lines[i]?.t.trim() && (!only || only.has(i)) && ((lines[i].k !== "unknown" && lines[i].k !== "team") || proven(String(x.quote ?? ""), filled(lines[i], by), data)) && !(noneOnly(lines[i]) && !by.has(`${/[A-Z]{2,6}-\d+/.exec(`${x.quote ?? ""} ${x.why ?? ""}`)?.[0]}.what`))) bad.set(i, String(x.why ?? "not in its sources").slice(0, 160)); }
+    for (const x of [...(Array.isArray(o!.lines) ? o!.lines : []), ...(Array.isArray(o!.bad) ? o!.bad.map((b) => ({ ...(typeof b === "object" ? b : { n: b }), ok: false })) : [])] as { n?: unknown; ok?: unknown; why?: unknown; quote?: unknown }[]) { const i = Number(x.n) - 1; if (x.ok === false && lines[i]?.t.trim() && (!only || only.has(i)) && ((lines[i].k !== "unknown" && lines[i].k !== "team") || proven(String(x.quote ?? ""), filled(lines[i], by), data)) && !(noneOnly(lines[i]) && !(`${x.quote ?? ""} ${x.why ?? ""}`.match(/[A-Z]{2,6}-\d+/g) ?? []).some((c) => by.has(`${c}.what`) && showsWrong(lines[i].t, by.get(`${c}.what`)!.text)))) bad.set(i, String(x.why ?? "not in its sources").slice(0, 160)); }
     return { bad, missed: (Array.isArray(o!.missed) ? o!.missed : []).map((x) => String(x).slice(0, 120)).filter(Boolean).slice(0, 5), wrong: o!.wrong_subject === true };
   }
   return null;
@@ -765,7 +789,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     // (A greeting back, a thank you: nothing in it to check, nothing asked.)
     const idle = lines.every((l) => l.k === "talk" && !l.s.length && !/\d/.test(l.t) && !lineFault(l, by, okTools, customer)) && input.latest.trim().length < 25 && !/[؟?]/.test(input.latest);
     lines = reallyTold(lines, by, okTools, input.latest, input.turns.filter((t) => t.role === "assistant").map((t) => t.content));
-    const hint = round === 0 && input.complete ? overlooked(lines, by) : [];
+    const hint = round === 0 && input.complete ? [...overlooked(lines, by), ...linkDead(input.latest, lines, by)] : [];
     const { bad, missed: left } = idle ? { bad: new Map<number, string>(), missed: [] as string[] } : await timed("read", judge(lines, by, okTools, input, deps, guard, only)), missed = [...left, ...hint, ...extra, ...[notForThem(input.turns.filter((t) => t.role === "user").slice(-4).map((t) => t.content).join("\n"), lines, by)].filter(Boolean).map((c) => `${c} is for women only and they are not: leave it out`), ...unsaidWhom(lines).map((c) => `${c} is not for everyone: say who it is for {source ${c}.who: ${by.get(`${c}.who`)!.text.slice(0, 120)}}`)];
     if (!best || bad.size * 2 + missed.length < best.bad.size * 2 + best.missed.length) best = { lines, bad, missed };
     if (!bad.size && !missed.length) break;

@@ -35,10 +35,12 @@ import { adminPhones, downloadMedia, recordOut, sendText, VOICE_URL, windowOpen 
 const OFFSET = 4 * 3_600_000;
 /** The contact details on the website, and the setting that holds each. */
 const CONTACT_KEYS: Record<string, string> = { phone: "contactPhone", whatsapp: "contactWhatsapp", email: "contactEmail", instagram: "instagramUrl", facebook: "facebookUrl", threads: "threadsUrl" };
+/** They want an admin's number added or taken off: that is done in the CRM only. */
+const ADMIN_NUMBER = (request: string) => /(?<![\p{L}])(ال)?([اأ]دمن|مدير|مشرف)(?![\p{L}])|\badmins?\b/iu.test(request) && !/(موقع|website|site\b|عملاء|customers?)/i.test(request);
 /** A new contact detail is the admin's own (its digits or text are in their words); taking one off needs an order to remove. Admins' own numbers live only in the CRM. */
 export function contactNotSaid(input: Record<string, unknown>, said: string, request: string): string | null {
   const value = latinDigits(String(input.value ?? "")).trim(), words = latinDigits(said);
-  if (/(?<![\p{L}])(ال)?([اأ]دمن|مدير|مشرف)(?![\p{L}])|\badmins?\b/iu.test(request) && !/(موقع|website|site\b|عملاء|customers?)/i.test(request)) return "the admin is talking about an admin's number. Those are added or removed only in the CRM (WhatsApp page, Agent settings); say that";
+  if (ADMIN_NUMBER(request)) return "the admin is talking about an admin's number. Those are added or removed only in the CRM (WhatsApp page, Agent settings); say that";
   if (!value) return /(شيل|[اأ]زل|[اأ]زيل|احذف|حذف|امسح|[اأ]خف|بدون|remove|delete|hide|take\s.{0,30}(off|down)|no longer)/i.test(request) ? null : "no new value was given. Ask for it";
   const flat = (t: string) => t.toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, "");
   const digits = value.replace(/\D/g, "").replace(/^(00)?968(?=\d{8}$)/, "");
@@ -1316,7 +1318,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
           deps.guard?.push(...[...last.bad].map(([i, why]) => `line left out: ${why} ← ${filled(last!.lines[i], by).slice(0, 140)}`));
           // (A greeting or a question that failed is simply dropped; only a missing fact is spoken of.)
           reply = ![...last.bad.keys()].some((i) => last!.lines[i].k !== "talk") && kept ? kept : [kept, say("الباقي ما عندي عنه معلومة مؤكدة من النظام.", "I have nothing confirmed in the system about the rest.")].filter(Boolean).join("\n");
-          if (!kept) reply = orderGiven(request) && !calls_made.some((c) => WRITES.includes(c.name)) ? say("ما تم التغيير، ما قدرت أنفذه. اكتب لي أي عقار أو قاعدة تقصد والتغيير بوضوح.", "Nothing was changed: I couldn't do it. Tell me which listing or rule you mean, and the change.")
+          if (!kept) reply = ADMIN_NUMBER(request) && /رقم|رقام|number|ضيف|[أا]ضف|\badd\b/iu.test(request) && !calls_made.some((c) => WRITES.includes(c.name)) ? say("أرقام الأدمن تنضاف أو تنشال من لوحة التحكم بس: صفحة الواتساب، إعدادات الوكيل، أرقام أدمن الواتساب.", "Admin numbers are added or removed only in the CRM: WhatsApp page, Agent settings, Admin WhatsApp numbers.") : orderGiven(request) && !calls_made.some((c) => WRITES.includes(c.name)) ? say("ما تم التغيير، ما قدرت أنفذه. اكتب لي أي عقار أو قاعدة تقصد والتغيير بوضوح.", "Nothing was changed: I couldn't do it. Tell me which listing or rule you mean, and the change.")
             : calls_made.some((c) => WRITES.includes(c.name)) ? doneText(calls_made, lang) : say("ما عندي معلومة مؤكدة عن هذا من النظام.", "I have nothing confirmed about this in the system.");
         } else reply = last.lines.map((l) => filled(l, by)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
       }

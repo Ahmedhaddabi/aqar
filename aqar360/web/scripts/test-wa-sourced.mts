@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { reallyTold, judge, proven, noEcho, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { reallyTold, judge, proven, linkDead, noEcho, showsWrong, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -41,11 +41,21 @@ check("the page comes right under 'on this page 👇'; the same introduction is 
   const lost = asMessage([F("عندنا محلين في الخوض:", ["AQ-2.what", "AQ-4.what"]), F("محل، {AQ-2.price}", ["AQ-2.price"]), F("{AQ-2.link}", ["AQ-2.link"]), { t: "", k: "talk", s: [] }, F("{AQ-4.link}", ["AQ-4.link"])], two, [], ""), both = asMessage([F("محل ومساحة تجارية في الخوض", ["AQ-2.what", "AQ-4.what"]), F("{AQ-2.link}", ["AQ-2.link"]), F("{AQ-4.link}", ["AQ-4.link"])], two, [], "");
   check("a link standing alone gets its own words; two links under one line on both stay bare", /مساحة تجارية في الخوض، 2,000 ريال بالشهر\nhttps/.test(lost) && !/2,000/.test(both), `${lost} || ${both}`);
 }
-{ const all = new Map<string, Source>([["ALL", { id: "ALL", text: "These 2 are all: AQ-1 apartment in Mawaleh; AQ-6 villa in MSQ" } as Source], ["AQ-1.what", { id: "AQ-1.what", code: "AQ-1", text: "a flat" } as Source]]);
+{ const all = new Map<string, Source>([["ALL", { id: "ALL", text: "These 2 are all: AQ-1 apartment in Mawaleh; AQ-6 villa in MSQ" } as Source], ["AQ-1.what", { id: "AQ-1.what", code: "AQ-1", text: "Apartment (شقة) for rent, area: Mawaleh / الموالح" } as Source]]);
   const read = async (t: string, bad: object) => (await judge([{ t, k: "fact", s: ["ALL"] }], all, new Set(), { rules: "", turns: [{ role: "user", content: "ارض في بركاء" }], latest: "ارض في بركاء" }, { model: "x", ask: (async () => ({ choices: [{ message: { content: JSON.stringify({ ok: [], bad: [{ n: 1, ...bad }], missed: [], wrong_subject: false }) } }] })) as never })).bad.size;
   check("'we have none there' is refused only with a listing that shows it wrong",
     (await read("للأسف ما عندنا حاليًا أراضي للبيع في بركاء", { why: "contradicts nothing" })) === 0 && (await read("للأسف ما عندنا شقق للإيجار", { why: "we do", quote: "AQ-1" })) === 1 && (await read("للأسف ما عندنا شقق", { why: "one is", quote: "AQ-99" })) === 0);
   check("a list of what we have keeps each link under its own words", asMessage([{ t: "كلهم في الخوض 👇", k: "talk", s: [] }, { t: "محل تجاري 160 م²", k: "talk", s: [] }, { t: "https://aqar.test/x", k: "talk", s: [] }], new Map(), [], "").split("\n")[2] === "https://aqar.test/x");
+}
+{ const villaSale = "Villa (فيلا) for sale, area: Madinat Al Sultan Qaboos / مدينة السلطان قابوس, wilayat: Bawshar. Available now", villaRent = "Villa (فيلا) for rent, area: Al Bayda / البيضاء, wilayat: Bawshar. Available now", flatRent = "Apartment (شقة) for rent, area: Mawaleh South / الموالح الجنوبية, wilayat: Seeb. Available now";
+  check("a villa doesn't show 'no land in Barka' wrong; one of the kind, for that, in that place does",
+    !showsWrong("للأسف ما عندنا حاليًا أراضي للبيع في بركاء، ولا شي أرض في قائمتنا كلها.", villaSale) && !showsWrong("للأسف ما عندنا حاليًا أراضي للبيع في بركاء، وعقاراتنا كلها في مسقط.", villaRent) && !showsWrong("ما عندنا حاليًا شي في صحار، وعقاراتنا المتوفرة كلها في مسقط", flatRent) && !showsWrong("ما عندنا مزارع للبيع", villaSale)
+    && !showsWrong("ما عندنا فلل للبيع في الخوير", villaRent) && showsWrong("ما عندنا فلل للإيجار في بوشر", villaRent) && showsWrong("ما عندنا فلل حاليًا", villaSale) && showsWrong("للأسف ما عندنا شي في الموالح", flatRent) && showsWrong("We don't have any apartments in Mawaleh", flatRent) && !showsWrong("We don't have any land in Barka", flatRent) && showsWrong("ما عندنا شقق للإيجار في مسقط", flatRent)
+    && showsWrong("ما عندنا أراضي في بركاء، كل اللي عندنا شقق", villaRent) && !showsWrong("ما عندنا أراضي في بركاء، كل اللي عندنا شقق وفلل ومحلات", villaRent) && !showsWrong("ما عندنا شقة للبيع بثلاث غرف", flatRent));
+  const links = new Map<string, Source>([["AQ-5.link", { id: "AQ-5.link", code: "AQ-5", text: "its page", value: "https://aqar.test/AQ-5" } as Source]]);
+  check("a link that doesn't open is sent again, or goes to the team",
+    linkDead("الرابط ما يفتح", [{ t: "معذرة منك، جرّب الرابط مرة ثانية", k: "talk", s: [] }], links).length === 1 && !linkDead("الرابط ما يفتح", [{ t: "معذرة، هذا هو {AQ-5.link}", k: "fact", s: ["AQ-5.link"] }], links).length && !linkDead("الرابط ما يفتح", [{ t: "خبرت الفريق", k: "team", s: [], topic: "x" } as Line], links).length
+    && linkDead("the link doesn't work", [{ t: "Sorry, try again", k: "talk", s: [] }], links).length === 1 && !linkDead("ارسل الرابط", [{ t: "أي عقار؟", k: "talk", s: [] }], links).length && !linkDead("المكيف ما يشتغل", [{ t: "أي عقار؟", k: "talk", s: [] }], links).length);
 }
 { const REG = "إذا تبا، أسجل طلبك بميزانية 150 ونبلغك أول ما ينزل شي؟";
   check("the offer to register stands once in a message; a closing offer they just had is not said again word for word, a new question is",
