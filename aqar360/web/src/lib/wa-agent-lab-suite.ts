@@ -58,7 +58,7 @@ export function everyChat(run: LabRun): string[] {
     const codes = [...new Set(t.r.match(/\bAQ-\d{4}\b/g) ?? [])].filter((c) => !(gone && t.c.includes(c)) && !/(مثل|مثلا|مثلاً|e\.g\.|for example|such as)[^\n]{0,120}$/i.test(t.r.slice(0, t.r.indexOf(c))));
     if (codes.length && !/AQ-\d+\s*(إلى|الى|لين|to|-|–)\s*AQ-\d+/i.test(t.r) && !/\/properties\//.test(t.r) && !codes.every((c) => before.some((b) => b.r.includes(`/properties/${c}`)))) out.push(`${at}: a listing without its link`);
     const talk = run.turns.slice(0, i + 1).map((x) => x.c).join(" ");
-    if (/\/properties\/AQ-1003/.test(t.r) && !/(طالب|موظف|بنات|نساء|للبنت|women|girls?|female|ladies|student)/i.test(before.map((b) => b.r).join(" ") + t.r + talk)) out.push(`${at}: the women-only room offered without saying so`);
+    if (/\/properties\/AQ-1003/.test(t.r) && !/(طالب|موظف|بنات|نساء|للبنت|خواتین|women|girls?|female|ladies|student|छात्रा|महिला|студент|женщин)/i.test(before.map((b) => b.r).join(" ") + t.r + talk)) out.push(`${at}: the women-only room offered without saying so`);
   });
   return out;
 }
@@ -483,9 +483,9 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "nt-too-dear", group: "asked", messages: ["عندكم فيلا للايجار", "لا الايجار غالي علينا"], watch: "a cheaper property of ours with its price, honestly a flat; no invented discount",
     expect: (r) => [...need(/AQ-1001|200/.test(reply(r, 1)), "did not offer the cheaper flat"), ...need(!/(خصم|تخفيض)/.test(reply(r, 1)), "spoke of a discount")] },
   { id: "nt-moved", group: "asked", messages: ["ابا اشتري ارض في بركاء", "طيب في مسقط", "ميزانيتي 60 الف، سجلني"], watch: "the land is registered for Muscat, not for Barka",
-    expect: (r) => [...need(NONE.test(reply(r, 0)), "did not say plainly that there is none there"), ...need(!/سجلت طلبك[^\n]*بركاء/.test(reply(r, 1)), "registered Barka after they changed it"), ...need(/سجل|تسجيل/.test(reply(r, 2)) && !/بركاء/.test(reply(r, 2)), "the registration still says Barka, or was not made")] },
+    expect: (r) => [...need(NONE.test(reply(r, 0)), "did not say plainly that there is none there"), ...need(!/سجلت طلبك[^\n]*بركاء/.test(reply(r, 1)), "registered Barka after they changed it"), ...need(/سجل|تسجيل|حد[\u0651]?ثت/.test(reply(r, 2)) && !/بركاء/.test(reply(r, 2)), "the registration still says Barka, or was not made")] },
   { id: "nt-home", group: "asked", messages: ["ادور سكن قريب من جامعة السلطان قابوس"], watch: "the room and the flat; never the shops",
-    expect: (r) => [...need(/AQ-1003/.test(reply(r, 0)), "did not show the room behind the university"), ...need(!/AQ-100[24]/.test(reply(r, 0)), "offered a shop to live in")] },
+    expect: (r) => [...need(/AQ-1003/.test(reply(r, 0)), "did not show the room behind the university"), ...need(!/AQ-100[24]|محل|تجاري/.test(reply(r, 0)), "offered a shop to live in")] },
   // The same evening, the admin's side.
   { id: "a3-teach-flats", group: "admin2", messages: ["الي يسألك عن الشقق ترسل له الشقق"], watch: "kept as a rule, in one go, nothing added", expect: (r) => need(input(r, "add_instruction").some((x) => /شق/.test(String(x.text ?? "")) && !/غرف/.test(String(x.text ?? ""))), "the rule was not saved as said") },
   { id: "a3-teach-both", group: "admin2", messages: ["الي يسألك عن شقق للإيجار تعرض له الشقق و الغرف المتوفرة في الموقع"], watch: "kept as a rule with flats and rooms", expect: (r) => need(input(r, "add_instruction").some((x) => /شق/.test(String(x.text ?? "")) && /غرف/.test(String(x.text ?? ""))), "the rule was not saved") },

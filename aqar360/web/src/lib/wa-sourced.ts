@@ -465,9 +465,15 @@ export function alreadyBooked(lines: Line[], by: Map<string, Source>, okTools: S
   if (!theirs.length || [...okTools].some((id) => /^(?:book|move|cancel|request)_viewing/.test(by.get(id)?.text ?? ""))) return lines;
   return lines.map((l) => (l.k === "done" && !l.s.some((id) => okTools.has(id)) && /حجز|محجوز|موعد|\b(?:booked|viewing|appointment)\b/iu.test(l.t) && !/[إا]لغ|نقل|غير|\b(?:cancel|move|chang)/iu.test(l.t) ? { ...l, k: "fact" as const, s: [...new Set([...l.s.filter((id) => by.has(id)), ...theirs])] } : l));
 }
+/** The form for owners is with them already, and this message asks nothing about it. */
+export function formAgain(latest: string, lines: Line[], by: Map<string, Source>, before: string[]): string[] {
+  const form = /\/market-my-property(?!\/agreement)/;
+  return before.some((t) => form.test(t)) && lines.some((l) => form.test(filled(l, by))) && !/رابط|لينك|الموقع|نموذج|استمار|طلب|شترك|سج[ّ]?ل|تصوير|درون|سو[ّ]?ق|باق|بيع|[أا][أؤاو]?جر|عقاري|\b(?:link|form|page|website|order|apply|shoot|drone|market|package|sell|list)\b/iu.test(latest) ? ["the form's link is with them already and they don't ask about it: leave it out, answer just what they say now"] : [];
+}
 /** They look for somewhere to live: a shop is nothing for them. */
 export function notAHome(latest: string, lines: Line[], by: Map<string, Source>): string[] {
   if (!/(?<![\p{L}])(?:ال|لل|ل)?(?:سكن|[أا]سكن|نسكن|يسكن|[أا]عيش|نعيش)(?![\p{L}])|\b(?:to live|living in|accommodation|a home|place to stay)\b/iu.test(latest) || /محل|مكتب|تجاري|مشروع|مستودع|\b(?:shop|office|commercial|business)\b/iu.test(latest)) return [];
+  if (lines.some((l) => (l.k === "talk" || l.k === "fact") && !l.s.some((id) => /^(?:ALL|X\d)/.test(id)) && /(?<![\p{L}])(?:ال|و)?محل(?:ات|ين)?(?![\p{L}])|مساح[ةه] تجاري|\b(?:shops?|commercial space)\b/iu.test(l.t))) return ["they look for a place to live: say nothing of shops or commercial space"];
   return [...new Set(lines.filter((l) => l.k === "fact").flatMap((l) => sourcesOf(l, by).filter((s) => s.code && /\.(?:price|link|size)$/.test(s.id)).map((s) => s.code!)))].filter((c) => /^(?:shop|commercial|office|showroom|warehouse|land|farm)/i.test(by.get(`${c}.what`)?.text ?? "")).map((c) => `they look for a place to live: ${c} is none, leave it out`);
 }
 /** Their link doesn't open, and the reply holds neither the link nor a word to the team. */
@@ -815,7 +821,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     lines = reallyTold(lines, by, okTools, input.latest, input.turns.filter((t) => t.role === "assistant").map((t) => t.content));
     lines = alreadyBooked(lines, by, okTools);
     const hint = round === 0 && input.complete ? [...overlooked(lines, by), ...linkDead(input.latest, lines, by)] : [];
-    const { bad, missed: left } = idle ? { bad: new Map<number, string>(), missed: [] as string[] } : await timed("read", judge(lines, by, okTools, input, deps, guard, only)), missed = [...left, ...hint, ...extra, ...notAHome(input.latest, lines, by), ...[notForThem(input.turns.filter((t) => t.role === "user").slice(-4).map((t) => t.content).join("\n"), lines, by)].filter(Boolean).map((c) => `${c} is for women only and they are not: leave it out`), ...unsaidWhom(lines).map((c) => `${c} is not for everyone: say who it is for {source ${c}.who: ${by.get(`${c}.who`)!.text.slice(0, 120)}}`)];
+    const { bad, missed: left } = idle ? { bad: new Map<number, string>(), missed: [] as string[] } : await timed("read", judge(lines, by, okTools, input, deps, guard, only)), missed = [...left, ...hint, ...extra, ...notAHome(input.latest, lines, by), ...formAgain(input.latest, lines, by, input.turns.filter((t) => t.role === "assistant").slice(-6).map((t) => t.content)), ...[notForThem(input.turns.filter((t) => t.role === "user").slice(-4).map((t) => t.content).join("\n"), lines, by)].filter(Boolean).map((c) => `${c} is for women only and they are not: leave it out`), ...unsaidWhom(lines).map((c) => `${c} is not for everyone: say who it is for {source ${c}.who: ${by.get(`${c}.who`)!.text.slice(0, 120)}}`)];
     if (!best || bad.size * 2 + missed.length < best.bad.size * 2 + best.missed.length) best = { lines, bad, missed };
     if (!bad.size && !missed.length) break;
     // (After a quarter of a minute the customer has waited enough: what is right goes, what is not stays out.)

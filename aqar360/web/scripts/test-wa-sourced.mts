@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { reallyTold, judge, proven, alreadyBooked, linkDead, noEcho, notAHome, showsWrong, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { reallyTold, judge, proven, alreadyBooked, formAgain, linkDead, noEcho, notAHome, showsWrong, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -72,6 +72,10 @@ check("the page comes right under 'on this page 👇'; the same introduction is 
   check("never 'I can't book from here'", /can't book/.test(String(f("حاضر، بس ما أقدر أسجل حجز من هنا من نفسي"))) && f("ما أقدر أثبت لك موعد التصوير من هنا") === null && f("ما نقدر نحجز لك يوم الجمعة") === null);
   check("'your request reached them' is really sent", reallyTold([{ t: "الزميل ما رد عليك، بس طلبك وصل له", k: "talk", s: [] }], all, new Set(), "وين زميلك؟", [])[0].k === "team");
   check("asked twice without a question mark counts too", askedBefore("زين، الاثنين في الخوض\nقول لي ايش النشاط اللي تبا تفتحه عشان أشوف لك الأنسب", [{ role: "assistant", content: "عندنا محلات\nايش النشاط اللي تبا تفتحه؟ عشان أشوف لك الأنسب" }, { role: "user", content: "تأجير" }, { role: "assistant", content: "زين\nقول لي النشاط اللي تبا تفتحه وأشوف لك الأنسب" }, { role: "user", content: "الخوض" }], "الخوض").length === 1);
+}
+{ const form: Line[] = [{ t: "عبّي الطلب: https://aqar.test/ar/market-my-property", k: "fact", s: [] }], had = ["https://aqar.test/ar/market-my-property"];
+  check("the owners' form is not sent again to who only asks 'where are you?'", formAgain("وينك؟", form, new Map(), had).length === 1 && !formAgain("وينك؟", form, new Map(), []).length && !formAgain("ارسل الرابط", form, new Map(), had).length && !formAgain("ابا ابيع بيتي", form, new Map(), had).length && !formAgain("كيف اسوق عقاري", form, new Map(), had).length);
+  check("...nor a shop named in passing to who looks for a home", notAHome("ادور سكن قريب من الجامعة", [{ t: "وعندنا بعد محل تجاري إذا يهمك", k: "talk", s: [] }], new Map()).length === 1);
 }
 { const REG = "إذا تبا، أسجل طلبك بميزانية 150 ونبلغك أول ما ينزل شي؟";
   check("the offer to register stands once in a message; a closing offer they just had is not said again word for word, a new question is",
