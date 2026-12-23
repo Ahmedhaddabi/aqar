@@ -3,7 +3,7 @@ import { fixWeekdays, omaniWords } from "@/lib/text";
 import { listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
+import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -377,4 +377,19 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   check("'once receipt is confirmed' is no booking; 'your viewing is confirmed' is", !wrong.length, wrong.join(" | "));
 }
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
+// ---- 23 December: a right reply is never thrown away for one loose sentence, and Arabizi is read as Arabic ----
+{
+  const L = [{ code: "AQ-1001", type: "Apartment", area: "الموالح", areaNames: ["Al Mawaleh"], purpose: "rent", priceOMR: 200 }, { code: "AQ-1002", type: "Shop", area: "الخوض", areaNames: ["Al Khoudh"], purpose: "rent", priceOMR: 700 }] as never[];
+  const names = [["الموالح", "Al Mawaleh"], ["الخوض", "Al Khoudh"], ["الموج", "Al Mouj"]];
+  const s = { tools: JSON.stringify(L), said: "", rules: "", listings: L, placeNames: names };
+  check("true 'no flat in Khoudh' passes however the place was typed", ["abi sha8a fi alkhoudh", "abi sha8a fi khod", "kam el ijar"].every((c) => !madeUpFact("ما شي شقة للإيجار في الخوض الحين.", { ...s, customer: c })));
+  check("a false 'no shop in Khoudh' is still caught", !!madeUpFact("ما عندنا محلات في الخوض الحين.", { ...s, customer: "abi ma7al fi alkhoudh" }));
+  check("... and Khoudh for someone who asked about Al Mouj", !!madeUpFact("ما عندنا شقق في الخوض الحين.", { ...s, customer: "شقة في الموج" }));
+  const fault = (x: string) => madeUpFact(x, { ...s, customer: "but I have the screenshot" });
+  const cut = withoutFault("That listing isn't with us now, so it may have been withdrawn or probably rented. I've asked the AQAR team about it and I'll reply here.", fault);
+  check("the loose sentence goes, the answer stays", cut === "I've asked the AQAR team about it and I'll reply here.", String(cut));
+  check("nothing but a question left is no answer", withoutFault("It probably has a pool. Want photos?", fault) === null);
+  check("Arabizi stays Arabic without English words", staysArabizi("mafi ghair hay?", "abi sha8a fi alkhoudh") && !staysArabizi("do you have photos", "abi sha8a fi alkhoudh") && !staysArabizi("mafi ghair hay?", "I want a flat"));
+}
+
 process.exit(failed ? 1 : 0);

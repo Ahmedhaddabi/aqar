@@ -2,7 +2,7 @@
 // assistant changes how the customer agent talks (instructions and the never-say list), moves or cancels viewings, closes
 // times for booking and switches the agent on or off. Only the number saved as the admin's (Admin → WhatsApp → Agent
 // settings) reaches this. The fixed safety rules in code are never changed from here.
-import { and, asc, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, like, lt, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { activities, agentQuestions, areas, contacts, images, marketListings, matches, OPEN_STATUSES, properties, requests, settings, waMessages } from "@/db/schema";
@@ -24,7 +24,7 @@ import { refreshSite } from "./plans";
 import { changeLog } from "./change-log";
 import { fixWeekdays, htmlToText, omaniWords, textToHtml } from "./text";
 import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, lastOther, numbersNotSaid, orderGiven, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool, undoAsked, saidNumbers } from "./wa-admin-plans";
-import { downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
+import { adminPhones, downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
 const OFFSET = 4 * 3_600_000;
 const MAX_RULES = 30;
@@ -89,6 +89,8 @@ const TOOLS: Tool[] = [
     parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
   { name: "customer_requests", description: "Open requests from customers looking for a property: how many, and who (request number, customer, type, area, budget, bedrooms). For 'how many are looking for a flat in Bausher?'. All filters optional.",
     parameters: obj({ purpose: { type: "string", enum: ["rent", "sale", "any"] }, kind: { type: "string" }, area: { type: "string" } }) },
+  { name: "customer_chats", description: "What customers wrote on WhatsApp lately and what was answered (by the agent or a colleague), newest chat first. For 'what did you tell the last customer?', 'what did Said ask?', 'show me today's chats'. customer: part of a name or phone number, only if the admin names one.",
+    parameters: obj({ customer: { type: "string" }, chats: { type: "integer", description: "how many chats, 1 to 5 (default 1)" } }) },
   { name: "recent_changes", description: "The change log: what was changed in the system, when, and by whom (staff on the website admin, or by WhatsApp). For 'what changed today?', 'who changed the price?'.",
     parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
   { name: "market_prices", description: "Prices in an area from other sites (Market Radar, last 30 days) next to our own listings: count, lowest, average, highest.",
@@ -143,7 +145,7 @@ function kindKey(v: unknown) {
 const kindMatches = (text: string, kind: string) => text.toLowerCase().includes(kind) || kindKey(text) === kind;
 
 /** Tools that only read. Every other tool is a change and always ends in the change log. */
-export const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices", "customer_requests", "recent_changes", "saved_answers"]);
+export const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices", "customer_requests", "recent_changes", "saved_answers", "customer_chats"]);
 
 /** The new price of a listing from the admin's order: a full price, or raised/lowered by an amount or percent. A price far from the old one is asked about first. */
 export function listingPrice(p: { rentPrice: number | null; salePrice: number | null; purpose: string }, input: Record<string, unknown>): { rentPrice?: number; salePrice?: number } | { error: string } {
@@ -484,6 +486,17 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const here = areaId ? rows.filter(({ r }) => r.areaIds.includes(areaId)) : rows;
     return { looking: here.length, requests: here.slice(0, 15).map(({ r, c }) => ({ number: r.number, customer: c.name, wants: `${r.propertyType ?? "any type"} (${r.subtype ?? ""})`, area: place(r), budget_max: r.budgetMax, bedrooms_from: r.bedroomsMin })),
       ...(areaId ? { also_open_to_any_area: rows.filter(({ r }) => !r.areaIds.length).length } : {}), note: "Only registered requests that are still open; people who only chatted are not counted." };
+  }
+  if (name === "customer_chats") {
+    const who = String(input.customer ?? "").trim(), digits = who.replace(/\D/g, ""), many = Math.min(5, Math.max(1, Number(input.chats) || (who ? 3 : 1)));
+    const admins = (await adminPhones()).map((a) => `+${a.phone}`);
+    const last = await db.select({ id: contacts.id, name: contacts.name, phone: contacts.phone, at: sql<number>`max(${waMessages.id})` }).from(waMessages).innerJoin(contacts, eq(contacts.id, waMessages.contactId))
+      .where(and(eq(waMessages.direction, "in"), admins.length ? notInArray(contacts.phone, admins) : undefined, sql`${contacts.phone} not like '+96800%'`,
+        who ? or(ilike(contacts.name, `%${who.replace(/[%_\\]/g, "")}%`), digits.length >= 4 ? like(contacts.phone, `%${digits}%`) : undefined) : undefined))
+      .groupBy(contacts.id).orderBy(desc(sql`max(${waMessages.id})`)).limit(many);
+    const chats = await Promise.all(last.map(async (c) => ({ customer: c.name, phone: c.phone, messages: (await db.select().from(waMessages).where(and(eq(waMessages.contactId, c.id), notInArray(waMessages.status, ["draft", "discarded"])))
+      .orderBy(desc(waMessages.id)).limit(many > 2 ? 4 : 8)).reverse().map((m) => ({ time: showDay(m.createdAt), from: m.direction === "in" ? "customer" : m.bot ? "agent" : "colleague", text: m.body.slice(0, 500), ...(m.status === "failed" ? { not_delivered: true } : {}) })) })));
+    return { chats, note: chats.length ? "Say what was asked and what was answered, in a few lines, exactly as written here." : who ? "No customer chat with that name or number." : "No customer has written yet." };
   }
   if (name === "recent_changes") {
     const today = Date.parse(`${muscatDay(new Date())}T00:00:00Z`) - OFFSET, days = input.period === "month" ? 30 : input.period === "week" ? 7 : 0;

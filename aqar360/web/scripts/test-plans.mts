@@ -270,6 +270,11 @@ try {
   }
   const FORM = "تفاصيل الباقات: https://x.example/ar/market-my-property";
   check("routing: any next question after a package answer stays with the packages", ["How many photos will you take?", "Who owns the photos after the campaign?", "Can I cancel before you start?", "متى تبدأ الحملة بعد الدفع؟", "لمن حقوق الصور؟", "كم صورة تاخذون؟"].every((q) => aboutPlans(q, FORM, pub, [])));
+  // 23 December, a real chat: the last reply named one package and no link, and "do I get my money back?" got the rent rule.
+  const talk = (...x: string[]) => x.map((content, i) => ({ role: i % 2 ? "assistant" as const : "user" as const, content }));
+  const basic = "زين، الأساسية تناسب البيع: فيديو عمودي واحد وصور وإعلانات مدفوعة. السعر يحدده الفريق، والمدة 30 أو 60 أو 90 يوم.";
+  check("routing: the refund question stays with the packages two replies later", aboutPlans("إذا ما انباعت ترجعولي فلوسي", basic, pub, [], talk("ابا اعرض شقتي", FORM, "أبا أساسيه", basic, "إذا ما انباعت ترجعولي فلوسي")));
+  check("routing: ... not once they asked for a place, or we showed listings", !aboutPlans("كم المقدم؟", "شقة 200 ريال https://x.example/ar/properties/AQ-1001", pub, [], talk("ايش الباقات", FORM, "ابا شقة للايجار", "شقة 200 ريال https://x.example/ar/properties/AQ-1001", "كم المقدم؟")));
   check("routing: ... unless they turn to something else", ["شكرا", "ok thanks", "وين مكتبكم؟", "عندكم شقق للايجار؟", "do you have any villas for rent?", "ابا شقة للايجار", "are pets allowed in the flat?", "كم ايجار الشقة؟", "عندي سؤال عن شقة الموالح", "ممكن رقم المالك؟", "I have a question about the apartment"].every((q) => !aboutPlans(q, FORM, pub, [])));
   check("routing: an owner asking us to market their place", ["I have a villa outside Muscat, in Sohar. Can you market it?", "عندي فيلا في صحار، تسوقونها؟", "ابا أبيع شقتي"].every((q) => aboutPlans(q, "", pub, [])) && !aboutPlans("I have a family, any villa for rent?", "", pub, []) && !aboutPlans("كم صورة عندكم؟", "", pub, []));
   const sohar = await reply(phones[1], "عندي فيلا في صحار، تسوقونها؟", { text: "أكيد، نسوق لك فيلتك في صحار." }, { text: "نعم نقدر نسوقها في صحار." });

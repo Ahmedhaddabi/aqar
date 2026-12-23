@@ -81,14 +81,28 @@ const CONFIRMS = /(?<![\p{L}])(اكد|أكد|ثبت|ثبّت|احجز|أحجز)(
 
 /** Words a customer may use for each public package: its own names as set by the admin. */
 const nameWords = (p: PublicPlan) => [p.name, p.key];
-export function aboutPlans(ask: string, lastOurs: string, plans: PublicPlan[], orders: OwnOrder[]) {
+/**
+ * Are we still talking about the packages? Our last reply may name none ("the Basic one suits a sale: one video…"), so the
+ * last few messages count, until the customer asked for something else or we showed listings.
+ */
+function stillOnPlans(turns: Turn[], plans: PublicPlan[]) {
+  for (const x of turns.slice(0, -1).slice(-6).reverse()) {
+    const said = String(x.content ?? "");
+    if (x.role === "assistant") {
+      if (PACKAGE.test(said) || said.includes(PLANS_PATH) || plans.filter((p) => has(said, [p.name])).length > 1) return true;
+      if (/\/properties\//.test(said)) return false;
+    } else if ((ELSEWHERE.test(said) || LISTING_ASK.test(said) || DECLINES.test(said)) && !OWN_PLACE.test(said) && !PACKAGE.test(said)) return false;
+  }
+  return false;
+}
+export function aboutPlans(ask: string, lastOurs: string, plans: PublicPlan[], orders: OwnOrder[], turns: Turn[] = []) {
   if (GREETING.test(ask) || DECLINES.test(ask)) return false;
   if (plans.length && ownerAsks(ask) && !/\bAQ-\d|معاين|\bviewing\b/i.test(ask)) return true;
   if (LISTING_ASK.test(ask) && !OWN_PLACE.test(ask)) return false;
   if (orders.length && OWN_ORDER.test(ask)) return true;
   if (!plans.length) return false;
   if (PACKAGE.test(ask) || MARKETING_PRICE.test(ask)) return true;
-  const after = PACKAGE.test(lastOurs) || lastOurs.includes(PLANS_PATH) || plans.filter((p) => has(lastOurs, [p.name])).length > 1;
+  const after = PACKAGE.test(lastOurs) || lastOurs.includes(PLANS_PATH) || plans.filter((p) => has(lastOurs, [p.name])).length > 1 || stillOnPlans(turns, plans);
   const named = plans.some((p) => has(ask, nameWords(p)));
   if (named && (after || PRICE_WORD.test(ask))) return true;
   // Once we talked about the packages, the next question is about them too, whatever its words ("how many photos?", "who

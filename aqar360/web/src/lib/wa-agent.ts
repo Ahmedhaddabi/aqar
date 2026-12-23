@@ -90,11 +90,14 @@ export const arabizi = (text: string) => {
   if (/[\u0600-\u06FF]/.test(text)) return false;
   const words = text.toLowerCase().replace(/https?:\S+/g, " ").match(/[a-z0-9']+/g) ?? [];
   const EN = /^(the|is|are|do|does|you|your|have|what|how|much|for|with|please|want|need|looking|can|any|and|this|that|in|to|of|it|my|we|i'm|there|price|available|when|where|thanks|thank|hello)$/;
-  const AR = /^(salam|salaam|assalam|alaikum|alaykum|3laikum|3alaikum|marhaba|mar7aba|hala|wallah|walla|shu|shoo|aish|eish|esh|wesh|kam|kaam|bkam|bikam|abi|aba|abgha|abgy|abghi|abaa|areed|ureed|uriid|law|samaht|samahti|zayn|zain|zein|tamam|tmam|shukran|mashkoor|na3am|aywa|aiwa|la2|yani|ya'ni|ya3ni|arsil|arsel|ersel|irsil|arsili|sha8a|sha2a|shaqa|shaqqa|sha9a|sheqa|shiqqa|villat|mahal|ma7al|ghurfa|gurfa|ijar|eejar|lil|lel|fi|fee|feeh|fih|fiha|3ndkm|3ndkum|3andkum|andkum|3indkum|3endkom|indkum|mawjood|mawjud|mojood|bas|bass|kaif|kef|keef|halak|7alak|ween|wain|wayn|mata|suwar|sowar|mumkin|momkin|inshallah|insha|allah|al|el|hadha|hathi|hadhi|alyoum|alyawm|bukra|bacher|baker|3la|3an|min|wa|ana|enta|inta|akhi|okhoy)$/;
+  const AR = /^(salam|salaam|assalam|alaikum|alaykum|3laikum|3alaikum|marhaba|mar7aba|hala|wallah|walla|shu|shoo|aish|eish|esh|wesh|kam|kaam|bkam|bikam|abi|aba|abgha|abgy|abghi|abaa|areed|ureed|uriid|law|samaht|samahti|zayn|zain|zein|tamam|tmam|shukran|mashkoor|na3am|aywa|aiwa|la2|yani|ya'ni|ya3ni|arsil|arsel|ersel|irsil|arsili|sha8a|sha2a|shaqa|shaqqa|sha9a|sheqa|shiqqa|villat|mahal|ma7al|ghurfa|gurfa|ijar|eejar|lil|lel|fi|fee|feeh|fih|fiha|3ndkm|3ndkum|3andkum|andkum|3indkum|3endkom|indkum|mawjood|mawjud|mojood|bas|bass|kaif|kef|keef|halak|7alak|ween|wain|wayn|mata|suwar|sowar|mumkin|momkin|inshallah|insha|allah|al|el|hadha|hathi|hadhi|alyoum|alyawm|bukra|bacher|baker|3la|3an|min|wa|ana|enta|inta|akhi|okhoy|mafi|mafee|maafi|mashi|ghair|ghayr|ghayro|ghairha|hay|hai|haay|haada|hatha|tabi|tabgha|bi|bel|bil|kam|kum|raqam|shaher|shahar|maf|ma|mub|mob|mo|bait|beit|bayt|jeeb|a6ini|yalla|khalas|5alas|akeed|zain)$/;
   const ar = words.filter((w) => AR.test(w) || /[a-z][235679][a-z]|^[23579][a-z]{2,}|[a-z]{2,}[37]$/.test(w) && !/^(\d+(st|nd|rd|th|am|pm|k|m|bed|bhk|br|sqm|m2)|mp3|m2|wifi\d?)$/.test(w)).length;
   const en = words.filter((w) => EN.test(w)).length;
   return ar >= 2 && ar > en || (ar >= 1 && en === 0 && words.length <= 2 && words.some((w) => /^(salam|salaam|marhaba|shukran|tamam|zayn|zain|aywa|na3am|hala)$/.test(w)));
 };
+/** A Latin-letters message with not one everyday English word, right after one in Arabizi, is still Arabic. */
+export const staysArabizi = (text: string, before: string) => !/[\u0600-\u06FF]/.test(text) && /[a-z]/i.test(text) && arabizi(before)
+  && !/\b(the|is|are|do|does|you|your|have|what|how|much|for|with|please|want|need|can|any|and|this|that|in|to|of|it|my|we|there|price|available|when|where|which|who|why|yes|no|not|ok|okay|hi|hello|show|send|book|rent|sale|buy|pets?|photos?|viewing|english)\b/i.test(text);
 export const languageOf = (text: string): "ar" | "en" => {
   if (arabizi(text)) return "ar";
   const ar = (text.match(/[؀-ۿ]/g) ?? []).length;
@@ -1064,7 +1067,7 @@ const CLAIMS_SAVED = /(سأقوم بتسجيل|بقوم بتسجيل|راح أس
 /** The model talking about the system's nudges instead of to the customer. */
 const META_TALK = /(tool results?|from the (property )?tools?|the tools? (says?|returned|gave)|نتائج الأداة|نتيجة الأداة|حسب الأداة|حسب النظام|in the system results|thank you for your patience|شكرًا لصبرك|شكرا لصبرك|apologi[sz]e for the confusion|apologies for the confusion|sorry for the confusion|^\s*(الزبون|العميل)\s+(طلب|يريد|يبغى|يبي|يسأل)|^\s*the customer (wants|asked|is asking|requested)|صور لعرضها|أصحح الرد|اصحح الرد|تصحيح الرد|الرد المصحح|ألتزم بالمعلومات|التزم بالمعلومات|حسب التعليمات|\(system\)|corrected (reply|response)|I'll correct (my|the) (reply|response)|sticking to the (data|information)|as instructed|apologi[sz]e for the (oversight|confusion|error|mistake)|sorry for the (oversight|confusion|error|mistake)|corrected (comparison|list|version|details)|verified details|(don't|do not) have access to|ما عندي صلاحية|نعتذر عن الخطأ|أعتذر عن الخطأ|اعتذر عن الخطأ|آسف على الالتباس|اسف على الالتباس|عفوًا على الخطأ)/i;
 /** The customer greeting us (then a greeting back is fine). */
-const GREETING_IN = /^\s*(هلا|هلو|السلام|سلام|مرحبا|أهلين|اهلين|صباح|مساء|hi\b|hello|hey|good (morning|evening)|salam)/i;
+const GREETING_IN = /^\s*(حي+ا?ك|حيا?كم|حي الله|يا هلا|اهلا|أهلا|شحال|كيف (ال)?حال|كيفك|هلا|هلو|السلام|سلام|مرحبا|أهلين|اهلين|صباح|مساء|hi\b|hello|hey|good (morning|evening)|salam)/i;
 /** A greeting clause at the start of our reply: "هلا والله،", "حيّاك الله.", "شحالك؟", "Hello!". */
 const GREETING_OUT = /^\s*(هلا والله|هلا وغلا|هلا|أهلين|اهلين|حيّاك الله|حياك الله|يا هلا|مرحبا(?: بك)?|شحالك|شلونك|كيف حالك|عساك بخير|hello|hi|hey there|hey)(?:\s+(?:والله|فيك|اخوي|أخوي|يا ?الغالي))?\s*[،,!.؟?]\s*/i;
 const PROMISES_PHOTOS = /(ارسل|أرسل|ارسال|إرسال|بارسل|بأرسل|بطرش|اطرش|أطرش)[^.\n]{0,25}(صور|الصور)|(صور|الصور)[^.\n]{0,20}(👇|تحت)|\b(send|sending|sent)\b[^.\n]{0,25}\b(photos?|pictures?|images?)\b|\b(photos?|pictures?)\b[^.\n]{0,15}(below|👇)/i;
@@ -1343,6 +1346,38 @@ export function plainNone(clause: string, placeNames: string[][] = []): boolean 
     .replace(/\b(flats?|apartments?|villas?|shops?|rooms?|lands?|plots?|offices?|propert(y|ies)|listings?|for|rent(als?)?|sale|to|buy|in|at|the|any|a|an|right|now|currently|available|listed|moment|there|here|today|yet|at all|two|bed(room)?s?|of)\b/g, " ");
   return !/\p{L}{2}/u.test(rest);
 }
+/** "alkhoudh", "al-mawaleh": a Latin place name typed as one word. */
+const oneWord = (text: string, name: string) => { const k = name.toLowerCase().replace(/^al[- ]/, "").replace(/[^a-z]/g, ""); return k.length >= 5 && new RegExp(`(?<![a-z])(al|el|il)?[- ]?${k}(?![a-z])`, "i").test(text); };
+/** Do our listings agree that there is none of what the clause names ("no flats for rent in …") in that place? */
+function noneThere(clause: string, place: string[], listings: ListingFacts[]) {
+  const kind = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(?<!\\p{L})(ال)?${w}`, "iu").test(clause))).map(([k]) => k);
+  const rent = /(إيجار|ايجار|\brent)/i.test(clause), sale = /(بيع|شراء|\bsale\b|\bbuy)/i.test(clause), low = place.map((n) => n.toLowerCase());
+  return !listings.some((l) => [l.area, ...(l.areaNames ?? [])].some((a) => { const x = String(a ?? "").replace(/\s*\(.*\)/, "").trim().toLowerCase(); return x.length >= 3 && low.some((n) => n === x || hasPlace(n, x) || hasPlace(x, n)); })
+    && (!kind.length || kind.some((k) => typeIs((l as { type?: string | null }).type ?? "", k)))
+    && (rent === sale || (rent ? String(l.purpose ?? "").startsWith("rent") || !!l.alsoForRentOMR : !String(l.purpose ?? "").startsWith("rent"))));
+}
+/**
+ * A reply with one sentence the data does not back: the same reply without that sentence, when what stays is still an
+ * answer. A right reply was thrown away whole, and a list nobody asked for sent instead, because of one loose sentence.
+ */
+export function withoutFault(reply: string, fault: (t: string) => string | null): string | null {
+  let text = reply;
+  for (let n = 0; n < 4; n++) {
+    const now = fault(text);
+    if (!now) break;
+    const units = text.split(/(\n+|(?<=[.!؟?])[ \t]+)/);
+    // The one unit whose removal clears it, or changes what is wrong (there may be a second one); the shortest first.
+    const tries = units.map((u, i) => ({ u, i })).filter(({ u }) => /\p{L}/u.test(u)).sort((a, b) => a.u.length - b.u.length)
+      .map(({ i }) => { const t = units.filter((_, k) => k !== i).join("").replace(/\n{3,}/g, "\n\n").trim(); return { t, f: fault(t) }; });
+    const next = tries.find((x) => !x.f) ?? tries.find((x) => x.f !== now);
+    if (!next) return null;
+    text = next.t;
+  }
+  const words = text.replace(/https?:\S+/g, "").trim();
+  // Only a question or a lead-in left ("Meanwhile:") answers nothing.
+  const says = words.split(/\n+|(?<=[.!؟?])\s+/).filter((x) => /\p{L}{2}/u.test(x) && !/[؟?:：]\s*$/.test(x));
+  return !fault(text) && says.join(" ").length >= 30 ? text : null;
+}
 export function madeUpFact(reply: string, src: { tools: string; said: string; customer: string; rules: string; places?: string[]; listings?: ListingFacts[]; placeNames?: string[][] }): string | null {
   const text = LATIN(reply);
   // Eleven rent cheques and the twelfth: any other number of cheques is a wrong sum, unless a listing or the customer says it.
@@ -1373,7 +1408,11 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
       // "Nothing other than this one in P" says what we do have there.
       if (ONLY.test(m[0])) continue;
       // (Voice notes and typing swap close letters: "الكرم" / "الغرم" is Qurum.)
-      if (!names.some((n) => hasPlace(LATIN(src.customer).toLowerCase(), n.toLowerCase()) || hasPlace(soundsLike(LATIN(src.customer).toLowerCase()), soundsLike(n.toLowerCase())))) return `nothing-in ${names[0]} (customer asked elsewhere)`;
+      const theirs = LATIN(src.customer).toLowerCase(), wrote = (ns: string[]) => ns.some((n) => hasPlace(theirs, n.toLowerCase()) || hasPlace(soundsLike(theirs), soundsLike(n.toLowerCase())) || oneWord(theirs, n));
+      // What the listings themselves confirm ("no flats in Al Khoudh", when there is none) is no slip, however the place was
+      // typed ("alkhoudh", "khod"), unless they named another place and never this one (الموج answered with الموالح).
+      if (src.listings?.length && noneThere(m[0], names, src.listings) && !(src.placeNames ?? []).some((other) => other !== names && wrote(other))) continue;
+      if (!wrote(names)) return `nothing-in ${names[0]} (customer asked elsewhere)`;
     }
   }
   // A feature or what the rent includes ("electricity not included", "has a pool") that no tool gave.
@@ -1577,13 +1616,13 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
   const all = (await catalogFor(ctx.lang, 12)).list.filter((l) => !ctx.notFor?.[String(l.code)]);
   if (!all.length) return "";
   // Narrowed to what the customer asked for (type, rent or sale, area) when that matches anything.
-  const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment|फ्लैट|अपार्टमेंट|فلیٹ/i, "apartment"], [/فيل[اه]|فلل|villa|विला|ولا\b/i, "villa"], [/محل|محلات|shop|दुकान|دکان/i, "shop"],
-    [/غرف[ةه]|غرف\b|سكن|room|कमरा|کمرہ/i, "room"], [/تجاري|commercial|مكتب|office/i, "commercial"]];
+  const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment|\bsha(8|2|9|q+)a\b|\bshi?qq?a\b|फ्लैट|अपार्टमेंट|فلیٹ/i, "apartment"], [/فيل[اه]|فلل|villa|\bfill?a\b|विला|ولا\b/i, "villa"], [/محل|محلات|shop|\bma(7|h)al+\b|दुकान|دکان/i, "shop"],
+    [/غرف[ةه]|غرف\b|سكن|room|\bghurfa\b|कमरा|کمرہ/i, "room"], [/تجاري|commercial|مكتب|office/i, "commercial"]];
   const kind = kinds.find(([re]) => re.test(asked))?.[1];
-  const rent = /(ايجار|إيجار|للايجار|للإيجار|rent|شهري|किराए|किराया|کرایہ|کرائے)/i.test(asked), sale = /(بيع|للبيع|شراء|اشتري|أشتري|buy|sale)/i.test(asked);
+  const rent = /(ايجار|إيجار|للايجار|للإيجار|rent|\be?i?jaa?r\b|شهري|किराए|किराया|کرایہ|کرائے)/i.test(asked), sale = /(بيع|للبيع|شراء|اشتري|أشتري|buy|sale)/i.test(asked);
   let list = all.filter((l) => (!kind || typeIs(l.type, kind))
     && (!rent || l.purpose.startsWith("rent") || l.alsoForRentOMR) && (!sale || !l.purpose.startsWith("rent")));
-  const byArea = list.filter((l) => l.area && asked.includes(l.area.replace(/\s*\(.*\)/, "")));
+  const byArea = list.filter((l) => [l.area, ...(l.areaNames ?? [])].some((n) => { const x = String(n ?? "").replace(/\s*\(.*\)/, "").trim(); return x.length >= 3 && (asked.includes(x) || oneWord(asked, x)); }));
   if (byArea.length) list = byArea;
   // A listing code the customer wrote (in this message first) wins over everything else.
   const codeIn = (t: string) => all.filter((l) => t.toUpperCase().includes(String(l.code).toUpperCase()));
@@ -1795,7 +1834,8 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // The latest message decides when it has real words; a very short one ("ok", "تمام") leans on the one before.
   const withWords = rows.filter((m) => m.direction === "in" && m.body !== UNHEARD && /\p{L}/u.test(langText(m.body))).map((m) => langText(m.body));
   const latest = withWords.at(-1) ?? "";
-  const lang = languageOf((latest.match(/\p{L}/gu) ?? []).length >= 6 ? latest : withWords.slice(-2).join(" ") || " ");
+  // ("mafi ghair hay?" after "abi sha8a": Arabic in Latin letters stays Arabic until they write real English.)
+  const lang = staysArabizi(latest, withWords.at(-2) ?? "") ? "ar" : languageOf((latest.match(/\p{L}/gu) ?? []).length >= 6 ? latest : withWords.slice(-2).join(" ") || " ");
   if (state.language !== lang) await savePrefs(contactId, {}, lang);
   const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [], lastAsk: lastIn.body.replace(/^🎤\s*/, "") };
   /** Sends the finished reply, keeps it as a draft for staff, or (dry run) only returns it. */
@@ -1916,7 +1956,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // (lib/wa-agent-plans.ts). Everything below is about listings.
   const [plans, orders] = await Promise.all([publicPlans(lang).catch(() => []), ownOrders(contactId).catch(() => [])]);
   const now = deps.now ?? new Date();
-  const context = `This chat: customer "${contact.name}". ${arabizi(latest) ? "Their latest message is Arabic typed in Latin letters: reply in Omani Arabic, in Arabic script, never in English, and don't mention the language." : "Reply in the language of their latest message (Arabic, English or any other language they use)."} Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
+  const context = `This chat: customer "${contact.name}". ${arabizi(latest) || (lang === "ar" && !/[\u0600-\u06FF]/.test(latest) && staysArabizi(latest, withWords.at(-2) ?? "")) ? "Their latest message is Arabic typed in Latin letters: reply in Omani Arabic, in Arabic script, never in English, and don't mention the language." : "Reply in the language of their latest message (Arabic, English or any other language they use)."} Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
 Saved preferences: ${JSON.stringify(state.preferences)}.
 Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}.
 Their viewings in our calendar (the only bookings that exist): ${ctx.own!.length ? `${ctx.own!.map((v) => `${v.code} ${v.say}`).join("; ")}. These stand: never say such a time is not free, never offer it as a new choice. If they want another day or hour for one of them, call book_viewing with that code and the new time (customer_agreed true): it moves the viewing.` : "none. If they speak of a viewing they already booked, say kindly that you find no booking under this number and offer to book one now; never confirm it."}${lastList.length ? `
@@ -2006,7 +2046,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if ((plans.length || orders.length) && !WANTS_HUMAN.test(ctx.lastAsk ?? "")) {
     const askPlans = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
     let reply = await availabilityReply(ctx.lastAsk ?? "", ourLast, orders, lang, !!deps.dryRun);
-    if (!reply && aboutPlans(ctx.lastAsk ?? "", ourLast, plans, orders)) {
+    if (!reply && aboutPlans(ctx.lastAsk ?? "", ourLast, plans, orders, turns)) {
       const vRow = deps.verify === undefined ? (await db.select().from(settings).where(inArray(settings.key, ["waAgentVerify", "waAgentVerifyModel"]))) : [];
       const verify = deps.verify ?? (!deps.chat && vRow.find((r) => r.key === "waAgentVerify")?.value !== false);
       const vModel = String(vRow.find((r) => r.key === "waAgentVerifyModel")?.value ?? "").trim() || model;
@@ -2043,10 +2083,13 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         listings: catalog.list.map((l) => ({ code: String(l.code), what: `${l.type}, ${l.area ?? ""}` })), about: about.map((l) => String(l.code)), saved },
       async (system, user) => (await askSaved({ model, messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: 200, temperature: 0, provider: { require_parameters: false } })).choices?.[0]?.message?.content ?? "").catch(() => null);
       if (hit?.coversAll) {
-        const told = await customerReply({ id: 0, contactId, question: `${latest}\n(The team was asked this before: ${hit.question})`, propertyCode: hit.propertyCode }, hit.answer, { chat: deps.chat, verify: deps.verify, model }).catch(() => null);
+        const told = await customerReply({ id: 0, contactId, question: `${latest}\n(In other words: ${hit.question})`, propertyCode: hit.propertyCode }, hit.answer, { chat: deps.chat, verify: deps.verify, model, known: true }).catch(() => null);
         if (told && told !== hit.answer) {
           (ctx.guard ??= []).push(`kept team answer #${hit.id} (${hit.propertyCode ?? "all"})`);
-          return finish(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(told)))));
+          // (The listing's link stays with the listing, as in every reply about one.)
+          const l = catalog.list.find((x) => String(x.code).toUpperCase() === hit.propertyCode?.toUpperCase());
+          const linked = l?.link && !told.includes(l.link) && !ourLast.includes(l.link) ? `${told.trim()}\n${l.link}` : told;
+          return finish(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(linked)))));
         }
       }
     }
@@ -2092,7 +2135,10 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       // ...and after it was caught answering without checking, the next step must call a tool too.
       const mustCheck = (step === 0 && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || forceTool;
       forceTool = false;
-      const body = (choice: "auto" | "required" | "none"): ChatRequest => ({ model, messages, tools: functionsFor(s.mode), tool_choice: choice, max_tokens: 1500, temperature: 0.4, provider: { require_parameters: true } });
+      // A draft sent back for correction never reached the customer: "a bit more on the two…" would answer nothing they saw.
+      const seen = messages.map((m, i) => (m.role === "user" && String(m.content ?? "").startsWith("(system) ") && messages[i - 1]?.role === "assistant" && !messages[i - 1].tool_calls?.length
+        ? { ...m, content: `${m.content} (The customer has not seen that draft: write the whole reply to their message, not a follow-up to the draft, and never mention a correction.)` } : m));
+      const body = (choice: "auto" | "required" | "none"): ChatRequest => ({ model, messages: seen, tools: functionsFor(s.mode), tool_choice: choice, max_tokens: 1500, temperature: 0.4, provider: { require_parameters: true } });
       const res = mustCheck ? await ask(body("required")).catch((error) => { console.error("tool_choice required refused:", (error as Error).message); return ask(body("auto")); })
         // The last step always answers in words (a tool refused again and again must not leave the customer without a reply).
         : step === 6 ? await ask(body("none")).catch(() => ask(body("auto"))) : await ask(body("auto"));
@@ -2214,6 +2260,12 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
           || (NAMES_TIMES.test(text) && VIEWING_TALK.test(text) && !ctx.used?.includes("viewing_times") && !ctx.booked));
         // Every price and listing code in the reply must come from a tool result (this turn) or from what we already told
         // the customer earlier: anything else was made up.
+        const loose = madeUpFact(text, factSrc());
+        // A loose sentence is cut out of an otherwise right reply: a guess at once, anything else once it was asked to correct it.
+        if (v2 && loose && (loose === "guess" || checks >= 2 || step >= 5) && !CLAIMS_BOOKING.test(text)) {
+          const cut = withoutFault(text, (x) => madeUpFact(x, factSrc()));
+          if (cut) { (ctx.guard ??= []).push(`cut ${loose} ← ${text.slice(0, 160)}`); text = cut; }
+        }
         const madeUpWhat = madeUpFact(text, factSrc()) ?? (v2 ? shopForHome(text, turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")), catalog.list) : null);
         const madeUp = !!madeUpWhat;
         // A property question ("ويش عندكم", "شوفلي بوشر") answered without looking anything up counts too.
@@ -2780,6 +2832,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       }).join(nextNo ? "\n\n" : "\n");
       const paras = text.split(/\n\s*\n/);
       const tail = paras.length > 1 && !/https?:/.test(paras.at(-1) ?? "") ? paras.pop() : undefined;
+      // "These are our homes:" is not true of a list that now has the shops too.
+      if (paras[0] && !/https?:/.test(paras[0]) && missing.some((l) => /shop|commercial|office|land|warehouse/i.test(String(l.type ?? "")))) paras[0] = paras[0].replace(/(خيارات|وحدات|عقارات)\s+(ال)?(سكن|سكني[ةه])(?!\p{L})/u, "العقارات").replace(/العقارات (ال)?متوفرة/, "العقارات المتوفرة").replace(/\b(homes|housing options|residential (options|listings))\b/i, "properties");
       text = [...paras, lines, ...(tail ? [tail] : [])].join("\n\n");
       (ctx.guard ??= []).push(`listed ${missing.map((l) => l.code).join(",")} left out of "what do you have"`);
     }
@@ -3278,9 +3332,12 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     if (lines.length) text = `${lines.join("\n")}\n\n${text}`;
   }
   // A greeting ("هلا والله،", "Hello!") opening a reply in the middle of a chat: drop it, unless the customer just greeted us.
-  if (turns.some((x) => x.role === "assistant") && !GREETING_IN.test(lastIn.body.replace(/^🎤\s*/, ""))) {
-    for (let n = 0; n < 3 && GREETING_OUT.test(text); n++) text = text.replace(GREETING_OUT, "");
-    text = text.replace(/^\s+/, "");
+  // (Nor when the greeting is all the reply says: "anything else?" alone answers a "hi" rudely; nor after hours of silence.)
+  const lastOut = rows.filter((m) => m.direction === "out" && m.status !== "draft" && m.status !== "discarded").at(-1);
+  if (lastOut && lastIn.createdAt.getTime() - lastOut.createdAt.getTime() < 6 * 3_600_000 && !GREETING_IN.test(lastIn.body.replace(/^🎤\s*/, ""))) {
+    let bare = text;
+    for (let n = 0; n < 3 && GREETING_OUT.test(bare); n++) bare = bare.replace(GREETING_OUT, "");
+    if (/[^؟?\s]/.test(bare.split(/(?<=[.!؟?\n])\s*/).filter((x) => !/[؟?]\s*$/.test(x)).join("")) || /[؟?]/.test(ctx.lastAsk ?? "")) text = bare.replace(/^\s+/, "");
   }
   // A bare "what do you want?" / "how can I help?" left in front of a real answer (often after a greeting was cut) reads rude: drop it.
   {
@@ -3788,7 +3845,7 @@ async function pingAdmin(q: Question, contact: typeof contacts.$inferSelect, dry
 }
 
 /** The team's answer, written as a short WhatsApp reply in the customer's language (or as given, if the AI is not reachable). */
-export async function customerReply(q: Pick<Question, "id" | "contactId" | "question" | "propertyCode">, answer: string, deps: Pick<AgentDeps, "chat" | "verify"> & { model?: string }): Promise<string | null> {
+export async function customerReply(q: Pick<Question, "id" | "contactId" | "question" | "propertyCode">, answer: string, deps: Pick<AgentDeps, "chat" | "verify"> & { model?: string; /** a kept answer, in the middle of a chat: said as a fact we know */ known?: boolean }): Promise<string | null> {
   if (nonAnswer(answer)) return null;
   const s = await botSettings();
   const ai = await integrationConfig("openrouter");
@@ -3801,7 +3858,8 @@ export async function customerReply(q: Pick<Question, "id" | "contactId" | "ques
   const lingo = /[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(theirs) ? "" : languageOf(theirs) === "ar" ? "Omani Arabic" : "English";
   const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
   const messages: ChatMessage[] = [
-    { role: "system", content: "You write AQAR's WhatsApp replies. The team answered a customer's question. Write the reply to the customer: short, warm and clear, in the same language as the customer's messages (Omani dialect if Arabic, as an Omani colleague would write on WhatsApp). Give only what the team's answer says; add nothing, promise nothing, leave out internal notes. If the team's words do not answer the question (a test, a greeting, \"we have the details\" without the details), reply with exactly NO_ANSWER and nothing else: never work out an answer yourself. Reply with the message text only." },
+    { role: "system", content: "You write AQAR's WhatsApp replies. The team answered a customer's question. Write the reply to the customer: short, warm and clear, in the same language as the customer's messages (Omani dialect if Arabic, as an Omani colleague would write on WhatsApp: ما نقدر، تبا، الحين، هني; never formal Arabic like نتشرف بخدمتك، أهلاً وسهلاً، يسعدنا). Give only what the team's answer says; add nothing, promise nothing, leave out internal notes. If the team's words do not answer the question (a test, a greeting, \"we have the details\" without the details), reply with exactly NO_ANSWER and nothing else: never work out an answer yourself. Reply with the message text only."
+      + (deps.known ? " This is something AQAR already knows, asked in the middle of a chat: say it straight as a plain fact, in one or two sentences. No greeting, no name or \"my brother\", no emoji, and never mention the team or that it was asked or answered before." : "") },
     { role: "user", content: `Customer's recent messages:\n${recent}\n\nTheir question: ${q.question}${q.propertyCode ? ` (property ${q.propertyCode})` : ""}\n\nThe team's answer: ${answer}\n\n${lingo ? `Write the reply in ${lingo}, whatever language the team wrote in.` : "Write the reply in the customer's language, whatever language the team wrote in."}` }];
   // The team wrote in another language than the customer's ("ما فيها مسبح" to "does it have a pool?").
   let otherLanguage = !!lingo && (languageOf(answer) === "ar") !== (lingo !== "English");

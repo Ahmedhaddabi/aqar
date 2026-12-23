@@ -142,11 +142,33 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
   };
   const noPrice = async (input: Record<string, unknown>) => typeof input.change_pct === "number" && !(await priceTable()).some((r) => r.total != null && (input.plan === "all" || r.plan === input.plan)
     && (input.purpose === "both" || r.purpose === input.purpose) && (input.days === "all" || r.days === Number(input.days)));
-  const tool = async (name: string, input: Record<string, unknown>, said?: string) => ADMIN_READS.has(name)
+  // Answers told or removed in this chat are remembered for the rest of it (never saved), so "what is kept?" and "remove it" are real tests.
+  const kept: { id: number; for: string; question: string; answer: string }[] = [], gone = new Set<number>();
+  const answers = async (input: Record<string, unknown>) => {
+    const real = (await runAdminTool("saved_answers", input, { contactId: c.id })) as { answers: typeof kept };
+    const code = String(input.code ?? "").toUpperCase(), list = [...real.answers, ...kept.filter((k) => !code || k.for === code || k.for === "all properties")].filter((k) => !gone.has(k.id));
+    return { count: list.length, answers: list, ...(list.length ? {} : { note: "nothing kept yet" }) };
+  };
+  const keep = (input: Record<string, unknown>) => {
+    for (const id of Array.isArray(input.replaces) ? input.replaces : []) gone.add(Number(id));
+    const row = { id: 900 + kept.length, for: String(input.code).toUpperCase() === "ALL" ? "all properties" : String(input.code).toUpperCase(), question: String(input.question ?? ""), answer: String(input.answer ?? "") };
+    kept.push(row);
+    return { ok: true, simulated: true, id: row.id, for: row.for, question: row.question, saved_exactly: row.answer, note: "Kept in the back end only; customers get it when they ask. It is not on the website." };
+  };
+  const forget = async (input: Record<string, unknown>) => {
+    const row = (await answers({})).answers.find((k) => k.id === Number(input.answer_id));
+    if (!row) return { error: "No kept answer with that id (see saved_answers)." };
+    gone.add(row.id);
+    return { ok: true, simulated: true, removed: `${row.question} ← ${row.answer}` };
+  };
+  const tool = async (name: string, input: Record<string, unknown>, said?: string) => name === "saved_answers" ? answers(input)
+    : name === "forget_answer" ? forget(input)
+    : ADMIN_READS.has(name)
     ? runAdminTool(name, input, { contactId: c.id })
     : name === "send_listing" && input.admin_confirmed !== true ? { error: "ask the admin to confirm the list first" }
-    : typeof input.code === "string" && !(await db.select({ id: properties.id }).from(properties).where(sql`upper(${properties.code}) = upper(${input.code})`)).length
+    : typeof input.code === "string" && !(name === "save_answer" && /^all$/i.test(input.code)) && !(await db.select({ id: properties.id }).from(properties).where(sql`upper(${properties.code}) = upper(${input.code})`)).length
       ? { error: `No listing with code "${input.code}". Find the code with our_listings first.` }
+      : name === "save_answer" ? keep(input)
       : name === "set_listing_price" ? await tryPrice(input)
       : name === "edit_listing" ? await tryText(input, said)
       : name === "set_plan_price" && priceMistake(input) ? { error: priceMistake(input) }
