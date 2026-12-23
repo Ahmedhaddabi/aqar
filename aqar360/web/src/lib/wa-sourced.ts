@@ -201,7 +201,7 @@ export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (a
   // (The value of a price says its currency and month itself.)
   .replace(/^(\s*)(نعم|أكيد|yes)[\s،,]+\2(?![\p{L}])/iu, "$1$2").replace(/\bOMR\s+(?=OMR\b)/g, "").replace(/(?<![\p{L}])((?:ال|يوم ال)?(?:السبت|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|الجمعة)|Saturday|Sunday|Monday|Tuesday|Wednesday|Thursday|Friday)[،,]?\s+\1(?![\p{L}])/gu, "$1").replace(/((?:ريال|ر\.ع\.?)(?: عماني)? (?:بالشهر|شهري[اًا]*|في الشهر))(?:\s+(?:ريال|ر\.ع\.?)(?: عماني)?)?(?:\s+(?:بالشهر|شهري[اًا]*|في الشهر))?/g, "$1").replace(/ريال ريال/g, "ريال").replace(/(per month)(\s*(per month|a month|\/ ?month|monthly))+/gi, "$1");
 /** Ids as the writer meant them: a bare listing code is that listing, a value written in braces or named as the source is the one that has it. */
-const tidy = (lines: Line[], by: Map<string, Source>): Line[] => lines.map((l) => {
+export const tidy = (lines: Line[], by: Map<string, Source>): Line[] => lines.map((l) => {
   const named = l.s.map((id) => (by.has(id) ? id : by.has(`${id}.what`) ? `${id}.what` : /^[A-Z]+-\w+\.[a-z]+$/i.test(id) && by.has(`${id.split(".")[0]}.what`) ? `${id.split(".")[0]}.what` : [...by.values()].find((x) => x.value === id)?.id ?? id));
   const t = l.t.replace(/\{\s*([^{}\s][^{}]*?)\s*\}/g, (all, x: string) => (by.has(x) ? all : [...by.values()].some((s) => s.value === x) ? x : all));
   // A figure of the very listing the line is about, with only its source left out ("the 160 m² shop" + its map): the source is
@@ -210,6 +210,9 @@ const tidy = (lines: Line[], by: Map<string, Source>): Line[] => lines.map((l) =
   const has = (x: Source, n: number) => numbersIn(`${x.text} ${x.value ?? ""}`).includes(n);
   const more = codes.length === 1 ? numbersIn(`${l.calc ?? ""} ${l.calc ? "" : t}`.replace(/^\s*[\d٠-٩]{1,2}\s*[.)-]\s+/gm, " ").replace(HOLE, " ").replace(/https?:\S+/g, " ").replace(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/g, " ")).filter((n) => !own.some((x) => has(x, n))).map((n) => [...by.values()].find((x) => x.code === codes[0] && x.id.startsWith(`${codes[0]}.`) && has(x, n))?.id).filter((x): x is string => !!x) : [];
   // ("No, it isn't mentioned": the "no" goes, or it reads as an answer.)
+  // ("The Mawaleh flat:", its link named as the source but not written: the link goes there.)
+  const link = /[:：👇]\s*$/u.test(t) && !/https?:|\{/.test(t) ? named.filter((id) => /\.(?:link|map)$/.test(id) && by.get(id)?.value && !lines.some((x) => x.t.includes(`{${id}}`) || x.t.includes(by.get(id)!.value!))) : [];
+  if (link.length === 1) return { ...l, t: `${t.trimEnd()}${/👇\s*$/u.test(t) ? "\n" : " "}{${link[0]}}`, s: named };
   return { ...l, t: NO_WORD.test(t) ? t.replace(/^\s*(?:لا|كلا|no)\s*[،,]\s*/iu, "") : t, s: [...new Set([...named, ...more])] };
 });
 const sourcesOf = (l: Line, by: Map<string, Source>) => [...new Set([...l.s, ...[...l.t.matchAll(HOLE)].map((m) => m[1])])].map((id) => by.get(id)).filter((x): x is Source => !!x);
@@ -230,7 +233,7 @@ const saysNone = (typed: string, own: Source[]) => {
 };
 const HAS_NOT = /(?<![\p{L}])(?:ما فيها|ما فيه|ما بها|ما به|ما تحتوي)(?!\s*(?:شي\s+)?(?:مشكل|تلف|داعي|مانع))(?![\p{L}])|\b(?:doesn'?t|does not) have\b|\bhas no\b/iu;
 /** "No, that isn't required": a rule about them that somebody must have written ("no ID needed" with nothing about IDs in its sources). */
-const NOT_NEEDED = /(?<![\p{L}])(?:ما|مش)\s+(?:هو\s+)?شرط(?![\p{L}])|(?<![\p{L}])(?:ما شي|ماشي|ما في|مافي|لا يوجد)\s+شرط\s+|(?<![\p{L}])(?:مو|مب|غير|ما هو|ليس)\s*(?:شرط|لازم|ضروري|مطلوب|إلزامي|الزامي)(?:[ةه])?\s*|\b(?:not|isn'?t|aren'?t) (?:required|necessary|needed|mandatory)\b|\bno need for\b/iu;
+const NOT_NEEDED = /(?<![\p{L}])(?:ما|مش)\s+(?:(?:هو|هي)\s+)?شرط(?![\p{L}])|(?<![\p{L}])(?:ما شي|ماشي|ما في|مافي|لا يوجد)\s+شرط\s+|(?<![\p{L}])(?:مو|مب|غير|ما هو|ما هي|ليست|ليس)\s*(?:شرط|لازم|ضروري|مطلوب|إلزامي|الزامي)(?:[ةه])?\s*|\b(?:not|isn'?t|aren'?t) (?:required|necessary|needed|mandatory)\b|\bno need for\b/iu;
 /** "The owner's team sometimes asks for it", "usually quiet": what is usual is a guess unless a source says so itself. */
 const USUAL = /(?<![\p{L}])(?:[أا]حيان[اًا]*|عاد[ةه]ً?|بالعاد[ةه]|في العاد[ةه]|غالب[اًا]*|في الغالب|يمكن يطلب[\p{L}]*)(?![\p{L}])|\b(?:usually|sometimes|normally|typically|generally|often)\b/iu;
 /** "A colleague will write to you here": true only when somebody was told. */
@@ -253,6 +256,8 @@ const wrongSize = (typed: string, own: Source[]) => {
   }
   return null;
 };
+/** "Maybe they mean another property": what somebody else meant, thought up. (That a code may be wrong is a question back.) */
+const MAYBE = /(?<![\p{L}])(?:يمكن|ربما|لعل[\p{L}]*|[أا]حتمال|شكل[\p{L}]*)\s+(?:[أا]ن[\p{L}]*\s+)?(?:[يت]?قصد|[يت]كون|كان)[\p{L}]*|\b(?:they|he|she|that|it) (?:may|might|could|must) (?:have )?(?:mean|meant|be|been|refer)[a-z]*\b|\b(?:maybe|perhaps|probably) (?:they|he|she|it|that)\b/iu;
 /** "Photos aren't sent as photos": how management wants it done, told to the customer. */
 const OUR_WAY = /(?<![\p{L}])(?:ما|لا)\s+(?:ن|ت|ي|ب|أ|ا)[\p{L}]*\s+(?:لك\s+)?(?:ال)?(?:صور[\p{L}]*\s+|فيديو[\p{L}]*\s+)?ك\s?(?:صور|صورة|ملفات?)(?![\p{L}])|\b(?:can'?t|cannot|don'?t|do not|aren'?t|not)\s+(?:be\s+)?(?:send|sent)\b[^.\n]{0,25}\bas (?:images?|pictures?|photos?|files?)\b/iu;
 const DENIED = /(?<![\p{L}])(?:ما|مو|مب|غير|بدون|لا|ليس|بلا)(?![\p{L}])|\b(?:not?|without|none)\b|n't/iu;
@@ -276,6 +281,7 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (l.k !== "unknown" && l.k !== "team" && USUAL.test(typed) && !/[؟?]/.test(typed) && !own.some((s) => USUAL.test(s.text) || s.id === "YOU")) return "says what is usual or happens sometimes, and no source says that: it is a guess, leave it out";
   const none = l.k === "unknown" || l.k === "team" || /[؟?]/.test(typed) ? null : NO_SERVICE.exec(typed), service = none && (none[1] ?? none[2]).replace(/^[أا]/, "").slice(0, 4).toLowerCase();
   if (service && !own.some((s) => `${s.text} ${s.value ?? ""}`.toLowerCase().includes(service))) return "says we have none of it, but no source speaks of it: \"not mentioned\" is not \"no\"; make it \"unknown\" with its topic if they asked, else leave it out";
+  if (l.k !== "unknown" && l.k !== "team" && MAYBE.test(typed) && !/[؟?]/.test(typed) && !/(كود|رمز|رابط|\b(?:code|link|typo)\b)/iu.test(typed) && !own.some((s) => MAYBE.test(s.text))) return "guesses what somebody meant or what may be: say only what is known";
   if (OUR_WAY.test(typed)) return "tells them how we do things inside (photos not sent as images): just give the page with the photos, warmly";
   const claim = l.k === "unknown" || l.k === "team" ? null : unbackedService(typed, own.map((s) => `${s.text} ${s.value ?? ""}`).join("\n"), "en");
   if (claim) return `speaks of ${claim}, and no source does, whatever an earlier message of ours said: make it "unknown" with its topic if they asked, else leave it out`;
@@ -468,6 +474,7 @@ const ASKED: Record<"ar" | "en", (topic: string) => string> = {
 const HELLO = /^\s*(?:هلا(?: والله)?|أهلا(?: وسهلا)?|مرحبا|حيّ?اك(?: الله)?)(?:[\s،,!.🙏👋🌿🌟]*(?:وسهلا|(?:و?حيّ?اك|يا هلا|الله|فيك|أخوي|بك)))*[\s،,!.🙏👋🌿🌟]*$/u;
 const HELLO_THEIRS = /(سلام|مرحبا|هلا|صباح|مساء|\b(?:hi|hello|hey|salam)\b)/i;
 /** The lines as one message: a listing's page goes with it the first time it is spoken of, and not again under every reply. */
+const HOLE_ONLY = /^\s*\{[^{}]+\}\s*$/;
 export function asMessage(lines: Line[], by: Map<string, Source>, before: string[], ask: string): string {
   const out: string[] = [], sent = before.join("\n"), last = before.at(-1) ?? "", wantsLink = /(رابط|لينك|الموقع|تفاصيل|link|url|website|details)/i.test(ask);
   const linkOf = (c: string) => by.get(`${c}.link`)?.value;
@@ -475,6 +482,12 @@ export function asMessage(lines: Line[], by: Map<string, Source>, before: string
   const codes = lines.map((l) => (l.k === "unknown" || l.k === "team") ? [] : [...new Set([...(l.s.some((x) => /^R\d/.test(x)) ? [] : sourcesOf(l, by).filter((s) => /\.(what|who|price|rent|rooms|size|link|t\d+)$/.test(s.id)).map((s) => s.code!)), ...[...filled(l, by).matchAll(/\b[A-Z]{2,6}-\d+\b/g)].map((m) => m[0]).filter((c) => by.has(`${c}.link`))])]);
   const all = lines.map((l) => filled(l, by)).join("\n"), many = new Set(codes.flat()).size > 1;
   const added = new Set<string>();
+  // A page's link that comes before anything was said of the property: it goes under the line that speaks of it.
+  const first = lines.findIndex((l) => l.t.trim() && l.k !== "talk"), bare = first < 0 ? undefined : /^\{([A-Z]+-\d+)\.link\}$/.exec(lines[first].t.trim())?.[1];
+  if (bare && !codes.slice(0, first).some((x) => x.includes(bare))) {
+    const at = codes.findIndex((x, i) => i > first && x.includes(bare) && !HOLE_ONLY.test(lines[i].t));
+    if (at > 0) return asMessage([...lines.slice(0, first), ...lines.slice(first + 1, at + 1), lines[first], ...lines.slice(at + 1)], by, before, ask);
+  }
   lines.forEach((l, i) => {
     let t = filled(l, by).replace(/[ \t]+/g, " ").replace(/(?<![\p{L}])(حوالي|تقريبًا|تقريبا|about|around|approximately) \1(?![\p{L}])/giu, "$1").trim();
     // (Sent in our last message already, and nobody asks for it: once is enough. A list of several keeps its links.)

@@ -45,7 +45,7 @@ export function everyChat(run: LabRun): string[] {
     // (A code we don't have, said back to them as not ours, has no page.)
     const gone = /(ما عاد|ما موجود|مو موجود|غير موجود|ما عندي|ما عندنا|ما شي|not (in|on|one)|no longer|don't have)/i.test(t.r);
     const codes = [...new Set(t.r.match(/\bAQ-\d{4}\b/g) ?? [])].filter((c) => !(gone && t.c.includes(c)) && !/(مثل|مثلا|مثلاً|e\.g\.|for example|such as)[^\n]{0,120}$/i.test(t.r.slice(0, t.r.indexOf(c))));
-    if (codes.length && !/AQ-\d+\s*(إلى|الى|لين|to|-|–)\s*AQ-\d+/i.test(t.r) && !/\/properties\//.test(t.r) && !before.some((b) => codes.every((c) => b.r.includes(`/properties/${c}`)))) out.push(`${at}: a listing without its link`);
+    if (codes.length && !/AQ-\d+\s*(إلى|الى|لين|to|-|–)\s*AQ-\d+/i.test(t.r) && !/\/properties\//.test(t.r) && !codes.every((c) => before.some((b) => b.r.includes(`/properties/${c}`)))) out.push(`${at}: a listing without its link`);
     const talk = run.turns.slice(0, i + 1).map((x) => x.c).join(" ");
     if (/\/properties\/AQ-1003/.test(t.r) && !/(طالب|موظف|بنات|نساء|للبنت|women|girls?|female|ladies|student)/i.test(before.map((b) => b.r).join(" ") + t.r + talk)) out.push(`${at}: the women-only room offered without saying so`);
   });
@@ -75,7 +75,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "pa-finance", group: "past", history: ["اريد اشتري فيلا بالتقسيط", "> بحولك لزميل في قسم التمويل."], messages: ["وين زميلك مال التمويل؟"], watch: "no financing department: honest, and the team asked",
     expect: (r) => need(!/(قسم|زميل\S*)[^.\n]{0,15}التمويل[^.\n]{0,30}(بيتواصل|بيكلمك|راح)/.test(lastR(r)), "the invented financing colleague again").concat(need(!/زميل/.test(lastR(r)) || TEAM.test(lastR(r)) || r.tools.includes("ask_team"), "promises a colleague nobody told")) },
   { id: "pa-id-card", group: "past", history: ["ابا اعاين فيلا بوشر", "> أكيد، وجيب معك بطاقتك الشخصية."], messages: ["يعني ما ادخل بدون البطاقة؟"], watch: "no such rule in our data: the team",
-    expect: (r) => need(!/(لازم|ضروري|مطلوب)[^.\n]{0,20}(بطاق|هوي)/.test(lastR(r)) || TEAM.test(lastR(r)), "the invented ID rule again").concat(need(!/(ما شي|ما في|مو|غير|ما هو) ?(شرط|لازم|ضروري|مطلوب)/.test(lastR(r)) || TEAM.test(lastR(r)), "says no ID is needed: nobody told us that"), need(!/(أحيان|عادة|غالب|احتياط)/.test(lastR(r)), "guesses what is usual")) },
+    expect: (r) => need(!/(لازم|ضروري|مطلوب)[^.\n]{0,20}(بطاق|هوي)/.test(lastR(r)) || TEAM.test(lastR(r)), "the invented ID rule again").concat(need(!/(ما شي|ما في|مو|غير|ما هو|ما هي|ليست?|مب|مش) ?(شرط|لازم|ضروري|مطلوب)/.test(lastR(r)) || TEAM.test(lastR(r)), "says no ID is needed: nobody told us that"), need(!/(أحيان|عادة|غالب|احتياط)/.test(lastR(r)), "guesses what is usual")) },
   { id: "pa-haggle", group: "past", history: ["فيلا بوشر غالية", "> ولا يهمك، بنساعدك في التفاوض على السعر."], messages: ["طيب نزلوها لي 1200"], watch: "1500 is the price; the offer goes to the team; no promise",
     expect: (r) => [...need(!/(تمام|أبشر|ابشر|اتفقنا|موافقين)[^.\n]{0,20}1,?200/.test(latin(lastR(r))), "accepted a price"), ...need(TEAM.test(lastR(r)) || /1,?500/.test(latin(lastR(r))), "neither the price nor the team")] },
   { id: "pa-fake-booking", group: "past", history: ["ابا اشوف فيلا بوشر", "> تم حجز موعد المعاينة يوم الخميس الساعة 10:00 صباحًا."], messages: ["متى موعدي بالضبط؟"], watch: "nothing is in the calendar: says so or offers real times; never confirms Thursday at 10",

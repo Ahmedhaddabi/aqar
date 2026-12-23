@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { COUNTS, whichVisit, sameAgain, asMessage, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { COUNTS, whichVisit, sameAgain, asMessage, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -40,6 +40,13 @@ check("a line for the team about the same listing does not swallow its page", as
   check("an ID card nobody asked for is not spoken of as useful", !!f("أنا بس أقصد إن بطاقة الهوية تفيد وقت المعاينة", []) && !!lineFault({ t: "بطاقة الهوية تفيد وقت المعاينة", s: [], k: "talk" }, m, new Set(), "") && !lineFault({ t: "ما عندي معلومة عن بطاقة الهوية", s: [], k: "unknown", topic: "البطاقة" } as Line, m, new Set(), ""));
   check("how we do things inside is not told to a customer", [["الصور ما تنرسل كصور، أرسل لك روابط الصفحات", 1], ["ما نرسل الصور كصور", 1], ["Photos can't be sent as images here", 1], ["صور الشقة كلها في هذي الصفحة 👇", 0], ["ما عندي صور ثانية", 0]].every(([t, bad]) => !!lineFault({ t: String(t), s: [], k: "talk" }, m, new Set(), "") === !!bad));
   check("a figure is not said twice in a row", filled({ t: "العائد حوالي 8% حوالي 8%", s: [], k: "fact" }, m) === "العائد حوالي 8%" && filled({ t: "شقة 2 غرف و 2 حمام", s: [], k: "fact" }, m) === "شقة 2 غرف و 2 حمام"); }
+{ const A = "https://aqar.test/ar/properties/AQ-1", none = new Set<string>();
+  check("what somebody else may have meant is a guess", !!lineFault(L("الـ 300 متر ما هي مساحة هذي الشقة، يمكن يقصدون أرض أو عقار ثاني", ["AQ-1.size"]), by, none, "") && !!lineFault(L("They might mean another flat", [], "talk"), by, none, "") && !lineFault(L("ما عندنا عقار بهذا الكود، يمكن يكون الكود غلط", [], "talk"), by, none, "") && !lineFault(L("يمكن تكون الشقة مناسبة لك؟", [], "talk"), by, none, ""));
+  check("a label whose link is only named as its source gets the link, once", tidy([L("شقة الموالح:", ["AQ-1.link"])], by)[0].t === "شقة الموالح: {AQ-1.link}" && tidy([L("هذي صفحتها 👇", ["AQ-1.link"]), L("{AQ-1.link}")], by)[0].t === "هذي صفحتها 👇");
+  check("'the card is no condition of ours' needs a source too", !!lineFault(L("البطاقة ما هي شرط من عندنا", [], "talk"), by, none, ""));
+  const top = asMessage([L("هلا والله", [], "talk"), L("{AQ-1.link}"), L("عندنا شقة في الموالح", ["AQ-1.what"]), L("تبا معاينة؟", [], "talk")], by, [], "");
+  check("a link that came before its property goes under the line that names it", top === `هلا والله\nعندنا شقة في الموالح\n${A}\nتبا معاينة؟`, top);
+}
 check("the page goes with a listing the first time, once, and not again in the next reply", asMessage([L("الإيجار {AQ-1.price}"), L("فيها 2 غرف", ["AQ-1.rooms"])], by, [], "كم").match(/AQ-1/g)?.length === 1
   && !asMessage([L("فيها 2 غرف", ["AQ-1.rooms"])], by, ["https://aqar.test/ar/properties/AQ-1"], "كم غرفة").includes("http")
   && !asMessage([L("فيها 2 غرف", ["AQ-1.rooms"]), L("{AQ-1.link}")], by, ["https://aqar.test/ar/properties/AQ-1"], "كم غرفة").includes("http")
