@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { whichVisit, asMessage, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { COUNTS, whichVisit, asMessage, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -27,6 +27,7 @@ check("list numbers and listing codes are not figures", !fault(L("1. شقة AQ-1
 { const U = "https://www.google.com/maps?q=23.5,58.2", at = new Map([...by, ...listingSources({ ...flat, exactLocation: U }, texts["AQ-1"], "ar").map((x) => [x.id, x] as const)]), place = L("وهذا موقعها على الخريطة", ["AQ-1.map"]);
   check("a line about its place brings the map link when the writer forgot it, once; no link when the place is not shared", asMessage([place], at, [], "وين موقعها ؟").endsWith(U) && asMessage([L("وهذا موقعها: {AQ-1.map}")], at, [], "وين موقعها ؟").match(/maps/g)?.length === 1 && !asMessage([place], by, [], "وين موقعها ؟").includes("maps"), asMessage([place], at, [], "وين موقعها ؟"));
   check("a shared exact spot is not called approximate", /exact spot/.test(lineFault(L("وهذا موقعها التقريبي على الخريطة", ["AQ-1.map"]), at, new Set(), "") ?? "") && !lineFault(place, at, new Set(), "") && !/exact spot is shared/.test(fault(L("هذا موقعها التقريبي", ["AQ-1.map"])) ?? "")); }
+check("a count or 'the only one' is read against everything we have", ["Right now we have one villa, and it's for sale", "هذي الفيلا الوحيدة للإيجار", "عندنا فيلا وحدة للبيع", "هذي كل الشقق"].every((t) => COUNTS.test(t)) && !["عندنا فيلا للبيع", "We have a villa in Bawshar", "تبا وحدة منهم؟", "كل غرفة مع دورة مياه"].some((t) => COUNTS.test(t)));
 check("a numbered list with a line under each item counts on, and one that lost its first item starts at 1", asMessage([L("1) غرفة", ["R1"]), L("إيجارها كذا", ["R1"]), L("2) محل", ["R1"]), L("إيجاره كذا", ["R1"])], by, [], "").includes("2) محل") && asMessage([L("2) محل", ["R1"]), L("3) شقة", ["R1"])], by, [], "").startsWith("1) محل"));
 check("the page goes with a listing the first time, once, and not again in the next reply", asMessage([L("الإيجار {AQ-1.price}"), L("فيها 2 غرف", ["AQ-1.rooms"])], by, [], "كم").match(/AQ-1/g)?.length === 1
   && !asMessage([L("فيها 2 غرف", ["AQ-1.rooms"])], by, ["https://aqar.test/ar/properties/AQ-1"], "كم غرفة").includes("http")

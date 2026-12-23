@@ -31,6 +31,8 @@ export type SourcedInput = {
   lang: "ar" | "en";
   /** Our rules, one source per line. */
   rules: string;
+  /** What management taught the agent by WhatsApp, one rule each: checked before the reply goes out. */
+  taught?: string[];
   /** How to treat this chat and the listings (our guidance, website answers, packages), one source per line. */
   guide: string;
   listings: Listing[];
@@ -261,16 +263,19 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
 }
 
 const NOTHING = /(?<![\p{L}])(?:ما شي|ماشي|ما عندنا|ما في|مافي|ما لقيت|لا يوجد|ما توفر|ما متوفر)(?![\p{L}])|\b(?:don'?t have|do not have|have no|there(?:'s| is| are) no|nothing)\b/iu;
+/** "We have one villa", "the only one", "these are all": right only against the list of everything we have. */
+export const COUNTS = /(?<![\p{L}])(?:ال)?وحيد(?:[ةه])?(?![\p{L}])|(?<![\p{L}])(?:عندنا|معنا|شي)\s+(?:حاليًا\s+|الحين\s+|بس\s+)?(?:شق[ةه]|فيلا|غرف[ةه]|محل|مكتب|[أا]رض)\s+(?:واحد[ةه]?|وحد[ةه])|(?<![\p{L}])(?:هذ[يا]|هذولا|هذيلا)\s+(?:هي\s+)?كل(?![\p{L}])|\b(?:we (?:only )?have (?:only |just )?(?:one|two|three|four|five|a single)\b|the only\b|that(?:'s| is) all|these are all)/iu;
 const CHECK = `You check a WhatsApp message a real-estate company in Oman is about to send (to a customer, or to its own manager). The message is numbered line by line. Under each line stand the only sources it may rest on.
 For each line decide "ok":
 - true when everything it says about a property, price, place, person, rule, time or service is said by ITS OWN sources, in any wording or language (a translation, a synonym, a plain consequence, a sum of their numbers).
-- false when it says something its sources do not say or that they contradict; when it compares two things (cheaper per metre, bigger, closer) and a figure of either is not in its sources; when it adds a reason, a judgement ("it suits you", "a good price", "quiet") or a promise nobody gave; when it turns "not mentioned" into "no", or "for women who study or work" into "for anyone"; when it mixes up two properties; when it says there is nothing of a kind or in a place (its area OR its wilayat) while the list of all our listings has one; when it hides a condition that changes the answer; when a word in it makes no sense there (a slip of the pen, a word of another dialect that says something else).
+- false when it says something its sources do not say or that they contradict; when it compares two things (cheaper per metre, bigger, closer) and a figure of either is not in its sources; when it adds a reason, a judgement ("it suits you", "a good price", "quiet") or a promise nobody gave; when it turns "not mentioned" into "no", or "for women who study or work" into "for anyone"; when it mixes up two properties; when it says there is nothing of a kind or in a place (its area OR its wilayat) while the list of all our listings has one; when it says how many we have of a kind, or that this is the only one or all of them, and the list of all our listings shows another (a villa for sale AND one for rent are two villas; "one villa for sale" is then right); when it hides a condition that changes the answer; when a word in it makes no sense there (a slip of the pen, a word of another dialect that says something else).
 - A yes or a no ("نعم", "لا", "you can", "you must") to their question needs a source that says that very yes or no. "No other flat than this one" is right when the one we have is already in the chat.
 - An advert the customer saw on another site: false when the line says it is our property, or that it is a different one. We can't see it.
 - A line of kind "talk" (greeting, thanks, a question, an offer of photos, a viewing or registering a request) is true unless it slips in a fact. A question may name what was just talked about.
 - A line of kind "team" (passed on to the team) is true; the system passes it on.
 - A line of kind "unknown" (not mentioned, the team was asked) is false only when the PROPERTY'S FULL DATA or OUR RULES below do answer that very point. (How and when the team is asked is not your concern: the system does it.)
 Then "missed": the parts of the customer's LATEST MESSAGE that the message leaves without an answer, each in a few words. Saying it isn't mentioned and the team was asked is an answer; so is one short question that is needed first. Nothing they did not ask belongs here. An empty list when all is dealt with.
+When MANAGEMENT'S RULES are given: a rule that clearly fits the latest message and that the message goes against (told to ask something first, and it shows listings instead) belongs in "missed" as "rule not followed: <what to do>". A rule that does not fit this message, or asks for what the customer already said, is not missed; nor is one about tone or greeting.
 Then "wrong_subject": true when the message talks about another property or an older question than the one the customer means now.
 Lines marked "(checked)" are only there to be read with the others: don't judge them.
 JSON only, as short as this: {"ok":[1,3],"bad":[{"n":2,"why":"<up to 12 words>"}],"missed":[],"wrong_subject":false}. Every line you judge stands in "ok" or in "bad".`;
@@ -288,13 +293,13 @@ const quicker = <T,>(one: () => Promise<T>, after: number, two: () => Promise<T>
 });
 
 /** Reads each line next to its own sources. Null when the check could not run. */
-async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<SourcedInput, "rules" | "turns" | "latest">, deps: Pick<SourcedDeps, "ask" | "model">, only?: Set<number>): Promise<Verdict | null> {
+async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<SourcedInput, "rules" | "turns" | "latest" | "taught">, deps: Pick<SourcedDeps, "ask" | "model">, only?: Set<number>): Promise<Verdict | null> {
   const codes = [...new Set(lines.flatMap((l) => sourcesOf(l, by).map((s) => s.code)).filter((c): c is string => !!c))];
   const unknown = lines.some((l) => l.k === "unknown");
-  const body = lines.map((l, i) => !l.t.trim() ? "" : only && !only.has(i) ? `[${i + 1}] (checked) ${filled(l, by)}` : `[${i + 1}] (${l.k}) ${filled(l, by)}\n${[...sourcesOf(l, by), ...(NOTHING.test(l.t) && !l.s.includes("ALL") && by.has("ALL") ? [by.get("ALL")!] : [])].map((s) => `    · ${s.code ? `${s.code}: ` : ""}${s.text}${s.value ? ` = ${s.value}` : ""}`).join("\n") || "    · (no source)"}${l.calc ? `\n    · worked out: ${l.calc} = ${sum(l.calc)}` : ""}`).filter(Boolean).join("\n");
+  const body = lines.map((l, i) => !l.t.trim() ? "" : only && !only.has(i) ? `[${i + 1}] (checked) ${filled(l, by)}` : `[${i + 1}] (${l.k}) ${filled(l, by)}\n${[...sourcesOf(l, by), ...((NOTHING.test(l.t) || COUNTS.test(l.t)) && !l.s.includes("ALL") && by.has("ALL") ? [by.get("ALL")!] : [])].map((s) => `    · ${s.code ? `${s.code}: ` : ""}${s.text}${s.value ? ` = ${s.value}` : ""}`).join("\n") || "    · (no source)"}${l.calc ? `\n    · worked out: ${l.calc} = ${sum(l.calc)}` : ""}`).filter(Boolean).join("\n");
   const data = unknown ? `\n\nPROPERTY'S FULL DATA:\n${[...by.values()].filter((s) => s.code && codes.includes(s.code)).map((s) => `${s.code}: ${s.text}`).join("\n").slice(0, 14_000)}\n\nOUR RULES:\n${input.rules.slice(0, 14_000)}` : "";
   const chat = input.turns.slice(-7).map((t) => `${t.role === "user" ? "Customer" : "We"}: ${t.content.slice(0, 700)}`).join("\n");
-  const read = () => deps.ask({ model: deps.model, messages: [{ role: "system", content: CHECK }, { role: "user", content: `CHAT:\n${chat}\n\nLATEST MESSAGE: ${input.latest}${data}\n\nMESSAGE LINES:\n${body}` }], max_tokens: 1_200, temperature: 0,
+  const read = () => deps.ask({ model: deps.model, messages: [{ role: "system", content: CHECK }, { role: "user", content: `CHAT:\n${chat}\n\nLATEST MESSAGE: ${input.latest}${input.taught?.length ? `\n\nMANAGEMENT'S RULES:\n${input.taught.map((r) => `- ${r}`).join("\n")}` : ""}${data}\n\nMESSAGE LINES:\n${body}` }], max_tokens: 1_200, temperature: 0,
     reasoning: { enabled: false }, response_format: { type: "json_object" }, provider: { require_parameters: false } });
   for (let n = 0; n < 2; n++) {
     const res = await Promise.race([quicker(read, 2_500, read).catch(() => undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), 10_000))]);
@@ -316,7 +321,7 @@ export function whichVisit(lines: Line[], by: Map<string, Source>, turns: { cont
 }
 /** A draft judged: what code sees, then what the reader sees. One reading can be wrong as well: a line it refuses is read once more
  * on its own, and only two refusals count. */
-export async function judge(lines: Line[], by: Map<string, Source>, okTools: Set<string>, input: Pick<SourcedInput, "rules" | "turns" | "latest">, deps: Pick<SourcedDeps, "ask" | "model">, guard: string[] = [], /** the lines that are new; the others were judged before */ only?: Set<number>) {
+export async function judge(lines: Line[], by: Map<string, Source>, okTools: Set<string>, input: Pick<SourcedInput, "rules" | "turns" | "latest" | "taught">, deps: Pick<SourcedDeps, "ask" | "model">, guard: string[] = [], /** the lines that are new; the others were judged before */ only?: Set<number>) {
   const theirs = input.turns.filter((t) => t.role === "user").map((t) => t.content).join("\n");
   const bad = new Map<number, string>();
   lines.forEach((l, i) => { const f = lineFault(l, by, okTools, theirs); if (f) bad.set(i, f); });
@@ -429,7 +434,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   const ready = (input.ready ?? []).map((x) => { const got = add(toolSources(x.name, x.out, ++n, input.lang, (c) => by.has(`${c}.what`), x.asked)); if ((x.out as { ok?: unknown })?.ok === true) for (const s of got) okTools.add(s.id); return show(got); }).join("\n");
   // (What is the same for every customer comes first: the provider then reads it only once.)
   const system = `${rules.shown}\n\nOUR LISTINGS (the only properties that exist)\n${listings.map(show).join("\n\n")}\n\n${RULES}\n\n${guide.shown}\n\n${show([...everything, ...none, ...mine, ...team])}${near.shown.trim() ? `\n\nPLACES AND DISTANCES\n${near.shown}` : ""}${ready ? `\n\nLOOKED UP JUST NOW FOR THIS MESSAGE (done already: no need to do it or look it up again)\n${ready}` : ""}`;
-  const messages: ChatMessage[] = [{ role: "system", content: system }, ...input.turns.map((t) => (t.role === "assistant" ? { ...t, content: JSON.stringify({ sent: t.content.split("\n") }) } : t)), { role: "user", content: `(system) Answer this now, everything before it is answered already: ${JSON.stringify(input.latest)}. Use a tool if one is needed, else hand the reply over as {"lines":[{"t":"…","k":"…","s":[…]}, …]} ("sent" above is what they already got from us).` }];
+  const messages: ChatMessage[] = [{ role: "system", content: system }, ...input.turns.map((t) => (t.role === "assistant" ? { ...t, content: JSON.stringify({ sent: t.content.split("\n") }) } : t)), { role: "user", content: `(system) Answer this now, everything before it is answered already: ${JSON.stringify(input.latest)}. Use a tool if one is needed, else hand the reply over as {"lines":[{"t":"…","k":"…","s":[…]}, …]} ("sent" above is what they already got from us).${input.taught?.length ? ` Management's own rules on how to answer, where they fit this message they come first: ${JSON.stringify(input.taught)}.` : ""}` }];
   // All we have stands above: searching it again would only cost time. Asking the team and keeping their wishes go with the lines.
   const tools = deps.tools?.filter((t) => !["ask_team", "save_preferences", ...(input.complete ? ["search_properties", "recommend_properties"] : [])].includes(t.function.name));
   const t0 = Date.now(), spent: string[] = [], timed = async <T,>(what: string, p: Promise<T>) => { const a = Date.now(); try { return await p; } finally { spent.push(`${what} ${Date.now() - a}`); } };

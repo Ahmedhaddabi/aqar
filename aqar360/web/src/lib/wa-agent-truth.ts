@@ -104,19 +104,24 @@ export const endsTrial = (t: string) => /^[\s\p{P}\p{S}]*(?:خلاص|خلصنا|
 export const corrects = (t: string) => teaches(t) || /(?<![\p{L}])(?:ما|لا)\s+(?:تقول|تقوله|تكتب|ترد|ترسل|تطرش|تذكر|تعرض|تسأل|تكرر|تطول)(?:ه|ها|له|لهم)?(?![\p{L}])|(?<![\p{L}])(?:شيل|احذف|امسح|عدل|غي[ّ]?ر|بد[ّ]?ل|زيد|ضيف|[أا]ضف)(?:ها|ه)?\s+(?:ال)?(?:قاعد|رد|كلم|جمل|تحي|طريق|[أا]سلوب)|(?<![\p{L}])(?:القاعد[ةه]|القواعد|ردك|ردودك|[أا]سلوبك|جوابك|كلامك)(?![\p{L}])|\b(?:don'?t|never|stop) (?:say|saying|write|send|mention|ask|repeat)|\b(?:the|your) (?:rules?|reply|replies|tone)\b/iu.test(t);
 
 type Told = { direction: "in" | "out"; body: string; createdAt: Date };
-const TRIAL_MS = 30 * 60_000;
+const TRIAL_MS = 10 * 60_000;
+/** In the middle of a trial they turn to their own work: links, "send it to him", or a word on the question we just passed on. */
+const ownWork = (t: string, ours: string) => /https?:\/\//i.test(t) || SEND_NOW.test(t) || ENDS_SEND.test(t) || moreComes(t) || (/^❓/.test(ours) && !/[؟?]/.test(t) && !corrects(t));
 /** The chat of a trial that is on (">" marks our replies), without what the admin said about the replies in between; null when none is on.
  * A message written again after a correction is there to see the new reply: it is answered as if for the first time. */
 export function trialChat(before: Told[], now: Date, /** an order or a question for the assistant itself */ forUs: (t: string) => boolean, /** what they write now */ ask = ""): string[] | null {
   const from = before.findLastIndex((m) => m.direction === "in" && startsTrial(m.body.replace(/^🎤\s*/, "")));
   if (from < 0) return null;
   const after = before.slice(from + 1);
-  if (after.some((m) => m.direction === "in" && endsTrial(m.body)) || now.getTime() - before.at(-1)!.createdAt.getTime() > TRIAL_MS) return null;
+  if (after.some((m, i) => m.direction === "in" && (endsTrial(m.body) || ownWork(m.body, after.slice(0, i).findLast((x) => x.direction === "out")?.body ?? "")))) return null;
+  // (Ten quiet minutes end it too.)
+  if ([...after.map((m) => m.createdAt.getTime()), now.getTime()].some((t, i, all) => t - (i ? all[i - 1] : before[from].createdAt.getTime()) > TRIAL_MS)) return null;
+  if (ask.trim() && ownWork(ask, before.findLast((x) => x.direction === "out")?.body ?? "")) return null;
   const out: string[] = [];
   let aside = true, fixed = 0;
   for (const m of after) {
     if (m.direction === "in") { aside = corrects(m.body) || forUs(m.body); if (aside) fixed = out.length; }
-    if (!aside) out.push(m.direction === "in" ? m.body : `> ${m.body.replace(/\n*\((?:العميل بيستلم|the customer also gets)[^)]*\)\s*$/u, "")}`);
+    if (!aside && !(m.direction === "out" && /^[❓⚠✅]/u.test(m.body))) out.push(m.direction === "in" ? m.body : `> ${m.body.replace(/\n*\((?:العميل بيستلم|the customer also gets)[^)]*\)\s*$/u, "")}`);
   }
   const bare = (t: string) => norm(t).replace(/[^\p{L}\d]+/gu, " ").trim();
   const again = bare(ask) ? out.slice(0, fixed).findIndex((t) => !t.startsWith("> ") && bare(t) === bare(ask)) : -1;

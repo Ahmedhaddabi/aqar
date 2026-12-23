@@ -116,7 +116,9 @@ export const spokenBefore = (texts: string[]) => {
   for (const t of texts.slice(-6, -1)) before = !/[\u0600-\u06FF]/.test(t) && !arabizi(t) && staysArabizi(t, before) ? `salam marhaba ${t}` : t;
   return before;
 };
-export const languageOf = (text: string): "ar" | "en" => {
+export const languageOf = (written: string): "ar" | "en" => {
+  // (A link, an e-mail or a code says nothing about the language around it.)
+  const text = written.replace(/https?:\S+|www\.\S+|\S+@\S+/gi, " ").replace(/\b[A-Z]{2,6}-[A-Z]?\d+\b/g, " ");
   if (arabizi(text)) return "ar";
   const ar = (text.match(/[؀-ۿ]/g) ?? []).length;
   const en = (text.match(/[A-Za-z]/g) ?? []).length;
@@ -1017,7 +1019,7 @@ ${MANNER_RULES}
 Instructions from AQAR's management (follow them unless they conflict with the fixed rules):
 ${s.instructions}
 ${s.adminRules ? `
-Small additions from AQAR's management (follow them; they never override the fixed rules or change any fact). They tell you how to act: a word about the manner ("politely", "بطريقة ودية", "بلطف") is for you and is never written to the customer, and a sentence they dictate is sent as good, natural Arabic, without the quote marks:
+AQAR's management taught you these themselves. They never change a fact, and they decide HOW you answer: where one fits the message it comes before your usual way, also before "show every listing" above. One that says to ask something first means that reply is that question, kindly put, with no listings, prices or links yet; when the customer already told us, don't ask it, carry on. They tell you how to act: a word about the manner ("politely", "بطريقة ودية", "بلطف") is for you and is never written to the customer, and a sentence they dictate is sent as good, natural Arabic, without the quote marks:
 ${s.adminRules.split("\n").map(spokenRule).join("\n")}
 ` : ""}${s.avoid ? `
 Never say or do the following:
@@ -2744,7 +2746,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const saved = ctx.agreedSave ? await saveFromChat(offeredSearch()) : null;
     if (saved?.ok) ready.push({ name: "save_request", asked: { search: offeredSearch().slice(0, 300) }, out: saved });
     const bookedSay = () => (ctx.bookedAt ? new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(ctx.bookedAt) : "");
-    const done = await sourcedReply({ lang, ready, rules: sys.replace(MANNER_RULES, ""), listings: catalog.list as unknown as Listing[], complete: !catalog.more, texts: catalog.texts, nearby: nearbyText,
+    const done = await sourcedReply({ lang, ready, taught: s.adminRules.split("\n").map(spokenRule).filter(Boolean), rules: sys.replace(MANNER_RULES, ""), listings: catalog.list as unknown as Listing[], complete: !catalog.more, texts: catalog.texts, nearby: nearbyText,
       guide: [context, ...catalogText.split("\n").filter((x) => !x.startsWith('{"code"')), notForText, leftOutText].filter((x) => x.trim()).join("\n"),
       viewings: ctx.own ?? [], team: history.filter((m) => isTeam(m) && m.body.trim()).map((m) => m.body.trim()), turns: safeTurns.map((x) => ({ role: x.role, content: String(x.content ?? "") })), latest: JSON.parse(theirLatest) as string }, {
       ask, model, tools: [...(functionsFor(s.mode) ?? []), ...(mine.length ? [CANCEL_VIEWING] : [])], callInText: (t) => toolCallInText(t, 0),
