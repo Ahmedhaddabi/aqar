@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { noEcho, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -13,6 +13,16 @@ const by = new Map<string, Source>(src.map((s) => [s.id, s]));
 const L = (t: string, s: string[] = [], k: Line["k"] = "fact", more: Partial<Line> = {}): Line => ({ t, s, k, ...more });
 const fault = (l: Line, ok: string[] = [], customer = "") => lineFault(l, by, new Set(ok), customer);
 
+{ const REG = "إذا تبا، أسجل طلبك بميزانية 150 ونبلغك أول ما ينزل شي؟";
+  check("the offer to register stands once in a message; a closing offer they just had is not said again word for word, a new question is",
+    noEcho(["ما عندنا للبيع إلا فيلا وحدة، وإذا ما ناسبتك نقدر نسجل طلبك ونبلغك أول ما ينزل شي ثاني.", "قول لي ميزانيتك وأسجل طلبك عشان نبلغك."], []).join("|") === "ما عندنا للبيع إلا فيلا وحدة|قول لي ميزانيتك وأسجل طلبك عشان نبلغك."
+    && noEcho(["هذا موقعها على الخريطة", "تبا نرتب لك معاينة؟"], ["شقة الموالح\nتبا نرتب لك معاينة؟"]).length === 1 && noEcho(["هذي الأوقات", "أي وقت يناسبك؟"], ["أي وقت يناسبك؟"]).length === 2 && noEcho(["زين", REG], ["شي ثاني"]).length === 2 && noEcho(["تبا نرتب لك معاينة؟"], ["تبا نرتب لك معاينة؟"]).length === 1);
+}
+{ const lift = new Map<string, Source>([["AQ-9.what", { id: "AQ-9.what", code: "AQ-9", text: "a villa" } as Source], ["AQ-9.t3", { id: "AQ-9.t3", code: "AQ-9", text: "its text says: A lift can be installed for an adjusted rent" } as Source]]), u = (topic: string, s = ["AQ-9.what"]) => overlooked([{ t: "It isn't mentioned, I've asked the team", k: "unknown", topic, s }], lift);
+  check("'not mentioned' while its own text has a line on it is read again once; a real unknown is not", u("lift in the villa").length === 1 && !u("pets in the villa").length && !u("lift", ["AQ-9.what", "AQ-9.t3"]).length);
+  lift.set("ALL", { id: "ALL", text: "all" } as Source); const f = (t: string, k: Line["k"] = "talk") => lineFault({ t, k, s: [] }, lift, new Set(), "");
+  check("no programme code, and no wish registered that our rules don't allow", !!f('print("Hello")') && !!f('name = input("What is your name?")') && !f("Let me check with the team") && !f("I'm here to help with property only, so I can't write you Python code.") && !!f("أقدر أسجّل طلبك لشقة بمدة أقصر وأبلغك أول ما ينزل شي") && !f("تبا أسجل طلبك لشقة في القرم؟"));
+}
 check("a price written by its id is fine and is filled in", !fault(L("الإيجار {AQ-1.price}")) && asMessage([L("الإيجار {AQ-1.price}")], by, [], "كم").startsWith("الإيجار 200 ريال بالشهر"));
 check("a number that its own source has is fine, one of another listing is not", !fault(L("فيها غرفتين و 2 حمام", ["AQ-1.rooms"])) && !!fault(L("فيها 5 غرف", ["AQ-1.rooms"])), fault(L("فيها 5 غرف", ["AQ-1.rooms"])));
 check("Arabic digits are read too", !!fault(L("الإيجار ٢٥٠ ريال", ["AQ-1.price"])) && !fault(L("المساحة ٩٠ متر", ["AQ-1.size"])));

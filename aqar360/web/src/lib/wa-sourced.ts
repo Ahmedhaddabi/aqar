@@ -162,6 +162,7 @@ An advert they saw somewhere else: you can't see it, so never say it is ours, or
 A shoot, a drone or a marketing order is not a wish for a property: the team fixes it. Pass it on at once ("team") and give our form's link; never save_request, and never ask them to say "register".
 The price is too high for them, or "what is the solution?": name a cheaper property we really have for the same purpose, with its price, and say honestly what is different (a flat instead of a villa) and for whom it is; nothing cheaper: say so. Then offer once to register their wish. Never only ask for their budget again.
 They ask to change a rule of ours (a shorter lease, no cheques): the first line is the rule itself ("لا، أقل مدة سنة كاملة"), then that it is our approved policy.
+Something else than property or our company (write code, homework, a recipe): say kindly that you only help with property here, and ask what they look for; never do it.
 They only ask to be registered: do it and say in one or two lines that it is done and for what (kind, area, budget). No properties again.
 Angry, or calling us names: stay kind, never ask why they say so; show what we really have.
 A day for a viewing is only named after viewing_times gave it.
@@ -246,6 +247,8 @@ const DONE_WORDS = /(?<![\p{L}])(تم|حجزت|سجلت|سجّلت|غيرت|لغ
 
 const NO_WORD = /(?<![\p{L}])ما عند(?:ي|نا)\s+(?:\S+\s+)?(?:مسافة|معلوم|تفاصيل|علم|فكرة|خبر)|(?<!(?:مثل|زي|حسب|كل|على)\s)(?:ما|مو|غير|مب)\s*(?:هو\s+|هي\s+|كان\s+)?(?:مذكور[ةه]?|يذكر|تذكر|ذاكر|ذكر)(?![\p{L}])|\b(?:not mentioned|isn'?t mentioned|aren'?t mentioned|doesn'?t (?:mention|say|state)|does not (?:mention|say|state))\b/iu;
 const OFFERS_ASK = /(?<![\p{L}])(?:أقدر|اقدر|تبا(?:ني)?|تبي(?:ني)?|تحب(?:ني)?|إذا تبا|اذا تبا)[،,]?\s+(?:أ|ا)س[أا]ل(?:\s+لك)?\s+(?:ال)?فريق|\b(?:shall|should|can|could|would you like me to|want me to|I can)\s+(?:I\s+)?ask (?:the|our) team\b/iu;
+const PROGRAMME = /```|\b(?:print|input|console\.log|printf|alert)\s*\(|^\s*(?:def|function)\s+\w+\s*\(|^\s*(?:const|let|var)\s+\w+\s*=|^\s*(?:import\s+\w+\s*;?\s*$|#include)|^\s*\w+\s*=\s*\S+\(/iu;
+const SHORT_LEASE = /(?:مد[ةه]|عقد|[إا]يجار)\s+(?:[أا]قصر|[أا]قل|قصير[ةه]?)|[أا]قل\s+من\s+سن[ةه]|\b(?:shorter|short)[- ](?:term|lease|period|stay|contract)|less than a year/iu;
 /** What an "unknown" line has to say one way or another: that we don't have it, or that it is being asked. */
 const UNSURE = /(?:مذكور|يذكر|تذكر|معلوم|تفاصيل|علم|فكرة|خبر|واضح|موضح|محدد|مكتوب|متأكد|مت[أا]كد|جواب|سؤال|رد|موجود)[\p{L}]*|(?<![\p{L}])(?:ب|ن|و|ت|أ|ا|س)*(?:س[أا]ل|ت?[أا]كد|ستفسر|استفسر|شيك|تحقق|راجع|رجع|رفع|وصل|حول|خبر|بلغ|شوف)[\p{L}]*(?![\p{L}])|\b(?:not?|n't|ask(?:ed)?|check(?:ing)?|confirm|team|get back|come back|find out|unsure|unclear)\b|n't/iu;
 const TELLS_ASK = /(?<![\p{L}])(?:ب?[أا]?س[أا]ل|بتأكد|[أا]تأكد|س[أا]لت|بستفسر|سأستفسر|بشيك)\s+(?:لك\s+)?(?:من\s+|مع\s+)?(?:ال)?فريق|\b(?:I'?ll|I will|let me|I'?ve|we'?ll) (?:check|ask|asked|checked|confirm)(?: this| that| it)? ?(?:with )?(?:the|our) (?:AQAR )?team\b/iu;
@@ -368,6 +371,8 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   const loose = said.filter((n) => !have.has(n) && !whole.includes(n) && !(!Number.isNaN(worked) && near(n, worked)) && ![...have].some((h) => !Number.isInteger(h) && near(n, h)));
   if (l.k === "fact" && HAS_NOT.test(typed) && own.some((s) => s.code) && !saysNone(typed, own)) return "says it does not have something, but no source says so: \"not mentioned\" is not \"no\"";
   // (An "unknown" line that states something instead: "the card is no condition, we only want it to confirm the visit".)
+  if (l.k !== "fact" && PROGRAMME.test(l.t)) return "is programme code: we only help with property; say that kindly in a few words and ask what property they look for";
+  if (by.has("ALL") && REGISTERS.test(typed) && SHORT_LEASE.test(typed)) return "offers to register a wish our rules don't allow (a lease of less than a year): leave it out";
   if (l.k === "unknown" && by.has("ALL") && !UNSURE.test(typed)) return "is \"unknown\" but states something itself: say only that it isn't mentioned and that you've asked the team";
   if ((l.k === "fact" || l.k === "talk" || ((l.k === "unknown" || l.k === "team") && !NO_WORD.test(typed) && !/(?<![\p{L}])(?:إذا|اذا|لو|هل)(?![\p{L}])|\b(?:if|whether)\b/iu.test(typed))) && NOT_NEEDED.test(typed) && !/[؟?]/.test(typed) && !own.some((s) => NOT_NEEDED.test(s.text) || /(?:بدون|بلا|(?<![\p{L}])(?:ما|لا|مو|غير|ليس)(?![\p{L}]))|\b(?:no|not|without|optional|free)\b|اختياري/iu.test(s.text))) return "says something is not required, but no source says so: \"not mentioned\" is not \"not needed\"; make it \"unknown\" with its topic";
   return loose.length ? `the number ${loose.join(", ")} is in none of its sources${l.calc ? "" : " (a sum of your own needs its \"calc\")"}` : null;
@@ -381,6 +386,7 @@ For each line decide "ok":
 - true when everything it says about a property, price, place, person, rule, time or service is said by ITS OWN sources, in any wording or language (a translation, a synonym, a plain consequence, a sum of their numbers).
 - false when it says something its sources do not say or that they contradict; when it compares two things (cheaper per metre, bigger, closer) and a figure of either is not in its sources; when it adds a reason, a judgement ("it suits you", "a good price", "quiet") or a promise nobody gave; when it turns "not mentioned" into "no", or "for women who study or work" into "for anyone"; when it mixes up two properties; when it says there is nothing of a kind or in a place (its area OR its wilayat) while the list of all our listings has one; when it says how many we have of a kind, or that this is the only one or all of them, and the list of all our listings shows another (a villa for sale AND one for rent are two villas; "one villa for sale" is then right); when it hides a condition that changes the answer; when a word in it makes no sense there (a slip of the pen, a word of another dialect that says something else).
 - A yes or a no ("نعم", "لا", "you can", "you must") to their question needs a source that says that very yes or no. "No other flat than this one" is right when the one we have is already in the chat.
+- Work that has nothing to do with property or our company (programme code, homework, a recipe, a poem) done for the customer in the message: false.
 - An advert the customer saw on another site: false when the line says it is our property, or that it is a different one. We can't see it.
 - A line of kind "talk" (greeting, thanks, a question, an offer of photos, a viewing or registering a request) is true unless it slips in a fact. A question may name what was just talked about.
 - A line of kind "team" (passed on to the team) is true; the system passes it on.
@@ -593,8 +599,29 @@ export function asMessage(given: Line[], by: Map<string, Source>, before: string
   for (let i = kept.length - 1; i >= 0; i--) if (item(kept[i]) && !item(kept[i - 1]) && !item(kept[i + 1]) && kept.filter((t) => t.trim() === kept[i].trim()).length > 1) kept.splice(i, 1);
   if (kept.length > 1 && HELLO.test(kept[0]) && !HELLO_THEIRS.test(ask) && before.some((t) => HELLO.test(t.split("\n")[0]))) kept.splice(0, 1);
   let n = 0;
-  const counted = kept.map((t) => { const m = /^(\s*)(\d{1,2})([.)]\s)/.exec(t); if (!m) return t; n = m[2] === "1" ? 1 : n + 1; return `${m[1]}${n}${t.slice(m[1].length + m[2].length)}`; });
+  const counted = noEcho(kept, before).map((t) => { const m = /^(\s*)(\d{1,2})([.)]\s)/.exec(t); if (!m) return t; n = m[2] === "1" ? 1 : n + 1; return `${m[1]}${n}${t.slice(m[1].length + m[2].length)}`; });
   return counted.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+const REGISTERS = /(?<![\p{L}])(?:و?[أاني]*سج[ّ]?ل[\p{L}]*)\s+(?:لك\s+)?(?:ال)?طلب[\p{L}]*|\bregister (?:your|the|a) (?:request|wish)/iu;
+/** Said once is enough: the offer to register twice in one message, and the closing offer of our last messages word for word again. */
+export function noEcho(list: string[], before: string[]): string[] {
+  const plain = (t: string) => t.replace(/[^\p{L}\d]+/gu, " ").trim(), had = new Set(before.slice(-2).flatMap((t) => t.split("\n")).map(plain)), out = [...list];
+  const offers = out.map((t, i) => (REGISTERS.test(t) && !/https?:/.test(t) ? i : -1)).filter((i) => i >= 0);
+  if (offers.length > 1) for (const i of offers.slice(0, -1)) out[i] = out[i].replace(/(?:^|[،,.]\s*)(?:و|بس\s+)?(?:[إا]ذا|لو|if)(?![\p{L}])(?:(?!(?:^|[،,.]\s*)(?:و|بس\s+)?(?:[إا]ذا|لو|if)(?![\p{L}]))[^\n])*$/iu, (x) => (REGISTERS.test(x) ? "" : x)).trim();
+  const said = out.filter((t, i) => t || !list[i].trim());
+  for (let i = said.length - 1; i > 0; i--) if (/[؟?]\s*$/.test(said[i]) && /^\s*(?:و?[إا]ذا\s+)?(?:تبا|تبغى|تحب|تريد|حاب|would you like|shall i|do you want|want me)/iu.test(said[i]) && had.has(plain(said[i])) && said.some((t, j) => j !== i && t.trim())) said.splice(i, 1);
+  return said;
+}
+/** "Not mentioned", and yet its own text has a line with that very word ("a lift can be installed"): that line, to be read again once. */
+export function overlooked(lines: Line[], by: Map<string, Source>): string[] {
+  const root = (w: string) => w.toLowerCase().replace(/^(?:و|ب|ل)?ال|^لل/u, "").replace(/[ةه]$/u, "").replace(/s$/, "");
+  const GENERIC = /^(?:villa|flat|apartment|property|room|shop|space|rent|sale|price|house|place|area|listing|advert|information|available|there|about|فيل|شق|غرف|محل|عقار|[إا]يجار|بيع|سعر|مساح|موقع|منطق|[إا]علان|معلوم|تفاصيل|متوفر|موجود|داخل|بوشر|خوض|موالح|مدين|سلطان|قابوس|مسقط|نوم)/iu;
+  const codes = new Set(lines.flatMap((l) => sourcesOf(l, by).map((s) => s.code)).filter(Boolean)), used = new Set(lines.flatMap((l) => l.s));
+  return [...new Set(lines.filter((l) => l.k === "unknown").flatMap((l) => (l.topic ?? "").match(/[\p{L}]+/gu) ?? []).map(root).filter((w) => w.length >= 4 && !GENERIC.test(w)))].flatMap((w) => {
+    const hits = [...by.values()].filter((s) => s.code && codes.has(s.code) && /\.t\d+$/.test(s.id) && (s.text.match(/[\p{L}]+/gu) ?? []).some((x) => root(x) === w));
+    return hits.length && hits.length <= 2 && !hits.some((s) => used.has(s.id)) ? [`you say it isn't mentioned, but {source ${hits[0].id}: ${hits[0].text.slice(0, 160)}} speaks of it: answer from it if it answers them; if it doesn't, hand the line over as it is`] : [];
+  }).slice(0, 2);
 }
 
 /** The whole reply. Throws when the AI can't be reached (the caller then answers the way it did before). */
@@ -705,7 +732,8 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     const text = lines.map((l) => filled(l, by)).join("\n"), extra = deps.extra(text, lines);
     // (A greeting back, a thank you: nothing in it to check, nothing asked.)
     const idle = lines.every((l) => l.k === "talk" && !l.s.length && !/\d/.test(l.t) && !lineFault(l, by, okTools, customer)) && input.latest.trim().length < 25 && !/[؟?]/.test(input.latest);
-    const { bad, missed: left } = idle ? { bad: new Map<number, string>(), missed: [] as string[] } : await timed("read", judge(lines, by, okTools, input, deps, guard, only)), missed = [...left, ...extra, ...[notForThem(input.turns.filter((t) => t.role === "user").slice(-4).map((t) => t.content).join("\n"), lines, by)].filter(Boolean).map((c) => `${c} is for women only and they are not: leave it out`), ...unsaidWhom(lines).map((c) => `${c} is not for everyone: say who it is for {source ${c}.who: ${by.get(`${c}.who`)!.text.slice(0, 120)}}`)];
+    const hint = round === 0 && input.complete ? overlooked(lines, by) : [];
+    const { bad, missed: left } = idle ? { bad: new Map<number, string>(), missed: [] as string[] } : await timed("read", judge(lines, by, okTools, input, deps, guard, only)), missed = [...left, ...hint, ...extra, ...[notForThem(input.turns.filter((t) => t.role === "user").slice(-4).map((t) => t.content).join("\n"), lines, by)].filter(Boolean).map((c) => `${c} is for women only and they are not: leave it out`), ...unsaidWhom(lines).map((c) => `${c} is not for everyone: say who it is for {source ${c}.who: ${by.get(`${c}.who`)!.text.slice(0, 120)}}`)];
     if (!best || bad.size * 2 + missed.length < best.bad.size * 2 + best.missed.length) best = { lines, bad, missed };
     if (!bad.size && !missed.length) break;
     // (After a quarter of a minute the customer has waited enough: what is right goes, what is not stays out.)
