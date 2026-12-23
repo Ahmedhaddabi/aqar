@@ -3,7 +3,7 @@ import { fixWeekdays, omaniWords } from "@/lib/text";
 import { listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { audienceOf, excludes, viewingWish, openRouterChat, typeIs, madeUpFact, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
+import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -369,6 +369,12 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   const none = madeUpFact("ما شي حاليًا شقة بـ 150 شاملة الماء والكهرباء.", wish);
   check("the customer's own wish, said back as not available, is no claim", none === null, String(none));
   check("'the villa has no pool' is still a claim", !!madeUpFact("ما في مسبح في الفيلا.", { ...wish, customer: "فيها مسبح؟" }), String(madeUpFact("ما في مسبح في الفيلا.", { ...wish, customer: "فيها مسبح؟" })));
+}
+{
+  const no = ["If you transfer the rent first, the owner's team returns the cheque once receipt is confirmed.", "The exact location is shared after a viewing is confirmed.", "First month in advance, then 11 rent cheques.", "Once your viewing is booked, we send you the pin."];
+  const yes = ["Your viewing is confirmed for Saturday.", "It is booked, see you there.", "Your visit has been scheduled for Sunday at 10.", "I've booked it for you.", "The viewing is now confirmed.", "تم حجز موعد المعاينة", "Done. It's all set: the appointment is confirmed"];
+  const wrong = [...no.filter((t) => CLAIMS_BOOKING.test(t)), ...yes.filter((t) => !CLAIMS_BOOKING.test(t))];
+  check("'once receipt is confirmed' is no booking; 'your viewing is confirmed' is", !wrong.length, wrong.join(" | "));
 }
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

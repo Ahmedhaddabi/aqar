@@ -1612,6 +1612,14 @@ try {
     await db.delete(activities).where(and(eq(activities.contactId, p3.id), eq(activities.type, "viewing")));
     const no2 = await chat([`شقة للإيجار بـ 380 ريال\n${url("A1")}\nتبا أحجز لك معاينة؟`], "لا ما اريد معاينة، بس كم غرفة فيها؟", [() => ({ text: "فيها غرفتين نوم." })]);
     check("'no viewing, how many rooms?': the answer, not a list of times", /غرفتين/.test(no2.t) && !/المواعيد/.test(no2.t), JSON.stringify({ t: no2.t, g: no2.guard }));
+    // A question about paying, answered with viewing times and a viewing request nobody made.
+    const payIn = [`Villa for rent, OMR 380 per month.\n${url("A1", "en")}\nWould you like to see it? Tell me which time suits you and I'll book it.`];
+    const cheques = "First month in advance, then rent cheques. If you transfer the rent first, the owner's team returns the cheque once receipt is confirmed.";
+    const pay = await chat(payIn, "how do I pay?", [() => ({ text: cheques })]);
+    check("'how do I pay?' gets the payment answer", /cheques/.test(pay.t) && !/viewing request/.test(pay.t) && !pay.guard?.some((g) => /booking/.test(g)), JSON.stringify({ t: pay.t, g: pay.guard }));
+    const askedFor = async (id: number) => (await db.select().from(activities).where(eq(activities.contactId, id))).filter((a) => a.type === "viewing" || /viewing|معاين/i.test(a.body ?? "")).length;
+    const pay2 = await chat(payIn, "how do I pay?", [() => ({ text: `First month in advance, then rent cheques.\nYour viewing is confirmed for Sunday at 10:00.` })]);
+    check("a claimed viewing nobody asked for is dropped, the answer stays, no viewing request is made", /cheques/.test(pay2.t) && !/confirmed|viewing request/.test(pay2.t) && !(await askedFor(pay2.id)), JSON.stringify({ t: pay2.t, g: pay2.guard }));
     // Photos nobody asked for.
     const ph = await chat([], `كم سعر ${tag}-A1؟`, [() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: `هذي صور الشقة 👇\nالإيجار 380 ريال بالشهر.\n${url("A1")}` })]);
     check("no photos unless asked, and no 'here are the photos' line", !ph.photos && !/صور/.test(ph.t) && /380/.test(ph.t), JSON.stringify({ t: ph.t, p: ph.photos }));

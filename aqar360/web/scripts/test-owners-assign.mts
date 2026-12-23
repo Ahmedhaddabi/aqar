@@ -139,6 +139,14 @@ try {
     check("only people in the rotation", (await pickAgent())?.id === agentA.id);
   }
 
+  // The daily check for requests nobody replied to (a date passed raw into SQL stopped the whole daily job).
+  const lateOne = await request({ contactId: (await contact("Late")).id, createdAt: new Date(Date.now() - 5 * 3_600_000) });
+  const { notifyLateReplies } = await import("@/lib/jobs");
+  const lateCount = await notifyLateReplies();
+  const lateBell = await db.select().from(notifications).where(like(notifications.key, `request_late:${lateOne.id}:%`));
+  check("the daily check for late replies runs and tells the managers", lateCount >= 1 && lateBell.length > 0, `${lateCount} / ${lateBell.length}`);
+  await db.delete(notifications).where(like(notifications.key, "request_late:%"));
+
   // ---- Weekly report -------------------------------------------------------------------------------------------------
   const [manager] = await db.insert(users).values({ name: `Manager ${tag}`, email: `m-${tag}@test.invalid`, passwordHash: "x", role: "manager", apps: ["crm"] }).returning();
   made.users.push(manager.id);

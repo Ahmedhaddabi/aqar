@@ -1,6 +1,6 @@
 // Service jobs: one job per service sold. SLA follows strategy §8.3 (delivery hours after the shoot; the clock
 // stops while waiting on the customer); statuses follow the unified workflow (§26.1).
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { contacts, invoices, jobEvents, type JobStatus, serviceJobs, services } from "@/db/schema";
@@ -131,7 +131,7 @@ export async function notifyLateReplies(now = new Date()) {
   const [setting] = await db.select().from(settings).where(eq(settings.key, "firstResponseHours"));
   const hours = Number(setting?.value) || 2;
   const late = await db.select().from(requests).where(and(eq(requests.status, "new"),
-    sql`${requests.firstResponseAt} is null and ${requests.createdAt} < ${new Date(now.getTime() - hours * 3_600_000)}`));
+    isNull(requests.firstResponseAt), lt(requests.createdAt, new Date(now.getTime() - hours * 3_600_000))));
   for (const r of late) {
     await notify({ userIds: [r.assignedTo], app: "crm", roles: ["admin", "manager"] }, { kind: "request_late", title: r.number,
       href: `/admin/requests/${r.id}`, key: `request_late:${r.id}` });

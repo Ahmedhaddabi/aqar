@@ -13,8 +13,10 @@ export async function GET(request: Request) {
   if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
-  return NextResponse.json({ ok: true, sent: await runDailyReminders(), lateJobs: await notifyLateJobs(), lateReplies: await notifyLateReplies(),
-    reassigned: await reassignOverdue(), weeklyReport: await sendWeeklyReport(),
-    planOrders: await runPlanOrders().catch((e) => { console.error("plan orders:", (e as Error).message); return null; }),
-    nearby: await warmNearby().catch(() => null) });
+  // Each step on its own: one that fails is logged and never stops the ones after it.
+  const step = async <T>(name: string, run: () => Promise<T>) => run().catch((e) => { console.error(`daily job, ${name}:`, (e as Error).message); return null; });
+  return NextResponse.json({ ok: true, sent: await step("reminders", () => runDailyReminders()), lateJobs: await step("late jobs", () => notifyLateJobs()),
+    lateReplies: await step("late replies", () => notifyLateReplies()), reassigned: await step("reassign", () => reassignOverdue()),
+    weeklyReport: await step("weekly report", () => sendWeeklyReport()), planOrders: await step("plan orders", () => runPlanOrders()),
+    nearby: await step("nearby", () => warmNearby()) });
 }

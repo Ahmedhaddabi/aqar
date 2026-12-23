@@ -1130,7 +1130,14 @@ export const forWhatsApp = (t: string) => t
   .replace(/^[ \t]*\([^()\n]{3,140}\)[ \t]*$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
 
 /** A reply saying a viewing is booked or confirmed. */
-const CLAIMS_BOOKING = /((?<![\p{L}])تم\s*(حجز|تسجيل|تأكيد|تحديد|تثبيت)\s*(موعد|المعاينة|الزيارة|زيارة|الحجز)|(?<![\p{L}])تم\s*الحجز|(?<![\p{L}])[وف]?(حجزت|حجزنا|ثبتنا|ثبّتنا|ثبت|أكدنا|اكدنا|سجلنا|سجلت)\s*(لك\s*)?(ال)?(موعد|معاين|زيار|حجز)|حجزت\s*لك|حجزنا\s*لك|حجزتلك|موعدك\s*(مؤكد|محجوز|يوم|الساعة|باكر|بكرة)|الموعد\s*(محجوز|مؤكد|تأكد)|\b(is|been|have|has|I've|I have)\s+(now\s+)?(booked|scheduled|confirmed)\b|\bbooked (it|your|a|the|you)\b|booking (is )?confirmed|viewing is (now )?(confirmed|scheduled|set))/iu;
+const SAYS_BOOKED = /((?<![\p{L}])تم\s*(حجز|تسجيل|تأكيد|تحديد|تثبيت)\s*(موعد|المعاينة|الزيارة|زيارة|الحجز)|(?<![\p{L}])تم\s*الحجز|(?<![\p{L}])[وف]?(حجزت|حجزنا|ثبتنا|ثبّتنا|ثبت|أكدنا|اكدنا|سجلنا|سجلت)\s*(لك\s*)?(ال)?(موعد|معاين|زيار|حجز)|حجزت\s*لك|حجزنا\s*لك|حجزتلك|موعدك\s*(مؤكد|محجوز|يوم|الساعة|باكر|بكرة)|الموعد\s*(محجوز|مؤكد|تأكد)|\b(I've|we've|I have|we have)\s+(now\s+|just\s+)?(booked|scheduled|confirmed)\b|\bbooked (it|your|a|the|you)\b|booking confirmed)/iu;
+/** "Your viewing is confirmed" claims a booking; "once receipt is confirmed the cheque is returned" and "after a viewing is confirmed" do not. */
+const IS_BOOKED = /\b(is|are|been)\s+(now\s+|all\s+)?(booked|scheduled|confirmed|set for)\b/gi;
+export const CLAIMS_BOOKING = { test: (text: string) => SAYS_BOOKED.test(text) || text.split(/[\n.!?؟]+/).some((part) => [...part.matchAll(IS_BOOKED)].some((m) => {
+  const before = part.slice(0, m.index);
+  return !/\b(once|after|when|until|till|if|before|unless)\b[^,;:]*$/i.test(before)
+    && (/booked/i.test(m[0]) || /\b(viewing|visit|appointment|booking|slot|it|you|that|this)\s*$/i.test(before) || VIEWING_TALK.test(before) || TIME_WORDS.test(part.slice(m.index)));
+})) };
 /** Play-acting a search or a check instead of calling a tool: "(جاري البحث…)", "(searching…)". */
 /** "لحظة، سأتحقق…", "خليني أشوف لك", "let me check": says it is checking, without having checked. */
 const SAYS_CHECKING = /(?<![\p{L}])و?(أتأكد|اتأكد|بتأكد|سأتأكد|أشيك|بشيك|لحظة|جاري|سأتحقق|بتحقق|أتحقق|اتحقق|سأبحث|ببحث|أبحث لك|ابحث لك|أبحث عن|ابحث عن|بحث عن|بدور لك|أدور لك|خليني أشوف|خلني أشوف|بشوف لك|أشوف لك|بجيب لك|سأجلب|let me (check|look|search|see)|I('ll| will) (check|look|search))/iu;
@@ -2168,6 +2175,10 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const asked = LATIN(turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" "));
         const passedOn = !!ctx.used?.includes("ask_team") && ASKS_TEAM(text) && !CLAIMS_BOOKING.test(text)
           && [...LATIN(text.replace(/https?:\S+/g, "")).matchAll(/\d{1,2}(?=[:.]\d{2}\b|\s?(?:am|pm|صباح|مساء)|(?![\d.]))/gi)].every((m) => new RegExp(`(?<!\\d)${m[0]}(?!\\d)`).test(asked));
+        // Did they write about a viewing at all? If not, a booking is never what they get back: only the claim goes, the answer stays.
+        const theirs = lastIn.body.replace(/^🎤\s*/, "").trim();
+        const viewingAsked = !!pickOrd || VIEWING_TALK.test(theirs) || VIEWING_ASK.test(theirs) || TIME_WORDS.test(theirs)
+          || (theirs.length < 40 && VIEWING_TALK.test(ctx.weSaid ?? "") && !/[?؟]|^\s*(how|what|who|where|why|is|are|do|does|can|كم|كيف|وين|ليش|شو|ايش|أيش|ويش|هل|من)(?!\p{L})/iu.test(theirs));
         const fakeBooking = !ownTold && !passedOn && ((CLAIMS_BOOKING.test(text) && !ctx.booked)
           || (NAMES_TIMES.test(text) && VIEWING_TALK.test(text) && !ctx.used?.includes("viewing_times") && !ctx.booked));
         // Every price and listing code in the reply must come from a tool result (this turn) or from what we already told
@@ -2197,7 +2208,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         if ((fakeBooking || fakeSearch) && checks < 2 && step < 5) {
           checks++;
           forceTool = true;
-          messages.push({ role: "assistant", content: text }, { role: "user", content: fakeBooking
+          messages.push({ role: "assistant", content: text }, { role: "user", content: fakeBooking && !viewingAsked
+            ? "(system) The customer did not ask about a viewing, but your reply says one is booked or gives viewing times. Answer their message again, in full, without any booking or viewing time."
+            : fakeBooking
             ? "(system) Your reply talks about viewing times or says a viewing is booked, but you did not call viewing_times / book_viewing in this turn, so those times or that booking are not real. Call viewing_times now (and book_viewing for the time the customer chose, or request_viewing), then reply again using only the times the tool returned. Never say booked unless book_viewing returned ok."
             : / (placed in|is not in) /.test(madeUpWhat ?? "") || madeUpWhat?.startsWith("nothing-in") ? "(system) " + madeUpWhat + ": each listing's area is only the one shown for it. Reply again: give each listing with its own area exactly as shown, and do not say any listing is near or next to a place unless a tool gave the distance. If we have nothing where they asked, say that in one line first."
             : madeUpWhat?.startsWith("facts of another listing") ? "(system) " + madeUpWhat.slice(26) + ". Reply again giving each listing only its own rooms, bathrooms and size exactly as its data shows (or leave them out)."
@@ -2223,7 +2236,11 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         }
         // The customer picked one of our listed times: it is booked in code after the loop, never by the model's word.
         if (fakeBooking && pickOrd) { text = ""; break; }
-        if (fakeBooking && !fakeSearch) {
+        if (fakeBooking && !fakeSearch && !viewingAsked) {
+          const rest = text.split(/\n/).filter((ln) => !CLAIMS_BOOKING.test(ln) && !(NAMES_TIMES.test(ln) && VIEWING_TALK.test(ln))).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+          if (rest.length > 20 && !CLAIMS_BOOKING.test(rest)) { text = rest; break; }
+        }
+        if (fakeBooking && !fakeSearch && viewingAsked) {
           // Kept claiming a booking it never made: send the team a real viewing request for the listing we were talking
           // about (they confirm it) and tell the customer exactly that, instead of a fake "booked".
           const recent = turns.slice(-6).map((x) => String(x.content ?? "")).join(" ");
