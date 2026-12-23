@@ -91,6 +91,16 @@ try {
   const at = (d: number, h: number) => new Date(`${new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10)}T${String(h - 4).padStart(2, "0")}:00:00Z`);
   const day = at(3, 10).toISOString().slice(0, 10);
   const [visit] = await db.insert(activities).values({ contactId: cust, propertyId: prop.id, type: "viewing", dueAt: at(3, 10), source: "online", body: "test" }).returning();
+  {
+    const before = mark, bk = (customer: string, time = `${day} 11:00`) => ({ name: "book_viewing", input: { customer, code: C, time } });
+    const twice = await says("احجز معاينة لسالم مرة ثانية", bk("Salim")), nobody = await says("احجز معاينة لزيد", bk("Zayd nobody"));
+    check("booking for a customer: not twice for the same property, never for a name we don't have", !twice.rows.length && !nobody.rows.length && mark === before, { twice, nobody });
+    const [guest] = await db.insert(contacts).values({ name: `Guest ${tag}`, phone: `+9685${String(Date.now()).slice(-7)}`, source: "test" }).returning();
+    await change(`احجز معاينة لـ ${guest.name} باكر 11 الصبح`, bk(guest.name), (r) => text(r, guest.name));
+    const [act] = await db.select().from(activities).where(eq(activities.contactId, guest.id));
+    check("...the viewing is in the calendar", act?.type === "viewing" && act.propertyId === prop.id && !act.done, act);
+    await db.delete(activities).where(eq(activities.contactId, guest.id)); await db.delete(contacts).where(eq(contacts.id, guest.id));
+  }
   await change("انقل معاينة سالم إلى الساعة 5 العصر", { name: "move_viewing", input: { viewing_id: visit.id, new_time: `${day} 17:00` } }, (r) => r.some((x) => x.lines.length === 1 && x.lines[0].from !== x.lines[0].to) && text(r, "Salim"));
   {
     const on = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"], d = at(3, 10).getUTCDay();
@@ -112,6 +122,13 @@ try {
       chat: (async () => ({ choices: [{ message: k++ ? { content: "تم، أرسلت له: جرب مرة ثانية." } : { content: null, tool_calls: [{ id: "a", type: "function", function: { name: "answer_question", arguments: JSON.stringify({ question_id: q2.id, answer: "جرب مرة ثانية" }) } }] } }] })) as never });
     check("an answered question is not called waiting", /أرسلت له/.test(out?.reply ?? "") && !/ينتظر/.test(out?.reply ?? ""), out);
     await db.delete(agentQuestions).where(eq(agentQuestions.id, q2.id));
+  }
+  {
+    // "Who changed the statuses today?" is answered from the log; it claims no change of its own.
+    let k = 0;
+    const who = await adminAssistant(cust, "who changed the request statuses today", { tool: async () => ({ changes: [{ who: "Said", what: "Changed a request's status", item: "REQ-1" }] }),
+      chat: (async () => ({ choices: [{ message: k++ ? { content: "Said changed the status of REQ-1 today." } : { content: null, tool_calls: [{ id: "a", type: "function", function: { name: "recent_changes", arguments: "{}" } }] } }] })) as never });
+    check("a question about the change log gets the log's answer", /Said changed/.test(who?.reply ?? ""), who);
   }
   {
     // One order for every listing changes each of them; an order about one listing still can't run away with the rest.

@@ -2,7 +2,7 @@
 // assistant changes how the customer agent talks (instructions and the never-say list), moves or cancels viewings, closes
 // times for booking and switches the agent on or off. Only the number saved as the admin's (Admin → WhatsApp → Agent
 // settings) reaches this. The fixed safety rules in code are never changed from here.
-import { and, asc, desc, eq, gte, ilike, inArray, like, lt, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, isNull, like, lt, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { activities, agentQuestions, areas, chatUsage, contacts, images, marketListings, matches, OPEN_STATUSES, properties, requests, settings, waMessages } from "@/db/schema";
@@ -93,6 +93,8 @@ const TOOLS: Tool[] = [
     parameters: obj({ viewing_id: { type: "integer" }, new_time: { type: "string" }, tell_customer: { type: "boolean" } }, ["viewing_id", "new_time"]) },
   { name: "cancel_viewing", description: "Cancel a viewing. The customer is told on WhatsApp unless tell_customer is false.",
     parameters: obj({ viewing_id: { type: "integer" }, tell_customer: { type: "boolean" } }, ["viewing_id"]) },
+  { name: "book_viewing", description: "Book a new viewing for a customer (Muscat time). customer = their name as saved, or phone number. The customer is told on WhatsApp unless tell_customer is false.",
+    parameters: obj({ customer: { type: "string" }, code: { type: "string" }, time: { type: "string", description: "YYYY-MM-DD HH:MM" }, tell_customer: { type: "boolean" } }, ["customer", "code", "time"]) },
   { name: "close_times", description: "Stop anyone booking viewings between two times (Muscat, 'YYYY-MM-DD HH:MM'). Existing viewings in that time are listed, not cancelled.",
     parameters: obj({ from: { type: "string" }, to: { type: "string" }, note: { type: "string" } }, ["from", "to"]) },
   { name: "list_closed_times", description: "The normal viewing hours and days, and the times closed for booking, numbered.", parameters: obj({}) },
@@ -329,6 +331,28 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       .where(and(eq(activities.type, "viewing"), eq(activities.done, false), gte(activities.dueAt, from), lt(activities.dueAt, to)))
       .orderBy(asc(activities.dueAt)).limit(30);
     return { viewings: rows.map(({ a, c, p }) => ({ id: a.id, time: showDay(a.dueAt!), customer: c?.name ?? "", property: p?.code ?? "" })) };
+  }
+  if (name === "book_viewing") {
+    const who = String(input.customer ?? "").trim(), digits = latinDigits(who).replace(/\D/g, "").replace(/^(00)?968(?=\d{8}$)/, ""), at = muscatMoment(String(input.time));
+    if (!at || at.getTime() < Date.now()) return { error: "time must be a future time like 2026-12-24 17:00" };
+    const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = ${String(input.code ?? "").trim().toUpperCase()}`);
+    if (!p) return { error: "No listing with that code. Find it with our_listings first." };
+    const admins = (await adminPhones()).map((a) => `+${a.phone}`);
+    const found = who.length < 2 ? [] : await db.select().from(contacts).where(and(sql`${contacts.phone} not like '+96800%'`, admins.length ? or(isNull(contacts.phone), notInArray(contacts.phone, admins)) : undefined,
+      digits.length >= 8 ? like(contacts.phone, `%${digits}`) : ilike(contacts.name, `%${who.replace(/[%_\\]/g, "")}%`))).orderBy(desc(contacts.id)).limit(8);
+    const people = found.filter((c, k) => !c.phone || found.findIndex((x) => x.phone === c.phone) === k);
+    if (!people.length) return { error: `Not booked: no customer saved as "${who}". A name may be saved in other letters (احمد = Ahmed): try that once, else ask the admin for the customer's phone number, or say they are not in the system.` };
+    if (people.length > 1) return { error: "Not booked: several customers have that name. Ask the admin which one.", customers: people.map((c) => ({ name: c.name, phone: c.phone })) };
+    const c = people[0], coming = await db.select({ a: activities, p: properties }).from(activities).leftJoin(properties, eq(activities.propertyId, properties.id))
+      .where(and(eq(activities.type, "viewing"), eq(activities.done, false), or(eq(activities.contactId, c.id), eq(activities.propertyId, p.id)), gte(activities.dueAt, new Date())));
+    const own = coming.find((x) => x.a.contactId === c.id && x.a.propertyId === p.id);
+    if (own) return { error: `Not booked: ${c.name} already has viewing ${own.a.id} of ${p.code} on ${showDay(own.a.dueAt!)}. Say so and ask if it should move (move_viewing).` };
+    const [a] = await db.insert(activities).values({ contactId: c.id, type: "viewing", dueAt: at, propertyId: p.id, source: "whatsapp_admin", body: `Booked by the admin on WhatsApp for ${c.name}` }).returning();
+    await audit("wa_admin_viewing_booked", "activity", a.id, { after: { dueAt: at.toISOString() }, customer: c.name });
+    const told = input.tell_customer === false ? "customer not told (as asked)" : await tellCustomer((await viewingRow(a.id))!,
+      `تم حجز معاينة العقار ${p.code} لك: ${show(at)}. إذا لم يناسبك الموعد ردّ علينا هنا.`, `Your viewing of ${p.code} is booked: ${show(at)}. If that time does not suit you, reply here.`);
+    const same = coming.find((x) => x.a.propertyId === p.id && x.a.dueAt!.getTime() === at.getTime());
+    return { ok: true, id: a.id, time: showDay(at), customer: c.name, property: p.code, customer_note: told, ...(p.status !== "available" ? { warning: `this listing is ${p.status} at the moment` } : {}), ...(same ? { warning_time: "another customer views the same property at that time" } : {}) };
   }
   if (name === "move_viewing") {
     const row = await viewingRow(Number(input.viewing_id));
@@ -682,6 +706,7 @@ const WRITE_INTENT: Record<string, RegExp> = {
   close_times: /(وق[ّ]?ف|أوقف|اوقف|stop|pause|سكر|اقفل|أقفل|قفل|اغلق|أغلق|سد|لا تسمح|ما تسمح|ما ابا حجز|block|close|no booking)/i,
   reopen_times: /(افتح|فتح|رجع|الغ|ألغ|open|reopen|unblock)/i,
   set_viewing_hours: /(ساعات|ساعة|الساعه|من\s*\d|الى\s*\d|إلى\s*\d|hours|from\s*\d|to\s*\d)/i,
+  book_viewing: /(احجز|أحجز|حجز|رتب|سج[ّ]?ل|حط|ضيف|أضف|موعد|معاين|book|schedule|arrange|viewing|appointment)/i,
   move_viewing: /(خل[ّ]?(ي|ها|ه)|انقل|نقل|غير|غيّر|أجل|اجل|قدم|بدل|move|reschedule|change|postpone)/i,
   cancel_viewing: /(الغ|ألغ|إلغ|كنسل|شيل|احذف|cancel|delete|remove)/i,
   set_website_contact: /(رقم|هاتف|تلفون|تليفون|واتس|[اإأ]يميل|بريد|انست|إنست|فيس|ثريد|حساب|رابط|phone|number|whats|e-?mail|insta|face|thread|contact|link)/i,
@@ -725,7 +750,7 @@ export const CLOCK_RULE = (t: string) => /((لا|ما)\s*[تي]رد|وقف (ال
   && /(الساع[ةه]\s*\d|(بعد|قبل|من)\s*(ال)?(ساع[ةه]\s*)?[\d٠-٩]{1,2}(?!\s*(ر|عق|سؤ|رس))|بالليل|الليل|منتصف الليل|\b(after|before|from)\s+\d{1,2}\b|\d\s*(am|pm)\b|at night|midnight)/iu.test(t);
 export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || WRITE_INTENT[tool].test(request)
   || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
-export const WRITES = ["set_website_contact", "set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
+export const WRITES = ["book_viewing", "set_website_contact", "set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
 const ASKS = /([؟?]|(?<![\p{L}])[وف]?(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
 const NO = /^\s*(لا|لأ|خلاص|مو الحين|no|nope|never mind|leave it)(?![\p{L}])/iu;
 const NEW_ASK = /^\s*(ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|اعرض|وريني|ارسل|أرسل|عطني|أعطني|اعطني|i want|i need|show|send|give|list)(?![\p{L}])/iu;
@@ -778,6 +803,7 @@ export function doneText(calls: { name: string; input: Record<string, unknown> }
     if (name === "save_answer") return ar ? "انحفظ الجواب للعملاء اللي يسألون" : "the answer is kept for customers who ask";
     if (name === "forget_answer") return ar ? "انشال الجواب المحفوظ" : "the kept answer was removed";
     if (name === "cancel_viewing") return ar ? "التغت المعاينة" : "the viewing was cancelled";
+    if (name === "book_viewing") return ar ? "انحجزت المعاينة" : "the viewing was booked";
     if (name === "move_viewing") return ar ? "تغير موعد المعاينة" : "the viewing was moved";
     if (name === "close_times") return ar ? "تسكرت الأوقات" : "the times were closed";
     return "";
@@ -807,7 +833,7 @@ export async function adminAssistant(contactId: number, text: string, deps: { ch
   const lang = adminLang(text, history), request = wholeRequest(text, history);
   const say = (ar: string, en: string) => (lang === "ar" ? ar : en);
   const messages: ChatMessage[] = [{ role: "system", content: `You are AQAR's control assistant on the admin's own WhatsApp. The admin manages the company's customer WhatsApp agent and its viewing calendar through you, in plain words (Arabic or English, voice notes arrive as 🎤 text).
-What you can do, with your tools: mark listings rented/sold/available, change prices, change what a listing shows (description, rooms, size, furnishing) and put it on or off the website, create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
+What you can do, with your tools: mark listings rented/sold/available, change prices, change what a listing shows (description, rooms, size, furnishing) and put it on or off the website, create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, book (for a customer), move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
 - Do what the admin asks with the tools, then confirm in one or two short lines what changed (in the admin's language), with line numbers or ids so they can undo it ("شيل القاعدة رقم 4").
 - Arabic replies in Omani (Muscat) style, short and friendly like a colleague ("تم، غيرت السعر", "ما عندك مواعيد باكر"), not formal Arabic. Speak to the admin in the masculine ("تبا", "قول لي", never "تبين", "قولي"). Never name tools, settings or fields (remove_instruction, kind avoid, waBotAvoid…): say it in plain words.
 - "Don't say / don't mention X" → add_instruction kind avoid. "Talk like / always / tell customers" → kind instruction. One rule per line: a clear short sentence keeping the admin's exact meaning and words (quote the word or phrase they named); never add anything they did not say, never merge or rewrite other lines. Then tell the admin the exact line you saved (saved_exactly) and its number.
@@ -817,6 +843,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - An explanation written as if to a customer ("هلا أخ أحمد، ما نرجع مبلغ الباقة…") when no waiting question fits it, or a fact the agent should tell ("tell them all our flats have AC"): it is an answer for customers, not an order and not a rule. Keep it with save_answer in the admin's own words${answeredLately.length ? ` (answered in the last day, for the question's wording: ${answeredLately.map((q) => `"${q.question.slice(0, 120)}"${q.code ? ` (${q.code})` : ""}`).join(" | ")})` : ""}.
 - If the message looks like an answer to a waiting customer question, use answer_question. Waiting questions: ${open.length ? open.map((q) => `#${q.id}: ${q.question.slice(0, 120)}${q.code ? ` (${q.code})` : ""}`).join(" | ") : "none"}.
 - The phone, WhatsApp, email and social links on the website: set_website_contact (website_contact shows them). Do it only when they say what to change; then tell them what the site shows now.
+- Asked to write an advert, a caption or a message about a listing: write it, ready to copy, from that listing's own text and price only (our_listings with its code), with its link. You cannot post it anywhere yourself.
+- They say a listing is sold or rented and it is not listed for that (the flat is for rent, "الشقة انباعت"): change nothing, ask in one line whether they mean it is rented, and name the listing.
 - Before you say a policy, answer or refund rule is not written or not kept, look in saved_answers.
 - Several people can be admin, each from their own number. Admin numbers are added or removed only in the CRM by a signed-in manager: WhatsApp page, Agent settings, Admin WhatsApp numbers. If asked to add or remove one here, say that.
 - The agent's fixed safety rules (no invented listings or prices, privacy, language) cannot be changed from here; say so if asked.
@@ -842,7 +870,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
   const NEG = /(لا |ما |مب |لاتقول|ممنوع|تجنب|don'?t|do not|never|avoid|stop)/i;
   let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false, told = false, emptied = false, undoPushed = false, restAsked = false, viewingFixed = false, viewingsSeen = "", looked = false, counted = false;
   for (let step = 0; step < 8; step++) {
-    const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: mustUse ? "required" : "auto", max_tokens: 800, temperature: 0.2, provider: { require_parameters: true } });
+    const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: mustUse ? "required" : "auto", max_tokens: 2500 /* thinking counts too: with 800 some replies came back empty */, temperature: 0.2, provider: { require_parameters: true } });
     mustUse = false;
     const msg = res.choices?.[0]?.message;
     // The model sometimes writes its tool call as text (DeepSeek markup or JSON): run it as a real call.
@@ -959,7 +987,9 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         // After an order, any "done": "شيلت القاعدة", "تم", "خليته".
         || (orderGiven(request) && /(^|[\s،.])(تم|تمت|شلت|شيلت|مسحت|خليت|وقفت|ضفت|حطيت|كتبت|سويت|سجلت|حفظت|نزلت|رفعت|done)(ه|ها|هم|ت)?(?![\p{L}])/iu.test(reply));
       const wrote = calls_made.some((c) => WRITES.includes(c.name));
-      if (claimsChange && !wrote && !dealRefused && !failedTool && !/(مشكلة|خطأ|ما تم|لم يتم|ما قدرت|لم أستطع|not done|couldn'?t|could not|\?|؟)/i.test(reply)) {
+      // ("Who changed the statuses today?" answered from the change log speaks of changes, and claims none.)
+      const readsLog = calls_made.some((c) => c.name === "recent_changes") && ASKS.test(request);
+      if (claimsChange && !readsLog && !wrote && !dealRefused && !failedTool && !/(مشكلة|خطأ|ما تم|لم يتم|ما قدرت|لم أستطع|not done|couldn'?t|could not|\?|؟)/i.test(reply)) {
         if (!fakeFixed) {
           fakeFixed = true;
           messages.push({ role: "assistant", content: reply }, { role: "user", content: `(system) You said it was changed, but no tool made the change: nothing has changed yet. Call the right tool now (${PLAN_TALK.test(request) ? "e.g. set_plan_price or edit_plan" : "e.g. set_listing_price with the code from our_listings"}), or tell the admin plainly it was not done and why.` });

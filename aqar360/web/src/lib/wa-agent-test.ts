@@ -161,7 +161,17 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
     gone.add(row.id);
     return { ok: true, simulated: true, removed: `${row.question} ← ${row.answer}` };
   };
-  const tool = async (name: string, input: Record<string, unknown>, said?: string, lang?: "ar" | "en") => name === "saved_answers" ? answers(input)
+  // The website's contact details changed in this chat: shown changed from then on, like the real thing (nothing is saved).
+  const contactNow: Record<string, string> = {};
+  const contact = async (name: string, input: Record<string, unknown>) => {
+    if (name === "website_contact") return { ...(await runAdminTool(name, {}, { contactId: c.id }) as object), ...contactNow };
+    const field = String(input.field), value = contactValue(field, String(input.value ?? "").trim());
+    if (value === null) return { error: "Not changed: that is not complete. Ask the admin to write it in full." };
+    contactNow[field] = !value || value === "-" ? "not shown" : value;
+    return { ok: true, simulated: true, field, now: contactNow[field] };
+  };
+  const tool = async (name: string, input: Record<string, unknown>, said?: string, lang?: "ar" | "en") => /^(set_)?website_contact$/.test(name) ? contact(name, input)
+    : name === "saved_answers" ? answers(input)
     : name === "forget_answer" ? forget(input)
     : ADMIN_READS.has(name)
     ? runAdminTool(name, input, { contactId: c.id, lang })
@@ -172,7 +182,6 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
       : name === "set_listing_price" ? await tryPrice(input)
       : name === "edit_listing" ? await tryText(input, said)
       : name === "create_listing" && (!input.kind || !(Number(input.price) > 0)) ? { error: "kind and price are needed" }
-      : name === "set_website_contact" && contactValue(String(input.field), String(input.value ?? "").trim()) === null ? { error: "Not changed: that is not complete. Ask the admin to write it in full." }
       : name === "set_plan_price" && priceMistake(input) ? { error: priceMistake(input) }
       : name === "set_plan_price" && await noPrice(input) ? { error: "Nothing was changed: no price is set yet, so there is nothing to change by a percentage" }
       : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: 1 } : {}), ...(name === "set_agent" && input.on !== true ? { back_on_by_itself_at: pauseEnd(input, said ?? "")?.toISOString() ?? "never, until an admin turns it on" } : {}), ...(name === "create_listing" ? { code: "AQ-90001", public: false, photos_attached: 0 } : {}) };

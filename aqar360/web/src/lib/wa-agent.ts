@@ -2292,7 +2292,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const vModel = String(vRow.find((r) => r.key === "waAgentVerifyModel")?.value ?? "").trim() || model;
       try {
         const r = await planAnswer({ ask: ctx.lastAsk ?? "", turns: safeTurns, lang, plans, orders, rules: s, approved: forAll(saved) }, {
-          ask: async (messages) => (await askPlans({ model, messages, max_tokens: 900, temperature: 0.3, provider: { require_parameters: true } })).choices?.[0]?.message?.content ?? "",
+          ask: async (messages) => (await askPlans({ model, messages, max_tokens: 1800, temperature: 0.3, provider: { require_parameters: true } })).choices?.[0]?.message?.content ?? "",
           team: (question, summary) => runTool("ask_team", { question: question.slice(0, 500), summary }, ctx).catch(() => null),
           verify: verify ? (text, data, rules, chat, trust) => factCheck(text, { data, rules, chat, trust, max: 60_000 }, askPlans, vModel) : undefined,
         });
@@ -2383,7 +2383,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       // A draft sent back for correction never reached the customer: "a bit more on the two…" would answer nothing they saw.
       const seen = messages.map((m, i) => (m.role === "user" && String(m.content ?? "").startsWith("(system) ") && messages[i - 1]?.role === "assistant" && !messages[i - 1].tool_calls?.length
         ? { ...m, content: `${m.content} (The customer has not seen that draft: write the whole reply to their message, not a follow-up to the draft, and never mention a correction.)` } : m));
-      const body = (choice: "auto" | "required" | "none"): ChatRequest => ({ model, messages: seen, tools: functionsFor(s.mode), tool_choice: choice, max_tokens: 1500, temperature: 0.4, provider: { require_parameters: true } });
+      const body = (choice: "auto" | "required" | "none"): ChatRequest => ({ model, messages: seen, tools: functionsFor(s.mode), tool_choice: choice, max_tokens: 2500, temperature: 0.4, provider: { require_parameters: true } });
       const res = mustCheck ? await ask(body("required")).catch((error) => { console.error("tool_choice required refused:", (error as Error).message); return ask(body("auto")); })
         // The last step always answers in words (a tool refused again and again must not leave the customer without a reply).
         : step === 6 ? await ask(body("none")).catch(() => ask(body("auto"))) : await ask(body("auto"));
@@ -2653,7 +2653,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     // new one passes the same checks.
     if (fc?.answers === false && !pickOrd && !ctx.booked) {
       const res = await ask({ model, messages: [...messages, { role: "assistant", content: text }, { role: "user", content: `(system) That reply was not sent: it does not answer the customer's latest message: ${theirLatest}\nWrite the reply to that message now, every part of it, in their language, in a few short lines. Use only the listings and tool results above, with the listing's link when you name one. What is not there: say it isn't mentioned and that you are checking with the team.` }],
-        tools: functionsFor(s.mode), tool_choice: "none", max_tokens: 900, temperature: 0.3, provider: { require_parameters: true } }).catch(() => null);
+        tools: functionsFor(s.mode), tool_choice: "none", max_tokens: 1800, temperature: 0.3, provider: { require_parameters: true } }).catch(() => null);
       const again = (res?.choices?.[0]?.message?.content ?? "").trim();
       if (sound(again)) {
         const fc2 = await checkReply(again);
@@ -2667,7 +2667,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     // without that claim. Only when that fails is the whole sentence cut, below.
     if (fc?.removed.length && !ctx.booked) {
       const res = await ask({ model, messages: [...messages, { role: "assistant", content: text }, { role: "user", content: `(system) Not sent. Nothing we have says this: ${fc.removed.map((r) => r.topic).join("; ")}.\nWrite the same reply again without it, in the same language and tone, with every other fact, price and link kept and nothing new added. Still answer the customer's latest message: ${theirLatest}\nOnly if they asked about exactly that, say it isn't mentioned and that you've asked the team; otherwise don't mention it at all.` }],
-        tools: functionsFor(s.mode), tool_choice: "none", max_tokens: 900, temperature: 0.2, provider: { require_parameters: true } }).catch(() => null);
+        tools: functionsFor(s.mode), tool_choice: "none", max_tokens: 1800, temperature: 0.2, provider: { require_parameters: true } }).catch(() => null);
       const mended = (res?.choices?.[0]?.message?.content ?? "").trim();
       const fc2 = sound(mended) ? await checkReply(mended) : null;
       if (fc2 && !fc2.removed.length && fc2.answers !== false) {
