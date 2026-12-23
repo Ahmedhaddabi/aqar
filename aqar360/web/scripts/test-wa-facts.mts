@@ -3,7 +3,7 @@ import { fixWeekdays, omaniWords } from "@/lib/text";
 import { listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst } from "../src/lib/wa-agent";
+import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -395,6 +395,16 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   const hours = timesIn("باكر الخميس عندنا أوقات فاضية العصر. أي وقت يناسبك؟\n\n1) 2:00 م\n2) 3:00 م\n3) 4:00 م");
   check("hours under one day are times of that day", hours.length === 3 && hours[1] === "الخميس 3:00 م" && timesIn("السبت عندنا ١٢:٠٠ م، ١:٠٠ م").length === 2 && timesIn("- الخميس ٢٤ ديسمبر، ٩:٠٠ ص\n- السبت ٢٦ ديسمبر، ١٠:٠٠ ص")[1] === "السبت 26 ديسمبر، 10:00 ص", hours.join("|"));
   check("Arabizi stays Arabic without English words", staysArabizi("mafi ghair hay?", "abi sha8a fi alkhoudh") && !staysArabizi("do you have photos", "abi sha8a fi alkhoudh") && !staysArabizi("mafi ghair hay?", "I want a flat"));
+}
+
+// The choice between a checked reply and what the word rules made of it.
+{
+  const src = { data: "", rules: "", chat: "", latest: "can you arrange a visa?" };
+  const say = (content: string) => async () => ({ choices: [{ message: { content } }] });
+  const A = "Visas aren't something we handle in the listing, so I've asked the team.", B = "Rent is paid by cheques. Paying by card isn't covered in our policy.";
+  check("the judge's choice is read, and nothing readable or too slow is no choice", (await betterReply(A, B, src, say('{"best":"A","why":"B is about cards"}'), "m"))?.best === "A"
+    && (await betterReply(A, B, src, say("hmm"), "m")) === null && (await betterReply(A, B, src, () => new Promise(() => null), "m", 30)) === null);
+  check("another reply is told from a small change", sameReply(A, B) < 0.6 && sameReply(A, `${A}\nhttps://x.example/en/properties/AQ-1`) > 0.9 && sameReply("السعر 200 ريال بالشهر", "السعر 200 ريال بالشهر، والشقة للعوائل") >= 0.6);
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
