@@ -12,7 +12,7 @@ import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { omaniWords } from "@/lib/text";
 import { linkOnce } from "@/lib/wa-agent-plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { weekLater, adminMessage, agentReply, relayAnswer, customerReply, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns, viewingWish } from "@/lib/wa-agent";
+import { agreesToSave, weekLater, adminMessage, agentReply, relayAnswer, customerReply, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns, viewingWish } from "@/lib/wa-agent";
 import { asActor } from "@/lib/actor";
 import { adminAssistant } from "@/lib/wa-admin";
 import { SOURCED, speakSourced } from "./sourced-adapter.mts";
@@ -1837,6 +1837,12 @@ try {
     const reqs = async (id: number) => (await db.select().from(requestsT).where(eq(requestsT.contactId, id))).length;
     const ad = await chat(["ما عندنا شي في صحار الحين."], "ضيف طلبي عندكم وخبروني لو نزل شي", [() => ({ text: "أكيد، بضيف طلبك." }), () => ({ tools: [{ name: "save_request", input: { purpose: "Rent", property_type: "Apartment", customer_agreed: true } }] }), () => ({ text: "تم، سجلت طلبك 👍" })]);
     check("'add my request, tell me if something comes up' is saved", (await reqs(ad.id)) === 1, JSON.stringify({ t: ad.t, g: ad.guard }));
+    // (Real chat, 23 Dec: "انزين أباه", then "ايو", and we only asked again.)
+    const regOffer = "ما شي حاليًا شقق للبيع في الموالح.\n\nتبا أسجل طلبك لشقة للبيع في الموالح ونبلغك إذا توفر شي؟", ask2 = "تأكد لي بس: أسجل طلبك لشقة للبيع في الموالح، ونبلغك أول ما يتوفر شي يناسبك؟";
+    check("'ايو', 'انزين أباه', 'yes please' agree to our regOffer to register", ["ايو", "انزين أباه", "ايوه سجلني", "اكيد", "yes please", "إيوا", "تمام"].every((x) => !!agreesToSave(x, regOffer) && !!agreesToSave(x, ask2)));
+    check("a question, a no, a thank you or another wish do not", ["كم سعرها؟", "لا شكرا", "مو الحين", "زين شكرا", "اريد فيلا", "اي شي عندكم", "واريد أشوف الفيلا"].every((x) => !agreesToSave(x, regOffer)) && !agreesToSave("ايو", "تبا أرسل لك صورها؟") && !agreesToSave("ايو", "عندنا شقة بـ 380 ريال. تبا معاينة؟"));
+    const yes1 = await chat([regOffer], "ايو", [() => ({ text: ask2 })]), yesReq = (await db.select().from(requestsT).where(eq(requestsT.contactId, yes1.id)))[0];
+    check("their yes registers the search we offered, once, and says so", yesReq?.subtype === "Buy" && yesReq?.propertyType === "Apartment" && /سجلت طلبك/.test(yes1.t) && !/[؟?]/.test(yes1.t), JSON.stringify({ t: yes1.t, r: yesReq, g: yes1.guard }));
     const cr = await chat([], "عندكم سجل تجاري؟", [() => ({ text: "سألت الفريق عن السجل التجاري وبرد عليك هني." })]);
     check("'do you have a commercial registration?' registers nothing", (await reqs(cr.id)) === 0 && !/سجلت طلبك/.test(cr.t), cr.t);
     // Does it answer? Checked with the facts, written once more if not.

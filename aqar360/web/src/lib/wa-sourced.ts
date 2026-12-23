@@ -84,7 +84,7 @@ export function listingSources(l: Listing, text: string, lang: "ar" | "en"): Sou
   if (only) put("who", `only for: ${only.slice(0, 200)}`);
   put("photos", `photos: ${String(l.photos ?? "").startsWith("yes") ? "yes, sent with send_photos" : l.photos === "none" ? "none yet" : "see property_details"}`);
   const map = String(l.exactLocation ?? "");
-  put("map", /^https?:/.test(map) ? "exact spot: shared, the link is the value" : "exact spot: not shared here, only the area; the team sends it with a viewing", /^https?:/.test(map) ? map : undefined);
+  put("map", /^https?:/.test(map) ? "exact spot: shared, the link is the value" : "exact spot: not shared, only the area. The pin on its page is the middle of the area (approximate), NOT the property: never say the property is there. The team sends the exact place once a viewing is booked", /^https?:/.test(map) ? map : undefined);
   if (l.link) put("link", "its page on our website", String(l.link));
   const lines = [...new Set((text || String(l.about ?? "")).split(/\n| • /).map((x) => x.replace(/\s+/g, " ").trim()).filter((x) => /[\p{L}\d]/u.test(x)))].slice(0, 80);
   lines.forEach((x, i) => put(`t${i + 1}`, `its text says: ${x}`));
@@ -181,7 +181,7 @@ export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (a
   .replace(/\bOMR\s+(?=OMR\b)/g, "").replace(/(?<![\p{L}])((?:ال|يوم ال)?(?:السبت|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|الجمعة)|Saturday|Sunday|Monday|Tuesday|Wednesday|Thursday|Friday)[،,]?\s+\1(?![\p{L}])/gu, "$1").replace(/((?:ريال|ر\.ع\.?)(?: عماني)? (?:بالشهر|شهري[اًا]*|في الشهر))(?:\s+(?:ريال|ر\.ع\.?)(?: عماني)?)?(?:\s+(?:بالشهر|شهري[اًا]*|في الشهر))?/g, "$1").replace(/ريال ريال/g, "ريال").replace(/(per month)(\s*(per month|a month|\/ ?month|monthly))+/gi, "$1");
 /** Ids as the writer meant them: a bare listing code is that listing, a value written in braces or named as the source is the one that has it. */
 const tidy = (lines: Line[], by: Map<string, Source>): Line[] => lines.map((l) => {
-  const named = l.s.map((id) => (by.has(id) ? id : by.has(`${id}.what`) ? `${id}.what` : [...by.values()].find((x) => x.value === id)?.id ?? id));
+  const named = l.s.map((id) => (by.has(id) ? id : by.has(`${id}.what`) ? `${id}.what` : /^[A-Z]+-\w+\.[a-z]+$/i.test(id) && by.has(`${id.split(".")[0]}.what`) ? `${id.split(".")[0]}.what` : [...by.values()].find((x) => x.value === id)?.id ?? id));
   const t = l.t.replace(/\{\s*([^{}\s][^{}]*?)\s*\}/g, (all, x: string) => (by.has(x) ? all : [...by.values()].some((s) => s.value === x) ? x : all));
   // A figure of the very listing the line is about, with only its source left out ("the 160 m² shop" + its map): the source is
   // added, and the reader then sees the line next to it.
@@ -363,14 +363,14 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   const customer = input.turns.filter((t) => t.role === "user").map((t) => t.content).join("\n");
   add([{ id: "YOU", text: `the customer wrote: ${customer.slice(-3_000)}` }]);
   let n = 0;
-  const ready = (input.ready ?? []).map((x) => show(add(toolSources(x.name, x.out, ++n, input.lang, (c) => by.has(`${c}.what`), x.asked)))).join("\n");
+  const okTools = new Set<string>();
+  const ready = (input.ready ?? []).map((x) => { const got = add(toolSources(x.name, x.out, ++n, input.lang, (c) => by.has(`${c}.what`), x.asked)); if ((x.out as { ok?: unknown })?.ok === true) for (const s of got) okTools.add(s.id); return show(got); }).join("\n");
   // (What is the same for every customer comes first: the provider then reads it only once.)
-  const system = `${rules.shown}\n\nOUR LISTINGS (the only properties that exist)\n${listings.map(show).join("\n\n")}\n\n${RULES}\n\n${guide.shown}\n\n${show([...everything, ...mine, ...team])}${near.shown.trim() ? `\n\nPLACES AND DISTANCES\n${near.shown}` : ""}${ready ? `\n\nLOOKED UP JUST NOW FOR THIS MESSAGE (no need to look it up again)\n${ready}` : ""}`;
+  const system = `${rules.shown}\n\nOUR LISTINGS (the only properties that exist)\n${listings.map(show).join("\n\n")}\n\n${RULES}\n\n${guide.shown}\n\n${show([...everything, ...mine, ...team])}${near.shown.trim() ? `\n\nPLACES AND DISTANCES\n${near.shown}` : ""}${ready ? `\n\nLOOKED UP JUST NOW FOR THIS MESSAGE (done already: no need to do it or look it up again)\n${ready}` : ""}`;
   const messages: ChatMessage[] = [{ role: "system", content: system }, ...input.turns.map((t) => (t.role === "assistant" ? { ...t, content: JSON.stringify({ sent: t.content.split("\n") }) } : t)), { role: "user", content: `(system) Answer this now, everything before it is answered already: ${JSON.stringify(input.latest)}. Use a tool if one is needed, else hand the reply over as {"lines":[{"t":"…","k":"…","s":[…]}, …]} ("sent" above is what they already got from us).` }];
   // All we have stands above: searching it again would only cost time. Asking the team and keeping their wishes go with the lines.
   const tools = deps.tools?.filter((t) => !["ask_team", "save_preferences", ...(input.complete ? ["search_properties", "recommend_properties"] : [])].includes(t.function.name));
   const t0 = Date.now(), spent: string[] = [], timed = async <T,>(what: string, p: Promise<T>) => { const a = Date.now(); try { return await p; } finally { spent.push(`${what} ${Date.now() - a}`); } };
-  const okTools = new Set<string>();
   const call = async (name: string, args: string) => {
     let out: unknown, given: Record<string, unknown> = {};
     if (input.complete && ["search_properties", "recommend_properties"].includes(name)) return "Not needed: every listing we have stands in OUR LISTINGS above ([ALL]). Read it there (area and wilayat) and write the reply.";

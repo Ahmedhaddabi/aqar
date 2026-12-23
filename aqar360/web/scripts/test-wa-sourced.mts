@@ -113,5 +113,9 @@ const J = (...lines: Partial<Line>[]) => JSON.stringify({ lines });
   check("'not mentioned' as a passing remark is asked for real", a.asked.length === 1 && /سألت الفريق/.test(a.out?.text ?? ""), [a.out, a.asked]); }
 { const a = await reply("ايش عندكم؟", { write: [{ tool: "search_properties", input: { purpose: "rent" } }, J({ t: "شقة للعوائل بـ {AQ-1.price}", k: "fact", s: ["AQ-1.price", "AQ-1.who"] })] });
   check("all listings are known: searching again is not done", !a.ran.length && /200/.test(a.out?.text ?? ""), a.ran); }
+{ const X = listingSources({ code: "AQ-9", type: "villa", purpose: "sale", priceOMR: 220000, area: "MSQ", exactLocation: "not shared" }, "", "ar"), map = X.find((x) => x.id === "AQ-9.map");
+  check("no exact spot: the pin on the page is said to be the area only", !!map && /NOT the property/.test(map.text) && !map.value); }
+{ const a = await reply("كم سعرها؟", { write: [J({ t: "شقة في الموالح بـ {AQ-1.price}", k: "fact", s: ["AQ-1.area", "AQ-1.who"] })] });
+  check("a wrong field name of a listing rests on what it is: no second round", /200/.test(a.out?.text ?? "") && a.out?.guard.every((g) => !/does not exist/.test(g)), a.out); }
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);

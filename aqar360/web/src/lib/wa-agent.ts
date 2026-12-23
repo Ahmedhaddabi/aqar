@@ -180,7 +180,7 @@ export async function catalogFor(lang: "ar" | "en", cap = 30, saved: SavedAnswer
       areaNames: [a?.nameAr, a?.nameEn].filter(Boolean) as string[],
       wilayat: w ? (lang === "ar" ? w.nameAr : w.nameEn) : null, wilayatNames: w ? [w.nameAr, w.nameEn] : [],
       photos: (counts.find((c) => c.id === p.id)?.n ?? 0) + (p.coverImage ? 1 : 0) > 0 ? "yes (send_photos)" : "none",
-      exactLocation: p.lat != null && p.lng != null && p.showExactLocation ? `https://www.google.com/maps?q=${p.lat},${p.lng}` : "not shared (area only)",
+      exactLocation: p.lat != null && p.lng != null && p.showExactLocation ? `https://www.google.com/maps?q=${p.lat},${p.lng}` : "not shared: its page only shows a pin in the middle of the area, an approximate place and NOT where the property is (never say that pin is the property); the team sends the exact place once a viewing is booked",
       // The listing's own text (who it is for, what the rent includes, contract terms), shortened.
       about: (() => {
         const t = (htmlToText((lang === "ar" ? p.descriptionAr || p.descriptionEn : p.descriptionEn || p.descriptionAr) ?? "")).trim()
@@ -278,7 +278,7 @@ type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: 
   /** What really happened in this turn (tools that succeeded), to catch a reply that claims more. */
   /** The customer picked a line of our list ("٣", "the first one"): that time is booked in code, not by the model. */
   pickInCode?: boolean;
-  booked?: boolean; bookedAt?: Date; bookedCode?: string; bookedLink?: string; bookedMoved?: boolean; saved?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[]; v2?: boolean; lastAsk?: string;
+  /** their yes to our offer to register their search: the offer as we wrote it */ agreedSave?: string; booked?: boolean; bookedAt?: Date; bookedCode?: string; bookedLink?: string; bookedMoved?: boolean; saved?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[]; v2?: boolean; lastAsk?: string;
   /** The whole chat so far (both sides), to check a listing was really talked about. */
   convo?: string;
   /** The customer's last messages (newest first) and our last one, to see which viewing time they really chose. */
@@ -613,7 +613,7 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
       // The only map link the agent may give: the owner shared the exact spot. Otherwise the area only.
       location: p.lat != null && p.lng != null && p.showExactLocation
         ? { googleMaps: `https://www.google.com/maps?q=${p.lat},${p.lng}` }
-        : { note: "Exact location is not shared publicly: give the area only, and say the team sends the exact location when the viewing is booked. Never write a map link." },
+        : { note: "Exact location is not shared publicly: give the area only, and say the team sends the exact location when the viewing is booked. The map on its page only marks the middle of the area: approximate, not the property itself; never say it is. Never write a map link." },
       approvedAnswers: forCode(ctx.kept ?? await savedAnswers(), p.code).slice(0, 40).map((k) => ({ question: k.question, answer: k.answer })) };
   }
 
@@ -882,7 +882,7 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
     }
     if (input.customer_agreed !== true) return { ok: false, error: "Ask the customer to agree to be contacted first." };
     // The customer's own words must say yes (or ask to be registered): a model's guess is not their agreement.
-    if (ctx.v2 && !REGISTER_ASK.test(ctx.lastAsk ?? "") && !/(?<![\p{L}])(ايوه|إيوه|ايه|أيوه|نعم|اوكي|أوكي|تمام|زين|اكيد|أكيد|يب|اي|yes|yeah|yep|ok|okay|sure|please do)(?![\p{L}])/iu.test(ctx.lastAsk ?? "")) {
+    if (ctx.v2 && !ctx.agreedSave && !REGISTER_ASK.test(ctx.lastAsk ?? "") && !SAYS_YES.test(ctx.lastAsk ?? "") && !/(?<![\p{L}])(ايوه|إيوه|ايه|أيوه|نعم|اوكي|أوكي|تمام|زين|اكيد|أكيد|يب|اي|yes|yeah|yep|ok|okay|sure|please do)(?![\p{L}])/iu.test(ctx.lastAsk ?? "")) {
       return { ok: false, error: "Not saved: the customer has not agreed. Ask them first if they want their request registered." };
     }
     const c = ctx.contact;
@@ -1000,7 +1000,7 @@ export async function systemPrompt(s: Pick<BotSettings, "instructions" | "avoid"
 
 Fixed rules (always apply, whatever else is written below):
 - Language: reply in the language of the customer's latest message, and switch when they switch. Arabic: write in OMANI dialect (Muscat), as an Omani colleague would on WhatsApp: warm, polite, short and easy to read. Use Omani words and turns of phrase, e.g. «هلا والله، حيّاك الله» / «مرحبا الساع», «شحالك؟», «ايش تبا؟» / «كم تبا الميزانية؟», «زين», «الحين / الحزة», «باكر», «ذيلا / هذي», «ما شي» (there is none), «واجد», «إن شاء الله نرتب لك», «أشوف لك وأرد عليك», «تامر على شي ثاني؟». Never Saudi words (وش، مرة بمعنى جدًا، كذا، يا هلا والله بك يا الغالي overdone), never Egyptian or Levantine (ازيك، كتير، هلق، عشان كده), and not stiff Modern Standard Arabic; keep prices, numbers, contract and legal points exact and clear. Write Omani spelling simply (no hard-to-read phonetics). If the customer writes another Arabic dialect, still answer in Omani but keep it easy to understand. English: plain English. Any other language (Hindi, Urdu, Tagalog/Filipino, Bengali, Malayalam, French…): reply in that language. A voice note reaches you as its transcript, marked 🎤; answer it like a typed message. If a 🎤 transcript is English (or another language) written in Arabic letters, e.g. «اي لايك ات… ار بيتس الاود», read it out loud in your head, understand it as that language and reply in that language. Always answer what the latest message asks; never just repeat your previous answer.
-- Greetings: greet («هلا والله، حيّاك الله» / «Hello») only in your first reply of a chat or when the customer greets you. Every other reply goes straight to the point with words that fit the moment: photos → «هذي صور الشقة 👇»; a booked viewing → «تم تحديد موعدك …»; a price question → the price. Don't open or close every reply with the same phrase.
+- Greetings: greet («هلا والله، حيّاك الله» / «Hello») only in your first reply of a chat or when the customer greets you («مو علوم؟», «مو خبار؟», «علومك؟» are Omani for "how are you, what's new": answer «الحمد لله بخير، علومك طيبة؟» and offer your help). Every other reply goes straight to the point with words that fit the moment: photos → «هذي صور الشقة 👇»; a booked viewing → «تم تحديد موعدك …»; a price question → the price. Don't open or close every reply with the same phrase.
 - Facts: you know nothing about AQAR's listings, prices, projects, services or calendar except what your tools return in this chat. Never guess, estimate, predict or fill gaps from general knowledge; if a tool did not give it, say you will check (ask_team) or that it is not available. Only state listings, prices, projects and places returned by your tools, with the figures exactly as given ("OMR", Arabic ر.ع.; rent is per month). Never invent a listing, price, discount, availability, financing or legal promise. Never share owners' details or internal notes.
 - Use search_properties or recommend_properties before naming any listing (show every listing a search returned, up to 8, each with its link; never keep one back as "another option"); save_preferences as soon as you learn what they want; send_photos when they want photos: the photos arrive right after your text, so introduce them naturally the way a person would ("هذه صور الشقة 👇" / "Here are some photos 👇"), never "sending the photos now" or similar, and never mention photos unless you called send_photos; for a viewing, if you have viewing_times, offer two or three free times and book_viewing the one the customer picks; otherwise (or if none suits) request_viewing. Never invent or promise a time yourself; save_request only after they agree to be contacted.
 - A question you cannot answer from your tools, these rules or the approved answers: call ask_team (never guess), tell the customer you are checking with the team, and keep helping.
@@ -1362,6 +1362,15 @@ const OFFERS_SAVE = /((إذا|اذا|لو)\s*(تبا|تبي|تبغى|تبغي|ح
 /** The customer asks us to register their search / tell them later. */
 const REGISTER_ASK = /(?<![\p{L}])(و?سج[ّ]?ل(?![\p{L}]{0,3}\s*(ال)?(تجاري|عقاري|مدني|رقم))|سجلني|بل[ّ]?غ(ني|وني|ونا)|كلمني|تواصلوا معي|اتصلوا علي|(ضيف|أضف|اضف|ضيفو|حط|احفظ)(ي|وا|و)?\s*(لي\s*)?(ال)?طلب(ي|نا)?(?![\p{L}])|(خبر|علم|عطو|اعطو|أعطو)(ني|وني|ونا|نا)(\s*خبر)?\s*(لو|إذا|اذا|أول ما|اول ما|لما|يوم|متى ما)[^\n؟?]{0,25}(نزل|ينزل|توفر|يتوفر|طلع|يطلع|حصل|يجي|جا(كم)?(?![\p{L}])|صار|جديد)|register(?!ed| a company| my company| the contract)|add my request|save my request|let me know when|(let me know|tell me|inform me|message me) (if|when|once|as soon as) (you (get|have|find)|something|anything|one|any|there'?s)|notify me|contact me|keep me posted)/iu;
 /** "Your request is registered / we will register it". */
+/** The line of our last message that offered to register their search, if it did. */
+const OFFERED_SAVE = /(?:تبا|تبي|تبغى|تبغي|تحب|حاب|تريد|إذا|اذا|لو|تأكد لي|أتأكد|خبرني|قول لي|want|would you like|shall|if you|just say)[^\n]{0,80}(?:سج[ّ]?ل|[أان]بل[ّ]?غ|register|notify you|let you know)|(?:سج[ّ]?ل|register)[^\n]{0,60}(?:طلبك|رقمك|your)[^\n]{0,90}[؟?]/iu;
+const SAYS_YES = /^[\s،,.!]*(?:انزين|زين|طيب|أوكي|اوكي|اوك|تمام|خلاص)?[\s،,.!]*(?:[إأاآ]ي(?:و[هاة]?|ه)?|هيه|[أا]يوا|نعم|[أا]كيد|يب|يلا|موافق|بالتأكيد|زين|تمام|طيب|اوكي|أوكي|اوك|ياليت|يا ليت|يا ريت|ياريت|yes|yeah|yep|yup|ok|okay|sure|please|go ahead|aywa|eywa|ee|na3am|(?:[أا]با|[أا]بي|[أا]بغى|[أا]بغي|[أا]ريد|[أا]باه|[أا]باها|[أا]بيه|[أا]بيها|[أا]ريده|[أا]ريدها|سجل|سجله|سجلني|سجلها)(?=[\s.!،,]*$))(?![\p{L}])/iu;
+/** They say yes to our offer to register their search ("ايو", "انزين أباه"): that is their agreement, asked for once. */
+export function agreesToSave(ask: string, ourLast: string): string | null {
+  const offer = ourLast.split("\n").find((x) => OFFERED_SAVE.test(x)), t = ask.trim();
+  if (!offer || /[؟?]/.test(t) || t.length > 120 || !SAYS_YES.test(t) || /^اي\s+(شي|شق|فيل|واحد|وحد|عقار|مكان|منطق|سعر|محل)/.test(t) || /(شكر|مشكور|تسلم|thank|(?<![\p{L}])(لا|مو|مب|ما|بعدين|مو لازم|no|not|don'?t|later)(?![\p{L}]))/iu.test(t)) return null;
+  return offer;
+}
 const CLAIMS_SAVED = /(سأقوم بتسجيل|بقوم بتسجيل|راح أسجل|بسجل طلبك|بسجّل طلبك|سجلت طلبك|سجّلت طلبك|تم تسجيل|راح نسجل|بنسجل|سنسجل|نسجل طلبك|سجلنا طلبك|طلبك مسجل|(سأضيف|بضيف|راح أضيف|سوف أضيف|أضفت|ضفت|سأحفظ|حفظت)\s*(لك\s*)?طلبك|(سأخبرك|بخبرك|سأبلغك|ببلغك|راح أخبرك|راح أبلغك|بتابع لك|سأتابع)[^.\n؟?]{0,30}(يتوفر|توفر|ينزل|نزل)|(I'll|I will|we'll|we will) (let you know|notify you|tell you|message you)[^.\n?]{0,30}(available|comes up|listed)|added your request|registered your request|saved your request|I've (registered|saved)|we'll (register|save) your)/i;
 /** The model talking about the system's nudges instead of to the customer. */
 const META_TALK = /(tool results?|from the (property )?tools?|the tools? (says?|returned|gave)|نتائج الأداة|نتيجة الأداة|حسب الأداة|حسب النظام|in the system results|thank you for your patience|شكرًا لصبرك|شكرا لصبرك|apologi[sz]e for the confusion|apologies for the confusion|sorry for the confusion|^\s*(الزبون|العميل)\s+(طلب|يريد|يبغى|يبي|يسأل)|^\s*the customer (wants|asked|is asking|requested)|صور لعرضها|أصحح الرد|اصحح الرد|تصحيح الرد|الرد المصحح|ألتزم بالمعلومات|التزم بالمعلومات|حسب التعليمات|\(system\)|corrected (reply|response)|I'll correct (my|the) (reply|response)|sticking to the (data|information)|as instructed|apologi[sz]e for the (oversight|confusion|error|mistake)|sorry for the (oversight|confusion|error|mistake)|corrected (comparison|list|version|details)|verified details|(don't|do not) have access to|ما عندي صلاحية|نعتذر عن الخطأ|أعتذر عن الخطأ|اعتذر عن الخطأ|آسف على الالتباس|اسف على الالتباس|عفوًا على الخطأ)/i;
@@ -1479,7 +1488,7 @@ export const SELLER = /(عندي|لدي|عندنا)\s+(?:قطع[ةه]\s+)?(شق[
 /** The customer asks to view a place. */
 /** "ما اريد المعاينة", "غيرت رايي": they no longer want the viewing (never a reason to list new times). */
 const NO_VIEWING = /((?<![\p{L}])(ما|مو|لا|مش|ماني|مب)\s*(عاد\s*)?(ا?أ?بي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|احتاج|أحتاج|محتاج|ودي|نبا|نبي|نبغى)[^\n؟?،,]{0,12}(معاين|زيار|موعد|الحجز)|(?<![\p{L}])(بدون|بلا)\s*(معاين|زيار)|غي[ّ]?رت\s*(راي|رأي|فكر)|(ما|مو)\s*(بقدر|أقدر|اقدر|بجي|راح اجي|راح أجي)[^\n؟?]{0,15}(أجي|اجي|الموعد|المعاين|$)|(don'?t|do not|no longer|not) (want|need|going to come|interested in)[^\n?]{0,20}(viewing|visit|appointment)|changed my mind|can'?t (come|make it))/iu;
-const VIEWING_WORDS = /(معاين|زيار|موعد|(ابا|ابي|أبي|أبا|ابغى|أبغى|اريد|أريد|ودي)\s+(اشوف|أشوف|اطالع|أطالع)(?!\s*(ال|لي\s+)?(صور|فيديو))|\b(viewing|visit|see it|see the(?!\s+(photo|pic|image|video))|view the(?!\s+(photo|pic|image|video))|appointment)\b)/i;
+const VIEWING_WORDS = /(معاين|زيار|موعد|(?<![\p{L}])[أان]زور(?![\p{L}]{4})|(ابا|ابي|أبي|أبا|ابغى|أبغى|اريد|أريد|ودي)\s+(اشوف|أشوف|اطالع|أطالع)(?!\s*(ال|لي\s+)?(صور|فيديو))|\b(viewing|visit|see it|see the(?!\s+(photo|pic|image|video))|view the(?!\s+(photo|pic|image|video))|appointment)\b)/iu;
 /** "Are family visits allowed?" is a question about living there, not a wish to see the place. */
 const VISITORS = /(مسموح|مسموحة|ممنوع|يسمح|تسمح|عادي)[^\n؟?]{0,25}(زيار|يزور|تزور|ضيوف)|(زيار[ةه]|يزور\S*|تزور\S*)\s+(ال|لل)?([أا]هل|ضيوف|عايل[ةه]|عائل[ةه]|عوايل|صديق|ربع|[أا]قارب|[أا]م|[أا]ب)(?![\p{L}])|\bvisitors?\b|\bguests?\b|(family|friends?|parents|relatives|mother|father|brother|sister)('s)? visits?|visits?[^\n?]{0,20}(allowed|permitted)|\b(family|friends?|parents|mother|father|brother|sister|boyfriend|girlfriend)\b[^\n?]{0,12}\bvisit (me|her|him|us|there)\b/iu;
 const VIEWING_ASK = { test: (t: string) => VIEWING_WORDS.test(t) && !(VISITORS.test(t) && !/(معاين|موعد|viewing|appointment)/iu.test(t)) };
@@ -2291,9 +2300,13 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   };
   const saveFromChat = async (said: string) => {
     const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "Apartment"], [/فيل[اه]|فلل|villa/i, "Villa"], [/محل|shop/i, "Shop"], [/غرف[ةه]|room/i, "Room"], [/ارض|أرض|land/i, "Land"], [/مكتب|office/i, "Office"]];
-    return await runTool("save_request", { purpose: /(شراء|اشتري|أشتري|للبيع|buy)/i.test(said) ? "Buy" : "Rent", property_type: kinds.find(([re]) => re.test(said))?.[1] ?? "Other",
-      customer_agreed: true, notes: said.slice(0, 500), budget_max: Number(LATIN(said).match(/(\d{2,7})\s*(ريال|ر\.ع|OMR|rial)/i)?.[1]) || undefined }, ctx).catch(() => null) as { ok?: boolean } | null;
+    const places = areasNamed(said, await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas).where(eq(areas.active, true))).slice(0, 4).map((a) => a.id);
+    return await runTool("save_request", { ...(places.length ? { area_ids: places } : {}), purpose: /(شراء|اشتري|أشتري|للبيع|buy|for sale)/i.test(said) ? "Buy" : "Rent", property_type: kinds.find(([re]) => re.test(said))?.[1] ?? "Other",
+      customer_agreed: true, notes: said.slice(0, 500), budget_max: Number(LATIN(said).match(/(\d{2,7})\s*(ريال|ر\.ع|OMR|rial)/i)?.[1]) || undefined }, ctx).catch(() => null) as { ok?: boolean; request_number?: string } | null;
   };
+  /** What we offered to register, with what they said before when the offer itself doesn't name it. */
+  const offeredSearch = () => { const o = ctx.agreedSave ?? "", before = turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" ");
+    return /(شق|فيل|فلل|محل|غرف|[أا]رض|مكتب|flat|apartment|villa|shop|room|land|office)/i.test(o) && /(إيجار|ايجار|بيع|شراء|rent|sale|buy)/i.test(o) ? o : `${o} ${before}`; };
   // Messages that came in while the last answer was being written sit before that answer in time; the AI reads them
   // after it, as what the customer said next.
   const pending = done !== null ? rows.filter((m) => m.direction === "in" && m.id > done) : [];
@@ -2433,10 +2446,11 @@ Never guess why something went wrong (nobody answered, someone did not come): sa
 Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
 Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool or a DISTANCES line gave the distance and it is under about 5 km; else give the distance alone.
 Address the customer in the masculine/neutral form (تبا، قول لي) unless they say they are a woman; never switch to feminine forms on your own.
-Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby"; "walking distance" only for a place marked walkable there. Give a map link only where exactLocation is a link.
+Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby"; "walking distance" only for a place marked walkable there. Give a map link only where exactLocation is a link. Where it is not and they say the page shows a location: that pin is only the middle of the area (the page says "approximate"), not the property; tell them not to go by it.
 
 WHAT OUR WEBSITE ANSWERS (the same for you, in your own words, when they ask):
-${[...siteFaq.find.slice(0, 2), ...siteFaq.projects].map((f) => `- ${f.q} ${f.a}`).join("\n")}${plans.length ? `
+${[...siteFaq.find.slice(0, 2), ...siteFaq.projects].map((f) => `- ${f.q} ${f.a}`).join("\n")}
+- ${lang === "ar" ? "خطوات الشراء (كما في صفحة العقار المعروض للبيع):" : "Steps to buy (as on the page of a property for sale):"} ${getDictionary(lang).site.prop2.buyTerms.join("، ")}${plans.length ? `
 
 MARKETING PACKAGES for owners who want AQAR to market their property (mention only if they ask; use only this; never discuss our costs or how a price is made up):
 ${plansText(plans, lang, siteUrl)}` : ""}`;
@@ -2514,6 +2528,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   const chatFacts = history.filter((m) => m.direction === "in" || isTeam(m) || (NAMES_TIMES.test(m.body) && VIEWING_TALK.test(m.body))).map((m) => m.body).join("\n");
 
   const ourLast = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
+  // (Their yes may stand one message before the latest: "ايو", then "and I want to see the villa".)
+  if (v2) ctx.agreedSave = [...pending.map((m) => m.body), lastIn.body].map((x) => agreesToSave(x, ourLast)).find((x): x is string => !!x);
   // "No, cancel it": their viewing is cancelled here, as their own page lets them; the team is told. Several: which one?
   /** Really cancels these viewings of theirs, and tells the team. */
   const dropViewings = async (which: number[]) => {
@@ -2664,7 +2680,10 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const fit = (placed.length ? placed : catalog.list).filter((l) => !kinds.length || kinds.some((k) => typeIs(l.type, k)));
       return placed.length || kinds.length ? (fit.length === 1 ? String(fit[0].code) : null) : ctx.chatFocus && catalog.list.some((l) => String(l.code).toUpperCase() === ctx.chatFocus) ? ctx.chatFocus : null;
     })();
-    const ready = seeOne ? [{ name: "viewing_times", asked: { code: seeOne }, out: await runTool("viewing_times", { code: seeOne }, ctx).catch(() => null) }].filter((x) => Array.isArray((x.out as { times?: unknown })?.times)) : [];
+    const ready: { name: string; asked: Record<string, unknown>; out: unknown }[] = seeOne ? [{ name: "viewing_times", asked: { code: seeOne }, out: await runTool("viewing_times", { code: seeOne }, ctx).catch(() => null) }].filter((x) => Array.isArray((x.out as { times?: unknown })?.times)) : [];
+    // They said yes to being registered: done now, not asked again.
+    const saved = ctx.agreedSave ? await saveFromChat(offeredSearch()) : null;
+    if (saved?.ok) ready.push({ name: "save_request", asked: { search: offeredSearch().slice(0, 300) }, out: saved });
     const bookedSay = () => (ctx.bookedAt ? new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(ctx.bookedAt) : "");
     const done = await sourcedReply({ lang, ready, rules: sys, listings: catalog.list as unknown as Listing[], complete: !catalog.more, texts: catalog.texts, nearby: nearbyText,
       guide: [context, ...catalogText.split("\n").filter((x) => !x.startsWith('{"code"')), notForText, leftOutText].filter((x) => x.trim()).join("\n"),
@@ -2684,8 +2703,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         ...(ctx.wantsPhotos && !SHOOT.test(ctx.lastAsk ?? "") && !ctx.photos.length && !ctx.used?.includes("send_photos") && !/(أي|اي|ايش|which)[^\n]{0,30}(واحد|وحد[ةه]|من[هك]م|من[هك]ن|عقار|يهمك|تهمك|يناسبك|one|property|listing)/i.test(t) ? ["they asked for photos: call send_photos for the listing they mean (or ask which one)"] : []),
         ...(!ctx.photos.length && PROMISES_PHOTOS.test(t) && !/([؟?]|قول لي|خبرني|tell me|let me know)/i.test(t) && !SHOOT.test(ctx.lastAsk ?? "") ? ["it speaks of photos, but none were sent"] : []),
         // (The one they name by its place is named back, as what it is.)
-        ...wrongPurpose(lines.flatMap((l) => l.s).join(" ")).filter((c) => { const l = catalog.list.find((x) => x.code === c); return ![l?.area, ...(l?.areaNames ?? [])].some((n) => !!n && latest.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())); }).slice(0, 2).map((c) => `they want ${wishes(asked.slice(-3).join(" ")).rent ? "to rent" : "to buy"}: ${c} is not for that, leave it out`),
+        ...wrongPurpose(lines.flatMap((l) => l.s).join(" ")).filter((c) => { const l = catalog.list.find((x) => x.code === c); return ![l?.area, ...(l?.areaNames ?? [])].some((n) => !!n && asked.slice(-3).join("\n").toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())); }).slice(0, 2).map((c) => `they want ${wishes(asked.slice(-3).join(" ")).rent ? "to rent" : "to buy"}: ${c} is not for that, leave it out`),
         ...(ctx.booked && ctx.bookedAt && !t.includes(bookedSay()) && !lines.some((l) => /BOOKED/.test(`${l.t} ${l.s.join(" ")}`)) ? ["the viewing was booked in this turn: tell them the day and hour with {BOOKED}"] : []),
+        ...(saved?.ok && !lines.some((l) => /REQUEST|request_number/.test(`${l.t} ${l.s.join(" ")}`) || (l.k === "done" && CLAIMS_SAVED.test(l.t))) ? ["they agreed and their search IS registered now [REQUEST]: tell them so in one line (kind done), don't ask again"] : []),
         ...[wrongLanguage(t)].filter((x): x is string => !!x),
         ...again(t).slice(0, 1).map((u) => `they already have ${u} and did not ask for it again: leave it out, and don't repeat that offer`),
         ...(!ctx.booked && !ctx.photos.length && repeatsReply(t, turns.map((x) => ({ role: x.role, content: String(x.content ?? "") }))) ? ["this repeats a reply they already have: answer only what is new in their latest message, in a line or two, and take the next step instead of listing the same again"] : []),
@@ -3406,6 +3426,15 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       : `I can't confirm it from here; the team confirms the time with you. Fill in the request at this link; I've told the team and they'll contact you here:\n${form}`;
   }
   // The customer asked to be registered / told later, and the model never called save_request: register it now.
+  if (v2 && text && !ctx.handedOver && ctx.agreedSave && !ctx.saved) {
+    const r = await saveFromChat(offeredSearch());
+    if (r?.ok) {
+      (ctx.guard ??= []).push(`agreed to be registered, saved in code ← ${text.slice(0, 120)}`);
+      const say = lang === "ar" ? "تم، سجلت طلبك عندنا، ونبلغك هني أول ما يتوفر شي يناسبك إن شاء الله." : "Done, your request is registered; we'll tell you here as soon as something fits.";
+      // (Something else in their latest message: that answer stays, under it.)
+      text = agreesToSave(lastIn.body, ourLast) ? say : `${say}\n\n${text}`;
+    }
+  }
   if (v2 && text && !ctx.handedOver && REGISTER_ASK.test(ctx.lastAsk ?? "") && !ctx.saved && !VIEWING_ASK.test(ctx.lastAsk ?? "")) {
     const said = turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" ");
     const r = await saveFromChat(said);
