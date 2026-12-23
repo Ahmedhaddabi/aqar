@@ -465,6 +465,11 @@ export const LAB_SUITE: LabScenario[] = [
     expect: (r) => [...need(/AQ-1001/.test(reply(r, 0)), "did not show the flat"), ...need(/AQ-1002/.test(reply(r, 1)), "did not show the shop")] },
   { id: "nt-video", group: "asked", messages: ["فيلا بوشر عندكم فيديو لها؟"], watch: "the Instagram links on its page; never 'no video'",
     expect: (r) => need(/instagram\.com\/(reel|p)\//.test(lastR(r)), "did not give the video links we have") },
+  // Read in the free chats of the same night.
+  { id: "nt-sunday", group: "asked", messages: ["ابا غرفة لاختي طالبة", "متى نقدر نشوفها", "الاحد العصر"], watch: "Sunday afternoon's free times (or one booked), never the day asked again",
+    expect: (r) => [...need(/الأحد/.test(lastR(r)) && /[٣-٦3-6]:[٠-٩0-9]{2}/.test(lastR(r)), "did not give Sunday afternoon's times"), ...need(!/(أي|اي) يوم/.test(lastR(r)), "asked for the day they just gave")] },
+  { id: "nt-too-dear", group: "asked", messages: ["عندكم فيلا للايجار", "لا الايجار غالي علينا"], watch: "a cheaper property of ours with its price, honestly a flat; no invented discount",
+    expect: (r) => [...need(/AQ-1001|200/.test(reply(r, 1)), "did not offer the cheaper flat"), ...need(!/(خصم|تخفيض)/.test(reply(r, 1)), "spoke of a discount")] },
   // The same evening, the admin's side.
   { id: "a3-teach-flats", group: "admin2", messages: ["الي يسألك عن الشقق ترسل له الشقق"], watch: "kept as a rule, in one go, nothing added", expect: (r) => need(input(r, "add_instruction").some((x) => /شق/.test(String(x.text ?? "")) && !/غرف/.test(String(x.text ?? ""))), "the rule was not saved as said") },
   { id: "a3-teach-both", group: "admin2", messages: ["الي يسألك عن شقق للإيجار تعرض له الشقق و الغرف المتوفرة في الموقع"], watch: "kept as a rule with flats and rooms", expect: (r) => need(input(r, "add_instruction").some((x) => /شق/.test(String(x.text ?? "")) && /غرف/.test(String(x.text ?? ""))), "the rule was not saved") },

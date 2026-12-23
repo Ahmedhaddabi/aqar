@@ -2151,6 +2151,10 @@ try {
     await sourcedChat(ph2, `ابا اشوف ${tag}-A2`, [() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), J({ t: `هذي أوقات فاضية لـ ${tag}-A2: {V1.1} أو {V1.2}، أي وقت يناسبك؟`, k: "fact", s: ["V1.1", "V1.2", `${tag}-A2.what`] })]);
     const four = await sourcedChat(ph2, `${d4} الساعة 4`, [() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A2`, time: at4, customer_agreed: true } }] }), J({ t: "تم، حجزت لك {BOOKED}", k: "done", s: ["BOOKED"] })]);
     check("'Monday at 4' is four in the afternoon", (await visits(four.contactId))[0]?.dueAt?.toISOString() === at4, JSON.stringify([four, at4]));
+    const ph3 = phone();
+    await sourcedChat(ph3, `ابا اشوف ${tag}-A2`, [() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), J({ t: `هذي أوقات فاضية لـ ${tag}-A2: {V1.1} أو {V1.2}، أي وقت يناسبك؟`, k: "fact", s: ["V1.1", "V1.2", `${tag}-A2.what`] })]);
+    const noon = await sourcedChat(ph3, `${d4} العصر`, [J({ t: "أكيد، الفاضي {V1.1}، أحجزه لك؟", k: "fact", s: ["V1.1"] })]);
+    check("sourced: 'Sunday afternoon' under our times: that afternoon's times are there at once", noon.t.includes(d4) && !/[{}]/.test(noon.t) && /[٣-٥3-5]:/.test(noon.t), JSON.stringify([noon, d4]));
     const mind = await sourcedChat(ph2, "لا خلاص غيرت رايي ما اريد المعاينة", [() => ({ tools: [{ name: "cancel_viewing", input: { viewing: "B1" } }] }), J({ t: "تم، لغيت لك المعاينة", k: "done", s: ["X1"] })]);
     check("sourced: 'I changed my mind, I don't want the viewing' cancels it", (await visits(mind.contactId)).every((x) => x.done) && /لغيت/.test(mind.t), JSON.stringify(mind));
     const eng = await sourcedChat(phone(), "Looking for a flat to rent, how much is it?", [J({ t: "هلا والله، حياك الله، عندنا شقة", k: "talk" }), J({ t: `Hello, the flat is {${one}.price}`, k: "fact", s: [`${one}.price`] })]);

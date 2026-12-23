@@ -159,6 +159,7 @@ A property they name that is for sale only when they speak of rent (or the rever
 A property that is only for some people (its "who" line) is named with that condition the first time you offer it, and is not offered at all to someone who told you they are not of them (the women's room to a man or a family, the families' flat to a bachelor): say plainly that it isn't for them, and offer to register their wish.
 An advert they saw somewhere else: you can't see it, so never say it is ours, or another one. Name what we have that fits and ask if that is the one.
 A shoot, a drone or a marketing order is not a wish for a property: the team fixes it. Pass it on at once ("team") and give our form's link; never save_request, and never ask them to say "register".
+The price is too high for them, or "what is the solution?": name a cheaper property we really have for the same purpose, with its price, and say honestly what is different (a flat instead of a villa) and for whom it is; nothing cheaper: say so. Then offer once to register their wish. Never only ask for their budget again.
 They ask to change a rule of ours (a shorter lease, no cheques): the first line is the rule itself ("لا، أقل مدة سنة كاملة"), then that it is our approved policy.
 They only ask to be registered: do it and say in one or two lines that it is done and for what (kind, area, budget). No properties again.
 Angry, or calling us names: stay kind, never ask why they say so; show what we really have.
@@ -256,7 +257,7 @@ const NO_SERVICE = new RegExp(`(?<![\\p{L}])[وف]?(?:ما شي|ماشي|ما ع
 /** What a home has or is like, in both languages: said of a property only when its own data has the word ("it is a shared room" was in none). */
 const FEATURES: RegExp[] = [/مشترك|\bshared\b/iu, /خصوصي[ةه]|\bprivacy\b/iu, /هاد(?:ي|ئ)|هدوء|\b(?:quiet|calm|peaceful)\b/iu, /[إا]طلال|تطل(?![\p{L}])|\b(?:sea|mountain|city) views?\b/iu, /بناء جديد|بناي[ةه] جديد|جديد[ةه] البناء|\b(?:brand[- ]new|newly built)\b/iu,
   /مشمس|\b(?:sunny|bright)\b/iu, /بلكون|شرف[ةه]|\bbalcon/iu, /حديق|\bgardens?\b/iu, /مسبح|برك[ةه]|بركة|\bpool\b/iu, /مصعد|لفت(?![\p{L}])|\b(?:lift|elevator)\b/iu, /مواقف|موقف|كراج|\b(?:parking|garage)\b/iu, /(?<![\p{L}])(?:ال)?جيم(?![\p{L}])|نادي رياضي|\bgym\b/iu,
-  /تكييف|مكيف|\bair[- ]condition|\bA\/?C\b/iu, /مخزن|مخازن|مستودع|\bstor(?:e ?room|age)/iu, /غرف[ةه] (?:خادم|عامل|سائق)|\b(?:maid|driver)'?s? room/iu, /ماستر|\bmaster\b/iu, /مجلس|\bmajlis\b/iu, /حراس[ةه]|حارس|كاميرات|\b(?:guard|cameras?)\b/iu];
+  /تكييف|مكيف|\bair[- ]condition|\bA\/?C\b/iu, /مخزن|مخازن|مستودع|\bstor(?:e ?room|age)/iu, /غرف[ةه] (?:خادم|عامل|سائق)|\b(?:maid|driver)'?s? room/iu, /ماستر|\bmaster\b/iu, /مجلس|\bmajlis\b/iu, /حراس[ةه]|حارس|كاميرات|\b(?:guard|cameras?)\b/iu, /عزباء|عزباوات|\bsingle (?:wom[ae]n|lad(?:y|ies)|girls?|females?)\b/iu];
 /** "300 m² of land" where its source calls the 300 built-up: each size keeps the name its source gives it. */
 const LAND = /[أا]رض|قطع[ةه]|\b(?:land|plot)\b/iu, BUILT = /بناء|مبني|\bbuilt/iu;
 const wrongSize = (typed: string, own: Source[]) => {

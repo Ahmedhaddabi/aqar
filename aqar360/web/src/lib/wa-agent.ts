@@ -2752,7 +2752,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const fit = (placed.length ? placed : catalog.list).filter((l) => !kinds.length || kinds.some((k) => typeIs(l.type, k)));
       return placed.length || kinds.length ? (fit.length === 1 ? String(fit[0].code) : null) : ctx.chatFocus && catalog.list.some((l) => String(l.code).toUpperCase() === ctx.chatFocus) ? ctx.chatFocus : null;
     })();
-    const can = (name: string) => functionsFor(s.mode)?.some((f) => f.function.name === name), seeOne = VIEWING_ASK.test(latest) && !mine.length && can("viewing_times") ? clearOne : null;
+    // ("Sunday afternoon", "the evening suits me better", right under the times we offered: the same property's times, for then.)
+    const thenBetter = /(?:\d|[٠-٩]){1,2}:(?:\d|[٠-٩]){2}/.test(ourLast) && latest.trim().split(/\s+/).length <= 8 && /(?<![\p{L}])(?:يوم\s+)?(?:ال|بال|لل|ب|ل)?(?:سبت|[أا]حد|[إا]ثنين|ثلاثاء?|[أا]ربعاء?|خميس|جمع[ةه]|بكر[ةه]|باكر|بكرا|صبح|صباح[اً]*|ظهر|عصر|مسا[ءً]*|مغرب|ليل|دوام)(?![\p{L}])|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:tomorrow|morning|noon|afternoon|evening)\b/iu.test(latest);
+    const can = (name: string) => functionsFor(s.mode)?.some((f) => f.function.name === name), seeOne = (VIEWING_ASK.test(latest) || thenBetter) && !mine.length && can("viewing_times") ? clearOne : null;
     // ...and so are the photos they ask for (one of a list, "the cheapest": the model works out which).
     const showOne = ctx.wantsPhotos && !SHOOT.test(latest) && can("send_photos") && !/(رقم|ثاني|ثالث|رابع|[أا]ول|[أا]رخص|[أا]غلى|[أا]كبر|كل|جميع|\d|[٠-٩]|first|second|third|cheapest|biggest|\ball\b|every|each)/i.test(latest) ? clearOne : null;
     const ready: { name: string; asked: Record<string, unknown>; out: unknown }[] = seeOne ? [{ name: "viewing_times", asked: { code: seeOne }, out: await runTool("viewing_times", { code: seeOne }, ctx).catch(() => null) }].filter((x) => Array.isArray((x.out as { times?: unknown })?.times)) : [];

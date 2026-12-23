@@ -108,6 +108,8 @@ const J = (...lines: Partial<Line>[]) => JSON.stringify({ lines });
 { const a = await reply("كم ايجار الشقة في الموالح؟", { write: [J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] }, { t: "والحي هادي", k: "fact", s: ["AQ-1.what"] })],
     read: [...Array(6).fill({ lines: [{ n: 2, ok: false, why: "nobody says quiet" }], missed: [] }), { lines: [], missed: [] }] });
   check("a loose remark nobody asked for just goes: no 'we asked the team'", !!a.out && /200/.test(a.out.text) && !/هادي|الفريق/.test(a.out.text) && !a.asked.length, a.out); }
+{ const a = await reply("كم ايجار الشقة في الموالح؟", { write: [J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] }, { t: "suits a single woman", k: "fact", s: ["AQ-1.what"] })] });
+  check("'for a single woman' is nobody's wording here", !!a.out && !/single woman/.test(a.out.text), a.out); }
 { const a = await reply("كم ايجار الشقة وقريبة من مدرسة؟", { write: [J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] }, { t: "وقريبة من مدرسة", k: "fact", s: ["AQ-1.what"], topic: "المدارس القريبة" })],
     read: [...Array(6).fill({ lines: [{ n: 1, ok: true }, { n: 2, ok: false, why: "no school in its sources" }], missed: [], wrong_subject: false }), { lines: [], missed: ["schools near it"] }] });
   check("a claim that never finds a source is left out, the customer is told and the team asked", !!a.out && !/قريبة من مدرسة/.test(a.out.text) && /200/.test(a.out.text) && /سألت الفريق/.test(a.out.text) && a.asked.length === 1 && a.asked[0].property_code === "AQ-1", [a.out, a.asked]); }
