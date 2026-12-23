@@ -2968,8 +2968,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     && !/(دوام|ساعات العمل|office hours|working hours)/i.test(String(messages[0]?.content ?? ""))) {
     if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500),
       summary: "العميل يسأل عن دوام المكتب / زيارة المكتب؛ مو موجود في معلوماتنا (أُرسل تلقائيًا)." }, ctx).catch(() => null);
-    text = lang === "ar" ? `مواعيد دوام المكتب سألت عنها الفريق وبيردون عليك هني.\nوإذا تبا تشوف عقار معين، قول لي أي واحد وأعطيك المواعيد الفاضية للمعاينة. كل عقاراتنا هني: ${siteUrl}`
-      : `I've asked the team about our office hours; they'll reply here.\nIf you'd like to see a property, tell me which one and I'll give you the free viewing times. All our listings: ${siteUrl}`;
+    const whereQ = /(وين|فين|موقع|عنوان|where|address|location)/i.test(ctx.lastAsk ?? "");
+    text = lang === "ar" ? `${whereQ ? "موقع" : "مواعيد دوام"} المكتب سألت عنها الفريق وبيردون عليك هني.\nوإذا تبا تشوف عقار معين، قول لي أي واحد وأعطيك المواعيد الفاضية للمعاينة. كل عقاراتنا هني: ${siteUrl}`
+      : `I've asked the team ${whereQ ? "where our office is" : "about our office hours"}; they'll reply here.\nIf you'd like to see a property, tell me which one and I'll give you the free viewing times. All our listings: ${siteUrl}`;
   }
   // "Is the area safe / quiet / good for families?": an opinion we have no data for. No verdict from the model; the team answers.
   const AREA_Q = /(امان|أمان|آمن[ةه]?|امن[ةه]?(?![\p{L}])|safe|crime|هادي[ةه]|هادئ[ةه]?|quiet|زحم[ةه]|traffic|ناس المنطق|الجيران|neighbo)/iu;

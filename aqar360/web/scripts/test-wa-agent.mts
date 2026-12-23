@@ -1690,6 +1690,8 @@ try {
     const none = await chat([bare], "كنسل الموعد", [() => ({ text: "تمام، ألغيته." })]);
     check("'cancel the viewing' with none booked: said so, nobody is called", /ما في موعد محجوز/.test(none.t) && none.status === "sent", JSON.stringify({ t: none.t, s: none.status }));
     check("'المحل تجاري … لـمطعم' reads right", omaniWords("المحل تجاري في الخوض ما يصلح لـمطعم") === "المحل التجاري في الخوض ما يصلح لمطعم");
+    const off = await chat([], "وين مكتبكم", [() => ({ text: "المكتب في الخوير." })]);
+    check("'where is your office?' is not answered with office hours", /موقع المكتب/.test(off.t) && !/دوام|الخوير/.test(off.t), off.t);
     const form = `${siteUrl}/ar/market-my-property`;
     const ownr = linkOnce(`الفريق يدرس العقار ويعطيك تصور واضح. إذا تحب، عبّي النموذج ويتواصلون معك:\n${form}`, "كم تضمنون لي تنباع؟", [`عبّي النموذج:\n${form}`]);
     check("the form link left out the second time leaves no hanging colon", !ownr.includes(form) && !/:\s*$/.test(ownr), ownr);
