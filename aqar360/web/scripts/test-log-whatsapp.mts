@@ -181,6 +181,8 @@ try {
   {
     const actx = { contactId: cust } as never;
     const one = await runAdminTool("our_listings", { code: C }, actx) as { count: number; listings: { about?: string; photos: number }[] };
+    const every = await runAdminTool("our_listings", {}, actx) as { all_rents_together_a_month?: number; listings: { rent: number | null }[]; more?: number };
+    check("admin listings: the rents added up", every.listings.length < 2 || !!every.more || every.all_rents_together_a_month === Math.round(every.listings.reduce((t, x) => t + (x.rent ?? 0), 0) * 1000) / 1000, every.all_rents_together_a_month);
     const links = await Promise.all(["en", "ar", undefined].map((lang) => runAdminTool("our_listings", { code: C }, { contactId: cust, lang } as never))) as { listings: { link: string }[] }[];
     check("admin listings: links in the admin's language, Arabic by default", /\/en\/properties\//.test(links[0].listings[0].link) && links.slice(1).every((x) => /\/ar\/properties\//.test(x.listings[0].link)), links.map((x) => x.listings[0].link));
     const talks = await runAdminTool("customer_chats", { customer: "Salim", chats: 5 }, actx) as { customers: number; chats: unknown[]; questions?: { id: number; state: string }[] };

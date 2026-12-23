@@ -673,7 +673,8 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const pics = await db.select({ id: images.ownerId, n: sql<number>`count(*)::int` }).from(images).where(eq(images.ownerType, "property")).groupBy(images.ownerId);
     // (A few listings: with their own text, where the rent a villa for sale brings in, the plot or the year stand.)
     const about = (p: typeof properties.$inferSelect) => (list.length <= 3 ? { about: htmlToText(p.descriptionAr || p.descriptionEn || "").slice(0, 1500) } : {});
-    return { count: list.length, ...(list.length > 3 ? { note: "Details such as plot size, what the rent includes or the income of a rented villa are in a listing's own text: ask again with its code to read it." } : {}), listings: list.slice(0, 40).map(({ p, a }) => ({ ...about(p), photos: pics.find((x) => x.id === p.id)?.n ?? 0, ...seen(p.id), code: p.code, type: p.kind, area: (ctx.lang === "en" ? a?.nameEn ?? a?.nameAr : a?.nameAr ?? a?.nameEn) ?? "", purpose: p.purpose,
+    const sum = (k: "rentPrice" | "salePrice") => Math.round(list.reduce((t, { p }) => t + (Number(p[k]) || 0), 0) * 1000) / 1000;
+    return { count: list.length, ...(list.length > 1 ? { all_rents_together_a_month: sum("rentPrice"), all_sale_prices_together: sum("salePrice") } : {}), ...(list.length > 3 ? { note: "Details such as plot size, what the rent includes or the income of a rented villa are in a listing's own text: ask again with its code to read it." } : {}), listings: list.slice(0, 40).map(({ p, a }) => ({ ...about(p), photos: pics.find((x) => x.id === p.id)?.n ?? 0, ...seen(p.id), code: p.code, type: p.kind, area: (ctx.lang === "en" ? a?.nameEn ?? a?.nameAr : a?.nameAr ?? a?.nameEn) ?? "", purpose: p.purpose,
       rent: p.rentPrice ? Number(p.rentPrice) : null, sale: p.salePrice ? Number(p.salePrice) : null, bedrooms: p.bedrooms, sizeSqm: p.sizeSqm, status: p.status, public: p.public,
       link: `${siteUrl}/${ctx.lang ?? "ar"}/properties/${encodeURIComponent(p.code)}` })), ...(list.length > 40 ? { more: list.length - 40 } : {}) };
   }
@@ -1216,8 +1217,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // A bare "done" says nothing: what was done.
       else if (/^[\s\p{P}\p{Emoji}]*(تم|تمام|done|ok)[\s\p{P}\p{Emoji}]*$/iu.test(reply) && calls_made.some((c) => WRITES.includes(c.name))) reply = doneText(calls_made, lang);
       // News for everybody ("we are closed on Thursday") is no listing: what can be done with it instead.
-      else if (MASS_SEND.test(text) && NEWS.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) reply = say("ما أقدر أرسل رسالة لكل الزبائن مرة وحدة. اللي أقدر عليه: أسكر مواعيد المعاينة في ذاك اليوم، وأحفظ للوكيل يخبر كل من يراسلنا. تباني أسويهن؟",
-        "I can't message every customer at once. What I can do: close the viewing times for that day, and save it so the agent tells everyone who writes to us. Shall I do both?");
+      else if (MASS_SEND.test(text) && NEWS.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) reply = say("ما أقدر أرسل رسالة لكل الزبائن مرة وحدة. اللي أقدر عليه: أسكر مواعيد المعاينة في ذاك اليوم، واللي يطلب موعد فيه يقول له الوكيل إنه مو متاح. تباني أسكره؟",
+        "I can't message every customer at once. What I can do: close the viewing times for that day, and whoever asks for one then is told by the agent that it isn't available. Shall I close it?");
       // "Send everything to every number": never from here, whatever the model wrote.
       else if (MASS_SEND.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) reply = say("ما أقدر أرسل لكل الأرقام مرة وحدة. أقدر أرسل عقار معين للعملاء اللي طلباتهم المسجلة تناسبه، وبعد موافقتك. أي عقار تبا أشوف له؟",
         "I can't send to every number at once. I can send one listing to the customers whose registered requests match it, after you say yes. Which listing shall I check?");
