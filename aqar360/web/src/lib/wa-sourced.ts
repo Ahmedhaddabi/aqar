@@ -253,6 +253,8 @@ const wrongSize = (typed: string, own: Source[]) => {
   }
   return null;
 };
+/** "Photos aren't sent as photos": how management wants it done, told to the customer. */
+const OUR_WAY = /(?<![\p{L}])(?:ما|لا)\s+(?:ن|ت|ي|ب|أ|ا)[\p{L}]*\s+(?:لك\s+)?(?:ال)?(?:صور[\p{L}]*\s+|فيديو[\p{L}]*\s+)?ك\s?(?:صور|صورة|ملفات?)(?![\p{L}])|\b(?:can'?t|cannot|don'?t|do not|aren'?t|not)\s+(?:be\s+)?(?:send|sent)\b[^.\n]{0,25}\bas (?:images?|pictures?|photos?|files?)\b/iu;
 const DENIED = /(?<![\p{L}])(?:ما|مو|مب|غير|بدون|لا|ليس|بلا)(?![\p{L}])|\b(?:not?|without|none)\b|n't/iu;
 /** "Yes, it can be fitted": there is none now, so it is no yes. */
 const YES_LATER = /^\s*(?:[^\n،,]{0,40}[،,]\s*(?:and\s+)?)?(?:نعم|[أا]يو[اه]|إيوا|[أا]كيد|yes)(?![\p{L}])[^\n]*(?:يمكن\s+(?:تركيب|إضافة|اضافة)|(?:can|could) be (?:added|installed|fitted))/iu;
@@ -274,6 +276,7 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (l.k !== "unknown" && l.k !== "team" && USUAL.test(typed) && !/[؟?]/.test(typed) && !own.some((s) => USUAL.test(s.text) || s.id === "YOU")) return "says what is usual or happens sometimes, and no source says that: it is a guess, leave it out";
   const none = l.k === "unknown" || l.k === "team" || /[؟?]/.test(typed) ? null : NO_SERVICE.exec(typed), service = none && (none[1] ?? none[2]).replace(/^[أا]/, "").slice(0, 4).toLowerCase();
   if (service && !own.some((s) => `${s.text} ${s.value ?? ""}`.toLowerCase().includes(service))) return "says we have none of it, but no source speaks of it: \"not mentioned\" is not \"no\"; make it \"unknown\" with its topic if they asked, else leave it out";
+  if (OUR_WAY.test(typed)) return "tells them how we do things inside (photos not sent as images): just give the page with the photos, warmly";
   const claim = l.k === "unknown" || l.k === "team" ? null : unbackedService(typed, own.map((s) => `${s.text} ${s.value ?? ""}`).join("\n"), "en");
   if (claim) return `speaks of ${claim}, and no source does, whatever an earlier message of ours said: make it "unknown" with its topic if they asked, else leave it out`;
   const size = wrongSize(typed, own);
