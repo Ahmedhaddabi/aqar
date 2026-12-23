@@ -1880,6 +1880,11 @@ try {
     const noMore = await customerSays(`+9689000${String(3100 + k - 1)}`, "غيرت رايي ما اريد المعاينة");
     const noMoreO = await agentReply(noMore.contactId, noMore.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "المواعيد يوم السبت ٣ م." })]) });
     check("'changed my mind, no viewing' still tells the team", /ما عاد تبا/.test(noMoreO.text ?? ""), JSON.stringify({ t: noMoreO.text, g: noMoreO.guard }));
+    // "No, that's it, cancel it": cancelled at once, no model needed, and only once.
+    const cx = await customerSays(`+9689000${String(3100 + k - 1)}`, "لا خلاص الغي الموعد");
+    const cxo = await agentReply(cx.contactId, cx.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "بسأل الفريق." })]) });
+    const left = (await mine(mv.id)).filter((x) => !x.done);
+    check("'cancel it' cancels the viewing they have and says which", left.length === 0 && /لغيت لك معاينة/.test(cxo.text ?? "") && !!cxo.guard?.includes("viewing cancelled in code"), JSON.stringify({ t: cxo.text, n: left.length, g: cxo.guard }));
     await db.delete(activities).where(and(eq(activities.contactId, mv.id), eq(activities.type, "viewing")));
     // A checked, correct answer stands: a keyword in the question never puts a price in its place.
     const okFc = () => ({ text: '{"unsupported":[],"answers":true}' });

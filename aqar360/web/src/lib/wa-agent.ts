@@ -34,7 +34,7 @@ import { repeatsReply } from "./wa-agent-repeat";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer } from "./wa-agent-truth";
 import { plansText, publicPlans } from "./plans";
 import { masculine, fixWeekdays, htmlToText, askedNotChecked, omaniWords } from "./text";
-import { bookForChat, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
+import { bookForChat, cancelOnline, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
 import { adminPhones, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, type WaAdmin, parseAdmins, waReady, windowOpen } from "./whatsapp";
 
 // ---- Settings -------------------------------------------------------------------------------------------------------
@@ -447,6 +447,26 @@ export function viewingWish(ask: string, /** the viewing they have: "Monday, sam
     return (rel < 0 || d.toISOString().slice(0, 10) === day0) && (!wd || d.getUTCDay() === wd[1]) && (!pm || h >= from) && (!am || h < 12) && (hr < 0 || h === hr || (after && h > hr));
   };
   return { night, rel, wd, pm, am, hr, fits, any: rel >= 0 || !!wd || pm || am || hr >= 0 };
+}
+
+/**
+ * "لا خلاص الغيه", "cancel my viewing": which of their viewings they call off. null = this is no such order (a question about
+ * the rules, "don't cancel", a request or a package, or another day instead: that moves it).
+ */
+export function cancelsViewing(ask: string, lastOurs: string, own: { code: string; at: Date }[]): number[] | null {
+  const t = LATIN(ask);
+  if (!own.length || !/(?<![\p{L}])(و|ب|ف)?([اأإ]?لغ(ي|و|وا|اء)|[تني]لغ(ي|و|وا|ون)|كنسل|[تني]كنسل|اكنسل|أكنسل)(ه|ها|وه|وها|وا|و|ي|يه|يها|لي)?(?![\p{L}])|\bcancel\b/iu.test(t)) return null;
+  if (/(?<![\p{L}])(لا|ما|مو|مش)\s+((ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|ودي|نبا|نريد)\s+)?([اأنتي]?لغ|[اأنتي]?كنسل)|\b(don'?t|do not|never|not)\s+(want to\s+|going to\s+)?cancel/iu.test(t)) return null;
+  if (/(?<![\p{L}])(اذا|إذا|لو|كيف|ليش|ليه|منو|مين|متى|رسوم|غرام[ةه]|سياس[ةه]|شروط|لاحق|بعدين)(?![\p{L}])|\b(if|in case|how|why|who|when|fees?|charges?|policy|penalty|later)\b/iu.test(t)) return null;
+  const VIEW = /(موعد|مواعيد|معاين|زيار|حجز|viewing|visit|appointment|booking)/i;
+  if (!VIEW.test(t) && (/(طلب|باق|حمل[ةه]|عقد|تسجيل|اعلان|إعلان|request|package|contract|campaign|registration|order|listing)/i.test(t) || !VIEW.test(lastOurs))) return null;
+  // Another day or hour with it: "cancel Sunday and make it Monday" moves it; "cancel Sunday's" names the one.
+  const day = (d: Date) => new Date(d.getTime() + 4 * 3_600_000).getUTCDay();
+  const w = viewingWish(t);
+  if (/(بدال|بدل|مكان|instead|rather|احجز|أحجز|[اأ]نقل|خل(ها|يها|يه)|\bmove\b|\bmake it\b|\bbook (me|another|a|it)\b|موعد (ثاني|غير|جديد)|يوم ثاني)/i.test(t)) return null;
+  const all = own.map((_, i) => i);
+  if (w.any) { const those = all.filter((i) => w.fits({ time: own[i].at.toISOString() }) && (!w.wd || day(own[i].at) === w.wd[1])); return those.length ? those : own.length === 1 ? null : all; }
+  return all;
 }
 
 export async function runTool(name: string, input: Record<string, unknown>, ctx: Ctx): Promise<unknown> {
@@ -2285,6 +2305,17 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     // "Something near my work in Al Azaiba", "how far is it?": every listing's distance from the places they name, worked out here.
     const spoken = (ctx.theySaid ?? []).join("\n").toLowerCase();
     const named = [...landmarksNamed(spoken), ...areasNamed(spoken, await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas))].slice(0, 2);
+    // "How far is the shop from the flat?": between two of our own listings, from their map points.
+    const askNow = ctx.lastAsk ?? "";
+    if (/(مساف|بعيد|قريب|[يت]بعد|distance|\bfar\b|\bclose\b|\bnear\b)/i.test(askNow)) {
+      const two = catalog.list.filter((l) => askNow.toUpperCase().includes(String(l.code).toUpperCase())
+        || Object.entries(KIND_ASK).some(([k, ws]) => typeIs(l.type, k) && catalog.list.filter((x) => typeIs(x.type, k)).length === 1 && ws.some((w) => new RegExp(`(^|[^\\p{L}])(وال|ال|لل|بال)?${w}(?![\\p{L}])`, "iu").test(askNow))));
+      if (two.length === 2) {
+        const at = await db.select({ code: properties.code, lat: properties.lat, lng: properties.lng }).from(properties).where(inArray(properties.code, two.map((l) => String(l.code)))).catch(() => []);
+        if (at.length === 2 && at.every((p) => p.lat != null && p.lng != null)) { const m = metres(at[0].lat!, at[0].lng!, at[1].lat!, at[1].lng!);
+          nearbyText += `${nearbyText ? "\n" : ""}DISTANCE between ${at[0].code} and ${at[1].code}: ${JSON.stringify(m < 1000 ? { distanceM: r0(m) } : { distanceKm: Math.round(m / 100) / 10 })} in a straight line (this IS known: answer with it, never ask the team for it)`; }
+      }
+    }
     if (named.length) {
       const all = await db.select({ code: properties.code, lat: properties.lat, lng: properties.lng, exact: properties.showExactLocation, areaId: properties.areaId, aLat: areas.lat, aLng: areas.lng })
         .from(properties).leftJoin(areas, eq(properties.areaId, areas.id)).where(and(...listed())).limit(30);
@@ -2330,6 +2361,27 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   const chatFacts = history.filter((m) => m.direction === "in" || isTeam(m) || (NAMES_TIMES.test(m.body) && VIEWING_TALK.test(m.body))).map((m) => m.body).join("\n");
 
   const ourLast = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
+  // "No, cancel it": their viewing is cancelled here, as their own page lets them; the team is told. Several: which one?
+  const off = v2 && !WANTS_HUMAN.test(ctx.lastAsk ?? "") ? cancelsViewing(ctx.lastAsk ?? "", ourLast, ctx.own) : null;
+  if (off) {
+    const named = (v: { code: string; say: string }) => { const l = catalog.list.find((x) => x.code === v.code), kind = String(l?.type ?? "").toLowerCase();
+      return lang === "ar" ? `${l ? `ال${KIND_AR[kind] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : v.code}، ${v.say}` : `the ${l ? `${kind}${l.area ? ` in ${l.area}` : ""}` : v.code}, ${v.say}`; };
+    const every = /(?<![\p{L}])(كلهم|كلها|الكل|جميع|الاثنين كلهم|الثنتين)(?![\p{L}])|\b(all|both)\b/iu.test(ctx.lastAsk ?? "");
+    if (off.length > 1 && !every) return finish(lang === "ar" ? `أي موعد تبا تلغي؟\n${off.map((i, k) => `${k + 1}. ${named(ctx.own![i])}`).join("\n")}` : `Which viewing would you like to cancel?\n${off.map((i, k) => `${k + 1}. ${named(ctx.own![i])}`).join("\n")}`);
+    const gone: typeof ctx.own = [];
+    for (const i of off) if (ctx.own[i].id && await cancelOnline(contactId, ctx.own[i].id!, { quiet: true })) gone.push(ctx.own[i]);
+    if (gone.length) {
+      (ctx.used ??= []).push("cancel_viewing");
+      (ctx.guard ??= []).push("viewing cancelled in code");
+      for (const v of gone) {
+        await tellStaff(ctx, "viewing_cancelled", `${contact.name}: ${v.code} · ${v.say}`, `viewing_cancelled:${v.id}`);
+        await tellAdmin(ctx.dryRun, `❌ إلغاء معاينة\n${contact.name} (${contact.phone})\nالعقار: ${v.code}\nالموعد كان: ${v.say}`);
+      }
+      ctx.own = ctx.own.filter((v) => !gone.includes(v));
+      return finish(lang === "ar" ? `تم، لغيت لك معاينة ${gone.map(named).join("، ومعاينة ")} 👍\nومتى ما حبيت موعد ثاني أو تشوف شي غيره، قول لي.`
+        : `Done, I've cancelled your viewing of ${gone.map(named).join(", and of ")} 👍\nIf you'd like another time or want to see something else, just tell me.`);
+    }
+  }
   if ((plans.length || orders.length) && !WANTS_HUMAN.test(ctx.lastAsk ?? "")) {
     const askPlans = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
     let reply = await availabilityReply(ctx.lastAsk ?? "", ourLast, orders, lang, !!deps.dryRun);

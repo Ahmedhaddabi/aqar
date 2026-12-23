@@ -3,7 +3,7 @@ import { askedNotChecked, fixWeekdays, masculine, omaniWords } from "@/lib/text"
 import { CLOCK_RULE, ONE_LISTING, listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
+import { cancelsViewing, KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -56,6 +56,13 @@ check("a link sent before is not sent again, and 'here' points to it", /من ا�
 {
   const req = { tools: '{"looking":1,"requests":[{"number":"REQ-2026-00002","wants":"Villa (Rent)","budget_max":"900.000","bedrooms_from":2}]}', said: "who is looking for a villa", customer: "", rules: "" };
   check("a customer's request for at least 2 bedrooms is data, 3 is not", !madeUpFact("One customer wants a villa with at least 2 bedrooms, up to 900 OMR.", req) && /rooms 3/.test(madeUpFact("One customer wants a villa with at least 3 bedrooms.", req) ?? ""));
+}
+{
+  const one = [{ code: "AQ-1", at: new Date("2026-12-28T06:00:00Z") }], two = [...one, { code: "AQ-2", at: new Date("2026-12-29T06:00:00Z") }], ours = "تم، غيرت لك موعد المعاينة إلى يوم الاثنين";
+  const on = (t: string, own = one, last = ours) => JSON.stringify(cancelsViewing(t, last, own));
+  check("cancel: said plainly in many ways", ["لا خلاص الغيه", "الغي الموعد", "ابا الغي المعاينة", "كنسل الموعد", "ممكن تلغون الموعد؟", "ابي الغيه", "cancel it", "please cancel my viewing", "I want to cancel the appointment"].every((t) => on(t) === "[0]"), ["لا خلاص الغيه", "الغي الموعد", "ابا الغي المعاينة", "كنسل الموعد", "ممكن تلغون الموعد؟", "ابي الغيه", "cancel it", "please cancel my viewing", "I want to cancel the appointment"].map((t) => on(t)));
+  check("cancel: not an order", ["لا تلغي الموعد", "don't cancel my viewing", "اذا بغيت الغي الموعد كيف؟", "is there a fee to cancel the viewing", "ليش لغيتوا الموعد", "الغي طلبي", "cancel my package", "الغي الاحد وخليها الاثنين", "cancel Monday and book me Tuesday", "لغة العقد عربي؟", "تمام"].every((t) => on(t) === "null"), ["لا تلغي الموعد", "don't cancel my viewing", "اذا بغيت الغي الموعد كيف؟", "is there a fee to cancel the viewing", "ليش لغيتوا الموعد", "الغي طلبي", "cancel my package", "الغي الاحد وخليها الاثنين", "cancel Monday and book me Tuesday", "لغة العقد عربي؟", "تمام"].map((t) => on(t)));
+  check("cancel: two viewings, the day picks one; none booked, or another subject, is nothing", on("الغي موعد الثلاثاء", two) === "[1]" && on("الغي الموعد", two) === "[0,1]" && on("الغي الموعد", []) === "null" && on("الغيه", one, "الباقة الأساسية فيها فيديو وصور") === "null", [on("الغي موعد الثلاثاء", two), on("الغي الموعد", two), on("الغيه", one, "الباقة الأساسية فيها فيديو وصور")]);
 }
 check("'after Asr' is three or later, 'after 4' four or later", !viewingWish("ايش احسن يوم بعد العصر").fits(at("2026-12-26T13:00")) && viewingWish("بعد العصر").fits(at("2026-12-26T16:00")) && viewingWish("بعد الساعة 4").fits(at("2026-12-26T17:00")) && !viewingWish("بعد الساعة 4").fits(at("2026-12-26T15:00")) && viewingWish("tomorrow afternoon").pm);
 check("'Sunday morning' and '5pm'", am.fits(at("2026-12-27T09:00")) && !am.fits(at("2026-12-27T14:00")) && viewingWish("at 5pm").hr === 17 && !viewingWish("ابا أشوفها").any);
