@@ -1405,7 +1405,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       }
       // (Asked for in words but never tried as a rule: the same plain answer, not "nothing confirmed about that".)
       if ((invented || last?.bad.size) && announcesDeal(text) && /(الوكيل|للعملاء|العملاء|قول|agent|customers|tell|say)/i.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) dealRefused = true;
-      if (dealRefused && !calls_made.some((c) => c.name === "add_instruction")) reply = say("ما أقدر أحفظ هالقاعدة: الوكيل ما يقول عن خصم أو عرض مو موجود في الإعلانات، لأنه بيكون كلام غير صحيح. إذا في خصم فعلًا، غيّر سعر العقار نفسه (مثلًا: «غير سعر AQ-1001 إلى 180») ويطلع للعملاء بالسعر الجديد. ما انحفظ شي.",
+      if (dealRefused && !calls_made.some((c) => ["add_instruction", "save_answer"].includes(c.name))) reply = say("ما أقدر أحفظ هالقاعدة: الوكيل ما يقول عن خصم أو عرض مو موجود في الإعلانات، لأنه بيكون كلام غير صحيح. إذا في خصم فعلًا، غيّر سعر العقار نفسه (مثلًا: «غير سعر AQ-1001 إلى 180») ويطلع للعملاء بالسعر الجديد. ما انحفظ شي.",
         "I can't save that rule: the agent never mentions a discount the listings don't have. If there really is one, change the listing's own price (e.g. \"change the price of AQ-1001 to 180\") and customers get the new price. Nothing was saved.");
       // One language for every customer: a fixed rule, whatever the model wrote about it.
       else if (LANG_RULE.test(text) && !/([اأ]كتب|[اأ]?عطني|سو[ّ]?ي?\s+لي|[اأإ]علان|كابشن|ترجم|\bwrite\b|caption|advert|translate)/i.test(text) && !ASKS.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) reply = say("هذي ما تتغير: الوكيل يرد على كل عميل بلغته، العربي بالعربي والإنجليزي بالإنجليزي. ما تغير شي.",
@@ -1456,7 +1456,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       const fromAdmin = ansWords.length ? ansWords.filter((w) => words(text).includes(w)).length / ansWords.length : 1;
       // A rule may not make the agent announce a discount, offer or percentage the listings don't have (the admin
       // changes the listing price for that). "Don't mention discounts" is fine.
-      const fakeDeal = call.function.name === "add_instruction" && announcesDeal(text);
+      const fakeDeal = (call.function.name === "add_instruction" || (call.function.name === "save_answer" && /(الوكيل|للعملاء|العملاء|للزباين|\bagent\b|customers)/i.test(text))) && announcesDeal(text);
       // A rule forcing one language on every customer ("يرد بالانجليزي بس"): the agent always answers in the customer's language.
       const langRule = call.function.name === "add_instruction" && (LANG_RULE.test(text) || LANG_RULE.test(String(input.text ?? "")));
       // A write the admin's message didn't ask for ("ايه ارسل" → also created a listing, removed a rule…) is refused.

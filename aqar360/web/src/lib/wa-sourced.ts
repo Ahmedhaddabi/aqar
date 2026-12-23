@@ -89,6 +89,7 @@ export function listingSources(l: Listing, text: string, lang: "ar" | "en"): Sou
   const map = String(l.exactLocation ?? "");
   put("map", /^https?:/.test(map) ? "exact spot: shared, the link is the value" : "exact spot: not shared, only the area. The pin on its page is the middle of the area (approximate), NOT the property: never say the property is there. The team sends the exact place once a viewing is booked", /^https?:/.test(map) ? map : undefined);
   if (l.link) put("link", "its page on our website", String(l.link));
+  ((l.videosAndPosts as string[]) ?? []).forEach((u, i) => put(`post${i + 1}`, `${/\/(?:reel|tv|shorts)\/|youtu/.test(u) ? "a video of it" : "an Instagram post about it (photos or a video)"}, also shown on its page; for whoever asks for a video of it`, u));
   const lines = [...new Set((text || String(l.about ?? "")).split(/\n| • /).map((x) => x.replace(/\s+/g, " ").trim()).filter((x) => /[\p{L}\d]/u.test(x)))].slice(0, 80);
   lines.forEach((x, i) => put(`t${i + 1}`, `its text says: ${x}`));
   ((l.teamAnswers as { question: string; answer: string }[]) ?? []).forEach((a, i) => put(`a${i + 1}`, `our team answered "${a.question}": ${a.answer}`));
@@ -291,7 +292,6 @@ For each line decide "ok":
 - A line of kind "team" (passed on to the team) is true; the system passes it on.
 - A line of kind "unknown" (not mentioned, the team was asked) is false only when the PROPERTY'S FULL DATA or OUR RULES below do answer that very point. (How and when the team is asked is not your concern: the system does it.)
 Then "missed": the parts of the customer's LATEST MESSAGE that the message leaves without an answer, each in a few words. Saying it isn't mentioned and the team was asked is an answer; so is one short question that is needed first. Nothing they did not ask belongs here. An empty list when all is dealt with.
-When MANAGEMENT'S RULES are given: a rule that clearly fits the latest message and that the message goes against (told to ask something first, and it shows listings instead) belongs in "missed" as "rule not followed: <what to do>". A rule that does not fit this message, or asks for what the customer already said, is not missed; nor is one about tone or greeting.
 Then "wrong_subject": true when the message talks about another property or an older question than the one the customer means now.
 Lines marked "(checked)" are only there to be read with the others: don't judge them.
 JSON only, as short as this: {"ok":[1,3],"bad":[{"n":2,"why":"<up to 12 words>"}],"missed":[],"wrong_subject":false}. Every line you judge stands in "ok" or in "bad".`;
@@ -315,7 +315,7 @@ async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<Source
   const body = lines.map((l, i) => !l.t.trim() ? "" : only && !only.has(i) ? `[${i + 1}] (checked) ${filled(l, by)}` : `[${i + 1}] (${l.k}) ${filled(l, by)}\n${[...sourcesOf(l, by), ...((NOTHING.test(l.t) || COUNTS.test(l.t)) && !l.s.includes("ALL") && by.has("ALL") ? [by.get("ALL")!] : [])].map((s) => `    · ${s.code ? `${s.code}: ` : ""}${s.text}${s.value ? ` = ${s.value}` : ""}`).join("\n") || "    · (no source)"}${l.calc ? `\n    · worked out: ${l.calc} = ${sum(l.calc)}` : ""}`).filter(Boolean).join("\n");
   const data = unknown ? `\n\nPROPERTY'S FULL DATA:\n${[...by.values()].filter((s) => s.code && codes.includes(s.code)).map((s) => `${s.code}: ${s.text}`).join("\n").slice(0, 14_000)}\n\nOUR RULES:\n${input.rules.slice(0, 14_000)}` : "";
   const chat = input.turns.slice(-7).map((t) => `${t.role === "user" ? "Customer" : "We"}: ${t.content.slice(0, 700)}`).join("\n");
-  const read = () => deps.ask({ model: deps.model, messages: [{ role: "system", content: CHECK }, { role: "user", content: `CHAT:\n${chat}\n\nLATEST MESSAGE: ${input.latest}${input.taught?.length ? `\n\nMANAGEMENT'S RULES:\n${input.taught.map((r) => `- ${r}`).join("\n")}` : ""}${data}\n\nMESSAGE LINES:\n${body}` }], max_tokens: 1_200, temperature: 0,
+  const read = () => deps.ask({ model: deps.model, messages: [{ role: "system", content: CHECK }, { role: "user", content: `CHAT:\n${chat}\n\nLATEST MESSAGE: ${input.latest}${data}\n\nMESSAGE LINES:\n${body}` }], max_tokens: 1_200, temperature: 0,
     reasoning: { enabled: false }, response_format: { type: "json_object" }, provider: { require_parameters: false } });
   for (let n = 0; n < 2; n++) {
     const res = await Promise.race([quicker(read, 2_500, read).catch(() => undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), 10_000))]);
@@ -328,6 +328,30 @@ async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<Source
   return null;
 }
 
+const RULES_CHECK = `A real-estate company's management wrote rules for how its WhatsApp assistant answers customers. You get the rules, the chat, the reply about to be sent and all we know about the properties in it.
+For each rule ask: does it clearly apply to the customer's LATEST message? If so, does the reply do what it says? Report only rules that clearly apply and are clearly not followed.
+- "Ask X first": the reply is that question; not reported when the customer already told X.
+- "All the details in one message": the reply about the property holds every fact of its data a customer would want (price, rooms or size, furnishing, what is included or not, contract and payment, for whom, place). Not for a reply that offers several properties at once, for one narrow question ("how much is it?"), or when the chat gave those details already.
+- "Send the videos (or another link) with it": the links are in the reply, if the data has them and the chat has not had them yet.
+- How it should look (points, emoji, one thing per line): judge the reply as it stands, and only when it describes a property.
+- Kindness, tone, greeting, language, and what to do with photos: never reported.
+- A rule that needs something the data doesn't have: not reported.
+JSON only: {"broken":[{"rule":<number>,"do":"<what to add or change, up to 40 words, naming the facts or links left out>"}]}, with an empty list when all is well.`;
+/** What management taught, held against the reply on its own: beside the reading of the facts it was often overlooked. */
+async function rulesBroken(lines: Line[], by: Map<string, Source>, input: Pick<SourcedInput, "turns" | "latest" | "taught">, deps: Pick<SourcedDeps, "ask" | "model">): Promise<string[]> {
+  const rules = (input.taught ?? []).filter((r) => !MANNERS.test(r) || TELLS_WHAT.test(r));
+  if (!rules.length) return [];
+  const codes = [...new Set(lines.flatMap((l) => sourcesOf(l, by).map((s) => s.code)).filter((c): c is string => !!c))].slice(0, 6);
+  const chat = input.turns.slice(-7).map((t) => `${t.role === "user" ? "Customer" : "We"}: ${t.content.slice(0, 900)}`).join("\n");
+  const data = codes.map((c) => [...by.values()].filter((s) => s.code === c && !s.quiet).map((s) => `${c}: ${s.text}${s.value ? ` = ${s.value}` : ""}`).join("\n").slice(0, 5_000)).join("\n").slice(0, 12_000);
+  const res = await Promise.race([deps.ask({ model: deps.model, messages: [{ role: "system", content: RULES_CHECK }, { role: "user", content: `RULES:\n${rules.map((r, i) => `${i + 1}. ${r}`).join("\n")}\n\nCHAT:\n${chat}\n\nLATEST MESSAGE: ${input.latest}\n\nWHAT WE KNOW:\n${data || "(no property in the reply)"}\n\nREPLY:\n${lines.map((l) => filled(l, by)).join("\n")}` }], max_tokens: 400, temperature: 0,
+    reasoning: { enabled: false }, response_format: { type: "json_object" }, provider: { require_parameters: false } }).catch(() => undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), 5_000))]);
+  const broken = parse(res?.choices?.[0]?.message?.content ?? "")?.broken;
+  return (Array.isArray(broken) ? broken as { rule?: unknown; do?: unknown }[] : []).filter((x) => rules[Number(x?.rule) - 1]).slice(0, 3).map((x) => `management's rule "${rules[Number(x.rule) - 1].slice(0, 160)}" is not followed: ${String(x.do ?? "").slice(0, 300)}`);
+}
+/** Rules on kindness, greeting and language are not checked: they colour every reply. */
+const MANNERS = /لطيف|لطف|ودي[ةه]?|راقي|سلام|بالعربي|بالإنجليزي|بالانجليزي|هجومي|أدب|احترام|كصور|\b(?:kind|polite|friendly|greet|arabic|english)\b/iu;
+const TELLS_WHAT = /تفاصيل|فيديو[^\n]*(?:مع|أيض|ايض)|روابط[^\n]*(?:مع|أيض|ايض)|اسأله|اسأل|نقاط|يموجي|رتب|\b(?:details|ask them|points|emoji)\b/iu;
 /** Two properties are being talked about and the message gives viewing times without a word on which one they are for. */
 export function whichVisit(lines: Line[], by: Map<string, Source>, turns: { content: string }[]) {
   const text = lines.map((l) => filled(l, by)).join("\n"), talked = new Set(turns.slice(-5).flatMap((t) => [...t.content.matchAll(/\/properties\/([A-Za-z0-9-]+)/g)].map((m) => m[1].toUpperCase())));
@@ -354,11 +378,11 @@ export async function judge(lines: Line[], by: Map<string, Source>, okTools: Set
   if (!lines.some((l) => l.k === "unknown" || l.k === "team") && ![...okTools].some((id) => /^(ask_team|handover)/.test(by.get(id)?.text ?? ""))) lines.forEach((l, i) => { if (!bad.has(i) && TELLS_ASK.test(l.t) && !/[؟?]|(?<![\p{L}])(?:إذا|اذا|لو)(?![\p{L}])|\bif\b/iu.test(l.t)) bad.set(i, "says the team is asked, but nothing goes to them: make it \"unknown\" (or \"team\") with its topic if they must be asked, else leave it out"); });
   // ...nor is it said that somebody will write or call when nobody was told.
   if (by.has("ALL") && !lines.some((l) => l.k === "unknown" || l.k === "team") && !okTools.size) lines.forEach((l, i) => { if (!bad.has(i) && WILL_CONTACT.test(l.t) && !/[؟?]|(?<![\p{L}])(?:إذا|اذا|لو|لما)(?![\p{L}])|\b(?:if|when|once)\b/iu.test(l.t) && !sourcesOf(l, by).some((s) => WILL_CONTACT.test(s.text))) bad.set(i, "says somebody will write to them, but nobody was told: make it \"team\" with what the team should know (it is passed on for you)"); });
-  const v = await readBy(lines, by, input, deps, only), which = whichVisit(lines, by, input.turns);
-  if (!v) { guard.push("line check did not run"); return { bad, missed: which }; }
+  const [v, rules] = await Promise.all([readBy(lines, by, input, deps, only), rulesBroken(lines, by, input, deps)]), which = whichVisit(lines, by, input.turns);
+  if (!v) { guard.push("line check did not run"); return { bad, missed: [...which, ...rules] }; }
   const doubt = new Set([...v.bad.keys()].filter((i) => !bad.has(i)));
   if (doubt.size) { const again = await readBy(lines, by, input, deps, doubt); for (const i of doubt) if (!again || again.bad.has(i)) bad.set(i, again?.bad.get(i) ?? v.bad.get(i)!); }
-  return { bad, missed: [...v.missed, ...which, ...sameAgain(lines, by, input.turns, input.latest), ...(v.wrong ? ["they mean something else now: read their latest message again"] : [])] };
+  return { bad, missed: [...v.missed, ...which, ...rules, ...sameAgain(lines, by, input.turns, input.latest), ...(v.wrong ? ["they mean something else now: read their latest message again"] : [])] };
 }
 /** The lines after a repair ({"fix":[{"n":2,…}]}): line n written again, n + 0.5 a new line after it, an empty text takes it away. */
 export function fixLines(raw: string, base: Line[]): { lines: Line[]; changed: Set<number> } | null {

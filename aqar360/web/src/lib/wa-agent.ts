@@ -169,6 +169,7 @@ function summary(p: typeof properties.$inferSelect, a: typeof areas.$inferSelect
 /** Price per m²: two decimals for rents (3.17 OMR), whole rials for sales. */
 const ppsmRound = (v: number) => v < 100 ? Math.round(v * 100) / 100 : Math.round(v);
 
+const postLinks = (t: string | null) => [...new Set((t ?? "").match(/https?:\/\/[^\s,،]+/g) ?? [])].slice(0, 6);
 export async function catalogFor(lang: "ar" | "en", cap = 30, saved: SavedAnswer[] = []) {
   const rows = await db.select({ p: properties, a: areas, w: wilayats }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
     .leftJoin(wilayats, eq(areas.wilayatId, wilayats.id))
@@ -183,6 +184,8 @@ export async function catalogFor(lang: "ar" | "en", cap = 30, saved: SavedAnswer
       wilayat: w ? (lang === "ar" ? w.nameAr : w.nameEn) : null, wilayatNames: w ? [w.nameAr, w.nameEn] : [],
       photos: (counts.find((c) => c.id === p.id)?.n ?? 0) + (p.coverImage ? 1 : 0) > 0 ? "yes (send_photos)" : "none",
       exactLocation: p.lat != null && p.lng != null && p.showExactLocation ? `https://www.google.com/maps?q=${p.lat},${p.lng}` : "not shared: its page only shows a pin in the middle of the area, an approximate place and NOT where the property is (never say that pin is the property); the team sends the exact place once a viewing is booked",
+      // The Instagram posts and videos shown on its page.
+      ...(postLinks(p.mediaLinks).length ? { videosAndPosts: postLinks(p.mediaLinks) } : {}),
       // The listing's own text (who it is for, what the rent includes, contract terms), shortened.
       about: (() => {
         const t = (htmlToText((lang === "ar" ? p.descriptionAr || p.descriptionEn : p.descriptionEn || p.descriptionAr) ?? "")).trim()
