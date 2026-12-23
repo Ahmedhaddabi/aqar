@@ -1,9 +1,9 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
-import { noPetNames, plainNegation, askedNotChecked, fixWeekdays, masculine, omaniWords } from "@/lib/text";
+import { kindInWords, noPetNames, plainNegation, askedNotChecked, fixWeekdays, masculine, omaniWords } from "@/lib/text";
 import { CLOCK_RULE, ONE_LISTING, listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
-import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { strayLetters, dayLines, forAWoman, hourPicked, meantOf, asksIfBot, cancelsViewing, KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
+import { codesOf, addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
+import { strayLetters, saidMissing, OFFERS_REGISTER, dayLines, forAWoman, hourPicked, meantOf, asksIfBot, cancelsViewing, KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -83,6 +83,14 @@ check("'so I can see whether it has a balcony' claims no balcony", !madeUpFact("
 check("'the same day' is not today", viewingWish("ممكن اشوف الشقة والغرفة بنفس اليوم").rel === -1 && viewingWish("can I see both on the same day").rel === -1 && viewingWish("اليوم الثاني يناسبني").rel === -1 && viewingWish("ابا اشوفها اليوم").rel === 0 && viewingWish("today please").rel === 0);
 check("'the tenant usually has no commission' reads one way", plainNegation("المستأجر عادة ما يدفع عمولة") === "المستأجر في العادة ما عليه عمولة" && plainNegation("المستأجر يدفع أول شهر") === "المستأجر يدفع أول شهر");
 check("lines of a day and an hour are a list of times", dayLines("الساعة 4 فاضية في هالأيام:\n1. السبت، ٢٦ ديسمبر في ٤:٠٠ م\n2. الأحد، ٢٧ ديسمبر في ٤:٠٠ م\n\nأي يوم يناسبك؟") === 2 && dayLines("1. فيلا في بوشر\n2. السبت يوم مناسب") === 0);
+check("only an offer to register is one", OFFERS_REGISTER.test("تبا أسجل طلبك (شقة إيجار في الخوض) عشان نبلغك؟") && OFFERS_REGISTER.test("Would you like me to register your request?") && !OFFERS_REGISTER.test("Would you like to see the photos?") && !OFFERS_REGISTER.test("طلبك مسجل عندنا") && !OFFERS_REGISTER.test("تبا تشوف الصور؟"));
+check("a request number is no listing code", codesOf("طلبك REQ-2026-00045 على AQ-1001").join() === "AQ-1001");
+check("kinds in words", kindInWords("viewing of the Commercial in Al Khoudh") === "viewing of the commercial space in Al Khoudh" && kindInWords("The Villa for rent") === "The villa for rent" && kindInWords("the commercial space in") === "the commercial space in");
+{
+  const V = "• مساحة الأرض: 300 م² | مساحة البناء: 550 م² | 5 طوابق\n• غرفة غسيل مستقلة\n• بركة خاصة وحديقتان\n• مواقف خاصة مزودة بشتر\n• الكهرباء على المستأجر";
+  check("'floors not mentioned' while the listing says 5 floors", saidMissing("بس ما مذكور فيها غرفة خدامة، ولا مذكور عدد الطوابق. أتأكد لك من الفريق.", V).join().includes("5 طوابق"), saidMissing("بس ما مذكور فيها غرفة خدامة، ولا مذكور عدد الطوابق. أتأكد لك من الفريق.", V));
+  check("what really is missing stays missing", !saidMissing("ما مذكور فيها غرفة خدامة", V).length && !saidMissing("الإعلان ما يذكر عمق المسبح", V).length && !saidMissing("عدد المواقف ما مذكور", V).length && !saidMissing("فيها بركة خاصة، بس المصعد مو مذكور", V).length && !saidMissing("الإعلان ما يذكر قيمة الكهرباء", V).length, [saidMissing("عدد المواقف ما مذكور", V), saidMissing("فيها بركة خاصة، بس المصعد مو مذكور", V)]);
+}
 check("no حبيبي to a customer", noPetNames("ما فهمت قصدك بـ 4، حبيبي. تبا صور؟") === "ما فهمت قصدك بـ 4. تبا صور؟" && noPetNames("حبيبي، تفضل") === "تفضل" && noPetNames("محبي السباحة") === "محبي السباحة", noPetNames("ما فهمت قصدك بـ 4، حبيبي. تبا صور؟"));
 check("وبردوا عليك is said وبيردون عليك, ردوا عليك stays", omaniWords("سألت الفريق وبردوا عليك هنا") === "سألت الفريق وبيردون عليك هنا" && omaniWords("ردوا عليك أمس") === "ردوا عليك أمس", omaniWords("سألت الفريق وبردوا عليك هنا"));
 check("نجوف is said نشوف, تجويف and الجوف stay", omaniWords("ونجوف لك حل") === "ونشوف لك حل" && omaniWords("في الجوف تجويف") === "في الجوف تجويف", omaniWords("ونجوف لك حل"));

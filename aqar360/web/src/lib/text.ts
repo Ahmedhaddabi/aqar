@@ -82,6 +82,8 @@ export function masculine(text: string) {
   return text;
 }
 /** "I've checked with our team and will reply once I hear back": asked, not checked. */
+/** "your viewing of the Commercial in Al Khoudh": the kind of property as people say it. */
+export const kindInWords = (t: string) => t.replace(/\b(the) (Apartment|Villa|Shop|Room|Land|Office|Building|House|Townhouse|Studio|Warehouse|Farm|Commercial)(?= (?:in|for|at|is)\b)/gi, (_m, the: string, kind: string) => `${the} ${/commercial/i.test(kind) ? "commercial space" : kind.toLowerCase()}`);
 /** "المستأجر عادة ما يدفع عمولة" reads as "usually pays" too: say it plainly. */
 export const plainNegation = (t: string) => t.replace(/عاد[ةه]ً?\s+ما\s+يدفع(?![\p{L}])/gu, "في العادة ما عليه");
 /** No "حبيبي" to a customer. */

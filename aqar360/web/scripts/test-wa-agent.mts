@@ -769,6 +769,16 @@ try {
   check("nothing in the area: reply that skips the nearest listings is asked again to offer them", rnq.status === "sent" && rnq.text?.includes(`${tag}-A1`) === true, JSON.stringify(rnq));
   const sr = await runTool("save_request", { purpose: "Rent", property_type: "Apartment", notes: "rent or buy, Qurum", customer_agreed: true }, vctx) as { ok: boolean; request_number?: string; error?: string };
   check("save request: works without a budget or areas", sr.ok && !!sr.request_number, JSON.stringify(sr));
+  {
+    // A detail given after registering goes on the same request; another kind of property is another request, with a yes.
+    const c2 = { ...vctx, v2: true, saved: false, lastAsk: "ميزانيتي 300 في الخوض" } as typeof vctx;
+    const more = await runTool("save_request", { purpose: "Rent", property_type: "Apartment", budget_max: 300, area_ids: [khoudh.id], customer_agreed: false }, c2) as { ok: boolean; updated?: boolean; request_number?: string };
+    const [now] = await db.select().from(requestsT).where(eq(requestsT.number, sr.request_number!));
+    const villa = await runTool("save_request", { purpose: "Rent", property_type: "Villa", budget_max: 900, customer_agreed: true }, c2) as { ok: boolean };
+    const yes = await runTool("save_request", { purpose: "Rent", property_type: "Villa", budget_max: 900, customer_agreed: true }, { ...c2, lastAsk: "نعم سجل طلبي" } as typeof vctx) as { ok: boolean; request_number?: string };
+    check("a budget after registering updates the same request", more.ok && !!more.updated && more.request_number === sr.request_number && now.budgetMax === 300 && now.areaIds.includes(khoudh.id) && now.notes.includes("Qurum"), JSON.stringify({ more, now }));
+    check("another kind of property is a new request and needs a yes", !villa.ok && yes.ok && yes.request_number !== sr.request_number, JSON.stringify({ villa, yes }));
+  }
   const tr = splitTranscript("LANG: en\nاوكي جود اي لايك ات سو جيس ون مور كويستشن ار بيتس الاود");
   check("voice: English written in Arabic letters is spotted (asked again in Latin letters)", tr.lang === "en" && transliterated(tr.lang, tr.text)
     && !transliterated("ar", "شو عندكم في القرم") && !transliterated("en", "are pets allowed") && !transliterated("?", "اوكي جود"), JSON.stringify(tr));

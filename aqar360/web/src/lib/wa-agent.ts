@@ -24,6 +24,7 @@ import { fullAnswer, findAnswer, forCode, keepAnswer, type Learned, learnFrom, s
 import { brochureReply, dailyReport, readBrochure, reportDue, saveProjects } from "./radar";
 import { integrationConfig, openRouterAudioModels } from "./integrations";
 import { FORM_OPTIONS, submitForm } from "./intake";
+import { matchRequest } from "./matching";
 import { nearbyPlaces } from "./nearby";
 import { placeFor } from "./oman-places";
 import { notify } from "./notify";
@@ -33,7 +34,7 @@ import { aboutPlans, availabilityReply, declinesMarketing, justTalks, linkOnce, 
 import { repeatsReply } from "./wa-agent-repeat";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer } from "./wa-agent-truth";
 import { plansText, publicPlans } from "./plans";
-import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, omaniWords } from "./text";
+import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords } from "./text";
 import { bookForChat, cancelOnline, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
 import { adminPhones, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, type WaAdmin, parseAdmins, waReady, windowOpen } from "./whatsapp";
 
@@ -248,7 +249,7 @@ const TOOLS: ToolDef[] = [
   { name: "request_viewing", description: "Ask our team to arrange a viewing when no free time suits the customer (or booking is not available). The team confirms the time; never promise one yourself.",
     input_schema: { type: "object", additionalProperties: false, required: ["code", "preferred_time"], properties: {
       code: { type: "string" }, preferred_time: { type: "string", description: "when the customer prefers, in their words" } } } },
-  { name: "save_request", description: "Register the customer's search so our team follows up and tells them when something fits. Use it when they ask to be told when something becomes available (e.g. «سجل رقمي وبلغني»): that is their agreement. Send what you know; budget and areas are optional. If they are open to rent or buy, pick the main one and write both in notes. We already have their WhatsApp number.",
+  { name: "save_request", description: "Register the customer's search so our team follows up and tells them when something fits. Use it when they ask to be told when something becomes available (e.g. «سجل رقمي وبلغني»): that is their agreement. Send what you know; budget and areas are optional. Also call it when they add or change a detail (budget, area, bedrooms) of a search already registered in this chat. If they are open to rent or buy, pick the main one and write both in notes. We already have their WhatsApp number.",
     input_schema: { type: "object", additionalProperties: false, required: ["purpose", "property_type", "customer_agreed"], properties: {
       purpose: { type: "string", enum: [...S.purpose] }, property_type: { type: "string", enum: [...S.property_type] },
       area_ids: { type: "array", items: { type: "integer" } }, budget_max: { type: "number" }, bedrooms: { type: "integer" },
@@ -852,6 +853,19 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
   }
 
   if (name === "save_request") {
+    // They registered this search in the chat a little while ago and now say more ("my budget is 300, in Al Khoudh"): it
+    // goes on that request, without asking for their agreement again and without a second request.
+    const areaIds = ids(input.area_ids), wants = { budgetMax: num(input.budget_max), bedroomsMin: num(input.bedrooms), timing: typeof input.timing === "string" ? input.timing : undefined, notes: String(input.notes ?? "").trim() };
+    const [mine] = ctx.v2 ? await db.select().from(requests).where(and(eq(requests.contactId, ctx.contact.id), eq(requests.kind, "search"), eq(requests.sourcePage, "whatsapp_agent"),
+      inArray(requests.status, [...OPEN_STATUSES]), gte(requests.createdAt, new Date(Date.now() - 14 * 86_400_000)))).orderBy(desc(requests.id)).limit(1) : [];
+    if (mine && mine.subtype === input.purpose && (mine.propertyType === input.property_type || mine.propertyType === "Other")) {
+      const known = areaIds.length ? (await db.select({ id: areas.id }).from(areas).where(inArray(areas.id, areaIds))).map((a) => a.id) : [];
+      await db.update(requests).set({ propertyType: String(input.property_type), ...(known.length ? { areaIds: known } : {}), ...(wants.budgetMax ? { budgetMax: wants.budgetMax } : {}), ...(wants.bedroomsMin ? { bedroomsMin: wants.bedroomsMin } : {}),
+        ...(wants.timing ? { timing: wants.timing } : {}), ...(wants.notes && !mine.notes.includes(wants.notes) ? { notes: `${mine.notes}${mine.notes ? "\n" : ""}${wants.notes}`.slice(0, 2000) } : {}), updatedAt: new Date() }).where(eq(requests.id, mine.id));
+      await matchRequest(mine.id).catch((e) => console.error("matching failed:", (e as Error).message));
+      ctx.saved = true;
+      return { ok: true, updated: true, request_number: mine.number, note: "Their registered request now has these details. Tell them it is updated; do not offer to register it." };
+    }
     if (input.customer_agreed !== true) return { ok: false, error: "Ask the customer to agree to be contacted first." };
     // The customer's own words must say yes (or ask to be registered): a model's guess is not their agreement.
     if (ctx.v2 && !REGISTER_ASK.test(ctx.lastAsk ?? "") && !/(?<![\p{L}])(ايوه|إيوه|ايه|أيوه|نعم|اوكي|أوكي|تمام|زين|اكيد|أكيد|يب|اي|yes|yeah|yep|ok|okay|sure|please do)(?![\p{L}])/iu.test(ctx.lastAsk ?? "")) {
@@ -859,7 +873,7 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
     }
     const c = ctx.contact;
     const payload = { full_name: c.name, phone: c.phone, email: c.email ?? "", language: ctx.lang, source_channel: "WhatsApp", source_page: "whatsapp_agent",
-      notes: input.notes ?? "", idempotency_key: `wa:${c.id}:search:${muscatDay(new Date())}`, purpose: input.purpose, property_type: input.property_type,
+      notes: input.notes ?? "", idempotency_key: `wa:${c.id}:search:${muscatDay(new Date())}:${input.purpose}:${input.property_type}`, purpose: input.purpose, property_type: input.property_type,
       areas: ids(input.area_ids).map(String), budget_max: input.budget_max, bedrooms_min: input.bedrooms, timing: input.timing ?? "Not Urgent",
       preferred_channel: "WhatsApp", match_alerts: true };
     const result = await submitForm("search", payload, undefined, { viaChat: true });
@@ -929,7 +943,7 @@ export const DEFAULT_INSTRUCTIONS = `من نحن:
 
 الأسعار والتفاوض:
 - السعر من الإعلان بالريال العماني (الإيجار شهري). لا تذكر أن السعر قابل للتفاوض من نفسك. إذا طلب العميل تخفيضًا: اسأله عن السعر الذي يناسبه، ثم أرسله للفريق (ask_team) دون وعد بالقبول.
-- العمولة: المستأجر ليس عليه عمولة في العادة. عمولة المشتري تختلف حسب العقار؛ إذا سُئلت اسأل الفريق.
+- العمولة: المستأجر ليس عليه عمولة في العادة (قلها مباشرة لمن يسأل عن الإيجار، بلا سؤال الفريق). عمولة المشتري تختلف حسب العقار؛ إذا سُئلت عنها اسأل الفريق.
 - تملك الأجانب: لا تضمن الأهلية؛ اسأل الفريق.
 
 البحث والترشيح:
@@ -1322,6 +1336,8 @@ export function beforeQuestion(text: string, lines: string, intro: string) {
 export const KEEPS_TALKING = /[؟?]|(?<![\p{L}])(قول لي|خبرني|عطني|[اأ]نا (معك|هني|هنا|موجود))(?![\p{L}])|\b(tell me|let me know|i'?m here)\b/iu;
 const WANTS_HUMAN = /(ابي|أبي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|ودي|ممكن|خلني|كلمني|بغيت)\s*(اكلم|أكلم|احاكي|أحاكي|اتكلم مع|أتكلم مع|اتواصل مع|أتواصل مع)?\s*(مع\s+)?(موظف|شخص|انسان|إنسان|بشر|احد من الفريق|أحد من الفريق|مسؤول|المسؤول|المدير)(?![ةاه\p{L}])|\b(talk|speak|chat) (to|with) (a |an )?(human|person|agent|someone|staff|real)|\bhuman (agent|please)\b|^\s*(موظف|موظفة|المسؤول|المدير|شخص حقيقي|real person|human)\s*[؟?!.]*\s*$|(?<![\p{L}])(شخص حقيقي|real person)(?![\p{L}])/iu;
 /** An offer to register ("if you like, we can register your request"), not a claim that it is done. */
+/** "Shall I register your request?": only an offer to register, not any other question. */
+export const OFFERS_REGISTER = /(تبا(ني)?|تبي(ني)?|تبغى|تحب|حاب|تريد|إذا|اذا|لو)[^.؟?\n]{0,25}(?<![\p{L}])[أان]?سج[ّ]?ل[^.؟?\n]{0,8}(طلب|رقم)|(would you like|want me to|shall (I|we)|should (I|we)|if you('d)? like)[^.?\n]{0,40}(register|save|note)( down)? (your|the|this) (request|search)/iu;
 const OFFERS_SAVE = /((إذا|اذا|لو)\s*(تبا|تبي|تبغى|تبغي|حاب|تريد)|تبا\s*(أ|ا|ن)سجل|تبي\s*(أ|ا|ن)سجل|would you like|if you('d)? like|want me to|shall I)/i;
 /** The customer asks us to register their search / tell them later. */
 const REGISTER_ASK = /(?<![\p{L}])(و?سج[ّ]?ل(?![\p{L}]{0,3}\s*(ال)?(تجاري|عقاري|مدني|رقم))|سجلني|بل[ّ]?غ(ني|وني|ونا)|كلمني|تواصلوا معي|اتصلوا علي|(ضيف|أضف|اضف|ضيفو|حط|احفظ)(ي|وا|و)?\s*(لي\s*)?(ال)?طلب(ي|نا)?(?![\p{L}])|(خبر|علم|عطو|اعطو|أعطو)(ني|وني|ونا|نا)(\s*خبر)?\s*(لو|إذا|اذا|أول ما|اول ما|لما|يوم|متى ما)[^\n؟?]{0,25}(نزل|ينزل|توفر|يتوفر|طلع|يطلع|حصل|يجي|جا(كم)?(?![\p{L}])|صار|جديد)|register(?!ed| a company| my company| the contract)|add my request|save my request|let me know when|(let me know|tell me|inform me|message me) (if|when|once|as soon as) (you (get|have|find)|something|anything|one|any|there'?s)|notify me|contact me|keep me posted)/iu;
@@ -1919,6 +1935,26 @@ const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة
   [/تكييف|مكيف|(?<![a-z\d])a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
   [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/مطبخ|kitchen/i, /مطبخ|kitchen/i], [/مشترك|\bshared\b|\bsharing\b/i, /مشترك|shared|sharing|private (room|bath)|غرف[ةه] خاص|حمام خاص|دورة مياه خاص/i], [/بلكون|شرف[ةه]|balcony/i, /بلكون|شرف[ةه]|balcony/i], [/كهرب|electric/i, /كهرباء?(?!\p{L})|electricity|electric bill/iu], [/(?<!دور(?:ة|ات|تين|تي|ه) (?:ال)?)(?:مياه|الماء|الماي|water)/i, /(?<!دور(?:ة|ات|تين|تي|ه) (?:ال)?)(?:مياه|الماء|water)/i],
   [/كم عمر|عمر (ال)?(بنا|مبنى|المبنى|بيت|فيلا|فله|عمار|شق)|متى (انبن|بني|تبن)|how old|year built|when was it built|age of the/i, /عمر (ال)?(بنا|مبنى)|سنة البناء|بني عام|بناء جديد|جديد[ةه]? (البناء|بالكامل)|built in|year built|years? old|brand new|newly built|new build/i]];
+/** Plain facts of a listing, and the words for them in a reply and in a listing's text. */
+const TOLD_TOPICS: RegExp[] = [/(?<![\p{L}])(ال)?(طوابق|طابق|[أا]دوار|دورين)(?![\p{L}])|\b(floors?|storeys?|stories)\b/iu, /غسيل|laundry/i, /(غرف[ةه]\s*)ملابس|dressing/i, /شرف[ةه]|شرفات|بلكون|balcon/i, /مسبح|برك[ةه](?!\S)|\bpool/i, /حديق|garden/i, /مصعد|\blift\b|elevator/i,
+  /مواقف|موقف سيار|parking/i, /تكييف|مكيف|air.?con/i, /كاميرات|camera/i, /[إا]نتركم|intercom/i, /مخزن|مخازن|store ?room/i, /مساح[ةه] الأرض|land (area|size)/i];
+/** "The number of floors isn't mentioned" while the listing says "5 floors": the lines it does have. Its amount, price or date may still be missing. */
+export function saidMissing(reply: string, about: string): string[] {
+  const lines = about.split(/[•\n|]/).map((x) => x.trim()).filter(Boolean), out = new Set<string>();
+  // (Only the part of the sentence that denies: "it has a pool, but the garden isn't mentioned".)
+  for (const x of noLinks(reply).split(/\n|(?<=[.!؟?])\s+|[،,;]\s*(?=(?:بس|لكن|و(?:لا|ما|بس|لكن))(?![\p{L}])|but\b|and\b)/u)) {
+    const no = x.search(new RegExp(NOT_MENTIONED.source, "iu"));
+    const nor = no < 0 && /^(?:ولا|nor)\s+(?:مذكور|mentioned)/i.test(x.trim());
+    if ((no < 0 && !nor) || /(قيم[ةه]|سعر|مبلغ|تكلف|رسوم|عمق|حجم|نوع|متى|تاريخ|amount|price|cost|fee|depth|how (deep|big|much)|what kind|when)/i.test(x)) continue;
+    for (const t of TOLD_TOPICS) {
+      if (!t.test(x)) continue;
+      // A number asked for ("how many parking places") needs a number in the line.
+      const line = lines.find((l) => t.test(l) && (!/(عدد|كم|number|how many)/i.test(x) || /\d/.test(LATIN(l))));
+      if (line) out.add(line);
+    }
+  }
+  return [...out];
+}
 /** How a feature asked about is named in a note ("the building's age", not "old"). */
 const featureName = (word: string, lang: string) => /(\bold\b|\bage\b|built|عمر|انبن|بني|تبن)/i.test(word) ? (lang === "ar" ? "عمر المبنى" : "the building's age")
   : /(مشترك|shared|sharing)/i.test(word) ? (lang === "ar" ? "إذا كانت مشتركة أو خاصة" : "whether it's shared or private")
@@ -2583,7 +2619,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     let nudged = false;
     let checks = 0;
     let forceTool = false;
-    let dialectAsk = false, langAsk = false, savedAsk = false, projectAsk = false, purposeAsk = false;
+    let dialectAsk = false, langAsk = false, savedAsk = false, missAsk = false, projectAsk = false, purposeAsk = false;
     let photoAsk = false, repeatAsk = false, emptyAsk = false;
     let nearAsk = false;
     let aside = ""; // listings written next to a tool call ("here is a flat…" + save_preferences): part of the answer
@@ -2690,6 +2726,15 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         if (v2 && !projectAsk && step < 5 && /(مشروع|مشاريع|اوف ?بلان|أوف ?بلان|على الخارطة|قيد الإنشاء|off[- ]?plan|projects?\b|under construction)/i.test(ctx.lastAsk ?? "") && !ctx.used?.includes("search_projects")) {
           projectAsk = true; forceTool = true;
           messages.push({ role: "assistant", content: text }, { role: "user", content: "(system) The customer asked about projects or off-plan. Call search_projects now. If it returns none, say we have no projects or off-plan units right now; you may then offer our ready listings, clearly as ready properties, never calling them projects or off-plan." });
+          continue;
+        }
+        // Says something isn't mentioned that the listing does say: once more, with the listing's own lines.
+        const oneCode = [...new Set(catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase())).map((l) => l.code))];
+        const told = v2 && !missAsk && step < 5 && NOT_MENTIONED.test(text) && oneCode.length === 1 ? saidMissing(text, String(catalog.texts[oneCode[0]] ?? "")) : [];
+        if (told.length) {
+          missAsk = true;
+          (ctx.guard ??= []).push(`said not mentioned, it is (${told.join("; ")}) ← ${text.slice(0, 160)}`);
+          messages.push({ role: "assistant", content: text }, { role: "user", content: `(system) The listing ${oneCode[0]} does say: ${told.join("; ")}. Write the same reply again with that right, and only what really is not in the listing as not mentioned.` });
           continue;
         }
         // Says the request is (or will be) registered without save_request: ask once to really call it.
@@ -4105,6 +4150,11 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       text = ASKS_TEAM(kept) ? kept : `${kept}\n\n${asked}`.trim();
     }
   }
+  // The request was just registered or updated, and the reply still offers to register it: say it is done.
+  if (text && ctx.saved && !ctx.handedOver && !CLAIMS_SAVED.test(text.split(/(?<=[.!؟?\n])/).filter((x) => !OFFERS_REGISTER.test(x)).join(" "))) {
+    const parts = text.split(/(?<=[.!؟?])[ \t]+|\n/).filter((x) => OFFERS_REGISTER.test(x));
+    if (parts.length) { for (const x of parts) text = text.replace(x, ""); text = `${text.replace(/\n{3,}/g, "\n\n").trim()}\n\n${lang === "ar" ? "طلبك مسجل عندنا بهالتفاصيل، وبنبلغك هني أول ما يتوفر شي يناسبك إن شاء الله." : "Your request is registered with these details; we'll tell you here as soon as something fits."}`.trim(); }
+  }
   // A stray "لا" glued to the first word ("لابالطبع", "لابحث"): a model artefact, not a "no".
   text = text.replace(/^\s*لاب(?![\p{L}])[،,]?\s*/u, "").replace(/(^|\n)\s*لا(ب|بن العم|بي)[،,]\s*/gu, "$1");
   text = text.replace(/^\s*لا(?=بي[،,\s]|(بالطبع|بحث|ابحث|أبحث|سأ|سوف|حسنا|حسنًا|أكيد|اكيد|تمام|نعم|طيب|هلا|عندنا))/, "");
@@ -4238,7 +4288,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if (lang === "en" && /^\s*تم\s*[—–،,.!-]*\s*[A-Za-z]/.test(text)) text = text.replace(/^\s*تم\s*[—–،,.!-]*\s*/, "").replace(/^[a-z]/, (c) => c.toUpperCase());
   // (The mark on a shortened listing text is for the model, with the half sentence before it.)
   text = text.replace(/[^\n•.]*…?\s*\(more in property_details\)/g, "").trim();
-  text = inOneLanguage(fixWeekdays(greetingFirst(omaniWords(noPetNames(plainNegation(askedNotChecked(forWhatsApp(text))))))), lang);
+  text = inOneLanguage(fixWeekdays(greetingFirst(omaniWords(noPetNames(plainNegation(kindInWords(askedNotChecked(forWhatsApp(text)))))))), lang);
   if (v2 && lang === "ar" && text) text = salamBack(ctx.lastAsk ?? "", text);
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 

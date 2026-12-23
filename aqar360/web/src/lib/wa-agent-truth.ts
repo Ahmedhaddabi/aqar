@@ -4,7 +4,7 @@
 // No database and no AI in this file, so all of it is tested on its own (scripts/test-wa-facts.mts).
 
 const LATIN = (t: string) => t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0));
-export const codesOf = (t: string) => [...new Set([...t.matchAll(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/gi)].map((m) => m[0].toUpperCase()))];
+export const codesOf = (t: string) => [...new Set([...t.matchAll(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/gi)].map((m) => m[0].toUpperCase()).filter((c) => !/^(REQ|INV|QUO)-/.test(c)))];
 
 type Row = { id: number; direction: "in" | "out"; body: string; userId: number | null; bot: boolean };
 
