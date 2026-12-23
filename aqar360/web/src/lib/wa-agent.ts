@@ -266,6 +266,11 @@ const TOOLS: ToolDef[] = [
 const FUNCTIONS = TOOLS.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.input_schema } }));
 // In approve mode a reply waits for staff, so nothing may be booked before they send it: those chats use request_viewing.
 const BOOKING = new Set(["viewing_times", "book_viewing"]);
+/** Offered only while they have a viewing booked (its ids: B1, B2, …). */
+const CANCEL_VIEWING = { type: "function" as const, function: { name: "cancel_viewing", description: "Cancel a viewing the customer has booked with us (B1, B2, … in the data above). Call it when their latest message says they don't want it any more or won't come. Not when they only ask how cancelling works, and not when they want another day or hour (book_viewing moves it).",
+  parameters: { type: "object", additionalProperties: false, required: ["viewing"], properties: { viewing: { type: "string", description: "the viewing's id, e.g. B1" } } } } };
+/** Letters and words Urdu has and Arabic hasn't. */
+const URDU = /[ٹڈڑںے]|(?<![\p{L}])(ہے|ہیں|کیا|کے|میں)(?![\p{L}])/u;
 const functionsFor = (mode: BotMode) => (mode === "auto" ? FUNCTIONS : FUNCTIONS.filter((f) => !BOOKING.has(f.function.name)));
 
 type Photo = { url: string; caption?: string };
@@ -2319,7 +2324,9 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     if (wd != null && !h && words <= 4) return { day: wd } as { idx?: number; day?: number; hour?: number; which?: string[] };
     if (wd == null || !h || h > 23) return null;
     const pm = /(\bpm\b|(?<![\p{L}])م(?![\p{L}])|العصر|المغرب|مساء|الليل)/iu.test(ask);
-    return { day: wd, hour: pm && h < 12 ? h + 12 : h } as { idx?: number; day?: number; hour?: number; which?: string[] };
+    // ("Monday at 4" with no morning in it: viewings run in the day, so 1 to 7 is the afternoon.)
+    const am = /(الصبح|الصباح|صباح|فجر|morning|\d\s*(am\b|ص(?![\p{L}])))/iu.test(ask);
+    return { day: wd, hour: (pm || (!am && h <= 7)) && h < 12 ? h + 12 : h } as { idx?: number; day?: number; hour?: number; which?: string[] };
   })();
   if (!turns.length || turns[turns.length - 1].role !== "user") return skip("nothing_to_answer");
   // The bookings that really exist for this customer: the only ones a reply may speak of.
@@ -2498,14 +2505,10 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
 
   const ourLast = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
   // "No, cancel it": their viewing is cancelled here, as their own page lets them; the team is told. Several: which one?
-  const off = v2 && !WANTS_HUMAN.test(ctx.lastAsk ?? "") ? cancelsViewing(ctx.lastAsk ?? "", ourLast, ctx.own) : null;
-  if (off) {
-    const named = (v: { code: string; say: string }) => { const l = catalog.list.find((x) => x.code === v.code), kind = String(l?.type ?? "").toLowerCase();
-      return lang === "ar" ? `${l ? `ال${KIND_AR[kind] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : v.code}، ${v.say}` : `the ${l ? `${kind}${l.area ? ` in ${l.area}` : ""}` : v.code}, ${v.say}`; };
-    const every = /(?<![\p{L}])(كلهم|كلها|الكل|جميع|الاثنين كلهم|الثنتين)(?![\p{L}])|\b(all|both)\b/iu.test(ctx.lastAsk ?? "");
-    if (off.length > 1 && !every) return finish(lang === "ar" ? `أي موعد تبا تلغي؟\n${off.map((i, k) => `${k + 1}. ${named(ctx.own![i])}`).join("\n")}` : `Which viewing would you like to cancel?\n${off.map((i, k) => `${k + 1}. ${named(ctx.own![i])}`).join("\n")}`);
-    const gone: typeof ctx.own = [];
-    for (const i of off) if (ctx.own[i].id && await cancelOnline(contactId, ctx.own[i].id!, { quiet: true })) gone.push(ctx.own[i]);
+  /** Really cancels these viewings of theirs, and tells the team. */
+  const dropViewings = async (which: number[]) => {
+    const mine = ctx.own ?? [], gone: typeof mine = [];
+    for (const i of which) if (mine[i]?.id && await cancelOnline(contactId, mine[i].id!, { quiet: true })) gone.push(mine[i]);
     if (gone.length) {
       (ctx.used ??= []).push("cancel_viewing");
       (ctx.guard ??= []).push("viewing cancelled in code");
@@ -2513,7 +2516,18 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         await tellStaff(ctx, "viewing_cancelled", `${contact.name}: ${v.code} · ${v.say}`, `viewing_cancelled:${v.id}`);
         await tellAdmin(ctx.dryRun, `❌ إلغاء معاينة\n${contact.name} (${contact.phone})\nالعقار: ${v.code}\nالموعد كان: ${v.say}`);
       }
-      ctx.own = ctx.own.filter((v) => !gone.includes(v));
+      ctx.own = mine.filter((v) => !gone.includes(v));
+    }
+    return gone;
+  };
+  const off = v2 && !WANTS_HUMAN.test(ctx.lastAsk ?? "") ? cancelsViewing(ctx.lastAsk ?? "", ourLast, ctx.own) : null;
+  if (off) {
+    const named = (v: { code: string; say: string }) => { const l = catalog.list.find((x) => x.code === v.code), kind = String(l?.type ?? "").toLowerCase();
+      return lang === "ar" ? `${l ? `ال${KIND_AR[kind] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : v.code}، ${v.say}` : `the ${l ? `${kind}${l.area ? ` in ${l.area}` : ""}` : v.code}, ${v.say}`; };
+    const every = /(?<![\p{L}])(كلهم|كلها|الكل|جميع|الاثنين كلهم|الثنتين)(?![\p{L}])|\b(all|both)\b/iu.test(ctx.lastAsk ?? "");
+    if (off.length > 1 && !every) return finish(lang === "ar" ? `أي موعد تبا تلغي؟\n${off.map((i, k) => `${k + 1}. ${named(ctx.own![i])}`).join("\n")}` : `Which viewing would you like to cancel?\n${off.map((i, k) => `${k + 1}. ${named(ctx.own![i])}`).join("\n")}`);
+    const gone = await dropViewings(off);
+    if (gone.length) {
       return finish(lang === "ar" ? `تم، لغيت لك معاينة ${gone.map(named).join("، ومعاينة ")} 👍\nومتى ما حبيت موعد ثاني أو تشوف شي غيره، قول لي.`
         : `Done, I've cancelled your viewing of ${gone.map(named).join(", and of ")} 👍\nIf you'd like another time or want to see something else, just tell me.`);
     }
@@ -2599,7 +2613,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   // Our own notes to the model are in English: each one repeats the customer's language, or the rewrite can come in the other one.
   const ask = (body: ChatRequest) => {
     const last = body.messages.at(-1), note = String(last?.content ?? "");
-    return send(v2 && last?.role === "user" && note.startsWith("(system)") && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(lastIn.body) ? { ...body, messages: [...body.messages.slice(0, -1), { ...last, content: `${note} Write the reply in ${lang === "ar" ? "Omani Arabic" : "English"}.` }] } : body);
+    return send(v2 && last?.role === "user" && note.startsWith("(system)") && !URDU.test(lastIn.body) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(lastIn.body) ? { ...body, messages: [...body.messages.slice(0, -1), { ...last, content: `${note} Write the reply in ${lang === "ar" ? "Omani Arabic" : "English"}.` }] } : body);
   };
   /** What the tools said, whoever called them (the model or our code), each answer once. */
   const toolSays = () => [...new Set([...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")), ...(ctx.results ?? []).filter((x) => /"times"|"nearby"|"listings"|"times_free"/.test(x)).map((x) => x.slice(0, 8_000))])];
@@ -2615,23 +2629,48 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   const sourcedOn = v2 && !ctx.pickInCode && (deps.sourced ?? (await db.select().from(settings).where(eq(settings.key, "waAgentSourced")))[0]?.value === true);
   if (sourcedOn) {
     const asked = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? ""));
+    const said = turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")), latest = lastIn.body.replace(/^🎤\s*/, "");
+    const mine = [...(ctx.own ?? [])], urdu = URDU.test(latest);
+    // The language they wrote in: another script is another language, and one Arabic greeting on top of an English reply is a slip.
+    const count = (t: string, re: RegExp) => (t.replace(/https?:\S+/g, "").match(re) ?? []).length, want = languageAsked(latest) ?? lang;
+    const otherScript = /[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.exec(latest)?.[0];
+    const wrongLanguage = (t: string) => {
+      const ar = count(t, /[\u0600-\u06FF]/g), en = count(t, /[A-Za-z]/g);
+      if (urdu) return URDU.test(t) ? null : "they wrote in Urdu: write the whole message in Urdu";
+      if (otherScript) return /[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(t) ? null : `they wrote in their own language (${JSON.stringify(latest.slice(0, 60))}): write the whole message in that language and script`;
+      if (want === "en") return ar > 12 && (ar > en / 4 || t.split("\n").some((x) => count(x, /[\u0600-\u06FF]/g) > 6 && count(x, /[A-Za-z]/g) < 3)) ? "they write in English: write every line in English, the greeting too" : null;
+      return en > ar * 2 ? "they write in Arabic: write the whole message in Omani Arabic, in Arabic letters" : null;
+    };
+    // A page of ours (the marketing form, an agreement) that they already have and don't ask for again.
+    const again = (t: string) => /(رابط|لينك|الموقع|نموذج|اطلب|أطلب|اشترك|سجل|تصوير|درون|وين|\b(link|form|page|website|order|apply|where|send)\b)/i.test(latest) ? []
+      : [...new Set(t.match(/https?:\S+/g) ?? [])].filter((u) => !/\/(properties|portal)\//.test(u) && u.startsWith(siteUrl) && said.join("\n").includes(u));
     const done = await sourcedReply({ lang, rules: sys, listings: catalog.list as unknown as Listing[], complete: !catalog.more, texts: catalog.texts, nearby: nearbyText,
       guide: [context, ...catalogText.split("\n").filter((x) => !x.startsWith('{"code"')), notForText, leftOutText].filter((x) => x.trim()).join("\n"),
       viewings: ctx.own ?? [], team: history.filter((m) => isTeam(m) && m.body.trim()).map((m) => m.body.trim()), turns: safeTurns.map((x) => ({ role: x.role, content: String(x.content ?? "") })), latest: JSON.parse(theirLatest) as string }, {
-      ask, model, tools: functionsFor(s.mode), callInText: (t) => toolCallInText(t, 0),
+      ask, model, tools: [...(functionsFor(s.mode) ?? []), ...(mine.length ? [CANCEL_VIEWING] : [])], callInText: (t) => toolCallInText(t, 0),
       // (What the team already answered stands among the sources, so ask_team goes straight out.)
-      run: (name, input) => runTool(name, input, ctx),
+      run: async (name, input) => {
+        if (name !== "cancel_viewing") return runTool(name, input, ctx);
+        const at = mine.findIndex((_, i) => String(input.viewing ?? "").replace(/[^\w]/g, "").toUpperCase() === `B${i + 1}`);
+        const v = mine[at], gone = v ? await dropViewings([(ctx.own ?? []).findIndex((x) => x.id === v.id)]) : [];
+        return gone.length ? { ok: true, cancelled: `${v.code}, ${v.say}`, note: "It is cancelled and the team knows. Say so in one line." } : { ok: false, error: "No such viewing: use its id (B1, B2, …), or ask which one they mean." };
+      },
       extra: (t, lines) => [
         ...(ctx.wantsPhotos && !ctx.photos.length && !ctx.used?.includes("send_photos") ? ["they asked for photos: call send_photos for the listing they mean (or ask which one)"] : []),
         ...(!ctx.photos.length && PROMISES_PHOTOS.test(t) && !/[؟?]/.test(t) ? ["it speaks of photos, but none were sent"] : []),
-        ...wrongPurpose(lines.flatMap((l) => l.s).join(" ")).slice(0, 2).map((c) => `they want ${wishes(asked.slice(-3).join(" ")).rent ? "to rent" : "to buy"}: ${c} is not for that, leave it out`),
+        // (The one they name by its place is named back, as what it is.)
+        ...wrongPurpose(lines.flatMap((l) => l.s).join(" ")).filter((c) => { const l = catalog.list.find((x) => x.code === c); return ![l?.area, ...(l?.areaNames ?? [])].some((n) => !!n && latest.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())); }).slice(0, 2).map((c) => `they want ${wishes(asked.slice(-3).join(" ")).rent ? "to rent" : "to buy"}: ${c} is not for that, leave it out`),
         ...(ctx.booked && ctx.bookedAt && !lines.some((l) => /BOOKED/.test(`${l.t} ${l.s.join(" ")}`)) ? ["the viewing was booked in this turn: tell them the day and hour with {BOOKED}"] : []),
+        ...[wrongLanguage(t)].filter((x): x is string => !!x),
+        ...again(t).slice(0, 1).map((u) => `they already have ${u} and did not ask for it again: leave it out, and don't repeat that offer`),
+        ...(!ctx.booked && !ctx.photos.length && repeatsReply(t, turns.map((x) => ({ role: x.role, content: String(x.content ?? "") }))) ? ["this repeats a reply they already have: answer only what is new in their latest message, in a line or two, and take the next step instead of listing the same again"] : []),
         ...(asksIfBot(ctx.lastAsk ?? "") && !SAYS_BOT.test(t) ? ["they ask if you are a person: say plainly that you are AQAR's automated assistant"] : []),
       ],
-      style: (t) => (lang === "ar" && FORMAL_AR.test(t) ? "The Arabic is too formal: say the same thing in natural Omani dialect, as a friendly colleague in Muscat would text it." : null),
+      style: (t) => (lang === "ar" && !urdu && FORMAL_AR.test(t) ? "The Arabic is too formal: say the same thing in natural Omani dialect, as a friendly colleague in Muscat would text it." : null),
     }).catch((e) => { (ctx.guard ??= []).push(`sourced reply failed: ${String((e as Error)?.message ?? e).slice(0, 120)}`); return null; });
     if (done) {
       (ctx.guard ??= []).push(...done.guard, `sourced: ${done.lines.filter((l) => l.t.trim()).map((l) => `${l.k}[${l.s.join(",")}]`).join(" ").slice(0, 600)}`);
+      if (urdu) return finish(forWhatsApp(done.text));
       const told = forWhatsApp(lang === "ar" && !SHE.test(ctx.convo ?? "") ? masculine(done.text) : done.text);
       return finish(fixWeekdays(greetingFirst(lang === "ar" ? omaniWords(told) : told)));
     }

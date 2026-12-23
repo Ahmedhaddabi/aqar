@@ -56,14 +56,21 @@ const J = (...lines: Partial<Line>[]) => JSON.stringify({ lines });
       return { choices: [{ message: c ? { content: null, tool_calls: [{ id: `c${w}`, type: "function", function: c }] } : { content: J({ t: "تم، حجزت لك {BOOKED}", k: "done", s: ["BOOKED"] }) } }] }; },
     run: async (n, i) => { got.push(i.time); return n === "viewing_times" ? { code: "AQ-1", times: [{ time: "2026-12-27T06:00:00.000Z", say: "الأحد 10:00" }] } : { ok: true, code: "AQ-1", booked_time: "الأحد 10:00" }; } });
   check("a free time can be booked: by its id or by the time shown with it", got[1] === "2026-12-27T06:00:00.000Z" && shown[1].includes("2026-12-27T06:00:00.000Z") && /الأحد 10:00/.test(out?.text ?? ""), { got, out }); }
-{ const a = await reply("كم ايجار الشقة؟", { write: [J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] })] });
+{ const a = await reply("ايش عندكم؟", { write: [J({ t: "شقة بـ {AQ-1.price}", k: "fact", s: ["AQ-1.what", "AQ-1.price"] }), J({ t: "شقة للعوائل فقط بـ OMR {AQ-1.price} بالشهر", k: "fact", s: ["AQ-1", "AQ-1.price", "AQ-1.who"] })] });
+  check("offered for the first time: for whom it is, and no currency or month twice", !!a.out?.text.startsWith("شقة للعوائل فقط بـ") && !/بالشهر بالشهر|OMR OMR/.test(a.out.text), a.out); }
+{ const X = toolSources("save_request", { ok: true, request_number: "REQ-7", note: "saved" }, 2, "ar", () => true, { bedrooms: 3, budget_max: 400 }), m = new Map(X.map((x) => [x.id, x]));
+  check("what a tool was asked with counts as said; its fields can be named", !lineFault({ t: "سجلت لك 3 غرف بحدود 400، رقم الطلب {X2.request_number}", s: ["X2"], k: "done" }, m, new Set(["X2"]), ""), X); }
+{ const a = await reply("كم ايجار الشقة في الموالح؟", { write: [J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] })] });
   check("a right reply goes out as written, with the real price", a.out?.text === "إيجارها 200 ريال بالشهر\nhttps://aqar.test/ar/properties/AQ-1" && !a.asked.length, a.out); }
 { const a = await reply("كم ايجار الشقة؟", { write: [J({ t: "إيجارها 250 ريال", k: "fact", s: ["AQ-1.price"] }), J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] })] });
   check("a wrong price is sent back and written again", !!a.out?.text.startsWith("إيجارها 200") && a.told.some((t) => /250/.test(t)) && !a.asked.length, a.out); }
+{ const a = await reply("كم ايجار الشقة في الموالح؟", { write: [J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] }, { t: "والحي هادي", k: "fact", s: ["AQ-1.what"] })],
+    read: [...Array(6).fill({ lines: [{ n: 2, ok: false, why: "nobody says quiet" }], missed: [] }), { lines: [], missed: [] }] });
+  check("a loose remark nobody asked for just goes: no 'we asked the team'", !!a.out && /200/.test(a.out.text) && !/هادي|الفريق/.test(a.out.text) && !a.asked.length, a.out); }
 { const a = await reply("كم ايجار الشقة وقريبة من مدرسة؟", { write: [J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] }, { t: "وقريبة من مدرسة", k: "fact", s: ["AQ-1.what"], topic: "المدارس القريبة" })],
-    read: [{ lines: [{ n: 1, ok: true }, { n: 2, ok: false, why: "no school in its sources" }], missed: [], wrong_subject: false }] });
+    read: [...Array(6).fill({ lines: [{ n: 1, ok: true }, { n: 2, ok: false, why: "no school in its sources" }], missed: [], wrong_subject: false }), { lines: [], missed: ["schools near it"] }] });
   check("a claim that never finds a source is left out, the customer is told and the team asked", !!a.out && !/قريبة من مدرسة/.test(a.out.text) && /200/.test(a.out.text) && /سألت الفريق/.test(a.out.text) && a.asked.length === 1 && a.asked[0].property_code === "AQ-1", [a.out, a.asked]); }
-{ const a = await reply("كم ايجارها؟", { write: [J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] })], read: [{ lines: [{ n: 1, ok: false, why: "?" }], missed: [] }, { lines: [{ n: 1, ok: true }], missed: [] }] });
+{ const a = await reply("كم ايجارها شقة الموالح؟", { write: [J({ t: "إيجارها {AQ-1.price}", k: "fact", s: ["AQ-1.price"] })], read: [{ lines: [{ n: 1, ok: false, why: "?" }], missed: [] }, { lines: [{ n: 1, ok: true }], missed: [] }] });
   check("one mistaken refusal by the reader does not touch a right line", !!a.out?.text.startsWith("إيجارها 200") && !a.asked.length && a.told.length === 1, a.out); }
 { const a = await reply("تسمحون بالقطط؟", { write: [J({ t: "القطط مو مذكورة في الإعلان، سألت الفريق وبرد عليك هني.", k: "unknown", topic: "القطط", s: ["AQ-1.what"] })] });
   check("'not mentioned' always reaches the team, even if the agent forgot to ask", a.asked.length === 1 && /القطط/.test(String(a.asked[0].summary)) && !/https/.test(a.out?.text ?? ""), [a.out, a.asked]); }

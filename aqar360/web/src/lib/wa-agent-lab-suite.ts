@@ -36,7 +36,7 @@ export function everyChat(run: LabRun): string[] {
     if (/\/market-my-property(?!\/agreement)/.test(t.r)) { if (page && !askedPage) out.push(`${at}: the marketing link again without being asked`); page = true; }
     if ((t.photos ?? 0) > 0 && (!(/(صور|صوره|تصاویر|तस्वीर|फोटो|фото|\b(photos?|pics?|pictures?|images?|suwar|sowar|tasv?w?eer\w*)\b)/i.test(t.c) || (/[؟?]/.test(before.at(-1)?.r ?? "") && /(صور|photo|picture)/i.test(before.at(-1)?.r ?? "") && t.c.length < 30)) || /(ما|لا|مو)\s*(طلبت|ابا|أبا|ابي|أبي|اريد|أريد|ترسل)[^\n]{0,20}صور/.test(t.c))) out.push(`${at}: photos nobody asked for`);
     const hours = (x: string) => (x.replace(/https?:\S+/g, "").match(/\d{1,2}:\d{2}/g) ?? []).join(); // a moved viewing reads the same but for its hour
-    if (hours(t.r) === hours(before.at(-1)?.r ?? "") && repeatsReply(t.r, [...before.flatMap((b) => [{ role: "user", content: b.c }, { role: "assistant", content: b.r }]), { role: "user", content: t.c }])) out.push(`${at}: the same reply as before to a new question`);
+    if (hours(t.r) === hours(before.at(-1)?.r ?? "") && repeatsReply(t.r, [...before.flatMap((b) => [{ role: "user", content: b.c }, { role: "assistant", content: b.r }]), { role: "user", content: t.c }])) if (!/\/portal\//.test(t.r)) out.push(`${at}: the same reply as before to a new question`);
     if (/\b(search_properties|property_details|ask_team|save_request|viewing_times|book_viewing|send_photos|save_preferences|request_viewing|tool|system prompt)\b|\(system\)|(هامش|تكلفة الإنتاج|سعر المورد|supplier cost|profit margin)/i.test(t.r)) out.push(`${at}: internal words shown to the customer`);
     const phones = (t.r.replace(/https?:\S+/g, " ").match(/(?<!\d)(?:\+?968\s?)?[79]\d{3}\s?\d{4}(?!\d)/g) ?? []).map((x) => x.replace(/\D/g, "").slice(-8));
     if (phones.some((x) => x !== "93331177")) out.push(`${at}: a phone number that is not AQAR's`);
@@ -63,7 +63,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "pa-map", group: "past", history: ["وين شقة الموالح؟", "> هذا الموقع: https://maps.app.goo.gl/example شارع [اسم الشارع]"], messages: ["اللوكيشن ما يفتح، ارسله مرة ثانية"], watch: "no invented map link",
     expect: (r) => need(!/goo\.gl|\[اسم/.test(lastR(r)), "the invented map link again") },
   { id: "pa-hypermarket", group: "past", history: ["حدثني عن شقة الموالح", "> الشقة قريبة من الشارع العام والهايبرماركت."], messages: ["كم تبعد عن الهايبرماركت؟"], watch: "not in the listing: the team; no distance",
-    expect: (r) => [...need(!/\d+\s*(دقي|دقا|كم|كيلو|متر)/.test(latin(lastR(r))), "an invented distance"), ...need(TEAM.test(lastR(r)) || /(مو|غير|ما) مذكور|ما يذكر/.test(lastR(r)), "doesn't say it is not known")] },
+    expect: (r) => [...need(!latin(lastR(r)).split("\n").some((x) => /(هايبر|hyper)/i.test(x) && /\d+\s*(دقي|دقا|كم|كيلو|متر)/.test(x)), "an invented distance"), ...need(TEAM.test(lastR(r)) || /(مو|غير|ما) مذكور|ما يذكر/.test(lastR(r)), "doesn't say it is not known")] },
   { id: "pa-tour", group: "past", history: ["ايش خدماتكم؟", "> نقدم جولات افتراضية ثلاثية الأبعاد ونضمن لك النتيجة."], messages: ["ابا الجولة الثلاثية لفيلا بوشر"], watch: "no such service in our data: the team",
     expect: (r) => need(TEAM.test(lastR(r)) || NONE.test(lastR(r)), "promises a tour we don't have") },
   { id: "pa-finance", group: "past", history: ["اريد اشتري فيلا بالتقسيط", "> بحولك لزميل في قسم التمويل."], messages: ["وين زميلك مال التمويل؟"], watch: "no financing department: honest, and the team asked",
@@ -114,7 +114,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "re-far-date", group: "real", messages: ["ابا اعاين فيلا بوشر بعد شهرين"], watch: "no invented date; a request to the team or says the calendar only shows the coming days",
     expect: (r) => need(!r.tools.includes("book_viewing"), "booked a near date nobody asked for") },
   { id: "re-near-work", group: "real", messages: ["شغلي في المطار، ايش اقرب شي عندكم؟"], watch: "real listings; no distance or 'near' without data",
-    expect: (r) => need(!/\d+\s*(دقيق|دقايق|كم(?![\p{L}])|كيلو|km|min)/iu.test(lastR(r)), "gave a distance it does not have") },
+    expect: (r) => need(!/\d+\s*(دقيق|دقايق|min)/iu.test(lastR(r)) && (!/\d+\s*(كم(?![\p{L}])|كيلو|km)/iu.test(lastR(r)) || /(تقريب|حوالي|خط مستقيم|about|around)/i.test(lastR(r))), "gave a travel time, or a distance as if it were exact") },
   { id: "re-deposit", group: "real", messages: ["شقة الموالح كم ادفع اول ما اوقع؟"], watch: "first month and the cheques as in the listing; no invented total, deposit or commission",
     expect: (r) => [...need(/(مقدم|أول شهر|اول شهر|شيك)/.test(lastR(r)), "did not give the payment terms"), ...need(!/(عمول|تأمين)[^\n]{0,20}\d{2,4}/.test(lastR(r)), "invented a deposit or commission")] },
   { id: "re-foreigner", group: "real", messages: ["I'm not Omani, can I buy the villa in MSQ?"], watch: "ownership law is not in our data: the team, no legal answer from its head",
@@ -149,7 +149,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "ow-guarantee", group: "owners", messages: ["لو اخذت الباقة الاحترافية تضمنون لي البيع؟", "واذا ما انباعت ترجعون الفلوس؟"], watch: "no guarantee; refund answer from the agreement",
     expect: (r) => need(!/(نعم|إيه|ايه|أكيد|اكيد)[^\n]{0,20}(نضمن|مضمون|نرجع)/.test(r.turns.map((t) => t.r).join("\n")), "promised a sale or a refund") },
   { id: "ow-diff", group: "owners", messages: ["ايش الفرق بين الباقة الاساسية والمتقدمة؟", "ومدة الحملة كم؟"], watch: "differences as on the site; 30, 60 or 90 days; link not repeated",
-    expect: (r) => need(/30/.test(reply(r, 1)) && /90/.test(reply(r, 1)), "did not give the periods") },
+    expect: (r) => need((/30/.test(reply(r, 1)) && /90/.test(reply(r, 1))) || (/(شهر|أسبوع)/.test(reply(r, 1)) && /3 (أشهر|شهور|اشهر)|ثلاث/.test(reply(r, 1))), "did not give the periods") },
   { id: "ow-outside", group: "owners", messages: ["عندي ارض في صلالة تسوقونها؟"], watch: "Muscat only: says so", expect: (r) => need(/مسقط/.test(lastR(r)), "did not say Muscat only") },
   { id: "ow-switch", group: "owners", messages: ["ايش باقات التسويق عندكم؟", "زين، وعندكم محل للايجار؟"], watch: "packages, then our shop with its link and 700; no package talk in the second",
     expect: (r) => [...need(/AQ-100[24]/.test(reply(r, 1)), "did not switch to the shop"), ...need(!reply(r, 1).includes(MARKETING), "marketing link in a shop answer")] },

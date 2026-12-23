@@ -2049,6 +2049,14 @@ try {
     const book = await sourcedChat(ph, `احجز لي ${tag}-A2 يوم ${day} الساعة ${H > 12 ? H - 12 : H} ${H >= 12 ? "العصر" : "الصبح"}`, [() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A2`, time: free[3], customer_agreed: true } }] }), J({ t: "تم، حجزت لك المعاينة {BOOKED}", k: "done", s: ["BOOKED"] })]);
     const had = await visits(book.contactId);
     check("sourced: a booking is in the calendar and the reply gives its real time", had.length === 1 && book.t.includes(day) && !/[{}]/.test(book.t), JSON.stringify([book, had.map((x) => x.dueAt), free[3]]));
+    const ph2 = phone(), at4 = free.find((x) => { const d = new Date(new Date(x).getTime() + 4 * 3_600_000); return d.getUTCHours() === 16; })!, d4 = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"][new Date(new Date(at4).getTime() + 4 * 3_600_000).getUTCDay()];
+    await sourcedChat(ph2, `ابا اشوف ${tag}-A2`, [() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), J({ t: `هذي أوقات فاضية لـ ${tag}-A2: {V1.1} أو {V1.2}، أي وقت يناسبك؟`, k: "fact", s: ["V1.1", "V1.2", `${tag}-A2.what`] })]);
+    const four = await sourcedChat(ph2, `${d4} الساعة 4`, [() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A2`, time: at4, customer_agreed: true } }] }), J({ t: "تم، حجزت لك {BOOKED}", k: "done", s: ["BOOKED"] })]);
+    check("'Monday at 4' is four in the afternoon", (await visits(four.contactId))[0]?.dueAt?.toISOString() === at4, JSON.stringify([four, at4]));
+    const mind = await sourcedChat(ph2, "لا خلاص غيرت رايي ما اريد المعاينة", [() => ({ tools: [{ name: "cancel_viewing", input: { viewing: "B1" } }] }), J({ t: "تم، لغيت لك المعاينة", k: "done", s: ["X1"] })]);
+    check("sourced: 'I changed my mind, I don't want the viewing' cancels it", (await visits(mind.contactId)).every((x) => x.done) && /لغيت/.test(mind.t), JSON.stringify(mind));
+    const eng = await sourcedChat(phone(), "Looking for a flat to rent, how much is it?", [J({ t: "هلا والله، حياك الله، عندنا شقة", k: "talk" }), J({ t: `Hello, the flat is {${one}.price}`, k: "fact", s: [`${one}.price`] })]);
+    check("sourced: an English message is never answered in Arabic", /Hello/.test(eng.t) && !/[\u0600-\u06FF]{3}/.test(eng.t), JSON.stringify(eng));
     const drop = await sourcedChat(ph, "الغي المعاينة", [J({ t: "تم الإلغاء", k: "done", s: ["B1"] })]);
     check("sourced: cancelling still really cancels", (await visits(book.contactId)).every((x) => x.done || /cancel|ملغ|ألغ/i.test(JSON.stringify(x))) && /ل?غيت|لغاء/.test(drop.t), JSON.stringify([drop, await visits(book.contactId)]));
     const down = await sourcedChat(phone(), `كم ايجار ${one}؟`, [() => ({ text: `الشقة ${one} إيجارها 380 ريال بالشهر` })]);

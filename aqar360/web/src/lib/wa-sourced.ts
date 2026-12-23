@@ -9,7 +9,7 @@
 // Off unless the setting waAgentSourced is true (or the lab asks for it).
 import type { ChatMessage, ChatRequest, ChatResponse } from "./wa-agent";
 
-export type Source = { id: string; text: string; /** what {id} becomes in the message */ value?: string; /** the listing it belongs to */ code?: string; /** what a tool wants instead of the id (a time in ISO) */ arg?: string };
+export type Source = { id: string; text: string; /** what {id} becomes in the message */ value?: string; /** the listing it belongs to */ code?: string; /** what a tool wants instead of the id (a time in ISO) */ arg?: string; /** known to us, not shown to the writer */ quiet?: boolean };
 export type Line = { t: string; s: string[]; k: "fact" | "talk" | "unknown" | "done"; topic?: string; calc?: string };
 export type Listing = Record<string, unknown> & { code: string };
 export type SourcedDeps = {
@@ -48,6 +48,9 @@ export type SourcedReply = { text: string; lines: Line[]; guard: string[] };
 const LATIN_DIGITS = (t: string) => t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0)).replace(/٫/g, ".").replace(/(\d)[,٬](?=\d{3})/g, "$1");
 export const numbersIn = (t: string) => (LATIN_DIGITS(t).match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
 const KIND: Record<string, string> = { apartment: "شقة", villa: "فيلا", room: "غرفة", shop: "محل", office: "مكتب", land: "أرض", commercial: "مساحة تجارية", building: "بناية", house: "بيت", townhouse: "تاون هاوس", warehouse: "مخزن", showroom: "معرض", farm: "مزرعة" };
+/** A listing that is not for everyone: families, or women who study or work. */
+const FAMILIES = /(للعوائل|للعائلات|عوائل فقط|عائلات فقط|families only|for families)/i, WOMEN = /(طالبات|موظفات|للبنات|للنساء|سيدات|\b(women|female|ladies|girls)\b)/i;
+const FOR_WHOM = new RegExp(`${FAMILIES.source}|${WOMEN.source}`, "i");
 const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 3 });
 
 /** One listing as numbered lines. A field the database leaves empty is said to be empty, so "not mentioned" has a source too. */
@@ -64,6 +67,8 @@ export function listingSources(l: Listing, text: string, lang: "ar" | "en"): Sou
   put("size", num(l.sizeSqm) == null ? "size: not stated" : `built-up size: ${l.sizeSqm} m² (never the land size)`);
   if (num(l.pricePerSqm) != null) put("perm2", `price per m²: OMR ${l.pricePerSqm}`);
   put("furnished", `furnished: ${l.furnished || "not stated"}`);
+  const only = String(text || (l.about ?? "")).split(/\n| • /).map((x) => x.trim()).find((x) => FOR_WHOM.test(x));
+  if (only) put("who", `only for: ${only.slice(0, 200)}`);
   put("photos", `photos: ${String(l.photos ?? "").startsWith("yes") ? "yes, sent with send_photos" : l.photos === "none" ? "none yet" : "see property_details"}`);
   const map = String(l.exactLocation ?? "");
   put("map", /^https?:/.test(map) ? "exact spot: shared, the link is the value" : "exact spot: not shared here, only the area; the team sends it with a viewing", /^https?:/.test(map) ? map : undefined);
@@ -80,10 +85,10 @@ const linesOf = (prefix: string, text: string): { sources: Source[]; shown: stri
   const shown = text.split("\n").map((x) => { if (!/[\p{L}\d]/u.test(x)) return x; const id = `${prefix}${sources.length + 1}`; sources.push({ id, text: x.trim() }); return `[${id}] ${x}`; }).join("\n");
   return { sources, shown };
 };
-const show = (list: Source[]) => list.map((s) => `[${s.id}] ${s.text}${s.value ? ` {value: ${s.value}}` : ""}${s.arg ? ` {to book it: time "${s.arg}"}` : ""}`).join("\n");
+const show = (list: Source[]) => list.filter((s) => !s.quiet).map((s) => `[${s.id}] ${s.text}${s.value ? ` {value: ${s.value}}` : ""}${s.arg ? ` {to book it: time "${s.arg}"}` : ""}`).join("\n");
 
 /** What a tool answered, as sources: free times and places one by one, listings like the ones we already show. */
-export function toolSources(name: string, out: unknown, n: number, lang: "ar" | "en", known: (code: string) => boolean): Source[] {
+export function toolSources(name: string, out: unknown, n: number, lang: "ar" | "en", known: (code: string) => boolean, /** what the tool was asked */ asked?: Record<string, unknown>): Source[] {
   const o = (out ?? {}) as Record<string, unknown>, list: Source[] = [];
   const code = typeof o.code === "string" ? o.code : undefined;
   if (Array.isArray(o.times)) (o.times as { say: string; time?: string }[]).forEach((t, i) => list.push({ id: `V${n}.${i + 1}`, text: `free for a viewing of ${code}: ${t.say}`, value: t.say, code, ...(t.time ? { arg: t.time } : {}) }));
@@ -98,7 +103,10 @@ export function toolSources(name: string, out: unknown, n: number, lang: "ar" | 
     list.push(...listingSources(l, String(l.description ?? ""), lang));
   }
   const { times: _t, free_by_day: _d, nearby: _n, ...rest } = o;
-  list.push({ id: `X${n}`, text: `${name} answered: ${JSON.stringify(Array.isArray(out) ? out : rest).slice(0, 6_000)}` });
+  const gave = Object.entries(asked ?? {}).filter(([, v]) => v !== "" && v != null && v !== true && v !== false);
+  list.push({ id: `X${n}`, text: `${name}${gave.length ? ` (asked with ${JSON.stringify(Object.fromEntries(gave)).slice(0, 600)})` : ""} answered: ${JSON.stringify(Array.isArray(out) ? out : rest).slice(0, 6_000)}` });
+  // (A field of the answer named by itself, {X2.request_number}: understood, though we never ask for it.)
+  if (!Array.isArray(out)) for (const [k, v] of Object.entries(rest)) if (["string", "number"].includes(typeof v) && String(v).length < 200) list.push({ id: `X${n}.${k}`, text: `${name}: ${k} ${v}`, value: String(v), quiet: true });
   return list;
 }
 
@@ -111,6 +119,9 @@ Every line of our data above has an id in [brackets]. For each line of the messa
 - "k": "fact" when it says anything about a property, a price, a place, our company, our rules, a time. "talk" for greetings, thanks, sympathy, questions to the customer and offers of help: no fact in it. "unknown" when the customer asked something no source answers: say it isn't mentioned and that you've asked the team; add "topic":"<what is unknown, 2 to 6 words>" and the property's ids in "s" (the team is then asked for you). "done" for something you did in this turn (booked, moved, registered, photos sent, passed to a colleague): "s" is the tool result's id.
 Prices, links, viewing times, phone numbers and request numbers are never typed: write the id in curly braces, e.g. "الإيجار {AQ-1001.price}" or "{V1.2}" or a line with only {AQ-1001.link}, and the system fills in the value. The value of a price already says "ريال بالشهر" / "per month": do not repeat it.
 Other numbers (rooms, size, cheques) you may write, exactly as the source has them. A sum of your own: add "calc":"220000/(1450*12)" with the numbers from the sources, and write its result.
+A place the customer names means the property whose own area it is. One that only lies in the same wilayat is another property somewhere else: speak of it only when they ask about the whole wilayat or nothing fits in the place itself, and say where it really is.
+A property they name that is for sale only when they speak of rent (or the reverse): say which of the two it is, with its price, before offering anything else.
+A property that is only for some people (its "who" line) is named with that condition the first time you offer it.
 Not mentioned is not "no". A source for one property says nothing about another. What seems likely, what is usual elsewhere, a reason nobody gave: leave it out.
 "We have nothing like that" rests on [ALL] or on a search result, and is only for the kind, place, budget or rooms you really checked.
 What the customer told you themselves may be repeated with "s":["YOU"].`;
@@ -144,7 +155,12 @@ export function sum(expr: string): number {
 
 const HOLE = /\{\s*([A-Za-z][\w.-]*)\s*\}/g;
 /** The line with its values filled in. */
-export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (all, id: string) => by.get(id)?.value ?? all);
+export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (all, id: string) => by.get(id)?.value ?? all)
+  // (The value of a price says its currency and month itself.)
+  .replace(/\bOMR\s+(?=OMR\b)/g, "").replace(/((?:ريال|ر\.ع\.?)(?: عماني)? (?:بالشهر|شهري[اًا]*|في الشهر))(?:\s+(?:ريال|ر\.ع\.?)(?: عماني)?)?(?:\s+(?:بالشهر|شهري[اًا]*|في الشهر))?/g, "$1").replace(/ريال ريال/g, "ريال").replace(/(per month)(\s*(per month|a month|\/ ?month|monthly))+/gi, "$1");
+/** Ids as the writer meant them: a bare listing code is that listing, a value written in braces is the value itself. */
+const tidy = (lines: Line[], by: Map<string, Source>): Line[] => lines.map((l) => ({ ...l, s: l.s.map((id) => (!by.has(id) && by.has(`${id}.what`) ? `${id}.what` : id)),
+  t: l.t.replace(/\{\s*([^{}\s][^{}]*?)\s*\}/g, (all, x: string) => (by.has(x) ? all : [...by.values()].some((s) => s.value === x) ? x : all)) }));
 const sourcesOf = (l: Line, by: Map<string, Source>) => [...new Set([...l.s, ...[...l.t.matchAll(HOLE)].map((m) => m[1])])].map((id) => by.get(id)).filter((x): x is Source => !!x);
 
 const DONE_WORDS = /(?<![\p{L}])(تم|حجزت|سجلت|سجّلت|غيرت|لغيت|ألغيت)(?![\p{L}])[^؟?]*$|\b(is|has been|have|i'?ve) (now )?(booked|registered|moved|cancelled|reserved)\b/iu;
@@ -177,7 +193,7 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
 const CHECK = `You check a WhatsApp message a real-estate company in Oman is about to send (to a customer, or to its own manager). The message is numbered line by line. Under each line stand the only sources it may rest on.
 For each line decide "ok":
 - true when everything it says about a property, price, place, person, rule, time or service is said by ITS OWN sources, in any wording or language (a translation, a synonym, a plain consequence, a sum of their numbers).
-- false when it says something its sources do not say or that they contradict; when it adds a reason, a judgement ("it suits you", "a good price", "quiet") or a promise nobody gave; when it turns "not mentioned" into "no", or "for women who study or work" into "for anyone"; when it mixes up two properties; when it hides a condition that changes the answer.
+- false when it says something its sources do not say or that they contradict; when it compares two things (cheaper per metre, bigger, closer) and a figure of either is not in its sources; when it adds a reason, a judgement ("it suits you", "a good price", "quiet") or a promise nobody gave; when it turns "not mentioned" into "no", or "for women who study or work" into "for anyone"; when it mixes up two properties; when it hides a condition that changes the answer.
 - A line of kind "talk" (greeting, thanks, a question, an offer of photos, a viewing or registering a request) is true unless it slips in a fact. A question may name what was just talked about.
 - A line of kind "unknown" (not mentioned, the team was asked) is false only when the PROPERTY'S FULL DATA or OUR RULES below do answer that very point.
 Then "missed": the parts of the customer's LATEST MESSAGE that the message leaves without an answer, each in a few words. Saying it isn't mentioned and the team was asked is an answer; so is one short question that is needed first. Nothing they did not ask belongs here. An empty list when all is dealt with.
@@ -286,14 +302,14 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   const okTools = new Set<string>();
   let n = 0;
   const call = async (name: string, args: string) => {
-    let out: unknown;
+    let out: unknown, given: Record<string, unknown> = {};
     try {
-      const given = JSON.parse(args || "{}") as Record<string, unknown>;
+      given = JSON.parse(args || "{}") as Record<string, unknown>;
       // (A time named by its id is that time.)
       if (typeof given.time === "string") given.time = by.get(given.time.replace(/[{}[\]\s]/g, ""))?.arg ?? given.time;
       out = await deps.run(name, given);
     } catch (e) { out = { error: (e as Error).message.slice(0, 200) }; }
-    const got = add(toolSources(name, out, ++n, input.lang, (c) => by.has(`${c}.what`)));
+    const got = add(toolSources(name, out, ++n, input.lang, (c) => by.has(`${c}.what`), given));
     if ((out as { ok?: unknown })?.ok === true) for (const s of got) okTools.add(s.id);
     return show(got);
   };
@@ -310,7 +326,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
         for (const c of calls) messages.push({ role: "tool", tool_call_id: c.id, content: await call(c.function.name, c.function.arguments) });
         continue;
       }
-      if (lines) { messages.push({ role: "assistant", content: text }); return lines; }
+      if (lines) { messages.push({ role: "assistant", content: text }); return tidy(lines, by); }
       if (repaired) return null;
       repaired = true;
       guard.push("not handed over as lines, asked again");
@@ -319,10 +335,20 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     }
     return null;
   };
+  /** Listings offered for the first time without saying that they are only for families, or for women. */
+  const before = input.turns.filter((t) => t.role === "assistant").map((t) => t.content).join("\n");
+  const unsaidWhom = (list: Line[]) => {
+    const all = `${before}\n${list.map((l) => filled(l, by)).join("\n")}\n${customer}`;
+    return [...new Set(list.filter((l) => l.k !== "unknown").flatMap((l) => sourcesOf(l, by).map((s) => s.code)))].filter((c): c is string => !!c && by.has(`${c}.who`) && !before.includes(by.get(`${c}.link`)?.value ?? "\u0000"))
+      .filter((c) => { const w = by.get(`${c}.who`)!.text; return WOMEN.test(w) ? !WOMEN.test(all) && !/(طالب[ةه]|موظف[ةه]|بنات|نساء|مستأجر[ةه]|student)/i.test(all) : !/(عوائل|عائل|عوايل|عايل|famil)/i.test(all)
+        // ("How much is the flat in Mawaleh?" asks about one they know: the price is the answer.)
+        && !((input.listings.find((l) => l.code === c)?.areaNames as string[] | undefined) ?? []).some((a) => input.latest.toLowerCase().includes(a.toLowerCase())); })
+      .map((c) => `${c} is not for everyone: say who it is for {source ${c}.who: ${by.get(`${c}.who`)!.text.slice(0, 120)}}`);
+  };
   let lines = await draft(6), best: { lines: Line[]; bad: Map<number, string>; missed: string[] } | null = null, styled = false;
   for (let round = 0; lines && round < 3; round++) {
     const text = lines.map((l) => filled(l, by)).join("\n"), extra = deps.extra(text, lines);
-    const { bad, missed: left } = await judge(lines, by, okTools, input, deps, guard), missed = [...left, ...extra];
+    const { bad, missed: left } = await judge(lines, by, okTools, input, deps, guard), missed = [...left, ...extra, ...unsaidWhom(lines)];
     if (!best || bad.size * 2 + missed.length < best.bad.size * 2 + best.missed.length) best = { lines, bad, missed };
     const stiff = !styled && !bad.size && !missed.length ? deps.style?.(text) : null;
     if (!bad.size && !missed.length && !stiff) break;
@@ -339,6 +365,8 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   const out = best.lines.filter((_, i) => !best!.bad.has(i)), dropped = [...best.bad].filter(([i]) => best!.lines[i].k !== "talk");
   for (const [i, why] of best.bad) guard.push(`line left out: ${why} ← ${filled(best.lines[i], by).slice(0, 140)}`);
   const unknown = out.filter((l) => l.k === "unknown");
+  // A dropped line that nobody asked for just goes; only when the question stays open does the customer hear that we are asking.
+  if (dropped.length && !unknown.length && out.some((l) => l.k !== "talk")) { const v = await readBy(out, by, input, deps); if (v && !v.missed.length) dropped.length = 0; }
   const code = [...unknown, ...dropped.map(([i]) => best!.lines[i]), ...out].flatMap((l) => sourcesOf(l, by).map((s) => s.code)).find(Boolean);
   if (unknown.length || dropped.length) {
     const topics = [...new Set([...unknown.map((l) => l.topic!), ...dropped.map(([i]) => best!.lines[i].topic ?? "").filter(Boolean)])];
