@@ -75,6 +75,21 @@ export function pauseEnd(input: Record<string, unknown>, said: string, now = new
   const end = until && until > now ? until : min ? new Date(now.getTime() + min * 60_000) : null;
   return end && end > now && end.getTime() - now.getTime() <= 31 * 86_400_000 ? end : null;
 }
+/** "Off on Friday", "tomorrow from 2 to 4": a pause that starts later. Null when it starts now or has no end. */
+export function pauseLater(input: Record<string, unknown>, now = new Date()): { from: Date; until: Date } | null {
+  const from = input.from ? muscatMoment(String(input.from)) : null, until = input.until ? muscatMoment(String(input.until)) : null;
+  return from && until && from.getTime() > now.getTime() + 60_000 && until > from && until.getTime() - now.getTime() <= 31 * 86_400_000 ? { from, until } : null;
+}
+/** The admin named a later day or time for the pause, and the call would stop the agent from now. */
+export function stopsTooEarly(input: Record<string, unknown>, said: string, now = new Date()): boolean {
+  if (input.on === true || pauseLater(input, now)) return false;
+  const t = latinDigits(said).toLowerCase();
+  if (/(?<![\p{L}])(الحين|الان|الآن|هالحين|ذحين|من اليوم|now|right away|immediately|today|اليوم)(?![\p{L}])/iu.test(t)) return false;
+  const DAY = "(?:(?:يوم )?(?:باكر|بكره|بكرة|بكرا|الجمع[ةه]|السبت|ال[أا]حد|الاثنين|الإثنين|الثلاثاء|الأربعاء|الاربعاء|الخميس)|tomorrow|friday|saturday|sunday|monday|tuesday|wednesday|thursday)";
+  if (!new RegExp(`(?<![\\p{L}])${DAY}(?![\\p{L}])`, "iu").test(t)) return false;
+  // "until Friday", "لين باكر": that day is the end, and it starts now.
+  return !new RegExp(`(?<![\\p{L}])(?:لين|لحد|لغاي[ةه]|حتى|الى|إلى|until|till|til)\\s+(?:نهاي[ةه]\\s+|يوم\\s+|the end of\\s+)*${DAY}`, "iu").test(t);
+}
 const show = (at: Date) => `${muscatDay(at)} ${muscatTime(at)}`;
 /** For the assistant: the weekday is given, so it never works one out itself. */
 const showDay = (at: Date) => `${new Intl.DateTimeFormat("en-GB", { weekday: "long", timeZone: "Asia/Muscat" }).format(at)} ${show(at)}`;
@@ -97,13 +112,13 @@ const TOOLS: Tool[] = [
     parameters: obj({ customer: { type: "string" }, code: { type: "string" }, time: { type: "string", description: "YYYY-MM-DD HH:MM" }, tell_customer: { type: "boolean" } }, ["customer", "code", "time"]) },
   { name: "message_customer", description: "Send one customer a WhatsApp message the admin dictates ('tell Ahmed the flat is still available', 'خبر سالم …'). Not for a waiting question of theirs (answer_question), a booking (book_viewing, move_viewing) or a listing sent to all who match (send_listing).",
     parameters: obj({ customer: { type: "string", description: "their name as saved, or phone number" }, text: { type: "string", description: "the message to the customer in the admin's meaning and nothing added, in the language the customer writes in" } }, ["customer", "text"]) },
-  { name: "close_times", description: "Stop anyone booking viewings between two times (Muscat, 'YYYY-MM-DD HH:MM'). Existing viewings in that time are listed, not cancelled.",
-    parameters: obj({ from: { type: "string" }, to: { type: "string" }, note: { type: "string" } }, ["from", "to"]) },
+  { name: "close_times", description: "Stop anyone booking viewings between two times (Muscat, 'YYYY-MM-DD HH:MM'). Existing viewings in that time are listed, not cancelled. For one property only ('close the flat's viewings tomorrow') give its code; without code it is every property.",
+    parameters: obj({ code: { type: "string", description: "only when the admin means one property: its code, e.g. AQ-1001" }, from: { type: "string" }, to: { type: "string" }, note: { type: "string" } }, ["from", "to"]) },
   { name: "list_closed_times", description: "The normal viewing hours and days, and the times closed for booking, numbered.", parameters: obj({}) },
   { name: "reopen_times", description: "Reopen one closed time by its number from list_closed_times.", parameters: obj({ number: { type: "integer" } }, ["number"]) },
   { name: "set_viewing_hours", description: "Normal viewing hours: start and end hour (0-24) and the days (0 Sunday … 6 Saturday). Give only what changes.",
     parameters: obj({ start: { type: "integer" }, end: { type: "integer" }, days: { type: "array", items: { type: "integer" } } }) },
-  { name: "set_agent", description: "Switch the customer agent on or off for all chats. Off for a while (\"for an hour\", \"until 5pm\"): give minutes or until, and it comes back on by itself.", parameters: obj({ on: { type: "boolean" }, minutes: { type: "number", description: "off for this many minutes" }, until: { type: "string", description: "off until this Muscat time, YYYY-MM-DD HH:MM" } }, ["on"]) },
+  { name: "set_agent", description: "Switch the customer agent on or off for all chats. Off for a while (\"for an hour\", \"until 5pm\"): give minutes or until, and it comes back on by itself. Off at a LATER time or day (\"on Friday\", \"tomorrow from 2 to 4\"): give from and until; it keeps answering until then.", parameters: obj({ on: { type: "boolean" }, minutes: { type: "number", description: "off for this many minutes" }, from: { type: "string", description: "only when the pause starts later than now: when it starts, YYYY-MM-DD HH:MM (a whole day: 00:00)" }, until: { type: "string", description: "off until this Muscat time, YYYY-MM-DD HH:MM (a whole day: 23:59)" } }, ["on"]) },
   { name: "set_listing_status", description: "Mark one of our listings (by code, e.g. AQ-1003) available, reserved, rented, sold or hidden. The agent stops offering it at once.",
     parameters: obj({ code: { type: "string" }, status: { type: "string", enum: ["available", "reserved", "rented", "sold", "hidden"] } }, ["code", "status"]) },
   { name: "set_listing_price", description: "Change a listing's monthly rent and/or sale price in OMR. rent_price / sale_price are the NEW full price ('make it 220'). To raise or lower it by an amount or percent ('lower it by 10', 'نزل السعر عشرة ريال', 'زيد 5%') give change_by or change_pct instead (negative to lower) and the system works out the new price. Customers whose requests now fit are listed.",
@@ -429,7 +444,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
   if (name === "close_times" || name === "list_closed_times" || name === "reopen_times") {
     const [row] = await db.select().from(settings).where(eq(settings.key, BLOCKS_KEY));
     const blocks = activeBlocks(row?.value);
-    const listed = () => blocks.map((b, i) => `${i + 1}. ${show(new Date(b.from))} → ${show(new Date(b.to))}${b.note ? ` (${b.note})` : ""}`);
+    const listed = () => blocks.map((b, i) => `${i + 1}. ${show(new Date(b.from))} → ${show(new Date(b.to))}${b.code ? ` (only ${b.code})` : ""}${b.note ? ` (${b.note})` : ""}`);
     if (name === "list_closed_times") {
       const r = await viewingRules();
       return { normal_hours: `${r.start}:00–${r.end}:00 (Muscat, 24-hour clock)`, open_days: r.days.map((d) => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d]), closed: listed() };
@@ -439,19 +454,22 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       if (!(i >= 0 && i < blocks.length)) return { error: `no closed time ${input.number}`, closed: listed() };
       const [gone] = blocks.splice(i, 1);
       await put(BLOCKS_KEY, blocks);
-      await audit("wa_admin_times_reopened", "setting", null, { text: `${show(new Date(gone.from))} → ${show(new Date(gone.to))}` });
+      await audit("wa_admin_times_reopened", "setting", null, { text: `${gone.code ? `${gone.code}: ` : ""}${show(new Date(gone.from))} → ${show(new Date(gone.to))}` });
       return { ok: true, closed: listed() };
     }
     const from = muscatMoment(String(input.from));
     const to = muscatMoment(String(input.to));
     if (!from || !to || to <= from) return { error: "from and to must be times like 2026-12-24 14:00, with to after from" };
-    const block: TimeBlock = { from: from.toISOString(), to: to.toISOString(), ...(input.note ? { note: String(input.note).slice(0, 100) } : {}) };
+    const code = String(input.code ?? "").trim().toUpperCase();
+    const [only] = code ? await db.select({ id: properties.id, code: properties.code }).from(properties).where(sql`upper(${properties.code}) = ${code}`) : [];
+    if (code && !only) return { error: `No listing with code "${code}", so nothing was closed. Find the right code with our_listings, then call this again.` };
+    const block: TimeBlock = { from: from.toISOString(), to: to.toISOString(), ...(only ? { code: only.code, propertyId: only.id } : {}), ...(input.note ? { note: String(input.note).slice(0, 100) } : {}) };
     blocks.push(block);
     await put(BLOCKS_KEY, blocks);
-    await audit("wa_admin_times_closed", "setting", null, { text: `${show(from)} → ${show(to)}${block.note ? ` (${block.note})` : ""}` });
+    await audit("wa_admin_times_closed", "setting", null, { text: `${only ? `${only.code}: ` : ""}${show(from)} → ${show(to)}${block.note ? ` (${block.note})` : ""}` });
     const inside = await db.select({ a: activities, c: contacts }).from(activities).leftJoin(contacts, eq(activities.contactId, contacts.id))
-      .where(and(eq(activities.type, "viewing"), eq(activities.done, false), gte(activities.dueAt, from), lt(activities.dueAt, to)));
-    return { ok: true, closed: `${showDay(from)} → ${showDay(to)}`, already_booked_then: inside.map(({ a, c }) => ({ id: a.id, time: showDay(a.dueAt!), customer: c?.name ?? "" })) };
+      .where(and(eq(activities.type, "viewing"), eq(activities.done, false), gte(activities.dueAt, from), lt(activities.dueAt, to), only ? eq(activities.propertyId, only.id) : undefined));
+    return { ok: true, closed: `${showDay(from)} → ${showDay(to)}`, closed_for: only ? `only ${only.code}; the other properties stay open` : "every property", already_booked_then: inside.map(({ a, c }) => ({ id: a.id, time: showDay(a.dueAt!), customer: c?.name ?? "" })) };
   }
   if (name === "set_viewing_hours") {
     const changes: Record<string, unknown> = {};
@@ -466,8 +484,15 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     return { ok: true, hours: `${r.start}:00–${r.end}:00`, days: r.days };
   }
   if (name === "set_agent") {
+    const later = input.on === true ? null : pauseLater(input);
+    if (later) {
+      await put("waBotEnabled", true); await put("waBotOffFrom", later.from.toISOString()); await put("waBotOffUntil", later.until.toISOString());
+      await audit("wa_admin_agent_switched", "setting", null, { before: { waBotOffFrom: s.planned ? show(s.planned.from) : "" }, after: { waBotOffFrom: show(later.from), waBotOffUntil: show(later.until) } });
+      return { ok: true, on_now: true, stops_at: showDay(later.from), back_on_by_itself_at: showDay(later.until), note: "This once, not every week. It answers as usual until then." };
+    }
     const back = input.on === true ? null : pauseEnd(input, ctx.said ?? "");
     await put("waBotEnabled", input.on === true);
+    await put("waBotOffFrom", "");
     await put("waBotOffUntil", back ? back.toISOString() : "");
     await audit("wa_admin_agent_switched", "setting", null, { before: { waBotEnabled: s.enabled }, after: { waBotEnabled: input.on === true, ...(back ? { waBotOffUntil: show(back) } : {}) } });
     return { ok: true, on: input.on === true, ...(back ? { back_on_by_itself_at: showDay(back) } : input.on === true ? {} : { note: "Off until an admin turns it on again." }) };
@@ -1161,8 +1186,10 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         ? { error: `Not done: the admin did not write this number (${notSaid.join(", ")}). Use only the numbers in the admin's message, change_pct for a percentage, or use_calculated; or ask.` }
         : call.function.name === "set_viewing_hours" && ONE_LISTING(request)
         ? { error: "Not done, nothing was changed: viewing hours are the same for every property, there are none for one property only. Say that plainly and offer the two things that are possible: change the hours for all properties, or keep a note for this property (save_answer: viewings of it in the afternoon only) that customers are told." }
+        : call.function.name === "set_agent" && stopsTooEarly(input, text)
+        ? { error: "Not done, nothing was changed: the admin named a later day, and this would stop the agent from now on. Call set_agent again with from (when it starts; a whole day: 00:00) and until (when it ends; a whole day: 23:59)." }
         : call.function.name === "add_instruction" && CLOCK_RULE(text)
-        ? { error: "Not saved: a rule can't make the agent stop at certain hours every day; it answers day and night. What you can do: switch it off now until a time (set_agent with until), and it comes back by itself. Tell the admin that plainly and offer it; don't switch it off unless they say so." }
+        ? { error: "Not saved: a rule can't make the agent stop at certain hours every day; it answers day and night. What you can do: switch it off now until a time, or once on a later day (set_agent with from and until), and it comes back by itself. Tell the admin that plainly and offer it; don't switch it off unless they say so." }
         : (wrongVisit = await wrongViewing(call.function.name, input, text, now))
         ? { error: wrongVisit }
         : call.function.name === "set_website_contact" && contactNotSaid(input, [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).slice(-3)].join(" "), request)

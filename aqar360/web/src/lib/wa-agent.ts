@@ -39,12 +39,12 @@ import { adminPhones, downloadMedia, recordOut, sendImage, sendText, showTyping,
 
 // ---- Settings -------------------------------------------------------------------------------------------------------
 export const BOT_KEYS = ["waBotEnabled", "waBotMode", "waBotHours", "waBotDailyCap", "waBotDelay", "waBotModel", "waBotInstructions", "waBotAvoid",
-  "waAdminPhone", "waBotVoiceModel", "waReportTime", "waBotAdminRules", "waBotOffUntil"] as const;
+  "waAdminPhone", "waBotVoiceModel", "waReportTime", "waBotAdminRules", "waBotOffUntil", "waBotOffFrom"] as const;
 /** Voice notes: the admin's model if set, else whichever OpenRouter models can listen to audio today (models get retired). */
 export const DEFAULT_VOICE_MODEL = "";
 export type BotMode = "auto" | "approve";
 export type BotHours = "always" | "after_hours";
-export type BotSettings = { enabled: boolean; /** Paused by an admin for a while: when it comes back on by itself. */ offUntil: Date | null; mode: BotMode; hours: BotHours; dailyCap: number; /** Seconds to wait before answering (several quick messages get one reply). */ delay: number; model: string; instructions: string; avoid: string;
+export type BotSettings = { enabled: boolean; /** Paused by an admin for a while: when it comes back on by itself. */ offUntil: Date | null; /** A pause planned for later: on now, off from this time until "until". */ planned: { from: Date; until: Date } | null; mode: BotMode; hours: BotHours; dailyCap: number; /** Seconds to wait before answering (several quick messages get one reply). */ delay: number; model: string; instructions: string; avoid: string;
   /** Small rules the admin added from WhatsApp, one per line (on top of the instructions, never replacing them). */ adminRules: string;
   customInstructions: boolean; /** the people who run the agent from their own WhatsApp */ admins: WaAdmin[]; voiceModel: string; /** "HH:MM" Muscat time for the daily report, or "" for no report. */ reportTime: string };
 
@@ -53,7 +53,11 @@ export async function botSettings(): Promise<BotSettings> {
   const get = (k: string) => rows.find((r) => r.key === k)?.value;
   // "Stop the agent for an hour": off, and on again by itself when the time is over.
   const until = new Date(String(get("waBotOffUntil") || "")), timed = get("waBotEnabled") !== true && !Number.isNaN(until.getTime());
-  return { enabled: get("waBotEnabled") === true || (timed && until.getTime() <= Date.now()), offUntil: timed && until.getTime() > Date.now() ? until : null, mode: get("waBotMode") === "auto" ? "auto" : "approve",
+  // "Stop the agent on Friday": it stays on, and is off only between the two times.
+  const from = new Date(String(get("waBotOffFrom") || "")), plan = get("waBotEnabled") === true && !Number.isNaN(from.getTime()) && until.getTime() > Date.now() && until > from;
+  const inPlan = plan && from.getTime() <= Date.now();
+  return { enabled: (get("waBotEnabled") === true && !inPlan) || (timed && until.getTime() <= Date.now()), offUntil: inPlan || (timed && until.getTime() > Date.now()) ? until : null,
+    planned: plan && !inPlan ? { from, until } : null, mode: get("waBotMode") === "auto" ? "auto" : "approve",
     hours: get("waBotHours") === "after_hours" ? "after_hours" : "always", dailyCap: Number(get("waBotDailyCap")) || 200,
     delay: Number.isFinite(Number(get("waBotDelay"))) && get("waBotDelay") !== undefined ? Math.min(Math.max(Number(get("waBotDelay")), 0), 60) : 2,
     model: String(get("waBotModel") ?? "").trim(), instructions: String(get("waBotInstructions") ?? "").trim() || DEFAULT_INSTRUCTIONS,

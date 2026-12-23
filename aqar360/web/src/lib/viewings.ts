@@ -15,7 +15,7 @@ const OFFSET = 4 * 3_600_000;
 
 export type ViewingRules = { selfBooking: boolean; days: number[]; start: number; end: number; slotMinutes: number; noticeHours: number;
   daysAhead: number; maxUpcoming: number; /** Times nobody may book (the admin closed them, e.g. from WhatsApp). */ blocks: TimeBlock[] };
-export type TimeBlock = { from: string; to: string; note?: string };
+export type TimeBlock = { from: string; to: string; note?: string; /** Only this property (its code); without it, every property. */ code?: string; propertyId?: number };
 export const DEFAULT_RULES: ViewingRules = { selfBooking: true, days: [6, 0, 1, 2, 3, 4], start: 9, end: 18, slotMinutes: 60, noticeHours: 24,
   daysAhead: 14, maxUpcoming: 3, blocks: [] };
 export const BLOCKS_KEY = "viewingBlocks";
@@ -67,7 +67,7 @@ export async function freeSlots(opts: { agentId: number | null; propertyId: numb
     for (let m = rules.start * 60; m + rules.slotMinutes <= rules.end * 60; m += rules.slotMinutes) {
       const at = midnight + m * 60_000 - OFFSET;
       if (at < earliest || taken.some((t) => t < at + slotMs && at < t + slotMs)) continue;
-      if (rules.blocks.some((b) => Date.parse(b.from) < at + slotMs && at < Date.parse(b.to))) continue;
+      if (rules.blocks.some((b) => (!b.propertyId || b.propertyId === opts.propertyId) && Date.parse(b.from) < at + slotMs && at < Date.parse(b.to))) continue;
       slots.push(new Date(at));
     }
     if (slots.length) out.push({ day: new Date(midnight).toISOString().slice(0, 10), slots });

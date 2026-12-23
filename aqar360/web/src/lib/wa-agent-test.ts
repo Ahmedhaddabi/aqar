@@ -13,7 +13,7 @@ import { htmlToText } from "./text";
 import { type AgentDeps, agentReply, botSettings } from "./wa-agent";
 import { priceTable } from "./plans";
 import { priceMistake } from "./wa-admin-plans";
-import { ADMIN_READS, adminAssistant, contactValue, listingDescription, listingPrice, pauseEnd, runAdminTool } from "./wa-admin";
+import { ADMIN_READS, adminAssistant, contactValue, listingDescription, listingPrice, pauseEnd, pauseLater, runAdminTool } from "./wa-admin";
 
 type Check = { name: string; ok: boolean };
 export type ScenarioResult = { id: string; title: string; turns: { customer: string; reply: string; tools: string[]; photos: number; status: string }[];
@@ -185,7 +185,7 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
       : name === "add_photos" ? { error: "No new photos from this admin in the last hour, so nothing was added. Ask them to send the photos here first, then say which listing they are for." }
       : name === "set_plan_price" && priceMistake(input) ? { error: priceMistake(input) }
       : name === "set_plan_price" && await noPrice(input) ? { error: "Nothing was changed: no price is set yet, so there is nothing to change by a percentage" }
-      : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: 1 } : {}), ...(name === "set_agent" && input.on !== true ? { back_on_by_itself_at: pauseEnd(input, said ?? "")?.toISOString() ?? "never, until an admin turns it on" } : {}), ...(name === "create_listing" ? { code: "AQ-90001", public: false, photos_attached: 0 } : {}) };
+      : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: 1 } : {}), ...(name === "set_agent" && input.on !== true && pauseLater(input) ? { on_now: true, note: "This once, not every week. It answers as usual until then." } : name === "set_agent" && input.on !== true ? { back_on_by_itself_at: pauseEnd(input, said ?? "")?.toISOString() ?? "never, until an admin turns it on" } : {}), ...(name === "create_listing" ? { code: "AQ-90001", public: false, photos_attached: 0 } : {}) };
   try {
     for (const text of messages) {
       const t0 = Date.now();

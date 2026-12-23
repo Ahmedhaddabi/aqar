@@ -9,7 +9,7 @@ import { marketingPlans, planChanges, planPrices, properties, settings } from "@
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { publicPlans } from "@/lib/plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { adminAssistant, minutesSaid, runAdminTool, wholeRequest, writeAsked } from "@/lib/wa-admin";
+import { stopsTooEarly, adminAssistant, minutesSaid, runAdminTool, wholeRequest, writeAsked } from "@/lib/wa-admin";
 import { botSettings, catalogFor, runTool, systemPrompt } from "@/lib/wa-agent";
 
 let failures = 0;
@@ -95,6 +95,12 @@ try {
   const day = h[Math.floor(h.length / 2)].toISOString().slice(0, 10);
   await admin("close_times", { from: `${day} 00:00`, to: `${day} 23:59`, note: "اختبار" });
   check("a closed day has no free time", !(await hours()).some((x) => x.toISOString().slice(0, 10) === day), day);
+  // "Close the flat's viewings on that day": that property only, the others stay open.
+  const day2 = (await hours()).map((x) => x.toISOString().slice(0, 10)).find((x) => x !== day)!;
+  const one = await admin("close_times", { code, from: `${day2} 00:00`, to: `${day2} 23:59` }) as { closed_for?: string };
+  const others = async () => (await freeSlots({ agentId: null, propertyId: p.id + 900_000, rules: await viewingRules() })).some((x) => x.day === day2);
+  check("a day closed for one property: closed for it, open for the others", !(await hours()).some((x) => x.toISOString().slice(0, 10) === day2) && await others() && !!one.closed_for?.includes(code), one);
+  check("a code we don't have closes nothing", !!(await runAdminTool("close_times", { code: "AQ-99999", from: `${day2} 00:00`, to: `${day2} 23:59` }) as { error?: string }).error && await others());
 
   await admin("add_instruction", { kind: "avoid", text: "لا تقول للزباين حبيبي" });
   check("a rule is in what the agent reads before every reply", (await systemPrompt(await botSettings())).includes("لا تقول للزباين حبيبي"));
@@ -108,6 +114,18 @@ try {
   check("stopped for an hour: off now, with the time it comes back", !paused.enabled && !!paused.offUntil && Math.abs(paused.offUntil.getTime() - Date.now() - 3_600_000) < 60_000 && !!hour.back_on_by_itself_at, hour);
   await db.update(settings).set({ value: new Date(Date.now() - 1000).toISOString() }).where(eq(settings.key, "waBotOffUntil"));
   check("the hour is over: on again by itself", (await botSettings()).enabled === true);
+  const mus = (ms: number) => new Date(Date.now() + ms + 4 * 3_600_000).toISOString().slice(0, 16).replace("T", " ");
+  const planned = await admin("set_agent", { on: false, from: mus(86_400_000), until: mus(2 * 86_400_000) }) as { on_now?: boolean };
+  const later = await botSettings();
+  check("a pause for a later day: it keeps answering until then", planned.on_now === true && later.enabled && !!later.planned && !later.offUntil, later.planned);
+  await db.update(settings).set({ value: new Date(Date.now() - 1000).toISOString() }).where(eq(settings.key, "waBotOffFrom"));
+  const during = await botSettings();
+  check("that day comes: off, with the time it comes back", !during.enabled && !!during.offUntil && !during.planned);
+  await db.update(settings).set({ value: new Date(Date.now() - 500).toISOString() }).where(eq(settings.key, "waBotOffUntil"));
+  check("that day is over: on again", (await botSettings()).enabled && !(await botSettings()).planned);
+  check("'don't answer on Friday' is not a stop from now; 'until Friday' and 'now' are", stopsTooEarly({ on: false, until: mus(2 * 86_400_000) }, "خلي الوكيل ما يرد يوم الجمعة") && stopsTooEarly({ on: false }, "stop the agent tomorrow from 2 to 4")
+    && !stopsTooEarly({ on: false, until: mus(2 * 86_400_000) }, "وقف الوكيل لين يوم الجمعة") && !stopsTooEarly({ on: false }, "وقف الوكيل الحين") && !stopsTooEarly({ on: false }, "وقف الوكيل")
+    && !stopsTooEarly({ on: false, until: mus(2 * 86_400_000) }, "stop the agent until the end of Friday") && !stopsTooEarly({ on: false, from: mus(86_400_000), until: mus(2 * 86_400_000) }, "وقف الوكيل باكر") && !stopsTooEarly({ on: true }, "شغل الوكيل باكر"));
   check("how long is read from the words, a clock time is not a length", minutesSaid("وقف الوكيل ساعة") === 60 && minutesSaid("وقفه ساعتين") === 120 && minutesSaid("stop the agent for 2 hours") === 120 && minutesSaid("نص ساعة") === 30
     && minutesSaid("وقف الوكيل ٣ ساعات") === 180 && minutesSaid("وقفه الساعة 5") === null && minutesSaid("وقف الوكيل") === null);
   check("details we asked for belong to the order", wholeRequest("شقة في العذيبة غرفتين ايجار 350 مفروشة", [{ role: "user", content: "ابا اضيف عقار جديد" }, { role: "assistant", content: "حياك، جاهز. أرسل لي الصور مع التفاصيل: نوع العقار، السعر، المنطقة." }]).includes("اضيف عقار")
