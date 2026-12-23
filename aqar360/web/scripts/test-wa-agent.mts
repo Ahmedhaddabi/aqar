@@ -4,7 +4,7 @@
 // npm run test:wa-agent
 import "./test-guard.mts";
 
-import { and, desc, eq, inArray, like } from "drizzle-orm";
+import { and, desc, eq, inArray, like, or } from "drizzle-orm";
 
 import { db } from "@/db";
 import { activities, agentKnowledge, agentQuestions, areas, auditLog, requests as requestsT, chatUsage, contacts, images, marketingPlans, marketProjects, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
@@ -51,9 +51,12 @@ type Turn = (req: Req) => TurnOut | Promise<TurnOut>;
 const requests: Req[] = [];
 /** A price the (pretend) AI may quote: the first one the real search returned in this request. */
 const realPrice = (req: Req) => JSON.stringify(req.messages).match(/priceOMR\\":(\d+(?:\.\d+)?)/)?.[1] ?? "0";
-function fakeAi(turns: Turn[]) {
+/** Kept answers have their own two small AI calls (match a message, decide what to keep): never one of a script's turns. */
+const memoryCall = (req: Req) => /^You match a customer's message|^A customer of a real estate company asked something/.test(systemText(req));
+function fakeAi(turns: Turn[], memory: Turn = () => ({ text: "" })) {
   let i = 0;
   return async (req: Req): Promise<ChatResponse> => {
+    if (memoryCall(req)) return { choices: [{ finish_reason: "stop", message: { content: (await memory(req)).text ?? "" } }] };
     requests.push(structuredClone(req));
     const turn = await turns[Math.min(i++, turns.length - 1)](req);
     const tool_calls = (turn.tools ?? []).map((t, n) => ({ id: `call_${i}_${n}`, type: "function" as const, function: { name: t.name, arguments: JSON.stringify(t.input) } }));
@@ -84,7 +87,7 @@ async function customerSays(phone: string, text: string, name = "Customer", sent
 try {
   await saveIntegration("whatsapp", { token: "EAAfake", phoneNumberId: "123", appSecret: "app-secret-1" }, [], true);
   await saveIntegration("openrouter", { apiKey: "sk-or-fake", model: "fake/default-model" }, [], true);
-  await setBot({ waBotEnabled: true, waBotMode: "auto", waBotHours: "always", waBotDailyCap: 200, waAgentV2: true });
+  await setBot({ waBotEnabled: true, waBotMode: "auto", waBotHours: "always", waBotDailyCap: 400, waAgentV2: true });
   check("reply wait: 2 seconds by default", (await botSettings()).delay === 2);
   await setBot({ waBotDelay: 7 });
   check("reply wait: set by the admin", (await botSettings()).delay === 7);
@@ -291,7 +294,7 @@ try {
   const cap = await customerSays(phone, "hi again");
   check("daily limit: no reply", (await agentReply(first.contactId, cap.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "x" })]) })).reason === "daily_cap");
   await db.update(waMessages).set({ createdAt: new Date(Date.now() - 25 * 3_600_000) }).where(eq(waMessages.contactId, first.contactId));
-  await setBot({ waBotDailyCap: 200 });
+  await setBot({ waBotDailyCap: 400 });
   await db.delete(chatUsage).where(eq(chatUsage.key, "wa_bot"));
   if (made.contacts.length) await db.delete(chatUsage).where(and(eq(chatUsage.day, "2000-01-01"), inArray(chatUsage.key, made.contacts.flatMap((id) => [`wa_turn:${id}`, `wa_done:${id}`]))));
   check("24-hour window closed: no reply", (await agentReply(first.contactId, null, { waitMs: 0, chat: fakeAi([() => ({ text: "x" })]) })).reason === "window_closed");
@@ -538,10 +541,12 @@ try {
   const toAdmin2 = sent.slice(sentBeforeA).find((x) => x.to === adminNumber.slice(1));
   const [qAfter] = await db.select().from(agentQuestions).where(eq(agentQuestions.id, question.id));
   check("admin answer: sent to the customer in their language", ra.status === "sent" && toCustomer?.text === "Sorry, pets are not allowed in this flat." && qAfter.status === "sent", JSON.stringify(ra));
-  check("admin answer: admin asked 1 / 2 / 3", !!toAdmin2?.text?.includes("1 لهذا العقار فقط") && toAdmin2.text.includes("3 لا تحفظ"));
+  const [auto] = await db.select().from(agentKnowledge).where(and(eq(agentKnowledge.questionId, question.id), eq(agentKnowledge.active, true)));
+  check("admin answer: kept by itself for that property, and the admin is told, with 2 and 3 to change it", auto?.scope === "property" && auto.propertyCode === `${tag}-A1` && auto.answer.includes("غير مسموحة")
+    && !!toAdmin2?.text?.includes(`حفظته لهذا العقار (${tag}-A1)`) && toAdmin2.text.includes("اكتب 2") && toAdmin2.text.includes("3"), JSON.stringify([auto, toAdmin2?.text]));
   const one = await waIn(adminNumber, { type: "text", text: { body: "1" } });
   await adminMessage(one.admin[0].contactId, one.admin[0].messageId, null);
-  const [kept] = await db.select().from(agentKnowledge).where(eq(agentKnowledge.questionId, question.id));
+  const [kept] = await db.select().from(agentKnowledge).where(and(eq(agentKnowledge.questionId, question.id), eq(agentKnowledge.active, true)));
   check("choice 1: kept for this property only", kept?.scope === "property" && kept.propertyCode === `${tag}-A1`);
   const det2 = await runTool("property_details", { code: `${tag}-A1` }, vctx) as { approvedAnswers: { answer: string }[] };
   check("kept answer: the agent sees it with the property", det2.approvedAnswers?.[0]?.answer.includes("غير مسموحة") === true);
@@ -558,7 +563,52 @@ try {
   const two = await waIn(adminNumber, { type: "text", text: { body: "٢" } });
   await adminMessage(two.admin[0].contactId, two.admin[0].messageId, null);
   check("choice 2 (Arabic digit): kept for all properties, in the prompt", (await systemPrompt({ instructions: "x", avoid: "" })).includes("حسب كل إعلان"));
+  await db.update(agentKnowledge).set({ active: false }).where(eq(agentKnowledge.questionId, question2.id)); // (or every scripted chat below is matched with it first)
   await db.update(agentQuestions).set({ status: "closed" }).where(eq(agentQuestions.contactId, voiceIn.contactId));
+
+  // The whole way of one question: asked, answered once, kept, used for the next customers, never for another property.
+  {
+    const learnAs = (o: object) => fakeAi([() => ({ text: "The tenant pays water and electricity." })], () => ({ text: JSON.stringify(o) }));
+    const phones = [1, 2, 3, 4].map((n) => `+9689000${String(7100 + n)}`);
+    const asks = async (ph: string, body: string, ai: Parameters<typeof fakeAi>[0], memory?: Turn) => { const m = await customerSays(ph, body); if (!made.contacts.includes(m.contactId)) made.contacts.push(m.contactId); return { id: m.contactId, r: await agentReply(m.contactId, m.messageId, { waitMs: 0, v2: true, chat: fakeAi(ai, memory) }) }; };
+    const toTeam = (body: string, code?: string) => [() => ({ tools: [{ name: "ask_team", input: { question: body, summary: "s", ...(code ? { property_code: code } : {}) } }] }), () => ({ text: "It isn't mentioned in the listing, so I've asked the AQAR team and will reply here." })] as Parameters<typeof fakeAi>[0];
+    const a = await asks(phones[0], `${tag}-A1: who pays water and electricity?`, toTeam("who pays water and electricity?"));
+    const b = await asks(phones[1], `Is water included in ${tag}-A1?`, toTeam("Is water included?", `${tag}-A1`));
+    const open = async (id: number) => (await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, id)).orderBy(desc(agentQuestions.id)))[0];
+    const [qa, qb] = [await open(a.id), await open(b.id)];
+    check("a question always carries its property, even when the model leaves it out", qa?.propertyCode === `${tag}-A1`, JSON.stringify(qa));
+    const mark = sent.length;
+    const ans = await waIn(adminNumber, { type: "text", text: { body: "على المستأجر" }, context: { id: qa.adminWaId!.split(" ")[0] } });
+    const done = await adminMessage(ans.admin[0].contactId, ans.admin[0].messageId, ans.admin[0].replyTo, { chat: learnAs({ answers: true, about: "property", question: "Who pays water and electricity?", replaces: [], also_answers: [qb.id] }) });
+    const row = async (id: number) => (await db.select().from(agentKnowledge).where(and(eq(agentKnowledge.questionId, id), eq(agentKnowledge.active, true))))[0];
+    const k = await row(qa.id);
+    check("one answer: kept with a clear question, and the other customer waiting with the same question gets it too", k?.question === "Who pays water and electricity?" && k.answer.startsWith("على المستأجر") && k.answer.includes("The tenant pays")
+      && [phones[0], phones[1]].every((p) => sent.slice(mark).some((x) => x.to === p.slice(1) && /tenant pays/.test(x.text ?? ""))) && (await open(b.id)).status === "sent" && !(await row(qb.id)), JSON.stringify([k, done, sent.slice(mark)]));
+    const match = () => ({ text: JSON.stringify({ id: k.id, covers_all: true }) });
+    const c = await asks(phones[2], `Do I pay the electricity myself in ${tag}-A1?`, [() => ({ text: "Water and electricity are on the tenant." })], match);
+    check("the next customer gets the kept answer at once: the team is not asked again", /on the tenant/.test(c.r.text ?? "") && !(await open(c.id)) && !!c.r.guard?.some((g) => g.includes(`#${k.id}`)), JSON.stringify(c.r));
+    const d2 = await asks(phones[3], `Do I pay the electricity myself in ${tag}-A2?`, toTeam("Do I pay the electricity myself?", `${tag}-A2`), match);
+    check("never used for another property: there the team is asked", !d2.r.guard?.some((g) => g.includes("kept team answer")) && (await open(d2.id))?.propertyCode === `${tag}-A2`, JSON.stringify(d2.r));
+    // A deal with one customer is nobody else's answer.
+    const o = await asks(phones[2], `Would they take 300 for ${tag}-A1?`, toTeam(`Would they take 300 for it?`, `${tag}-A1`));
+    const qo = await open(o.id);
+    if (qo) {
+      await relayAnswer(qo.id, "ايه يقبل 300", null, { chat: learnAs({ answers: true, about: "property", question: "Would they take 300?" }) });
+      check("an answer to one customer's price offer is not kept for others", !(await row(qo.id)), JSON.stringify(await row(qo.id)));
+    } else check("an answer to one customer's price offer is not kept for others", false, JSON.stringify(o.r));
+    // The admin tells a fact, changes it, and takes it back.
+    const adm = (await runAdminTool("save_answer", { code: `${tag}-A2`, question: "هل الحيوانات مسموحة؟", answer: "الحيوانات مسموحة" }, {})) as { ok?: boolean; id: number };
+    const again = (await runAdminTool("save_answer", { code: `${tag}-A2`, question: "يصير أجيب قطتي؟", answer: "ممنوع الحيوانات" }, {})) as { error?: string; kept?: { id: number }[] };
+    const now = (await runAdminTool("save_answer", { code: `${tag}-A2`, question: "يصير أجيب قطتي؟", answer: "ممنوع الحيوانات", replaces: [adm.id] }, {})) as { ok?: boolean; id: number };
+    const list = (await runAdminTool("saved_answers", { code: `${tag}-A2` }, {})) as { answers: { id: number; for: string }[] };
+    const ofIt = list.answers.filter((x) => x.for === `${tag}-A2`);
+    check("admin tells a fact by WhatsApp: kept; a new one on the same question takes the old one's place", adm.ok === true && !!again.error && again.kept?.[0]?.id === adm.id && now.ok === true && ofIt.length === 1 && ofIt[0].id === now.id, JSON.stringify([adm, again, now, list]));
+    check("kept facts are never in the listing's public text", !(await db.select().from(properties).where(eq(properties.code, `${tag}-A2`)))[0].descriptionAr?.includes("ممنوع الحيوانات"));
+    check("admin takes it back", ((await runAdminTool("forget_answer", { answer_id: now.id }, {})) as { ok?: boolean }).ok === true && !((await runAdminTool("saved_answers", { code: `${tag}-A2` }, {})) as { answers: { for: string }[] }).answers.some((x) => x.for === `${tag}-A2`));
+    const ids = (await db.select({ id: agentQuestions.id }).from(agentQuestions).where(inArray(agentQuestions.contactId, [a.id, b.id, c.id, d2.id]))).map((x) => x.id);
+    await db.delete(agentKnowledge).where(or(inArray(agentKnowledge.questionId, ids), like(agentKnowledge.propertyCode, `${tag}-A2`)));
+    await db.update(agentQuestions).set({ status: "closed" }).where(inArray(agentQuestions.id, ids));
+  }
 
   // Several admins: each named, all told, one answer per question, everyone in their own chat.
   {
@@ -593,7 +643,7 @@ try {
   check("the other admin also hears the question is done", to(mark, loser).some((x) => x.text!.startsWith("✅") && x.text!.includes(["سعيد", "أحمد"][won])));
   const oneB = await waIn(loser, { type: "text", text: { body: "2" } });
   const keptB = await adminMessage(oneB.admin[0].contactId, oneB.admin[0].messageId, null, { chat: fakeAi([() => ({ text: "؟" })]) });
-  check("1 / 2 / 3 from the admin who did not answer: not taken as the choice", keptB.status !== "saved" && !(await db.select().from(agentKnowledge).where(eq(agentKnowledge.questionId, q3.id))).length, JSON.stringify(keptB));
+  check("1 / 2 / 3 from the admin who did not answer: not taken as the choice", keptB.status !== "saved" && !(await db.select().from(agentKnowledge).where(and(eq(agentKnowledge.questionId, q3.id), eq(agentKnowledge.scope, "all")))).length, JSON.stringify(keptB));
   const again = await waIn(winner, { type: "text", text: { body: `#${q3.id} تصحيح: الساونا قيد الصيانة` } });
   check("the admin who answered can still correct it", (await adminMessage(again.admin[0].contactId, again.admin[0].messageId, null, { chat: fakeAi([() => ({ text: "Correction." })]) })).status === "sent");
   const rule = await waIn(admin2, { type: "text", text: { body: "لا تقول كلمة خصم للعملاء" } });

@@ -98,6 +98,9 @@ try {
   await change("نعم مسموح بالقطط", { name: "answer_question", input: { question_id: q.id, answer: "نعم مسموح بالقطط" } }, (r) => text(r, "مسموح بالقطط"));
   const kept = await says("2", null);
   check("«2» (keep that answer for all listings)", kept.rows.length === 1 && kept.rows[0].who === NAME && text(kept.rows, "مسموح بالقطط"), kept);
+  await change("الماء والكهرباء على المستأجر", { name: "save_answer", input: { code: C, question: "على منو الماء والكهرباء؟", answer: "الماء والكهرباء على المستأجر" } }, (r) => text(r, "على المستأجر"));
+  const [told] = await db.select().from(agentKnowledge).where(and(eq(agentKnowledge.propertyCode, C), eq(agentKnowledge.active, true))).orderBy(desc(agentKnowledge.id)).limit(1);
+  await change("شيل جواب الماء والكهرباء", { name: "forget_answer", input: { answer_id: told.id } }, (r) => text(r, "على المستأجر"));
   for (const r of kept.rows) console.log(`        ${line(r)}`);
   const [req] = await db.insert(requests).values({ number: `TEST-${tag}`, kind: "search", subtype: "Rent", contactId: cust, status: "working" }).returning();
   await db.insert(matches).values({ requestId: req.id, propertyId: prop.id, key: `${req.id}:${tag}`, score: 90, matchType: "exact", status: "suggested" } as typeof matches.$inferInsert);

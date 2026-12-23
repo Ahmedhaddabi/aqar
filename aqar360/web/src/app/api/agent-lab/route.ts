@@ -11,8 +11,9 @@ import { properties, settings, waMessages } from "@/db/schema";
 import { siteUrl } from "@/lib/config";
 import { integrationConfig } from "@/lib/integrations";
 import { nearbyPlaces } from "@/lib/nearby";
-import { catalogFor, customerReply, listen, madeUpFact } from "@/lib/wa-agent";
+import { botSettings, catalogFor, customerReply, listen, madeUpFact, openRouterChat } from "@/lib/wa-agent";
 import { everyChat, LAB_SUITE } from "@/lib/wa-agent-lab-suite";
+import { fullAnswer, learnFrom, type SavedAnswer } from "@/lib/wa-agent-memory";
 import { runAdminConversation, runConversation } from "@/lib/wa-agent-test";
 
 /** Red flags a script can spot; a person still reads every reply. */
@@ -84,6 +85,21 @@ export async function GET(request: NextRequest) {
     const question = (q.get("question") ?? "").slice(0, 500);
     const reply = await customerReply({ id: 0, contactId: 0, question, propertyCode: q.get("code") }, (q.get("relay") ?? "").slice(0, 500), { model: q.get("model") ?? undefined });
     return NextResponse.json({ question, team: q.get("relay"), reply: reply ?? "(nothing sent: the admin is asked for the answer)" });
+  }
+  // ?learn=<the admin's answer>&m=(first customer)&m2=(next customer)&m3=(a third, e.g. about another listing): the whole way of
+  // one question: asked, answered by the admin, kept, used again. Nothing is saved: the kept answer lives in this call only.
+  if (q.get("learn") !== null) {
+    const answer = (q.get("learn") ?? "").slice(0, 500), model = q.get("model") || undefined, short = (ts: Awaited<ReturnType<typeof runConversation>>) => ts.map((t) => ({ customer: t.customer, reply: t.reply, tools: t.tools, guard: t.guard, ms: t.ms }));
+    const asked: { question: string; summary: string; propertyCode: string | null }[] = [];
+    const first = await runConversation(q.getAll("m").slice(0, 5), { model, asked, verify: true });
+    const one = asked.at(-1);
+    if (!one) return NextResponse.json({ first: short(first), note: "the team was not asked" });
+    const ai = await integrationConfig("openrouter"), m = model || (await botSettings()).model || ai?.model || "";
+    const [toFirst, learned] = await Promise.all([customerReply({ id: 0, contactId: 0, question: one.question, propertyCode: one.propertyCode }, answer, { model }),
+      learnFrom(one, answer, { saved: [], waiting: [] }, async (system, user) => (await openRouterChat(ai!.apiKey, { model: m, messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: 400, temperature: 0, provider: { require_parameters: false } })).choices?.[0]?.message?.content ?? "")]);
+    const saved: SavedAnswer[] = learned.keep && toFirst ? [{ id: 1, scope: learned.keep, propertyCode: one.propertyCode, question: learned.question, answer: fullAnswer(answer, toFirst) }] : [];
+    const next = await Promise.all(["m2", "m3", "m4"].map(async (k) => (q.getAll(k).length ? short(await runConversation(q.getAll(k).slice(0, 4), { model, saved, verify: true })) : undefined)));
+    return NextResponse.json({ first: short(first), asked, to_first_customer: toFirst, learned, kept: saved, next_customer: next[0], third: next[1], fourth: next[2] });
   }
   // ?suite=omani|arabic|english|other|break|all or ?ids=a,b: the built-in conversations, side by side.
   const group = q.get("suite"), ids = (q.get("ids") ?? "").split(",").filter(Boolean);

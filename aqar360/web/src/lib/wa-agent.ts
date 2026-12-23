@@ -6,8 +6,8 @@
 // Off until an admin switches it on in WhatsApp → Agent settings. Mode "approve" stores each reply as a draft that
 // staff send or discard; mode "auto" sends it. A person can pause it per chat, and a staff reply pauses it too.
 // A question it cannot answer goes to the admin (ask_team): in the admin page and on the admin's own WhatsApp. The admin's
-// answer is rewritten in the customer's language and sent to them, and the admin chooses whether the agent keeps it
-// (1 for this property, 2 for all properties, 3 not at all).
+// answer is rewritten in the customer's language and sent to them, and kept for that property so the next customer who asks
+// gets it at once (lib/wa-agent-memory.ts). The admin may then say 2 (true for all properties) or 3 (do not keep it).
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
@@ -19,6 +19,7 @@ import {
 import { asActor } from "./actor";
 import { audit } from "./auth";
 import { siteUrl } from "./config";
+import { fullAnswer, findAnswer, forCode, keepAnswer, type Learned, learnFrom, savedAnswers, waitingLike, type SavedAnswer } from "./wa-agent-memory";
 import { brochureReply, dailyReport, readBrochure, reportDue, saveProjects } from "./radar";
 import { integrationConfig, openRouterAudioModels } from "./integrations";
 import { FORM_OPTIONS, submitForm } from "./intake";
@@ -145,7 +146,7 @@ function summary(p: typeof properties.$inferSelect, a: typeof areas.$inferSelect
 /** Price per m²: two decimals for rents (3.17 OMR), whole rials for sales. */
 const ppsmRound = (v: number) => v < 100 ? Math.round(v * 100) / 100 : Math.round(v);
 
-export async function catalogFor(lang: "ar" | "en", cap = 30) {
+export async function catalogFor(lang: "ar" | "en", cap = 30, saved: SavedAnswer[] = []) {
   const rows = await db.select({ p: properties, a: areas, w: wilayats }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
     .leftJoin(wilayats, eq(areas.wilayatId, wilayats.id))
     .where(and(...listed())).orderBy(desc(properties.createdAt)).limit(cap + 1);
@@ -163,10 +164,13 @@ export async function catalogFor(lang: "ar" | "en", cap = 30) {
       about: (() => {
         const t = (htmlToText((lang === "ar" ? p.descriptionAr || p.descriptionEn : p.descriptionEn || p.descriptionAr) ?? "")).replace(/\s+/g, " ").trim();
         return !t ? null : t.length <= 420 ? t : `${t.slice(0, 420)}… (more in property_details)`;
-      })() };
+      })(),
+      // What the team already answered about this listing (kept in the back end, never shown on the site).
+      ...(forCode(saved, p.code).length ? { teamAnswers: forCode(saved, p.code).slice(0, 20).map((k) => ({ question: k.question, answer: k.answer })) } : {}) };
   });
   // Each listing's whole text in both languages, for the checks: what it says itself is never "made up".
-  const texts: Record<string, string> = Object.fromEntries(rows.slice(0, cap).map(({ p }) => [p.code, `${htmlToText(p.descriptionAr ?? "")}\n${htmlToText(p.descriptionEn ?? "")}`]));
+  const texts: Record<string, string> = Object.fromEntries(rows.slice(0, cap).map(({ p }) => [p.code, [htmlToText(p.descriptionAr ?? ""), htmlToText(p.descriptionEn ?? ""),
+    ...forCode(saved, p.code).map((k) => `${k.question} ${k.answer}`)].join("\n")]));
   return { list, texts, more: rows.length > cap };
 }
 
@@ -230,7 +234,7 @@ const TOOLS: ToolDef[] = [
       timing: { type: "string", enum: [...S.timing] }, notes: { type: "string" }, customer_agreed: { type: "boolean" } } } },
   { name: "ask_team", description: "Ask the AQAR team a question you cannot answer from your tools or instructions (unknown policy or detail, pets, a commercial activity, changes to a property, a price offer). The team's answer is sent to the customer later. Gather what is needed first. The chat stays with you.",
     input_schema: { type: "object", additionalProperties: false, required: ["question", "summary"], properties: {
-      question: { type: "string", description: "the customer's question, in their words" }, property_code: { type: "string" },
+      question: { type: "string", description: "the customer's question, in their words" }, property_code: { type: "string", description: "code of the listing the question is about; always give it when it is about one of our listings" },
       summary: { type: "string", description: "short context for the team in Arabic: what the customer wants and the details they gave" } } } },
   { name: "handover", description: "Pass the chat to a person and stop answering in it: the customer asks for a person, wants to negotiate or make an offer, has a complaint, a legal, contract or payment question, is selling or letting their own property, or you cannot help.",
     input_schema: { type: "object", additionalProperties: false, required: ["reason"], properties: { reason: { type: "string" } } } },
@@ -261,6 +265,8 @@ type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: 
   chatFocus?: string;
   /** The nearest listings found when the area asked for had none: code, area names and price, to see if the reply offers them. */
   nearest?: { code: string; names: string[]; price: number | null }[];
+  /** The answers the team gave before and the agent may use again. */
+  kept?: SavedAnswer[]; savedShown?: boolean;
   /** Listings that exclude this customer by who they said they are (women-only room for a man…): code → reason. */
   notFor?: Record<string, string> };
 
@@ -294,12 +300,8 @@ const goneNote = (p: typeof properties.$inferSelect | null) => p?.status === "re
   : !p ? { error: "We have no listing with that code. Say we have no property with this code and ask them to check it (never say it was sold, rented or used to be listed), and offer to show what we have." }
   : { error: "No available listing with that code. Say it is no longer listed (never say sold or rented) and offer similar options." };
 
-/** Approved answers the agent may reuse (from the admin's choice 1 or 2). */
-async function knowledge(scope: "all" | "property", code?: string) {
-  const rows = await db.select().from(agentKnowledge).where(and(eq(agentKnowledge.active, true), eq(agentKnowledge.scope, scope),
-    ...(scope === "property" && code ? [sql`upper(${agentKnowledge.propertyCode}) = upper(${code})`] : []))).orderBy(desc(agentKnowledge.id)).limit(40);
-  return rows.map((k) => ({ question: k.question, answer: k.answer }));
-}
+/** Answers the team gave that hold for every property. */
+const forAll = (saved: SavedAnswer[]) => saved.filter((k) => k.scope === "all").slice(0, 40).map((k) => ({ question: k.question, answer: k.answer }));
 
 /** The photo links of a public listing, in the order the agent sends them (for the WhatsApp JPEG route). */
 export async function listingPhotoUrls(code: string) {
@@ -453,7 +455,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       location: p.lat != null && p.lng != null && p.showExactLocation
         ? { googleMaps: `https://www.google.com/maps?q=${p.lat},${p.lng}` }
         : { note: "Exact location is not shared publicly: give the area only, and say the team sends the exact location when the viewing is booked. Never write a map link." },
-      approvedAnswers: await knowledge("property", p.code) };
+      approvedAnswers: forCode(ctx.kept ?? await savedAnswers(), p.code).slice(0, 40).map((k) => ({ question: k.question, answer: k.answer })) };
   }
 
   if (name === "compare_properties") {
@@ -701,7 +703,9 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     if (!question) return { ok: false, error: "Write the customer's question." };
     // A greeting or a chat ("وينك؟", "بس اسولف معك") is not a question for the team.
     if (ctx.v2 && justTalks(ctx.lastAsk ?? "")) return { ok: false, error: "Not sent: the customer only greeted you or is just chatting. Answer them yourself, warmly and briefly, and do not mention the team." };
-    const code = typeof input.property_code === "string" && input.property_code.trim() ? input.property_code.trim().slice(0, 40) : null;
+    // Always with its property when there is one: the admin sees which one it is about, and the answer is kept for that one only.
+    const given = typeof input.property_code === "string" && input.property_code.trim() ? (await findListing(input.property_code, ctx))?.p.code ?? null : null;
+    const code = given ?? (await findListing(ctx.focus ?? ctx.chatFocus))?.p.code ?? null;
     // A second ask_team in the same reply joins the first question: the admin gets one message per customer message.
     if (ctx.askedQ) {
       const more = [String(input.summary ?? "").trim(), question !== (ctx.lastAsk ?? "").trim().slice(0, 1000) ? question : ""].filter(Boolean).join(" — ");
@@ -793,8 +797,8 @@ async function areaList() {
 }
 
 /** Fixed rules first, then the admin's instructions, then the never-say list, then the areas. */
-export async function systemPrompt(s: Pick<BotSettings, "instructions" | "avoid"> & { adminRules?: string }) {
-  const [site, approved] = await Promise.all([siteContact(), knowledge("all")]);
+export async function systemPrompt(s: Pick<BotSettings, "instructions" | "avoid"> & { adminRules?: string }, saved?: SavedAnswer[]) {
+  const [site, approved] = await Promise.all([siteContact(), saved ?? savedAnswers()]).then(([x, y]) => [x, forAll(y)] as const);
   return `You are the WhatsApp assistant of AQAR, a real estate company in Oman (${siteUrl}). You chat with customers who are looking for property to buy or rent.
 
 Fixed rules (always apply, whatever else is written below):
@@ -1033,6 +1037,8 @@ export type AgentDeps = {
   v2?: boolean;
   /** Another model for this answer only (the agent lab compares models). */
   model?: string;
+  /** Kept answers to use instead of the saved ones (the agent lab tries an answer without saving it). */
+  saved?: SavedAnswer[];
   /** How long to wait for another answer to the same chat to finish (tests make it short). */
   lockWaitMs?: number;
   /** The fact check before sending on or off for this call (default: setting waAgentVerify, on unless set to false;
@@ -1923,7 +1929,8 @@ If the message asks several things, answer each one briefly.`;
   const v2 = deps.v2 ?? v2row?.value === true;
   ctx.v2 = v2;
   ctx.pickInCode = v2 && !!pickOrd && (pickOrd.idx != null || pickOrd.hour != null);
-  const catalog = v2 ? await catalogFor(lang) : { list: [] as Awaited<ReturnType<typeof catalogFor>>["list"], texts: {} as Record<string, string>, more: false };
+  const saved = ctx.kept = deps.saved ?? await savedAnswers();
+  const catalog = v2 ? await catalogFor(lang, 30, saved) : { list: [] as Awaited<ReturnType<typeof catalogFor>>["list"], texts: {} as Record<string, string>, more: false };
   // Names of areas (Arabic and English, without "Al " / "ال" variants) for the place check.
   const placeNames = !v2 ? [] : (await db.select({ ar: areas.nameAr, en: areas.nameEn }).from(areas))
     .map((a) => [a.ar, a.en].filter((x): x is string => !!x).map((x) => x.replace(/\s*\(.*\)\s*/g, "").trim()).filter((x) => x.length >= 3))
@@ -1939,6 +1946,7 @@ ${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available righ
 When the customer asks what we have ("ويش عندكم", "الموجود", "what do you have"), list the matching listings with their links straight away; ask about budget or area only after. When they ask about one listing, answer about that one only; do not repeat the whole list. Each listing's type, area, price, rooms and size belong to that listing only: never move a fact from one listing to another.
 "sizeSqm" is the listed (built-up) size, never the land or plot size. Land or plot size, year built, floors and any detail not in a listing's row: call property_details and answer only from its description; if it is not there, say the listing does not mention it and ask_team.
 Conditions in a listing's "about" (who it is for, e.g. women only; what the rent includes; contract terms) are facts: mention the ones that matter to the customer's question (e.g. a women-only room for someone asking for bachelors).
+A listing's "teamAnswers" are what AQAR's team already answered about it: facts like the rest, for that listing only. When the customer asks the same thing in any words, answer from them straight away; never say it is not mentioned and never ask_team again for it.
 Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
 Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool gave the distance.
 Address the customer in the masculine/neutral form (تبا، قول لي) unless they say they are a woman; never switch to feminine forms on your own.
@@ -1949,7 +1957,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   // Our own earlier replies are no proof of anything: only what today's data still backs, or what a person of the team wrote
   // or confirmed, stays in the chat the model reads and in what the checks below accept. (A villa invented once used to
   // "prove" itself in every later reply.)
-  const sys = await systemPrompt(s);
+  const sys = await systemPrompt(s, saved);
   // Distances we gave earlier came from the map: the same places are looked up again (kept in our database for 30 days),
   // so a true "460 m to the mosque" is not taken for a made-up one a message later.
   let nearbyText = "";
@@ -2003,7 +2011,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const verify = deps.verify ?? (!deps.chat && vRow.find((r) => r.key === "waAgentVerify")?.value !== false);
       const vModel = String(vRow.find((r) => r.key === "waAgentVerifyModel")?.value ?? "").trim() || model;
       try {
-        const r = await planAnswer({ ask: ctx.lastAsk ?? "", turns: safeTurns, lang, plans, orders, rules: s, approved: await knowledge("all") }, {
+        const r = await planAnswer({ ask: ctx.lastAsk ?? "", turns: safeTurns, lang, plans, orders, rules: s, approved: forAll(saved) }, {
           ask: async (messages) => (await askPlans({ model, messages, max_tokens: 900, temperature: 0.3, provider: { require_parameters: true } })).choices?.[0]?.message?.content ?? "",
           team: (question, summary) => runTool("ask_team", { question: question.slice(0, 500), summary }, ctx).catch(() => null),
           verify: verify ? (text, data, rules, chat, trust) => factCheck(text, { data, rules, chat, trust, max: 60_000 }, askPlans, vModel) : undefined,
@@ -2020,6 +2028,29 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     if (reply) return finish(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(reply)))));
   }
 
+  // The team already answered this very question about this property: their words go out, without asking them again.
+  if (v2 && saved.length && !pickOrd && !ctx.wantsPhotos && !WANTS_HUMAN.test(ctx.lastAsk ?? "") && !justTalks(ctx.lastAsk ?? "")) {
+    const latest = (pending.length ? pending : since.length ? since : [lastIn]).map((m) => m.body.replace(/^🎤\s*/, "")).join("\n");
+    const has = (n: unknown, t: string) => !!n && String(n).length >= 3 && t.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").replace(/^(al[- ]|ال)/i, "").toLowerCase());
+    const kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])(ال)?${w}`, "iu").test(latest))).map(([k]) => k);
+    const byName = catalog.list.filter((l) => has(l.code, latest) || [l.area, ...(l.areaNames ?? [])].some((n) => has(n, latest)));
+    // The listing they name (area, code or kind), else the one the chat is about: never several at once.
+    const byKind = (byName.length ? byName : catalog.list).filter((l) => kinds.some((k) => typeIs(l.type, k)));
+    const about = byName.length === 1 ? byName : byKind.length === 1 ? byKind : byName.length || (kinds.length && !ctx.chatFocus) ? [] : catalog.list.filter((l) => String(l.code).toUpperCase() === ctx.chatFocus);
+    if (about.length === 1 || saved.some((k) => k.scope === "all")) {
+      const askSaved = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
+      const hit = await findAnswer({ latest, chat: safeTurns.slice(-7, -1).map((x) => `${x.role === "user" ? "Customer" : "AQAR"}: ${String(x.content ?? "").slice(0, 400)}`).join("\n"),
+        listings: catalog.list.map((l) => ({ code: String(l.code), what: `${l.type}, ${l.area ?? ""}` })), about: about.map((l) => String(l.code)), saved },
+      async (system, user) => (await askSaved({ model, messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: 200, temperature: 0, provider: { require_parameters: false } })).choices?.[0]?.message?.content ?? "").catch(() => null);
+      if (hit?.coversAll) {
+        const told = await customerReply({ id: 0, contactId, question: `${latest}\n(The team was asked this before: ${hit.question})`, propertyCode: hit.propertyCode }, hit.answer, { chat: deps.chat, verify: deps.verify, model }).catch(() => null);
+        if (told && told !== hit.answer) {
+          (ctx.guard ??= []).push(`kept team answer #${hit.id} (${hit.propertyCode ?? "all"})`);
+          return finish(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(told)))));
+        }
+      }
+    }
+  }
 
   const notForText = ctx.notFor && Object.keys(ctx.notFor).length ? `NOT FOR THIS CUSTOMER (from what they said about themselves): ${Object.entries(ctx.notFor).map(([c, w]) => `${c} (${w})`).join(", ")}. Never offer these as fitting or send their photos; if you name one, say plainly it doesn't suit them and why.` : "";
   // Named again on its own: in a long chat some models answer the message before. (Their words, never a source of facts.)
@@ -2264,7 +2295,11 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         let content: string;
         try {
           const input = JSON.parse(call.function.arguments || "{}") as Record<string, unknown>;
-          content = JSON.stringify(await runTool(call.function.name, input, ctx));
+          // Asked before? What the team already answered is shown once more first; only a question none of it answers goes out.
+          const known = call.function.name === "ask_team" && !ctx.savedShown ? [...forCode(saved, (await findListing(input.property_code, ctx).catch(() => null))?.p.code ?? ctx.focus), ...saved.filter((k) => k.scope === "all")].slice(0, 25) : [];
+          if (known.length) ctx.savedShown = true;
+          content = JSON.stringify(known.length ? { ok: false, not_sent_yet: "The team already answered these. If one of them answers the customer's question, reply from it now and do not mention asking the team. If none does, call ask_team again.", team_answers: known.map((k) => ({ question: k.question, answer: k.answer })) }
+            : await runTool(call.function.name, input, ctx));
         } catch (error) {
           content = JSON.stringify({ error: (error as Error).message.slice(0, 200) });
         }
@@ -2799,14 +2834,15 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   // A listing's whole text (the catalogue keeps only its first 420 characters): the preferred language first, then the other.
   const fullAbouts: Record<string, string> = {};
   const aboutOf = async (l: { code: string; about?: string | null }) => {
+    const told = forCode(saved, l.code).map((k) => ` • ${k.answer.replace(/\s+/g, " ")}`).join("");
     const short = String(l.about ?? "");
-    if (!/more in property_details/.test(short)) return short;
+    if (!/more in property_details/.test(short)) return short + told;
     if (fullAbouts[l.code] === undefined) {
       const [r] = await db.select({ en: properties.descriptionEn, ar: properties.descriptionAr }).from(properties).where(eq(properties.code, l.code)).catch(() => []);
       const pref = lang === "ar" ? r?.ar || r?.en : r?.en || r?.ar, other = lang === "ar" ? r?.en : r?.ar;
       fullAbouts[l.code] = [pref, other !== pref ? other : ""].filter(Boolean).map((t) => String(t).replace(/\n+/g, " • ").replace(/\s+/g, " ")).join(" | ") || short;
     }
-    return fullAbouts[l.code];
+    return fullAbouts[l.code] + told;
   };
   // "Anything near Sultan Qaboos University?" answered with every listing under "these are near SQU": only listings
   // whose own text names that place stay under that claim; the rest go, and we say so honestly.
@@ -3674,9 +3710,16 @@ export async function transcribeVoices(contactId: number, s: Pick<BotSettings, "
 
 // ---- Questions for the admin ----------------------------------------------------------------------------------------
 type Question = typeof agentQuestions.$inferSelect;
-const SCOPE_CHOICE = (code: string | null) => code
-  ? `هل تريد أن أحفظ هذا الجواب للمستقبل؟\n1 لهذا العقار فقط (${code})\n2 لجميع العقارات\n3 لا تحفظ`
-  : "هل تريد أن أحفظ هذا الجواب للمستقبل؟\n2 لجميع العقارات\n3 لا تحفظ";
+/** What the admin is told about keeping an answer; "اكتب 2" in it is what makes a bare 2 or 3 after it count. */
+export const KEPT_ASK = "اكتب 2";
+function keptNote(l: Pick<Learned, "keep" | "why" | "question"> | null | undefined, code: string | null, answer: string) {
+  if (!l) return "";
+  const pair = `س: ${l.question}\nج: ${answer.slice(0, 300)}`;
+  return l.keep === "property" ? `💾 وحفظته لهذا العقار (${code})، وإذا سألني عميل ثاني نفس السؤال بجاوبه منه:\n${pair}\n\n${KEPT_ASK} إذا ينطبق على كل العقارات، أو 3 إذا ما تباني أحفظه.`
+    : l.keep === "all" ? `💾 وحفظته لكل العملاء:\n${pair}\n\nاكتب 3 إذا ما تباني أحفظه. (${KEPT_ASK} يخليه مثل ما هو.)`
+    : l.why === "one_customer" ? `هذا الجواب يخص هالعميل، فما حفظته لغيره. ${KEPT_ASK} إذا تباني أحفظه لكل العقارات.`
+    : l.why === "which_property" ? `ما حفظته لأني ما أعرف أي عقار يقصد العميل. ${KEPT_ASK} إذا ينطبق على كل العقارات.` : "";
+}
 
 /** The admins' WhatsApp chats (their numbers in Agent settings) that can be written to now: WhatsApp allows free text only within 24 hours of their last message. */
 async function adminChats(except?: number) {
@@ -3802,8 +3845,9 @@ async function answeredByName(q: Question) {
  * Sends the team's answer to the customer and records it; the choice to keep it for later is separate (saveKnowledge).
  * `fromContact`: the admin who answered on WhatsApp. A question is answered by one person: when two admins answer it, the
  * first answer goes out and the second is told so (the same person may still send a correction).
+ * The answer is kept for the next customer who asks (`keep: false`: the caller decides, or it is a copy for another customer).
  */
-export async function relayAnswer(questionId: number, answer: string, by: number | null, deps: Pick<AgentDeps, "chat" | "verify"> & { fromContact?: number } = {}) {
+export async function relayAnswer(questionId: number, answer: string, by: number | null, deps: Pick<AgentDeps, "chat" | "verify"> & { fromContact?: number; keep?: boolean } = {}) {
   const clean = answer.trim().slice(0, 2000);
   const [was] = await db.select().from(agentQuestions).where(eq(agentQuestions.id, questionId));
   // The same words sent a second time after we asked back: they mean it, so exactly those words go.
@@ -3819,7 +3863,8 @@ export async function relayAnswer(questionId: number, answer: string, by: number
   const [contact] = await db.select().from(contacts).where(eq(contacts.id, q.contactId));
   if (!contact?.phone || !(await windowOpen(contact.id))) {
     await db.update(agentQuestions).set({ status: "failed" }).where(eq(agentQuestions.id, q.id));
-    return { ok: false as const, reason: "window_closed", question: q };
+    // Too late for this customer, still an answer for the next one.
+    return { ok: false as const, reason: "window_closed", question: q, ...(deps.keep === false ? {} : await learnAnswer(q, clean, null, by, deps)) };
   }
   const text = insists ? clean : await customerReply(q, clean, deps);
   if (text === null) {
@@ -3836,8 +3881,36 @@ export async function relayAnswer(questionId: number, answer: string, by: number
     body: `➡ 🤖 (team answer #${q.id}) ${text}`.slice(0, 2000) });
   // The other admins were asked too: they hear it is done.
   if (result.ok && deps.fromContact) await tellAdmin(false, `✅ ${await adminName(deps.fromContact) || "أدمن ثاني"} جاوب على سؤال #${q.id} (${contact.name}):\n«${clean.slice(0, 300)}»`, deps.fromContact).catch(() => null);
-  return result.ok ? { ok: true as const, text, question: q, contact } : { ok: false as const, reason: result.error, question: q };
+  const learned = deps.keep === false ? {} : await learnAnswer(q, clean, text, by, deps);
+  return result.ok ? { ok: true as const, text, question: q, contact, ...learned } : { ok: false as const, reason: result.error, question: q, ...learned };
 }
+
+/** Keeps the answer for its property and sends it to the other customers who wait with the very same question. */
+async function learnAnswer(q: Question, answer: string, told: string | null, by: number | null, deps: Pick<AgentDeps, "chat" | "verify"> & { fromContact?: number }): Promise<{ learned?: Learned; note?: string }> {
+  try {
+    const [s, ai, saved, waiting] = await Promise.all([botSettings(), integrationConfig("openrouter"), savedAnswers(), waitingLike(q)]);
+    const model = s.model || ai?.model || "";
+    const ask = deps.chat ?? (ai ? (body: ChatRequest) => openRouterChat(ai.apiKey, body) : null);
+    const learned = await learnFrom(q, answer, { saved, waiting }, ask && model ? async (system, user) => (await ask({ model, messages: [{ role: "system", content: system }, { role: "user", content: user }],
+      max_tokens: 400, temperature: 0, provider: { require_parameters: false } })).choices?.[0]?.message?.content ?? "" : null);
+    if (learned.keep) {
+      await keepAnswer({ scope: learned.keep, propertyCode: q.propertyCode, question: learned.question, answer: fullAnswer(answer, told), questionId: q.id, replaces: learned.replaces, by });
+      await db.update(agentQuestions).set({ scope: learned.keep }).where(eq(agentQuestions.id, q.id));
+    }
+    let others = 0;
+    for (const id of learned.alsoAnswers) if ((await relayAnswer(id, answer, by, { ...deps, keep: false }).catch(() => null))?.ok) others++;
+    const note = [others ? `ووصل نفس الجواب لـ ${others} ${others === 1 ? "عميل ثاني كان ينتظر" : "عملاء ثانيين كانوا ينتظرون"} نفس السؤال.` : "", keptNote(learned, q.propertyCode, answer)].filter(Boolean).join("\n\n");
+    return { learned, note };
+  } catch (error) {
+    console.error("keeping an answer failed:", (error as Error).message);
+    return {};
+  }
+}
+
+/** What was kept from an answer the admin gave in plain words, told right after the assistant's reply. */
+const notes = new Map<number, string>();
+export const leaveNote = (contactId: number, note: string) => void notes.set(contactId, note);
+const takeNote = (contactId: number) => { const n = notes.get(contactId) ?? ""; notes.delete(contactId); return n; };
 
 /** The admin's choice for an answered question: 1 this property only, 2 all properties, 3 do not keep it. */
 export async function saveKnowledge(questionId: number, scope: "property" | "all" | "none", by: number | null) {
@@ -3845,10 +3918,10 @@ export async function saveKnowledge(questionId: number, scope: "property" | "all
   if (!q?.answer) return { ok: false as const };
   const kept = scope === "property" && !q.propertyCode ? "none" : scope;
   await db.update(agentQuestions).set({ scope: kept }).where(eq(agentQuestions.id, q.id));
-  if (kept !== "none") {
-    await db.insert(agentKnowledge).values({ scope: kept, propertyCode: kept === "property" ? q.propertyCode : null, question: q.question,
-      answer: q.answer, approvedBy: by, questionId: q.id });
-  }
+  // (Kept already under a clearer question: only who it is for changes.)
+  const [was] = await db.select().from(agentKnowledge).where(eq(agentKnowledge.questionId, q.id)).orderBy(desc(agentKnowledge.id)).limit(1);
+  if (kept === "none") await db.update(agentKnowledge).set({ active: false }).where(eq(agentKnowledge.questionId, q.id));
+  else await keepAnswer({ scope: kept, propertyCode: q.propertyCode, question: was?.question ?? q.question, answer: fullAnswer(q.answer, q.replyText), questionId: q.id, by, quiet: true }); // (the choice itself is what the log shows)
   return { ok: true as const, scope: kept };
 }
 
@@ -3898,15 +3971,18 @@ async function adminTurnAs(contactId: number, m: typeof waMessages.$inferSelect,
 
   // 1 / 2 / 3 after an answer: keep it for this property, for all, or not at all.
   const choice = text.match(/^\s*([123١٢٣])\s*$/)?.[1];
-  if (choice && !replyTo) {
-    const [last] = await db.select().from(agentQuestions).where(and(eq(agentQuestions.status, "sent"), sql`${agentQuestions.scope} is null`, eq(agentQuestions.answeredContactId, contactId),
+  const [ours] = choice && !replyTo ? await db.select({ body: waMessages.body }).from(waMessages).where(and(eq(waMessages.contactId, contactId), eq(waMessages.direction, "out"), lt(waMessages.id, m.id)))
+    .orderBy(desc(waMessages.id)).limit(1) : [];
+  // (Only right after we said what we kept: any other time a bare number answers something else.)
+  if (choice && ours?.body.includes(KEPT_ASK)) {
+    const [last] = await db.select().from(agentQuestions).where(and(inArray(agentQuestions.status, ["sent", "failed"]), eq(agentQuestions.answeredContactId, contactId),
       gte(agentQuestions.answeredAt, new Date(Date.now() - 24 * 3_600_000)))).orderBy(desc(agentQuestions.answeredAt)).limit(1);
     if (last) {
       const n = "1١".includes(choice) ? "property" : "2٢".includes(choice) ? "all" : "none";
       const saved = await saveKnowledge(last.id, n, null);
       await audit("wa_admin_answer_kept", "agent_question", last.id, { scope: n, text: (last.answer ?? "").slice(0, 300) });
       return { status: "saved" as const, reply: await say(saved.scope === "property" ? `✅ حفظت الجواب لهذا العقار (${last.propertyCode}).`
-        : saved.scope === "all" ? "✅ حفظت الجواب لجميع العقارات." : "تم، لن أحفظ هذا الجواب.") };
+        : saved.scope === "all" ? "✅ حفظت الجواب لجميع العقارات." : "تم، ما راح أحفظ هذا الجواب.") };
     }
   }
 
@@ -3919,7 +3995,11 @@ async function adminTurnAs(contactId: number, m: typeof waMessages.$inferSelect,
   if (!q && text) {
     const { adminAssistant } = await import("./wa-admin");
     const done = await adminAssistant(contactId, text, deps).catch((error) => { console.error("admin assistant:", (error as Error).message); return { reply: "تعذر تنفيذ الطلب الآن (خطأ في الذكاء الاصطناعي). حاول مرة أخرى بعد قليل.", done: [] as string[] }; });
-    if (done) return { status: "assistant" as const, reply: await say(done.reply), done: done.done };
+    if (done) {
+      // An answer passed on in plain words is kept the same way, and the admin is told so.
+      const note = done.done.includes("answer_question") ? takeNote(contactId) : "";
+      return { status: "assistant" as const, reply: await say(note ? `${done.reply}\n\n${note}` : done.reply), done: done.done };
+    }
   }
   if (!q) {
     const waiting = await db.select().from(agentQuestions).where(eq(agentQuestions.status, "open")).orderBy(desc(agentQuestions.id)).limit(5);
@@ -3938,10 +4018,10 @@ async function adminTurnAs(contactId: number, m: typeof waMessages.$inferSelect,
   await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", q.id, { text: text.slice(0, 300) });
   if (!sent.ok) {
     return { status: "failed" as const, reply: await say(sent.reason === "window_closed"
-      ? `لم أستطع الإرسال: مرّ أكثر من 24 ساعة على آخر رسالة من العميل، وواتساب لا يسمح بالرد الحر بعدها. تواصل معه من صفحة المحادثة.`
+      ? `لم أستطع الإرسال: مرّ أكثر من 24 ساعة على آخر رسالة من العميل، وواتساب لا يسمح بالرد الحر بعدها. تواصل معه من صفحة المحادثة.${"note" in sent && sent.note ? `\n\n${sent.note}` : ""}`
       : `لم أستطع إرسال الجواب للعميل (${String(sent.reason).slice(0, 80)}).`) };
   }
-  return { status: "sent" as const, reply: await say(`✅ أرسلت الرد إلى ${sent.contact.name}:\n«${sent.text.slice(0, 300)}»\n\n${SCOPE_CHOICE(q.propertyCode)}`) };
+  return { status: "sent" as const, reply: await say(`✅ أرسلت الرد إلى ${sent.contact.name}:\n«${sent.text.slice(0, 300)}»${sent.note ? `\n\n${sent.note}` : ""}`) };
 }
 
 /** How many customer questions wait for the team (for the inbox button). */

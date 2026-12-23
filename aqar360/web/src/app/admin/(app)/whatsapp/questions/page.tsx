@@ -44,9 +44,9 @@ export default async function AgentQuestions({ searchParams }: { searchParams: P
               <input type="hidden" name="id" value={item.id} />
               <label className="wide">{t.answer}<textarea name="answer" rows={3} maxLength={2000} required dir="auto" defaultValue={item.answer ?? ""} /></label>
               <fieldset className="wide"><legend>{t.keep}</legend>
-                {item.propertyCode && <label><input type="radio" name="scope" value="property" /> {t.keepProperty}</label>}{" "}
+                <label><input type="radio" name="scope" value="auto" defaultChecked /> {item.propertyCode ? t.keepProperty : t.keepAuto}</label>{" "}
                 <label><input type="radio" name="scope" value="all" /> {t.keepAll}</label>{" "}
-                <label><input type="radio" name="scope" value="none" defaultChecked /> {t.keepNone}</label>
+                <label><input type="radio" name="scope" value="none" /> {t.keepNone}</label>
               </fieldset>
               <div className="a-actions"><button className="a-btn primary" type="submit">{t.sendAnswer}</button>
                 <button className="a-btn" type="submit" formAction={closeQuestion} formNoValidate>{t.close}</button></div>

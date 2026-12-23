@@ -18,7 +18,8 @@ import { portalLink } from "./doc-link";
 import { uploadImage } from "./storage";
 import { integrationConfig } from "./integrations";
 import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBlock, viewingRules } from "./viewings";
-import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, madeUpFact, openRouterChat, relayAnswer, toolCallInText } from "./wa-agent";
+import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, leaveNote, madeUpFact, openRouterChat, relayAnswer, toolCallInText } from "./wa-agent";
+import { forgetAnswer, keepAnswer, savedAnswers } from "./wa-agent-memory";
 import { refreshSite } from "./plans";
 import { changeLog } from "./change-log";
 import { fixWeekdays, htmlToText, omaniWords, textToHtml } from "./text";
@@ -92,6 +93,11 @@ const TOOLS: Tool[] = [
     parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
   { name: "market_prices", description: "Prices in an area from other sites (Market Radar, last 30 days) next to our own listings: count, lowest, average, highest.",
     parameters: obj({ area: { type: "string" }, purpose: { type: "string", enum: ["rent", "sale"] }, kind: { type: "string" }, bedrooms: { type: "integer" } }, ["area", "purpose"]) },
+  { name: "saved_answers", description: "What the team already answered and the customer agent uses again (pets, water and electricity, who may buy…), for one listing or all. Not shown on the website.",
+    parameters: obj({ code: { type: "string" } }) },
+  { name: "save_answer", description: "Keep a fact for the customer agent that is not in the listing's public text and that the admin tells you ('pets are allowed in the Bawshar villa', 'the villa has no pool, tell whoever asks'): saved in the back end only, used when a customer asks. Give the listing's code, or 'all' only if the admin says it holds for every property. The same question again replaces the old answer.",
+    parameters: obj({ code: { type: "string" }, question: { type: "string", description: "the question a customer would ask, short, in the admin's language" }, answer: { type: "string", description: "the admin's own words" }, replaces: { type: "array", items: { type: "integer" }, description: "ids of kept answers this one takes the place of" } }, ["code", "question", "answer"]) },
+  { name: "forget_answer", description: "Stop using a kept answer (id from saved_answers).", parameters: obj({ answer_id: { type: "integer" } }, ["answer_id"]) },
   { name: "answer_question", description: "Send the admin's answer to a customer's waiting question (ids in the context).",
     parameters: obj({ question_id: { type: "integer" }, answer: { type: "string" } }, ["question_id", "answer"]) },
   ...PLAN_TOOLS,
@@ -137,7 +143,7 @@ function kindKey(v: unknown) {
 const kindMatches = (text: string, kind: string) => text.toLowerCase().includes(kind) || kindKey(text) === kind;
 
 /** Tools that only read. Every other tool is a change and always ends in the change log. */
-export const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices", "customer_requests", "recent_changes"]);
+export const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "market_prices", "customer_requests", "recent_changes", "saved_answers"]);
 
 /** The new price of a listing from the admin's order: a full price, or raised/lowered by an amount or percent. A price far from the old one is asked about first. */
 export function listingPrice(p: { rentPrice: number | null; salePrice: number | null; purpose: string }, input: Record<string, unknown>): { rentPrice?: number; salePrice?: number } | { error: string } {
@@ -503,11 +509,38 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const [a] = await db.select().from(areas).where(eq(areas.id, areaId));
     return { area: a?.nameEn, purpose, other_sites: sum(outside), ours: sum(ours), note: "OMR; rent per month. Other sites' ads are not verified." };
   }
+  if (name === "saved_answers") {
+    const all = await savedAnswers(), code = String(input.code ?? "").trim().toUpperCase();
+    const list = all.filter((a) => !code || a.scope === "all" || a.propertyCode?.toUpperCase() === code);
+    return { count: list.length, answers: list.slice(0, 60).map((a) => ({ id: a.id, for: a.propertyCode ?? "all properties", question: a.question, answer: a.answer })), ...(list.length ? {} : { note: "nothing kept yet" }) };
+  }
+  if (name === "save_answer") {
+    const question = String(input.question ?? "").trim().slice(0, 300), answer = String(input.answer ?? "").trim().slice(0, 2000), code = String(input.code ?? "").trim().toUpperCase();
+    if (!question || !answer) return { error: "Give the question and the admin's answer." };
+    const everyone = code === "ALL";
+    const [p] = everyone ? [] : await db.select({ code: properties.code }).from(properties).where(sql`upper(${properties.code}) = ${code}`);
+    if (!everyone && !p) return { error: "No listing with that code. Find it with our_listings, or ask the admin which property it is about." };
+    const flat = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+    const kept = (await savedAnswers()).filter((a) => (everyone ? a.scope === "all" : a.propertyCode === p.code));
+    // Two answers to one question, an old and a new one, would leave the agent to pick: it is said which one goes.
+    if (kept.length && !Array.isArray(input.replaces) && !kept.some((a) => flat(a.question) === flat(question))) {
+      return { error: "Not saved yet. These are kept already; if one of them answers the same question, call save_answer again with its id in replaces, otherwise with replaces: [].", kept: kept.slice(0, 40).map((a) => ({ id: a.id, question: a.question, answer: a.answer })) };
+    }
+    const gone = (Array.isArray(input.replaces) ? input.replaces : []).map(Number);
+    const before = kept.filter((a) => flat(a.question) === flat(question) || gone.includes(a.id));
+    const row = await keepAnswer({ scope: everyone ? "all" : "property", propertyCode: p?.code ?? null, question, answer, replaces: before.map((a) => a.id) });
+    return { ok: true, id: row.id, for: p?.code ?? "all properties", question, saved_exactly: answer, note: "Kept in the back end only; customers get it when they ask. It is not on the website." };
+  }
+  if (name === "forget_answer") {
+    const gone = await forgetAnswer(Number(input.answer_id));
+    return gone ? { ok: true, removed: `${gone.question} ← ${gone.answer}` } : { error: "No kept answer with that id (see saved_answers)." };
+  }
   if (name === "answer_question") {
     const sent = await relayAnswer(Number(input.question_id), String(input.answer ?? ""), null, ctx.contactId ? { fromContact: ctx.contactId } : {});
     if (!sent.ok && sent.reason === "already") return { error: `Not sent: ${("who" in sent && sent.who) || "someone"} already answered this question and the customer got it. Tell the admin who answered and what.`, their_answer: "question" in sent ? sent.question?.answer : null };
     if (!sent.ok && sent.reason === "unclear") return { error: "Not sent: those words do not answer the customer's question. Ask the admin what the answer is; never write one yourself.", question: "question" in sent ? sent.question?.question : null };
     await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", Number(input.question_id), { text: String(input.answer ?? "").slice(0, 300) });
+    if (ctx.contactId && "note" in sent && sent.note) leaveNote(ctx.contactId, sent.note);
     return sent.ok ? { ok: true, sent_to: sent.contact.name, text: sent.text } : { error: String(sent.reason) };
   }
   return { error: "unknown tool" };
@@ -547,6 +580,8 @@ const WRITE_INTENT: Record<string, RegExp> = {
   set_viewing_hours: /(ساعات|ساعة|الساعه|من\s*\d|الى\s*\d|إلى\s*\d|hours|from\s*\d|to\s*\d)/i,
   move_viewing: /(خل[ّ]?(ي|ها|ه)|انقل|نقل|غير|غيّر|أجل|اجل|قدم|بدل|move|reschedule|change|postpone)/i,
   cancel_viewing: /(الغ|ألغ|إلغ|كنسل|شيل|احذف|cancel|delete|remove)/i,
+  save_answer: /\p{L}{2}/u, // (what is saved is checked to be the admin's own words, below)
+  forget_answer: /(احذف|حذف|شيل|امسح|الغ|ألغ|انس|لا تحفظ|ما تحفظ|remove|delete|forget)/i,
   send_listing: /(ارسل|أرسل|ارسله|أرسله|ابعث|send)/i,
 };
 /**
@@ -563,7 +598,7 @@ const WRITE_ABOUT: Record<string, RegExp> = {
 const REFUSES = /^\s*(لا|لأ|no|nope)\s*([،,.!]|$)|^\s*(خلاص|مو الحين|never mind|leave it)|لا تسوي|\bdon'?t do\b/iu;
 export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || WRITE_INTENT[tool].test(request)
   || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
-export const WRITES = ["set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", ...PLAN_WRITES];
+export const WRITES = ["set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
 const ASKS = /([؟?]|(?<![\p{L}])(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
 const NO = /^\s*(لا|لأ|خلاص|مو الحين|no|nope|never mind|leave it)(?![\p{L}])/iu;
 const NEW_ASK = /^\s*(ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|اعرض|وريني|ارسل|أرسل|عطني|أعطني|اعطني|i want|i need|show|send|give|list)(?![\p{L}])/iu;
@@ -611,6 +646,8 @@ export function doneText(calls: { name: string; input: Record<string, unknown> }
     if (name === "edit_listing") return ar ? `تعدل إعلان ${code}` : `the listing ${code} was edited`;
     if (name === "add_instruction") return ar ? "انضافت القاعدة" : "the rule was added";
     if (name === "remove_instruction") return ar ? "انشالت القاعدة" : "the rule was removed";
+    if (name === "save_answer") return ar ? "انحفظ الجواب للعملاء اللي يسألون" : "the answer is kept for customers who ask";
+    if (name === "forget_answer") return ar ? "انشال الجواب المحفوظ" : "the kept answer was removed";
     if (name === "cancel_viewing") return ar ? "التغت المعاينة" : "the viewing was cancelled";
     if (name === "move_viewing") return ar ? "تغير موعد المعاينة" : "the viewing was moved";
     if (name === "close_times") return ar ? "تسكرت الأوقات" : "the times were closed";
@@ -645,6 +682,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - "Don't say / don't mention X" → add_instruction kind avoid. "Talk like / always / tell customers" → kind instruction. One rule per line: a clear short sentence keeping the admin's exact meaning and words (quote the word or phrase they named); never add anything they did not say, never merge or rewrite other lines. Then tell the admin the exact line you saved (saved_exactly) and its number.
 - To move or cancel a viewing, find it with list_viewings first unless the id is given; if several match, ask which.
 - Times are Muscat time. Now in Muscat: ${new Date(now.getTime() + OFFSET).toISOString().slice(0, 16).replace("T", " ")} (${["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(now.getTime() + OFFSET).getUTCDay()]}). Turn "tomorrow 5pm", "Thursday" etc. into exact times.
+- A fact about a property for customers who ask, that is not for the public listing (pets, bills, who may rent or buy, how to pay…): save_answer. To change the public listing text itself they say so ("in the description", "on the site"): edit_listing.
 - If the message looks like an answer to a waiting customer question, use answer_question. Waiting questions: ${open.length ? open.map((q) => `#${q.id}: ${q.question.slice(0, 120)}${q.code ? ` (${q.code})` : ""}`).join(" | ") : "none"}.
 - Several people can be admin, each from their own number. Admin numbers are added or removed only in the CRM by a signed-in manager: WhatsApp page, Agent settings, Admin WhatsApp numbers. If asked to add or remove one here, say that.
 - The agent's fixed safety rules (no invented listings or prices, privacy, language) cannot be changed from here; say so if asked.
@@ -844,7 +882,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       }
       // A customer only ever gets the admin's own answer: the words sent must come from this admin message.
       const words = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter((w) => w.length > 2);
-      const ansWords = call.function.name === "answer_question" ? words(String(input.answer ?? "")) : [];
+      const ansWords = ["answer_question", "save_answer"].includes(call.function.name) ? words(String(input.answer ?? "")) : [];
       const fromAdmin = ansWords.length ? ansWords.filter((w) => words(text).includes(w)).length / ansWords.length : 1;
       // A rule may not make the agent announce a discount, offer or percentage the listings don't have (the admin
       // changes the listing price for that). "Don't mention discounts" is fine.
@@ -893,6 +931,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         ? { error: "Not saved: the agent always replies in each customer's own language (a fixed rule), so a rule can't force one language. Tell the admin that in their language (Omani style), and that nothing was saved." }
         : fakeDeal
         ? { error: "Not saved: a rule can't make the agent tell customers about a discount or offer, because the listings don't show it and it would be untrue. Tell the admin (in Arabic) to change the listing's price instead (e.g. 'غير سعر AQ-1001 إلى 180'), and that nothing was saved." }
+        : call.function.name === "save_answer" && (fromAdmin < 0.5 || ASKS.test(text))
+        ? { error: "Not saved: keep only what the admin states in this message, in their own words. If they asked something, answer them (saved_answers shows what is kept)." }
         : call.function.name === "answer_question" && fromAdmin < 0.3
         ? { error: "Not sent: the admin did not write this answer. Never answer a customer by yourself; only pass on the admin's own words when the admin is answering that question." }
         : await (deps.tool ? deps.tool(call.function.name, input, said) : runAdminTool(call.function.name, input, { contactId, download: deps.download, batch, said })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));

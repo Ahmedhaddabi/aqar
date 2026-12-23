@@ -123,12 +123,12 @@ export async function saveWaTemplate(form: FormData) {
 export async function answerQuestion(form: FormData) {
   const user = await requireApp("crm", ["admin", "manager"]);
   const parsed = z.object({ id: z.coerce.number().int().positive(), answer: z.string().trim().min(1).max(2000),
-    scope: z.enum(["property", "all", "none"]).default("none") }).safeParse(Object.fromEntries(form));
+    scope: z.enum(["auto", "all", "none"]).default("auto") }).safeParse(Object.fromEntries(form));
   if (!parsed.success) redirect("/admin/whatsapp/questions?error=1");
-  const sent = await relayAnswer(parsed.data.id, parsed.data.answer, user.id);
+  const sent = await relayAnswer(parsed.data.id, parsed.data.answer, user.id, { keep: parsed.data.scope !== "none" });
   if (!sent.ok && sent.reason === "already") redirect("/admin/whatsapp/questions?already=1"); // an admin answered on WhatsApp meanwhile
   if (!sent.ok && sent.reason === "unclear") redirect("/admin/whatsapp/questions?unclear=1"); // "test", or no answer to the question
-  await saveKnowledge(parsed.data.id, parsed.data.scope, user.id);
+  if (parsed.data.scope !== "auto") await saveKnowledge(parsed.data.id, parsed.data.scope, user.id); // else kept by itself with the answer
   await audit(sent.ok ? "agent_question_answered" : "agent_question_failed", "agent_question", parsed.data.id, { scope: parsed.data.scope, text: parsed.data.answer.slice(0, 300) }, user.id);
   revalidatePath("/admin/whatsapp/questions");
   redirect(`/admin/whatsapp/questions?${sent.ok ? "sent=1" : "failed=1"}`);

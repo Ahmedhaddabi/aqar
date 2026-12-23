@@ -36,7 +36,7 @@ export const LOG_ACTIONS: Record<string, Label> = {
   whatsapp_agent_approved: ["agent", "Approved the agent's reply", "اعتمد رد الوكيل"], whatsapp_draft_discarded: ["agent", "Discarded the agent's draft", "تجاهل مسودة الوكيل"],
   whatsapp_agent_paused: ["agent", "Paused the agent in a chat", "أوقف الوكيل في محادثة"], whatsapp_agent_resumed: ["agent", "Resumed the agent in a chat", "أعاد تشغيل الوكيل في محادثة"],
   agent_question_answered: ["agent", "Answered a customer's question", "أجاب على سؤال عميل"], agent_question_failed: ["agent", "Answer could not be sent", "تعذر إرسال الجواب"], agent_question_closed: ["agent", "Closed a customer's question", "أغلق سؤال عميل"],
-  wa_admin_answer_kept: ["agent", "Decided whether the agent keeps an answer", "قرر حفظ الجواب للوكيل"], agent_knowledge_off: ["agent", "Removed a saved answer", "حذف جوابا محفوظا"],
+  wa_admin_answer_kept: ["agent", "Decided whether the agent keeps an answer", "قرر حفظ الجواب للوكيل"], agent_answer_saved: ["agent", "Kept an answer for the agent", "حفظ جوابا للوكيل"], agent_knowledge_off: ["agent", "Removed a saved answer", "حذف جوابا محفوظا"],
   // Calendar
   viewing_booked_by_staff: ["calendar", "Booked a viewing", "حجز معاينة"], viewing_result: ["calendar", "Recorded a viewing's result", "سجّل نتيجة معاينة"],
   viewing_booked_online: ["calendar", "Customer booked a viewing on the website", "العميل حجز معاينة من الموقع"], viewing_booked_whatsapp: ["calendar", "Customer booked a viewing on WhatsApp", "العميل حجز معاينة من واتساب"],
