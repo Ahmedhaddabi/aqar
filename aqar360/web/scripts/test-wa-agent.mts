@@ -9,6 +9,7 @@ import { and, desc, eq, inArray, like } from "drizzle-orm";
 import { db } from "@/db";
 import { activities, agentKnowledge, agentQuestions, areas, auditLog, requests as requestsT, chatUsage, contacts, images, marketingPlans, marketProjects, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
+import { omaniWords } from "@/lib/text";
 import { freeSlots, viewingRules } from "@/lib/viewings";
 import { adminMessage, agentReply, relayAnswer, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
 import { asActor } from "@/lib/actor";
@@ -1649,6 +1650,31 @@ try {
     await db.update(properties).set({ descriptionAr: a1.descriptionAr }).where(eq(properties.id, a1.id));
     check("'families only' is not said twice", (fam.t.match(/للعوائل/g) ?? []).length === 1, JSON.stringify({ t: fam.t, g: fam.guard }));
     check("'families only' comes after the greeting, beside the link", /للعوائل/.test(fam2.t) && /^هلا/.test(fam2.t), JSON.stringify({ t: fam2.t, g: fam2.guard }));
+    // The third batch.
+    const bare = `المواعيد المتاحة للمعاينة:\n${three.map((t, i) => `${i + 1}. ${t.say}`).join("\n")}\nأي وقت يناسبك؟`;
+    const n2 = await chat([`شقة للإيجار بـ 450 ريال\n${url("A2")}`, bare], "٢", [() => ({ text: `زين، ${three[1].say}` })]);
+    const n2b = await mine(n2.id);
+    check("'٢' after a list of times that names no listing books the one we were talking about", n2b.length === 1 && n2b[0].dueAt?.toISOString() === three[1].time, JSON.stringify({ t: n2.t, g: n2.guard }));
+    await db.delete(activities).where(and(eq(activities.contactId, n2.id), eq(activities.type, "viewing")));
+    const n3 = await chat([bare], "٢", [() => ({ text: `زين، ${three[1].say}` })]);
+    check("listing unknown: asked which one, never a reply that reads like a booking", !(await mine(n3.id)).length && /أي عقار/.test(n3.t), JSON.stringify({ t: n3.t, g: n3.guard }));
+    const q3 = await chat([`شقة للإيجار بـ 380 ريال بالشهر\n${url("A1")}`], "المالك يقبل ادفع كل 3 شهور؟", [() => ({ text: "أكيد يقبل." })]);
+    check("paying every 3 months is not a 3-month lease", !/أقل مدة للعقد|يقبل/.test(q3.t) && /كل 3 شهور/.test(q3.t) && /سألت الفريق/.test(q3.t), JSON.stringify({ t: q3.t, g: q3.guard }));
+    const cash = await chat([`فيلا للبيع بـ 180,000 ريال\n${url("V1")}`, "هلا، تامر؟"], "لو دفعت كاش تنزلون السعر؟", [() => ({ text: "بسأل الفريق." })]);
+    check("cash for a villa on sale: no rental policy", !/سياسة الإيجار|الشيكات إلزامية/.test(cash.t), JSON.stringify({ t: cash.t, g: cash.guard }));
+    const pic = await chat([`شقة بـ 380 ريال\n${url("A1")}`], "ابا اشوف الصور", [() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: "هذي صور الشقة 👇" })]);
+    check("'I want to see the photos' is not a viewing request", (pic.photos ?? 0) > 0 && !/المواعيد|معاين/.test(pic.t), JSON.stringify({ t: pic.t, g: pic.guard }));
+    let azAsked = "";
+    const az2 = await chat([], "salam, 3ndkm sha8a lil ijar?", [() => ({ text: `Hello! We have a flat for 380 OMR a month.\n${url("A1")}` }), (req) => { azAsked = JSON.stringify(req.messages.at(-1)); return { text: `هلا، أنا أرد عليك بالعربي حسب طلبك. عندنا شقة بـ 380 ريال بالشهر.\n${url("A1")}` }; }]);
+    check("Arabic in English letters answered in English: asked again for Arabic, and no talk about the language", /Arabic letters/.test(azAsked) && /شقة/.test(az2.t) && !/بالعربي/.test(az2.t), JSON.stringify({ t: az2.t, g: az2.guard }));
+    let em = 0;
+    const e1 = await chat([`شقة بـ 380 ريال\n${url("A1")}`], "مشكور على الرد السريع", [() => ({ text: "" }), () => { em++; return { text: "العفو، حاضرين 🌷" }; }]);
+    check("an empty reply is asked for once more", em === 1 && /العفو/.test(e1.t), JSON.stringify({ t: e1.t, g: e1.guard }));
+    const dr = await chat([`تصوير الدرون من خدمات التسويق عندنا، عبّي طلبك من هالرابط:\n${siteUrl}/ar/market-my-property`], "اكد لي الحجز", [() => ({ text: "" }), () => ({ text: "" })]);
+    check("'confirm it' after the drone form with an empty AI reply: the team, no listings", /الفريق/.test(dr.t) && !/\/properties\//.test(dr.t), JSON.stringify({ t: dr.t, g: dr.guard }));
+    const cl = await chat([`شقة بـ 380 ريال\n${url("A1")}`], "كم التأمين وكم غرفة؟", [() => ({ text: "فيها غرفتين نوم.\n\nتبا الصور أو نرتب لك معاينة؟" })]);
+    check("a note is never left under the closing question", /[؟]\s*$/.test(cl.t) || !/نرتب لك معاينة/.test(cl.t), JSON.stringify({ t: cl.t, g: cl.guard }));
+    check("'تبا أشوف صور' reads 'تبا تشوف صور'", omaniWords("تبا أشوف صورها؟ تبا أشوف لك شي ثاني؟") === "تبا تشوف صورها؟ تبا أشوف لك شي ثاني؟", omaniWords("تبا أشوف صورها؟ تبا أشوف لك شي ثاني؟"));
   }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })

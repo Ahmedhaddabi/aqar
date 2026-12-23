@@ -31,7 +31,7 @@ export const PLAN_TOOLS = [
   { name: "set_plan_costs", description: "Internal numbers behind the calculated prices: USD rate, percent added to USD costs, our management percent, and the card payment fee (percent, fixed OMR, VAT percent on that fee).",
     parameters: obj({ usd_rate: { type: "number" }, usd_markup_pct: { type: "number" }, management_pct: { type: "number" },
       card_fee_pct: { type: "number" }, card_fee_fixed: { type: "number" }, card_fee_vat_pct: { type: "number" } }) },
-  { name: "undo_plan_change", description: "Undo the last change to packages, prices, platforms or costs (everything from that one message).", parameters: obj({}) },
+  { name: "undo_plan_change", description: "Undo this admin's last change: to the packages (everything from that one message), or to a listing's price, status, rooms, size, furnishing or being on the website. Never put an old value back by hand.", parameters: obj({}) },
   { name: "plan_orders", description: "Owners' package orders: open ones, one stage, or one order by its number (AQ-O-0001).",
     parameters: obj({ number: { type: "string" }, stage: { type: "string", enum: Object.keys(STAGE_NAMES) } }) },
   { name: "update_plan_order", description: "Set the agreed price of one new order, or move an order to its next stage (review, matching, production, live, paused, done, cancelled). When the property was sold or rented give outcome: it closes the order, takes the listing off, cancels its viewings and lists the ads to stop.",
@@ -103,7 +103,7 @@ const ORDER = /^\s*((لو سمحت|من فضلك|ابا|أبا|ابي|أبي|ا�
 const NOW_GONE = /(?<![\p{L}])(تأجر|تاجر|انأجر|انباع|تباع)(ت|وا)?(?![\p{L}])|\b(is|was|got|has been|been) (now )?(rented|sold)\b/iu;
 export const orderGiven = (text: string) => (ORDER.test(text) || NOW_GONE.test(text)) && !QUESTION.test(text);
 /** "Undo the last change" with nothing else named. */
-export const undoAsked = (text: string) => UNDO.test(text) && /(آخر|اخر|الأخير|الاخير|\blast\b|\bthat\b|\bit\b|^\s*(تراجع|undo|revert)\s*[.!]?\s*$)/iu.test(text) && /(تراجع|رج[ّ]?ع|undo|revert)/i.test(text) && !/AQ-\d/i.test(text);
+export const undoAsked = (text: string) => UNDO.test(text) && /(آخر|اخر|الأخير|الاخير|\blast\b|\bthat\b|\bit\b|(مثل|زي|كما)\s*(ما\s*)?(كان|قبل|اول|أول)|^\s*(تراجع|undo|revert)\s*[.!]?\s*$)/iu.test(text) && /(تراجع|رج[ّ]?ع|undo|revert)/i.test(text) && !/AQ-\d/i.test(text);
 /** The admin asks what customers see: answered with the very text of the public view. */
 export const asksCustomerView = (text: string) => /((العميل|العملاء|الزبون|الزباين|الزبائن|المالك|الملاك|الناس|customers?|clients?|owners?|people|public)[^\n]{0,30}(يشوف|يطلع|يظهر|\bsees?\b|shown|get)|(يشوف|يظهر|يطلع|\bsee\b|shows?|shown)[^\n]{0,30}(العميل|العملاء|للعميل|للعملاء|الزبون|الزباين|الموقع|customers?|clients?|owners?|website|public))/i.test(text);
 export async function customerViewText(text: string, lang: "ar" | "en") {
@@ -127,14 +127,14 @@ export function priceMistake(input: Record<string, unknown>): string | null {
 }
 
 /** The last thing changed from WhatsApp when it was not a package: undo only knows the packages, so the admin is told what it was and how to put it back. */
-async function lastOther() {
+export async function lastOther() {
   const [row] = await db.select().from(auditLog).where(and(eq(auditLog.via, "whatsapp"), actor()?.name ? eq(auditLog.byName, actor()!.name.slice(0, 120)) : undefined, or(like(auditLog.action, "wa_admin_%"), like(auditLog.action, "plan_%")))).orderBy(desc(auditLog.id)).limit(1);
   if (!row || row.action.startsWith("plan_")) return null;
   const [change] = await db.select({ at: planChanges.createdAt }).from(planChanges).where(isNull(planChanges.undoneAt)).orderBy(desc(planChanges.id)).limit(1);
   if (change && change.at >= row.at) return null;
   const id = Number(row.entityId);
   const [p] = row.entity === "property" && id ? await db.select({ code: properties.code }).from(properties).where(inArray(properties.id, [id])) : [];
-  return { what: row.action.replace(/^wa_admin_/, "").replace(/_/g, " "), listing: p?.code, asked_with: row.said, was: row.data.before ?? null, became: row.data.after ?? null, text: row.data.text ?? null };
+  return { id, action: row.action, what: row.action.replace(/^wa_admin_/, "").replace(/_/g, " "), listing: p?.code, asked_with: row.said, was: row.data.before ?? null, became: row.data.after ?? null, text: row.data.text ?? null };
 }
 
 const out = (r: ChangeResult) => (r.ok ? { ok: true, changed: r.summary } : { error: `Nothing was changed: ${r.error}` });
@@ -222,7 +222,8 @@ export async function runPlanTool(name: string, input: Record<string, unknown>, 
     return { ...out(r), ...(r.ok ? await moved(before) : {}) };
   }
   if (name === "undo_plan_change") {
-    const other = PLAN_TALK.test(actor()?.said ?? "") ? null : await lastOther();
+    const last0 = PLAN_TALK.test(actor()?.said ?? "") ? null : await lastOther();
+    const other = last0 && { what: last0.what, listing: last0.listing, asked_with: last0.asked_with, was: last0.was, became: last0.became, text: last0.text };
     if (other) return { error: "Nothing was undone: the last change made from this chat was not about the packages. Tell the admin in one or two lines what it was (old and new value) and the short message to write to put the old value back.", last_change: other };
     // Several admins: "undo" is about the writer's own last change, never quietly another admin's.
     const [last] = await db.select().from(planChanges).where(and(isNull(planChanges.undoneAt), sql`${planChanges.summary} not like 'Undone:%'`)).orderBy(desc(planChanges.id)).limit(1);

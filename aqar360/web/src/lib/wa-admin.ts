@@ -22,7 +22,7 @@ import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, for
 import { refreshSite } from "./plans";
 import { changeLog } from "./change-log";
 import { fixWeekdays, htmlToText, omaniWords, textToHtml } from "./text";
-import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, numbersNotSaid, orderGiven, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool, undoAsked, saidNumbers } from "./wa-admin-plans";
+import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, lastOther, numbersNotSaid, orderGiven, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool, undoAsked, saidNumbers } from "./wa-admin-plans";
 import { downloadMedia, recordOut, sendText, VOICE_URL, windowOpen } from "./whatsapp";
 
 const OFFSET = 4 * 3_600_000;
@@ -159,6 +159,8 @@ export function listingPrice(p: { rentPrice: number | null; salePrice: number | 
   return { rentPrice, salePrice };
 }
 
+/** A line without bullets, punctuation or spelling variants, to see that it is already there. */
+const plainLine = (t: string) => t.replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
 type Described = { descriptionAr: string | null; descriptionEn: string | null };
 /**
  * A listing's description from the admin's order. "Write that it has new ACs" adds a line and keeps the rest (conditions,
@@ -186,7 +188,7 @@ export function listingDescription(p: Described, input: Record<string, unknown>,
       const keeps = share(now[l], whole) >= 0.8, typed = adminSaid === undefined || (bag(whole).length >= 3 && share(whole, adminSaid) >= 0.7);
       if (now[l] && !keeps && !typed) return { error: `Not changed: that would delete the rest of the description (${now[l].split("\n").filter(Boolean).length} lines the admin did not ask to remove). To add something use add_ar / add_en with only the new line; to take something out use remove_line.` };
       now[l] = whole; out[key] = textToHtml(whole);
-    } else if (add && !now[l].includes(add)) {
+    } else if (add && !now[l].split("\n").some((x) => plainLine(x) === plainLine(add))) {
       const bullet = /(^|\n)\s*•/.test(now[l]) && !/^\s*•/.test(add) ? "• " : "";
       now[l] = [now[l], `${bullet}${add}`].filter(Boolean).join(bullet ? "\n" : "\n\n"); out[key] = textToHtml(now[l]);
     }
@@ -205,7 +207,29 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
   return out;
 }
 
+/** What an undo can put back on a listing. Texts are not here: the log keeps them shortened. */
+const UNDOABLE = ["rentPrice", "salePrice", "status", "public", "verified", "bedrooms", "bathrooms", "floor", "sizeSqm", "furnished"] as const;
+/** "Undo it" / "رجعه مثل ما كان" when this admin's last change was to a listing: the old values, from the log. null = not such a change. */
+async function undoListingChange() {
+  if (PLAN_TALK.test(actor()?.said ?? "")) return null;
+  const last = await lastOther();
+  if (!last || !/^wa_admin_listing_(price|status|edited)$/.test(last.action) || !last.id) return null;
+  const was = last.was as Record<string, unknown> | null, became = last.became as Record<string, unknown> | null;
+  const keys = Object.keys(became ?? {});
+  if (!was || !keys.length || !keys.every((k) => (UNDOABLE as readonly string[]).includes(k))) return null;
+  const [p] = await db.select().from(properties).where(eq(properties.id, last.id));
+  if (!p) return null;
+  if (!keys.every((k) => String(p[k as keyof typeof p] ?? "") === String(became![k] ?? ""))) return { error: `Nothing was undone: ${p.code} was changed again since then. Tell the admin what it has now and ask what they want.`, now: Object.fromEntries(keys.map((k) => [k, p[k as keyof typeof p]])) };
+  const set = Object.fromEntries(keys.map((k) => [k, was[k] ?? null])) as Partial<typeof p>;
+  await db.update(properties).set({ ...set, updatedAt: new Date() }).where(eq(properties.id, p.id));
+  await matchSupply({ propertyIds: [p.id] });
+  await refreshSite();
+  await auditChange(last.action, "property", p.id, p, set);
+  return { ok: true, undone: last.what, code: p.code, was: became, now: was };
+}
+
 async function adminTool(name: string, input: Record<string, unknown>, ctx: AdminCtx): Promise<unknown> {
+  if (name === "undo_plan_change") { const back = await undoListingChange(); if (back) return back; }
   if (isPlanTool(name)) return runPlanTool(name, input, { via: "whatsapp", name: `${actor()?.name || "Admin"} (WhatsApp)`, batch: ctx.batch });
   const s = await botSettings();
   if (name === "show_instructions") {
@@ -349,6 +373,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
         sizeSqm: typeof input.size_sqm === "number" && input.size_sqm > 0 && input.size_sqm < 10_000_000 ? input.size_sqm : undefined,
         furnished: typeof input.furnished === "string" && input.furnished.trim() ? input.furnished.trim().slice(0, 40) : undefined, ...text };
       const set = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined)) as Partial<typeof p>;
+      if (!Object.keys(set).length && (input.add_ar || input.add_en)) return { ok: true, already_there: true, code, note: "That line is already in the description, so nothing changed now. Don't report it as a new change." };
       if (!Object.keys(set).length) return { error: "say what to change: on the website or not, description, bedrooms, bathrooms, floor, size or furnishing" };
       if (set.public && !(p.purpose === "sale" ? p.salePrice : p.rentPrice ?? p.salePrice)) return { error: "it has no price yet: set the price first, then publish it" };
       await db.update(properties).set({ ...set, updatedAt: new Date() }).where(eq(properties.id, p.id));

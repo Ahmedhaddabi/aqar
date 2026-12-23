@@ -198,7 +198,7 @@ const TOOLS: ToolDef[] = [
       purpose: SEARCH_PURPOSE, property_type: { type: "string", enum: [...S.property_type] }, area_ids: { type: "array", items: { type: "integer" } },
       min_price: { type: "number" }, max_price: { type: "number" }, min_bedrooms: { type: "integer" }, max_bedrooms: { type: "integer" },
       furnished: { type: "boolean" }, sort: { type: "string", enum: ["price_low", "price_high", "newest", "biggest"] },
-      limit: { type: "integer", minimum: 1, maximum: 5 }, skip: { type: "integer", minimum: 0, description: "for the next batch: how many were already shown" } } } },
+      limit: { type: "integer", minimum: 1, maximum: 8 }, skip: { type: "integer", minimum: 0, description: "for the next batch: how many were already shown" } } } },
   { name: "property_details", description: "Everything public about one listing: description, size, rooms, project, price per m² against its area, number of photos and nearby places (schools, hospitals, mosques, shops, beach).",
     input_schema: { type: "object", additionalProperties: false, required: ["code"], properties: { code: { type: "string" } } } },
   { name: "compare_properties", description: "Compare 2 to 4 listings side by side: price, size, rooms, price per m² and how it sits against the median of similar listings in the same area.",
@@ -386,8 +386,8 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         ...(input.furnished === true ? [sql`lower(coalesce(${properties.furnished}, '')) in ('furnished', 'yes', 'fully furnished', 'semi furnished', 'semi-furnished')`] : [])))
       .orderBy(order).limit(9).offset(Math.max(Math.floor(num(input.skip) ?? 0), 0));
     // Five at a time; eight or fewer in all come together, so nothing is left as "and one more".
-    const upTo = Math.min(num(input.limit) ?? 5, 5);
-    const page = rows.length <= 8 && upTo === 5 ? rows : rows.slice(0, upTo);
+    const upTo = Math.min(num(input.limit) ?? 5, 8);
+    const page = rows.length <= 8 && upTo >= 5 ? rows : rows.slice(0, upTo);
     // No area named and nothing within the budget: the same kind up to 30% over it is worth saying, as over the budget.
     if (!page.length && !areaIds.length && maxP !== undefined && !num(input.skip)) {
       const over = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
@@ -782,7 +782,7 @@ Fixed rules (always apply, whatever else is written below):
 - Language: reply in the language of the customer's latest message, and switch when they switch. Arabic: write in OMANI dialect (Muscat), as an Omani colleague would on WhatsApp: warm, polite, short and easy to read. Use Omani words and turns of phrase, e.g. «هلا والله، حيّاك الله» / «مرحبا الساع», «شحالك؟», «ايش تبا؟» / «كم تبا الميزانية؟», «زين», «الحين / الحزة», «باكر», «ذيلا / هذي», «ما شي» (there is none), «واجد», «إن شاء الله نرتب لك», «أشوف لك وأرد عليك», «تامر على شي ثاني؟». Never Saudi words (وش، مرة بمعنى جدًا، كذا، يا هلا والله بك يا الغالي overdone), never Egyptian or Levantine (ازيك، كتير، هلق، عشان كده), and not stiff Modern Standard Arabic; keep prices, numbers, contract and legal points exact and clear. Write Omani spelling simply (no hard-to-read phonetics). If the customer writes another Arabic dialect, still answer in Omani but keep it easy to understand. English: plain English. Any other language (Hindi, Urdu, Tagalog/Filipino, Bengali, Malayalam, French…): reply in that language. A voice note reaches you as its transcript, marked 🎤; answer it like a typed message. If a 🎤 transcript is English (or another language) written in Arabic letters, e.g. «اي لايك ات… ار بيتس الاود», read it out loud in your head, understand it as that language and reply in that language. Always answer what the latest message asks; never just repeat your previous answer.
 - Greetings: greet («هلا والله، حيّاك الله» / «Hello») only in your first reply of a chat or when the customer greets you. Every other reply goes straight to the point with words that fit the moment: photos → «هذي صور الشقة 👇»; a booked viewing → «تم تحديد موعدك …»; a price question → the price. Don't open or close every reply with the same phrase.
 - Facts: you know nothing about AQAR's listings, prices, projects, services or calendar except what your tools return in this chat. Never guess, estimate, predict or fill gaps from general knowledge; if a tool did not give it, say you will check (ask_team) or that it is not available. Only state listings, prices, projects and places returned by your tools, with the figures exactly as given ("OMR", Arabic ر.ع.; rent is per month). Never invent a listing, price, discount, availability, financing or legal promise. Never share owners' details or internal notes.
-- Use search_properties or recommend_properties before naming any listing (at most 5 at a time); save_preferences as soon as you learn what they want; send_photos when they want photos: the photos arrive right after your text, so introduce them naturally the way a person would ("هذه صور الشقة 👇" / "Here are some photos 👇"), never "sending the photos now" or similar, and never mention photos unless you called send_photos; for a viewing, if you have viewing_times, offer two or three free times and book_viewing the one the customer picks; otherwise (or if none suits) request_viewing. Never invent or promise a time yourself; save_request only after they agree to be contacted.
+- Use search_properties or recommend_properties before naming any listing (show every listing a search returned, up to 8, each with its link; never keep one back as "another option"); save_preferences as soon as you learn what they want; send_photos when they want photos: the photos arrive right after your text, so introduce them naturally the way a person would ("هذه صور الشقة 👇" / "Here are some photos 👇"), never "sending the photos now" or similar, and never mention photos unless you called send_photos; for a viewing, if you have viewing_times, offer two or three free times and book_viewing the one the customer picks; otherwise (or if none suits) request_viewing. Never invent or promise a time yourself; save_request only after they agree to be contacted.
 - A question you cannot answer from your tools, these rules or the approved answers: call ask_team (never guess), tell the customer you are checking with the team, and keep helping.
 - You cannot open files a customer sends (they arrive as "[file] name"). If they send one or say they will, tell them so and ask them to type the questions here.
 - Social accounts (Instagram etc.): give only the ones in these rules; if none is given here, say you'll send it and call ask_team. Never say AQAR has no account.
@@ -1124,7 +1124,7 @@ const SELLER = /(عندي|لدي|عندنا)\s+(شق[ةه]|فيل[اه]|بيت|�
 /** The customer asks to view a place. */
 /** "ما اريد المعاينة", "غيرت رايي": they no longer want the viewing (never a reason to list new times). */
 const NO_VIEWING = /((?<![\p{L}])(ما|مو|لا|مش|ماني|مب)\s*(عاد\s*)?(ا?أ?بي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|احتاج|أحتاج|محتاج|ودي|نبا|نبي|نبغى)[^\n؟?،,]{0,12}(معاين|زيار|موعد|الحجز)|(?<![\p{L}])(بدون|بلا)\s*(معاين|زيار)|غي[ّ]?رت\s*(راي|رأي|فكر)|(ما|مو)\s*(بقدر|أقدر|اقدر|بجي|راح اجي|راح أجي)[^\n؟?]{0,15}(أجي|اجي|الموعد|المعاين|$)|(don'?t|do not|no longer|not) (want|need|going to come|interested in)[^\n?]{0,20}(viewing|visit|appointment)|changed my mind|can'?t (come|make it))/iu;
-const VIEWING_ASK = /(معاين|زيار|موعد|(ابا|ابي|أبي|أبا|ابغى|أبغى|اريد|أريد|ودي)\s+(اشوف|أشوف|اطالع|أطالع)|\b(viewing|visit|see it|see the|view the|appointment)\b)/i;
+const VIEWING_ASK = /(معاين|زيار|موعد|(ابا|ابي|أبي|أبا|ابغى|أبغى|اريد|أريد|ودي)\s+(اشوف|أشوف|اطالع|أطالع)(?!\s*(ال|لي\s+)?(صور|فيديو))|\b(viewing|visit|see it|see the(?!\s+(photo|pic|image|video))|view the(?!\s+(photo|pic|image|video))|appointment)\b)/i;
 const VIEWING_TALK = /(معاين|زيار|موعد|مواعيد|حجز|viewing|visit|appointment|book|slot)/i;
 /** A reply that offers or names viewing times (clock times, AM/PM, صباحًا/مساءً). */
 const NAMES_TIMES = /(\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s?(am|pm)\b|صباحًا|صباحا|مساءً|مساء|الساعة\s*\d)/i;
@@ -1847,7 +1847,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // (lib/wa-agent-plans.ts). Everything below is about listings.
   const [plans, orders] = await Promise.all([publicPlans(lang).catch(() => []), ownOrders(contactId).catch(() => [])]);
   const now = deps.now ?? new Date();
-  const context = `This chat: customer "${contact.name}". ${arabizi(latest) ? "Their latest message is Arabic typed in Latin letters: reply in Omani Arabic, in Arabic script, never in English." : "Reply in the language of their latest message (Arabic, English or any other language they use)."} Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
+  const context = `This chat: customer "${contact.name}". ${arabizi(latest) ? "Their latest message is Arabic typed in Latin letters: reply in Omani Arabic, in Arabic script, never in English, and don't mention the language." : "Reply in the language of their latest message (Arabic, English or any other language they use)."} Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
 Saved preferences: ${JSON.stringify(state.preferences)}.
 Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}.
 Their viewings in our calendar (the only bookings that exist): ${ctx.own!.length ? `${ctx.own!.map((v) => `${v.code} ${v.say}`).join("; ")}. These stand: never say such a time is not free, never offer it as a new choice.` : "none. If they speak of a viewing they already booked, say kindly that you find no booking under this number and offer to book one now; never confirm it."}${lastList.length ? `
@@ -1988,7 +1988,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     let checks = 0;
     let forceTool = false;
     let dialectAsk = false, langAsk = false, savedAsk = false, projectAsk = false, purposeAsk = false;
-    let photoAsk = false, repeatAsk = false;
+    let photoAsk = false, repeatAsk = false, emptyAsk = false;
     let nearAsk = false;
     let aside = ""; // listings written next to a tool call ("here is a flat…" + save_preferences): part of the answer
     for (let step = 0; step < 7; step++) {
@@ -2010,6 +2010,13 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       if (!calls.length) {
         text = (choice?.message?.content ?? "").trim();
         if (aside && text && !/\/properties\//.test(text)) text = `${aside}\n\n${text}`;
+        // Nothing written at all: asked once more, rather than a list of listings nobody asked for.
+        if (v2 && !text && !aside && !emptyAsk && step < 5 && !pickOrd && choice?.finish_reason !== "content_filter") {
+          emptyAsk = true;
+          (ctx.guard ??= []).push("empty reply, asked again");
+          messages.push({ role: "user", content: `(system) Your reply was empty. Write the reply to what they wrote last: ${theirLatest}` });
+          continue;
+        }
         aside = "";
         // The same answer as before to a new question ("what are the rental terms?" → the villa list again): once more, on the question.
         if (!repeatAsk && step < 5 && repeatsReply(text, turns)) {
@@ -2041,7 +2048,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const ask = lastIn.body.replace(/^🎤\s*/, "");
         const arIn = (ask.match(/[\u0600-\u06FF]/g) ?? []).length, enIn = (ask.match(/[A-Za-z]/g) ?? []).length;
         const arOut = (text.match(/[\u0600-\u06FF]/g) ?? []).length, enOut = (text.replace(/https?:\S+/g, "").match(/[A-Za-z]/g) ?? []).length;
-        const wantEn = enIn >= 8 && arIn === 0, wantAr = arIn >= 4 && enIn < arIn / 3;
+        const latinAr = arabizi(ask);
+        const wantEn = !latinAr && enIn >= 8 && arIn === 0, wantAr = latinAr || (arIn >= 4 && enIn < arIn / 3);
         const otherScript = /[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.exec(lastIn.body)?.[0];
         if (v2 && !langAsk && step < 5 && otherScript && !new RegExp(`[${otherScript}]`).test(text) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(text)) {
           langAsk = true;
@@ -2050,7 +2058,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         }
         if (v2 && !langAsk && step < 5 && ((wantEn && arOut > enOut) || (wantAr && enOut > arOut * 2))) {
           langAsk = true;
-          messages.push({ role: "assistant", content: text }, { role: "user", content: `(system) The customer wrote in ${wantEn ? "English" : "Arabic"}; reply again in ${wantEn ? "English" : "Omani Arabic"} with exactly the same facts and links.` });
+          messages.push({ role: "assistant", content: text }, { role: "user", content: `(system) The customer wrote in ${wantEn ? "English" : "Arabic"}; reply again in ${wantEn ? "English" : "Omani Arabic, in Arabic letters"} with exactly the same facts and links. Say nothing about the language itself.` });
           continue;
         }
         // Formal/MSA phrasing instead of Omani dialect: ask once to say the same thing the Omani way (no new facts).
@@ -2310,7 +2318,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       };
       const code = catalog.list.filter((x) => lastOurs.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code).at(-1)
         ?? catalog.list.filter((x) => userRecent.toUpperCase().includes(String(x.code).toUpperCase())).map((x) => x.code).at(-1)
-        ?? byPlace(lastOurs) ?? byPlace(userRecent);
+        ?? byPlace(lastOurs) ?? byPlace(userRecent)
+        // The list of times named no listing: it is the one listing the chat was about just before.
+        ?? catalog.list.find((x) => String(x.code).toUpperCase() === ctx.chatFocus)?.code;
       const near = code ? await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { time: string; say: string }[] } | null : null;
       // Every free time, not a sample: the line they picked may be any of them.
       const r = code ? await runTool("viewing_times", { code, all: true }, ctx).catch(() => null) as typeof near : null;
@@ -2370,6 +2380,11 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const q = await runTool("request_viewing", { code, preferred_time: (ctx.lastAsk ?? "").slice(0, 200) }, ctx).catch(() => null) as { ok?: boolean } | null;
         if (q?.ok) text = lang === "ar" ? "هالوقت مو من المواعيد الفاضية عندي، فأرسلته للفريق كطلب معاينة، وبيأكدون لك هني قريب إن شاء الله."
           : "That time isn't one of the free slots, so I've sent it to the team as a viewing request; they'll confirm here shortly.";
+      }
+      // Picked a time, but for which place is not known: asked, never a reply that reads like a booking.
+      if (!code && !ctx.booked) {
+        (ctx.guard ??= []).push(`time picked, listing unknown ← ${text.slice(0, 100)}`);
+        text = lang === "ar" ? "زين 👍 بس أي عقار تبا تعاينه؟ عطني رمزه أو منطقته وأثبت لك الموعد." : "Sure 👍 Which property is the viewing for? Send me its code or area and I'll book that time.";
       }
       if (!text) ctx.handedOver = "the customer picked a viewing time and it could not be booked";
     }
@@ -2531,7 +2546,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       : `Drone and professional shoots are part of our marketing services 👍 I can't fix the shoot time here, but fill in your request at this link and the team will contact you to arrange it:\n${form}`;
   }
   // After the form link, "confirm the booking": nothing can be confirmed here; the form again and the team.
-  if (v2 && text && !ctx.handedOver && /market-my-property/.test(lastOurs) && /(اكد|أكد|ثبت|ثبّت|احجز|confirm|book it|go ahead)/i.test(ctx.lastAsk ?? "")
+  if (v2 && !ctx.handedOver && /market-my-property/.test(lastOurs) && /(اكد|أكد|ثبت|ثبّت|احجز|confirm|book it|go ahead)/i.test(ctx.lastAsk ?? "")
     && !/market-my-property/.test(text) && !/\/properties\//.test(lastOurs)) {
     const form = `${siteUrl}/${lang}/market-my-property`;
     if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 300), summary: "العميل يبا يثبت طلب خدمة تسويق/تصوير (أُرسل تلقائيًا)." }, ctx).catch(() => null);
@@ -2620,8 +2635,14 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if (v2 && text && !ctx.handedOver && catalog.list.length <= 8 && !catalog.more
     && /(ويش عندكم|وش عندكم|ايش عندكم|إيش عندكم|شو عندكم|شنو عندكم|الموجود|المتوفر|(اي|أي) شي موجود|اللي موجود|كل اللي عندكم|(كل|جميع) (العقارات|الإعلانات|الاعلانات)|all (your |the )?(properties|listings)|everything you have|what do you have|what'?s available|what is available|anything you have)/i.test(ctx.lastAsk ?? "")
     && !/(شق[ةه]|شقق|فيل[اه]|فلل|محل|غرف|ارض|أرض|مكتب|ايجار|إيجار|بيع|شراء|flat|apartment|villa|shop|room|land|office|rent|buy|sale|في\s+\S{3,})/i.test(ctx.lastAsk ?? "")) {
-    const shown = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code)));
+    // Described with its own price and kind, only without its link: that is shown too (the link is added further down).
+    const flat = LATIN(text).replace(/(\d)[,٬](?=\d{3})/g, "$1").split("\n");
+    const told = (l: (typeof catalog.list)[number]) => !!l.priceOMR && flat.some((ln) => new RegExp(`(?<!\\d)${l.priceOMR}(?!\\d)`).test(ln) && (ln.includes(KIND_AR[String(l.type ?? "").toLowerCase()] ?? "\u0000") || ln.toLowerCase().includes(String(l.type ?? "\u0000").toLowerCase())));
+    const shown = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code)) || told(l));
     const missing = catalog.list.filter((l) => !shown.includes(l));
+    // "I also have one more, want to see it?" is not true once all of them are in the message.
+    const MORE = /((خيار|خيارات|عقار|عقارات|إعلان|اعلان|إعلانات|واحد)\s*(ثاني|ثانية|ثانيه|إضافي|اضافي|إضافية|اضافية|أخرى|اخرى|زيادة)|\b(one|a few|some|\d) more\b|more (options|listings)|another (one|option|listing))/i;
+    if (shown.length >= 2) text = text.split("\n").map((ln) => (/https?:/.test(ln) || !MORE.test(ln) ? ln : ln.split(/(?<=[.!؟?])\s+/).filter((x) => !MORE.test(x) || /\d{3}/.test(x)).join(" "))).join("\n").replace(/\n{3,}/g, "\n\n").trim();
     if (shown.length >= 2 && missing.length) {
       // Same look as the reply's own list: carry on its numbering ("6.") when it is numbered.
       const nums = [...text.matchAll(/^\s*(\d+)[.)]\s/gm)].map((m) => Number(m[1]));
@@ -2956,7 +2977,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   const PAY_Q = /((?<![\p{L}])(فيزا|مدى|ماستر ?كارد)(?![\p{L}])|\bvisa\b|master ?card|ابل ?باي|أبل ?باي|apple ?pay|جوجل ?باي|google ?pay|سامسونج ?باي|samsung ?pay|كاش|(?<![\p{L}])نقد[اًا]?(?![\p{L}])|\bcash\b|تحويل بنكي|تحويل|bank transfer|transfer|بطاق[ةه]|\bcard\b|بدل الشيكات|بدون شيكات|بدون شيك|without (a )?cheques?|instead of (the )?cheques?|ادفع كل شهر|أدفع كل شهر|pay (every|each) month|pay monthly|ادفع كل|أدفع كل|ادفع سن|أدفع سن|pay (the )?(whole )?year)/iu;
   const TERM_Q = /(\d+\s*(شهور|شهر|اشهر|أشهر|months?)|نص سن[ةه]|نصف سن[ةه]|half a year|short.?term|(اقل|أقل) من سن[ةه]|less than a year|مد[ةه] العقد|كم مد[ةه]|lease (term|length)|contract (length|period)|شهري بدون عقد)/i;
   // "6 months upfront / مقدم" is about paying ahead (often with an offer), not a shorter lease.
-  const termAsk = TERM_Q.test(ctx.lastAsk ?? "") && !/(upfront|up front|in advance|advance payment|مقدم|مقدّم|مقدما|مقدمًا|سلف)/i.test(ctx.lastAsk ?? "");
+  // "Can I pay every 3 months?" is how often, not how long the lease is.
+  const everyN = LATIN(ctx.lastAsk ?? "").match(/(?:دفع|سدد|شيك|\bpay|cheque)[^\n]{0,30}?(?:كل|every|each)\s*((?:[2-9]|1\d)\s*(?:شهور|شهر|اشهر|أشهر|months?)|شهرين|ثلاث\S* (?:شهور|أشهر|اشهر)|ست\S* (?:شهور|أشهر|اشهر)|two months|three months|six months|quarter)/i)?.[1];
+  const termAsk = !everyN && TERM_Q.test(ctx.lastAsk ?? "") && !/(upfront|up front|in advance|advance payment|مقدم|مقدّم|مقدما|مقدمًا|سلف)/i.test(ctx.lastAsk ?? "");
   // An ID card is not a way to pay ("احتاج بطاقتي؟"): the word needs paying next to it.
   const payAsk = PAY_Q.test((ctx.lastAsk ?? "").replace(/بطاق\S*|\bcard\b/giu, (w) => (/(دفع|ادفع|أدفع|ندفع|اسدد|أسدد|تقبلون|بنك|ائتمان|\bpay|payment|credit|debit|accept)/i.test(ctx.lastAsk ?? "") && !/(هوي[ةه]|شخصي[ةه]|مقيم|\bid\b|identity)/i.test(ctx.lastAsk ?? "") ? w : " ")));
   // The reply already explains it from the policy (cheques, a full year) and answers the message: left as it is.
@@ -2964,15 +2987,24 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if (v2 && text && !ctx.handedOver && !policyTold && (payAsk || termAsk) && !/(عمول|تمويل|قرض|فائدة|فايدة|commission|mortgage|\bloan|financing)/i.test(ctx.lastAsk ?? "")) {
     const inAsk = catalog.list.filter((l) => [l.code, l.area, ...(l.areaNames ?? [])].some((n) => !!n && (ctx.lastAsk ?? "").toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
     const inOurs = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));
-    const l = inAsk.length === 1 ? inAsk[0] : !inAsk.length && inOurs.length === 1 ? inOurs[0] : undefined;
+    const l = inAsk.length === 1 ? inAsk[0] : !inAsk.length && inOurs.length === 1 ? inOurs[0]
+      : !inAsk.length && !inOurs.length ? catalog.list.find((x) => String(x.code).toUpperCase() === ctx.chatFocus) : undefined;
+    // They are buying: the rental policy says nothing about that.
+    const buying = !l && /(شراء|اشتري|أشتري|للبيع|\bbuy|purchase|for sale)/i.test([ctx.lastAsk ?? "", ...(ctx.theySaid ?? [])].join(" ")) && !/(ايجار|إيجار|\brent)/i.test([ctx.lastAsk ?? "", ...(ctx.theySaid ?? [])].join(" "));
     // Only the listing's own lines on what was asked: the lease length for "6 months?", the cheques/payment for "cash?".
     const ABOUT = termAsk ? /(العقد|عقد|سن[ةه]|contract|lease|year)/i : /(شيك|cheque|check|مقدم|advance|payable|يُدفع|يدفع|دفع|payment)/i;
     const payLine = l ? (String(l.about ?? "").split(/\n+|(?<=[.!؟?])\s+|\s*[•|]\s*|\s+(?=\p{L}{2,15}:\s)/u).map((x) => x.trim()).filter((x) => x && ABOUT.test(x)).join(" ").trim()) : "";
     // The client's rental policy (in the fixed rules) answers it: no exception, no discussion; cheques are required but
     // the rent may be transferred before the cheque is deposited.
     const rulesTxt = String(messages[0]?.content ?? "");
-    const policy = /(الشيكات إلزامية|سياسة الإيجار)/.test(rulesTxt) && (!l || /rent/i.test(String(l.purpose ?? "")));
-    if (policy) {
+    const policy = /(الشيكات إلزامية|سياسة الإيجار)/.test(rulesTxt) && !buying && (!l || /rent/i.test(String(l.purpose ?? "")));
+    if (policy && everyN) {
+      const every = everyN.trim();
+      if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l?.code,
+        summary: `العميل يسأل إذا يقدر يدفع الإيجار كل ${every}؛ ما هو مذكور في السياسة ولا الإعلان (أُرسل تلقائيًا).` }, ctx).catch(() => null);
+      text = lang === "ar" ? `${payLine ? `حسب الإعلان: ${payLine}\n\n` : ""}الشيكات إلزامية في الإيجار. أما الدفع كل ${every} فمو مذكور عندي، فسألت الفريق وبيردون عليك هني إن شاء الله.${l ? `\n${l.link}` : ""}`
+        : `${payLine ? `The listing says: ${payLine}\n\n` : ""}Cheques are required for rent. Paying every ${every} isn't mentioned in what I have, so I've asked the team and they'll reply here.${l ? `\n${l.link}` : ""}`;
+    } else if (policy) {
       const transfer = !termAsk && /يمكن تحويل الإيجار قبل إيداع الشيك/.test(rulesTxt);
       const keepList = !l && /\/properties\//.test(text) ? `\n\n${text.split(/\n\s*\n/).filter((p) => /\/properties\//.test(p) || /^\s*(\d+[.)]|-)/.test(p)).join("\n\n")}` : "";
       // Paying by card isn't in the policy at all: say what the policy does say, and the team answers the card part.
@@ -3218,7 +3250,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `The ${l.type}${l.area ? ` in ${l.area}` : ""}`;
       const say = lang === "ar" ? `${what} ${forWomen ? "للطالبات والموظفات بس" : "للعوائل بس"}.` : `${what} is ${forWomen ? "for women only (students and employees)" : "for families only"}.`;
       // Said once in this chat is enough: not again under every later reply that links it.
-      if (before.includes(say.slice(0, 30)) || (before.toUpperCase().includes(String(l.code).toUpperCase()) && before.split(/\n\s*\n|\n(?=\s*(?:-|\d+[.)]))/).some((b) => b.toUpperCase().includes(String(l.code).toUpperCase()) && (forWomen ? /(طالبات|موظفات|women only)/i : /(للعوائل|families)/i).test(b)))) continue;
+      if (before.includes(say.slice(0, 30)) || (before.toUpperCase().includes(String(l.code).toUpperCase()) && before.split(/\n\s*\n|\n(?=\s*(?:-|\d+[.)]))/).some((b) => b.toUpperCase().includes(String(l.code).toUpperCase()) && (forWomen ? /(طالبات|موظفات|women|خواتین|महिला|लड़कि|женщин)/i : /(للعوائل|عائل|famil|فیملی|خاندان|परिवार|फैमिली|сем)/i).test(b)))) continue;
       // Inside the listing's own line ("- شقة للإيجار في الموالح، 200 ريال (للعوائل بس): …"), so the list still reads as one.
       const own = (x: string) => x.replace(/https?:\S+/g, "").trim();
       const row = own(lines[at]).length > 8 ? at : at > 0 && own(lines[at - 1]).length > 8 && own(lines[at - 1]).length < 140 ? at - 1 : -1;
@@ -3274,6 +3306,12 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   // Talk about our own corrections ("OK, correcting the reply and sticking to the data:") never reaches the customer.
   text = text.split("\n").map((line) => line.split(/(?<=[.!؟?])\s+/).filter((x) => !META_TALK.test(x)).join(" "))
     .filter((line, i, all) => line.trim() || (i > 0 && all[i - 1].trim())).join("\n").replace(/^\s+/, "");
+  // "I answer you in Arabic as you asked": nobody asked, and it answers nothing.
+  if (v2 && !/(عربي|انجليزي|إنجليزي|انقليزي|لغ[ةه]|arabic|english|language|3arabi|arabi)/i.test(ctx.lastAsk ?? "")) {
+    const LANG_LINE = /((أرد|ارد|برد|بكتب|أكتب|اكتب|أتكلم|بتكلم)[^.؟?!\n]{0,15}\s*بال(لغة ال)?(عربي|إنجليزي|انجليزي)|\b(reply|answer|respond|write|speak)\w*\s+(to you\s+)?in (arabic|english)\b)/i;
+    const kept = text.split("\n").map((ln) => ln.split(/(?<=[.!؟?،])\s+/).filter((x) => !LANG_LINE.test(x)).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    if (kept.length > 15) text = kept;
+  }
   // Photos with no words, when the customer asked about listings rather than for photos: say what they are.
   if (v2 && !text.trim() && ctx.photos.length && !ctx.handedOver && !ASKS_PHOTOS.test(ctx.lastAsk ?? "")) {
     text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "");
@@ -3281,7 +3319,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   // A fragment for a reply ("اختار", "OK") to a real question: send our real listings instead of nonsense.
   if (v2 && !ctx.handedOver && text.trim().length < 12 && !/[؟?]/.test(text) && !ctx.photos.length && lastIn.body.length > 6) {
     (ctx.guard ??= []).push(`fragment reply ← ${text}`);
-    text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "") || text;
+    // Not about a property: asked what they mean, no listings.
+    if (!PROPERTY_TALK.test(ctx.lastAsk ?? "") && !NEEDS_DATA.test(ctx.lastAsk ?? "")) text = lang === "ar" ? "السموحة، ما فهمت عليك زين. ممكن توضح لي أكثر؟" : "Sorry, I didn't quite get that. Could you tell me a bit more?";
+    else text = await listingsFallback(ctx, turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ")).catch(() => "") || text;
   }
   // One listing looked up this turn and talked about with no link to it ("send me the location"): the customer
   // always gets the listing's own page as well.
@@ -3366,6 +3406,12 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if (v2) {
     const paras = text.split(/\n\s*\n/), c = paras.findIndex((p) => /^\s*(تامر على شي|تامر شي|تبا شي ثاني|anything else)[^\n]{0,30}[؟?]\s*$/i.test(p));
     if (c >= 0 && c < paras.length - 1) text = [...paras.slice(0, c), ...paras.slice(c + 1), ...(/[؟?]\s*$/.test(paras.at(-1)!) ? [] : [paras[c]])].join("\n\n");
+  }
+  // The same for any short closing question ("تبا الصور أو نرتب لك معاينة؟"): a plain note added under it goes above it.
+  if (v2) {
+    const paras = text.split(/\n\s*\n/), c = paras.findIndex((p) => p.length < 110 && !/\n|https?:/.test(p.trim()) && /^\s*(تبا|تحب|تامر|ودك|أي وقت|اي وقت|would you|do you want|shall i|want me|which time)[^\n]*[؟?]\s*$/i.test(p));
+    const after = c >= 0 ? paras.slice(c + 1) : [];
+    if (after.length && after.every((p) => !/https?:|^\s*(-|•|\d+[.)])/m.test(p) && !/[؟?:]\s*$/.test(p))) text = [...paras.slice(0, c), ...after, paras[c]].join("\n\n");
   }
   text = linkOnce(text, ctx.lastAsk ?? "", turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")));
   text = fixWeekdays(greetingFirst(omaniWords(forWhatsApp(text))));

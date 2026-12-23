@@ -76,6 +76,18 @@ try {
   await admin("edit_listing", { code, publish: true });
   check("published again → offered again", (await customer())?.code === code);
 
+  // "رجعه مثل ما كان": the last change to a listing goes back by itself, from the log (the admin never writes the old number).
+  const had0 = (await customer())?.priceOMR;
+  await said([{ tool: "set_listing_price", input: { code, rent_price: 400 } }], `خل سعر ${code} 400`);
+  const undo = await said([{ tool: "undo_plan_change", input: {} }], "لا خلاص رجعه مثل ما كان");
+  check("'put it back as it was' restores the listing's price", undo?.done.includes("undo_plan_change") === true && had0 !== 400 && (await customer())?.priceOMR === had0, { undo, had0, now: await customer() });
+  await admin("set_listing_status", { code, status: "reserved" });
+  await runAdminTool("undo_plan_change", {});
+  check("undo puts the status back", (await customer())?.code === code);
+  const about = String((await customer())?.about);
+  const dup = await runAdminTool("edit_listing", { code, add_ar: "• قريبه من المسجد." }) as { already_there?: boolean };
+  check("a line already in the description is not added again", dup.already_there === true && String((await customer())?.about) === about, dup);
+
   await admin("set_viewing_hours", { start: 10, end: 20 });
   const hours = async () => (await freeSlots({ agentId: null, propertyId: p.id, rules: await viewingRules() })).flatMap((x) => x.slots).map((t) => new Date(t.getTime() + 4 * 3_600_000));
   const h = await hours();
