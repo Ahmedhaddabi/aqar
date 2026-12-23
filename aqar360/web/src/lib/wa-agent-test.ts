@@ -6,7 +6,7 @@ import { and, eq, inArray, like, or, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { activities, agentQuestions, auditLog, contacts, notifications, properties, requests as crmRequests, settings, waBot, waMessages } from "@/db/schema";
 
-import type { SavedAnswer } from "@/lib/wa-agent-memory";
+import { fullAnswer, type SavedAnswer } from "@/lib/wa-agent-memory";
 import { siteUrl } from "./config";
 import { siteContact } from "./public-data";
 import { htmlToText } from "./text";
@@ -151,7 +151,7 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
   };
   const keep = (input: Record<string, unknown>) => {
     for (const id of Array.isArray(input.replaces) ? input.replaces : []) gone.add(Number(id));
-    const row = { id: 900 + kept.length, for: String(input.code).toUpperCase() === "ALL" ? "all properties" : String(input.code).toUpperCase(), question: String(input.question ?? ""), answer: String(input.answer ?? "") };
+    const row = { id: 900 + kept.length, for: String(input.code).toUpperCase() === "ALL" ? "all properties" : String(input.code).toUpperCase(), question: String(input.question ?? ""), answer: fullAnswer(String(input.answer ?? ""), null) };
     kept.push(row);
     return { ok: true, simulated: true, id: row.id, for: row.for, question: row.question, saved_exactly: row.answer, note: "Kept in the back end only; customers get it when they ask. It is not on the website." };
   };

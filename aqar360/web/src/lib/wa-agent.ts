@@ -1183,7 +1183,10 @@ const SELLER = /(عندي|لدي|عندنا)\s+(شق[ةه]|فيل[اه]|بيت|�
 /** The customer asks to view a place. */
 /** "ما اريد المعاينة", "غيرت رايي": they no longer want the viewing (never a reason to list new times). */
 const NO_VIEWING = /((?<![\p{L}])(ما|مو|لا|مش|ماني|مب)\s*(عاد\s*)?(ا?أ?بي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|احتاج|أحتاج|محتاج|ودي|نبا|نبي|نبغى)[^\n؟?،,]{0,12}(معاين|زيار|موعد|الحجز)|(?<![\p{L}])(بدون|بلا)\s*(معاين|زيار)|غي[ّ]?رت\s*(راي|رأي|فكر)|(ما|مو)\s*(بقدر|أقدر|اقدر|بجي|راح اجي|راح أجي)[^\n؟?]{0,15}(أجي|اجي|الموعد|المعاين|$)|(don'?t|do not|no longer|not) (want|need|going to come|interested in)[^\n?]{0,20}(viewing|visit|appointment)|changed my mind|can'?t (come|make it))/iu;
-const VIEWING_ASK = /(معاين|زيار|موعد|(ابا|ابي|أبي|أبا|ابغى|أبغى|اريد|أريد|ودي)\s+(اشوف|أشوف|اطالع|أطالع)(?!\s*(ال|لي\s+)?(صور|فيديو))|\b(viewing|visit|see it|see the(?!\s+(photo|pic|image|video))|view the(?!\s+(photo|pic|image|video))|appointment)\b)/i;
+const VIEWING_WORDS = /(معاين|زيار|موعد|(ابا|ابي|أبي|أبا|ابغى|أبغى|اريد|أريد|ودي)\s+(اشوف|أشوف|اطالع|أطالع)(?!\s*(ال|لي\s+)?(صور|فيديو))|\b(viewing|visit|see it|see the(?!\s+(photo|pic|image|video))|view the(?!\s+(photo|pic|image|video))|appointment)\b)/i;
+/** "Are family visits allowed?" is a question about living there, not a wish to see the place. */
+const VISITORS = /(مسموح|مسموحة|ممنوع|يسمح|تسمح|عادي)[^\n؟?]{0,25}(زيار|يزور|تزور|ضيوف)|(زيار[ةه]|يزور\S*|تزور\S*)\s+(ال|لل)?([أا]هل|ضيوف|عايل[ةه]|عائل[ةه]|عوايل|صديق|ربع|[أا]قارب|[أا]م|[أا]ب)(?![\p{L}])|\bvisitors?\b|\bguests?\b|(family|friends?|parents|relatives|mother|father|brother|sister)('s)? visits?|visits?[^\n?]{0,20}(allowed|permitted)|\b(family|friends?|parents|mother|father|brother|sister|boyfriend|girlfriend)\b[^\n?]{0,12}\bvisit (me|her|him|us|there)\b/iu;
+const VIEWING_ASK = { test: (t: string) => VIEWING_WORDS.test(t) && !(VISITORS.test(t) && !/(معاين|موعد|viewing|appointment)/iu.test(t)) };
 const VIEWING_TALK = /(معاين|زيار|موعد|مواعيد|حجز|viewing|visit|appointment|book|slot)/i;
 /** A reply that offers or names viewing times (clock times, AM/PM, صباحًا/مساءً). */
 const NAMES_TIMES = /(\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s?(am|pm)\b|صباحًا|صباحا|مساءً|مساء|الساعة\s*\d)/i;
@@ -1639,7 +1642,8 @@ export function excludes(who: string, about: string, type?: string | null): stri
 }
 
 async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<string> {
-  const all = (await catalogFor(ctx.lang, 12)).list.filter((l) => !ctx.notFor?.[String(l.code)]);
+  const { list: listed12, texts } = await catalogFor(ctx.lang, 12);
+  const all = listed12.filter((l) => !ctx.notFor?.[String(l.code)]);
   if (!all.length) return "";
   // Narrowed to what the customer asked for (type, rent or sale, area) when that matches anything.
   const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment|\bsha(8|2|9|q+)a\b|\bshi?qq?a\b|फ्लैट|अपार्टमेंट|فلیٹ/i, "apartment"], [/فيل[اه]|فلل|villa|\bfill?a\b|विला|ولا\b/i, "villa"], [/محل|محلات|shop|\bma(7|h)al+\b|दुकान|دکان/i, "shop"],
@@ -1687,7 +1691,8 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
     }
     // The feature asked about is in the listing's own text (pool → "بركة خاصة"): answer from it.
     const hits = AMENITY_SYN.filter(([ask]) => ask.test(q));
-    const lineOf = (h: [RegExp, RegExp]) => String(l.about ?? "").split(/[•\n.|]/).map((x) => x.trim()).find((x) => h[1].test(x));
+    const whole = (texts[String(l.code)] ?? "").split("\n").filter((x) => /[\u0600-\u06FF]/.test(x) === ar).join("\n") || String(l.about ?? "");
+    const lineOf = (h: [RegExp, RegExp]) => whole.split(/[•\n.|]/).map((x) => x.trim()).find((x) => h[1].test(x));
     const missing = hits.filter((h) => !lineOf(h));
     const line = hits.length ? lineOf(hits.find((h) => lineOf(h)) ?? hits[0]) : undefined;
     // Some features asked are in the listing and some are not: say what it says, and ask the team about the rest.
@@ -3223,7 +3228,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const buying = !l && /(شراء|اشتري|أشتري|للبيع|\bbuy|purchase|for sale)/i.test([ctx.lastAsk ?? "", ...(ctx.theySaid ?? [])].join(" ")) && !/(ايجار|إيجار|\brent)/i.test([ctx.lastAsk ?? "", ...(ctx.theySaid ?? [])].join(" "));
     // Only the listing's own lines on what was asked: the lease length for "6 months?", the cheques/payment for "cash?".
     const ABOUT = termAsk ? /(العقد|عقد|سن[ةه]|contract|lease|year)/i : /(شيك|cheque|check|مقدم|advance|payable|يُدفع|يدفع|دفع|payment)/i;
-    const payLine = l ? (String(l.about ?? "").split(/\n+|(?<=[.!؟?])(?<!\bno\.)\s+|\s*[•|]\s*|\s+(?=\p{L}{2,15}:\s)/u).map((x) => x.trim()).filter((x) => x && ABOUT.test(x)).join(" ").trim()) : "";
+    // (Its whole text, in their language: the shortened one stops in the middle of a sentence.)
+    const payLine = l ? ((await aboutOf(l)).split(" | ")[0].split(/\n+|(?<=[.!؟?])(?<!\bno\.)\s+|\s*[•|]\s*|\s+(?=\p{L}{2,15}:\s)/u).map((x) => x.trim()).filter((x) => x && ABOUT.test(x)).join(" ").trim()) : "";
     // The client's rental policy (in the fixed rules) answers it: no exception, no discussion; cheques are required but
     // the rent may be transferred before the cheque is deposited.
     const rulesTxt = String(messages[0]?.content ?? "");
@@ -3674,6 +3680,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   text = linkOnce(text, ctx.lastAsk ?? "", turns.filter((x) => x.role === "assistant").map((x) => String(x.content ?? "")));
   // An English reply that opens with an Arabic "تم —".
   if (lang === "en" && /^\s*تم\s*[—–،,.!-]*\s*[A-Za-z]/.test(text)) text = text.replace(/^\s*تم\s*[—–،,.!-]*\s*/, "").replace(/^[a-z]/, (c) => c.toUpperCase());
+  // (The mark on a shortened listing text is for the model, with the half sentence before it.)
+  text = text.replace(/[^\n•.]*…?\s*\(more in property_details\)/g, "").trim();
   text = fixWeekdays(greetingFirst(omaniWords(forWhatsApp(text))));
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 

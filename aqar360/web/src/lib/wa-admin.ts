@@ -19,7 +19,7 @@ import { uploadImage } from "./storage";
 import { integrationConfig } from "./integrations";
 import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBlock, viewingRules } from "./viewings";
 import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, leaveNote, madeUpFact, openRouterChat, relayAnswer, toolCallInText } from "./wa-agent";
-import { forgetAnswer, keepAnswer, savedAnswers } from "./wa-agent-memory";
+import { forgetAnswer, fullAnswer, keepAnswer, savedAnswers } from "./wa-agent-memory";
 import { refreshSite } from "./plans";
 import { changeLog } from "./change-log";
 import { fixWeekdays, htmlToText, omaniWords, textToHtml } from "./text";
@@ -528,7 +528,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     return { count: list.length, answers: list.slice(0, 60).map((a) => ({ id: a.id, for: a.propertyCode ?? "all properties", question: a.question, answer: a.answer })), ...(list.length ? {} : { note: "nothing kept yet" }) };
   }
   if (name === "save_answer") {
-    const question = String(input.question ?? "").trim().slice(0, 300), answer = String(input.answer ?? "").trim().slice(0, 2000), code = String(input.code ?? "").trim().toUpperCase();
+    const question = String(input.question ?? "").trim().slice(0, 300), answer = fullAnswer(String(input.answer ?? ""), null).slice(0, 2000), code = String(input.code ?? "").trim().toUpperCase();
     if (!question || !answer) return { error: "Give the question and the admin's answer." };
     const everyone = code === "ALL";
     const [p] = everyone ? [] : await db.select({ code: properties.code }).from(properties).where(sql`upper(${properties.code}) = ${code}`);

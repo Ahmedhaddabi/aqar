@@ -1759,7 +1759,7 @@ try {
     check("'كهربتها' is named 'الكهرباء' in our note", !/الكهربتها/.test(elec.t) && !/50/.test(elec.t), JSON.stringify({ t: elec.t, g: elec.guard }));
     // 23 December: "water and electricity on you?" got the electric cooker, "visa or school" got the card payment rules.
     const [flatA1] = await db.select().from(properties).where(eq(properties.code, `${tag}-A1`));
-    await db.update(properties).set({ descriptionAr: "شقة للإيجار\n• ثلاجة ومايكروويف وطباخة كهربائية\n\nالماء والكهرباء والإنترنت غير مشمولة في الإيجار.", descriptionEn: "Flat for rent\n• Fridge and electric hob\n\nWater, electricity and internet are not included. First month in advance, then 11 rent cheques plus cheque no. 12." }).where(eq(properties.id, flatA1.id));
+    await db.update(properties).set({ descriptionAr: "شقة للإيجار\n• ثلاجة ومايكروويف وطباخة كهربائية\n\nالماء والكهرباء والإنترنت غير مشمولة في الإيجار.", descriptionEn: `Flat for rent\n• Fridge and electric hob\n\nWater, electricity and internet are not included. ${"A quiet building with wide parking. ".repeat(10)}First month in advance, then 11 rent cheques plus cheque no. 12. Cheque no. 12 covers maintenance when you move out, or counts as month 13 if you stay.` }).where(eq(properties.id, flatA1.id));
     const util = await chat([`شقة بـ 380 ريال\n${url("A1")}`], "الكهربا والماي عليكم؟", [() => ({ text: "تبا أرتب لك معاينة؟" })]);
     const visa = await chat([`Flat at 380 OMR a month\n${url("A1")}`], "can you arrange visa or school", [() => ({ tools: [{ name: "ask_team", input: { question: "visa or school", summary: "visa" } }] }), () => ({ text: "Visas and school places aren't something I have details on, so I've asked the AQAR team and will reply here." })]);
     const card = await chat([`Flat at 380 OMR a month\n${url("A1")}`], "do you take visa?", [() => ({ text: "Yes, visa is fine." })]);
@@ -1767,8 +1767,12 @@ try {
     await db.update(properties).set({ descriptionAr: flatA1.descriptionAr, descriptionEn: flatA1.descriptionEn }).where(eq(properties.id, flatA1.id));
     check("'water and electricity on you?' is answered from the bills line, not the electric cooker", /غير مشمولة/.test(util.t) && !/نعم|طباخة/.test(util.t), JSON.stringify({ t: util.t, g: util.guard }));
     check("'can you arrange a visa' is not about paying by card", !/cheque|card/i.test(visa.t) && /team/.test(visa.t), JSON.stringify({ t: visa.t, g: visa.guard }));
-    check("'do you take visa?' still is, and 'cheque no. 12' is not cut", !/visa is fine/i.test(card.t) && /cheque/i.test(card.t) && !/no\.(?!\s*12)/.test(card.t), JSON.stringify({ t: card.t, g: card.guard }));
+    check("'do you take visa?' still is, and 'cheque no. 12' is not cut", !/visa is fine/i.test(card.t) && /cheque/i.test(card.t) && !/no\.(?!\s*12)/.test(card.t) && /if you stay/.test(card.t) && !/property_details|…/.test(card.t), JSON.stringify({ t: card.t, g: card.guard }));
     check("'is the area safe?' says once that the team is asked", (safe.t.match(/asked the/g) ?? []).length === 1, JSON.stringify({ t: safe.t, g: safe.guard }));
+    const famAsk = await chat([`غرفة بـ 380 ريال\n${url("A1")}`], `مسموح زيارة الاهل في ${tag}-A1؟`, [() => ({ tools: [{ name: "ask_team", input: { question: "زيارة الأهل", summary: "زيارة" } }] }), () => ({ text: "هذا ما عندي جواب معتمد له الحين، سألت فريق عقار عنه وأرد عليك هنا." })]);
+    check("'are family visits allowed?' gets no viewing times", /سألت فريق/.test(famAsk.t) && !/المواعيد/.test(famAsk.t), JSON.stringify({ t: famAsk.t, g: famAsk.guard }));
+    const seeRoom = await chat([`غرفة بـ 380 ريال\n${url("A1")}`], `ابا زيارة ${tag}-A1 مع الاهل`, [() => ({ text: "سألت فريق عقار وأرد عليك." })]);
+    check("'I want to visit the room with my family' still does", /(المواعيد|يناسبك|معاين)/.test(seeRoom.t), JSON.stringify({ t: seeRoom.t, g: seeRoom.guard }));
     const none = await chat([bare], "كنسل الموعد", [() => ({ text: "تمام، ألغيته." })]);
     check("'cancel the viewing' with none booked: said so, nobody is called", /ما في موعد محجوز/.test(none.t) && none.status === "sent", JSON.stringify({ t: none.t, s: none.status }));
     check("'المحل تجاري … لـمطعم' reads right", omaniWords("المحل تجاري في الخوض ما يصلح لـمطعم") === "المحل التجاري في الخوض ما يصلح لمطعم");
