@@ -118,6 +118,12 @@ try {
     const today = await runAdminTool("numbers", { period: "today" }, actx) as { agent_replies_left_today?: number };
     check("admin reads: a listing's own text and photos, a customer's questions with their state, replies left today", one.count === 1 && typeof one.listings[0].about === "string" && typeof one.listings[0].photos === "number"
       && talks.customers === talks.chats.length && talks.questions?.find((x) => x.id === q.id)?.state === "already answered" && typeof today.agent_replies_left_today === "number", { one: one.count, talks: talks.questions, today });
+    const none = await runAdminTool("customer_chats", { customer: "Salim", chats: 5 }, actx) as { registered_requests?: unknown };
+    const [who] = await db.select({ id: contacts.id }).from(contacts).where(eq(contacts.id, q.contactId!));
+    const [rq] = await db.insert(requests).values({ number: `TEST-${tag}-REG`, kind: "search", contactId: who.id, propertyType: "Shop", subtype: "Rent" }).returning();
+    const some = await runAdminTool("customer_chats", { customer: "Salim", chats: 5 }, actx) as { registered_requests?: { number: string }[] };
+    await db.delete(requests).where(eq(requests.id, rq.id));
+    check("admin reads: a customer's registered requests, or that there are none", typeof none.registered_requests === "string" && some.registered_requests?.[0]?.number === rq.number, { none: none.registered_requests, some: some.registered_requests });
   }
   const kept = await says("2", null);
   check("«2» (keep that answer for all listings)", kept.rows.length === 1 && kept.rows[0].who === NAME && text(kept.rows, "مسموح بالقطط"), kept);

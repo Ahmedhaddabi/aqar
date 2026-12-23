@@ -3,7 +3,7 @@ import { fixWeekdays, omaniWords } from "@/lib/text";
 import { CLOCK_RULE, ONE_LISTING, listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
+import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -53,6 +53,9 @@ check("'Bawshar is close to the airport' from nowhere is caught", !!nr("الإع
 check("'I can't say whether it is near a school' claims nothing, 'it is near a school' does", nr("فيلا بوشر إعلانها ما يذكر مدارس قريبة منها، فما أقدر أأكد لك إذا قريبة من مدرسة هندية ولا لا.") === null && nr("I can't confirm whether it is near an Indian school, so I've asked the team.") === null
   && !!nr("الفيلا قريبة من مدرسة هندية.") && !!nr("The villa is near an Indian school."));
 check("near something the tools gave is fine", nr("الفيلا قريبة من المطار.", '{"nearby":"Muscat International Airport 9 km"}') === null && nr("تبا فيلا قريبة من المطار؟") === null);
+const wish = (t: string) => { const w = wishes(t); return `${w.rent ? "rent" : ""}${w.sale ? "sale" : ""}`; };
+check("'is it rented?' and what a villa brings in are no wish to rent", ["is the MSQ villa rented?", "is it leased out right now", "what is the rental income?", "كم دخل الإيجار؟", "rental yield?"].every((t) => wish(t) === ""));
+check("wanting to rent or to buy still counts", wish("I want to rent a villa") === "rent" && wish("villa for rent?") === "rent" && wish("أبغى فيلا للإيجار") === "rent" && wish("ابا استأجر شقة") === "rent" && wish("can I buy it, is it rented?") === "sale" && wish("فيلا للبيع") === "sale");
 const tc = toolCallInText('لابfunction<｜tool▁sep｜>viewing_times\njson\n{"code":"AQ-1005"}', 2);
 check("DeepSeek tool markup in the text becomes a real call", tc?.function.name === "viewing_times" && tc.function.arguments.includes("AQ-1005"), JSON.stringify(tc));
 const h = madeUpFact("ما شي فيلات للبيع بميزانية 150,000 ر.ع. الحين.", { tools: "220000", said: "", customer: "ابي فيلا للبيع ميزانيتي 150 الف", rules: "" });

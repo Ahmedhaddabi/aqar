@@ -24,6 +24,7 @@ import { brochureReply, dailyReport, readBrochure, reportDue, saveProjects } fro
 import { integrationConfig, openRouterAudioModels } from "./integrations";
 import { FORM_OPTIONS, submitForm } from "./intake";
 import { nearbyPlaces } from "./nearby";
+import { placeFor } from "./oman-places";
 import { notify } from "./notify";
 import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
@@ -1359,6 +1360,14 @@ export const salamBack = (theirs: string, reply: string) => !/(?<!\p{L})(ال)?�
 /** How far a place is, and whether that is a walk (up to about 10 minutes). */
 const walk = (distanceM: number) => ({ distanceM, walkable: distanceM <= 800 });
 
+const bareName = (n: string) => String(n).replace(/\s*\(.*\)/, "").trim().toLowerCase();
+
+/** Whether they speak of renting or of buying. What a listing brings in ("rental income") or its state ("is it rented?") is neither. */
+export const wishes = (said: string) => {
+  const t = said.replace(/\brent(al)? (income|yield|return)s?|(دخل|عائد|مردود)\s*(ال)?[إا]يجار\S*|\b(rented|sublet|leased)( out)?\b/gi, " ");
+  return { rent: /(ايجار|إيجار|استأجر|أستأجر|\brent)/i.test(t), sale: /(للبيع|شراء|اشتري|أشتري|\bbuy|\bsale\b|purchase)/i.test(t) };
+};
+
 /** A paragraph about one property ("a villa for rent in Bawshar …") that carries another one's link gets its own link. */
 export function rightLinks(text: string, listings: (ListingFacts & { link?: string | null })[]): string {
   const names = (l: ListingFacts) => [l.area, ...(l.areaNames ?? [])].filter(Boolean).map((n) => String(n).replace(/\s*\(.*\)/, "").trim().toLowerCase()).filter((n) => n.length >= 4);
@@ -1801,7 +1810,7 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
   const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment|\bsha(8|2|9|q+)a\b|\bshi?qq?a\b|फ्लैट|अपार्टमेंट|فلیٹ/i, "apartment"], [/فيل[اه]|فلل|villa|\bfill?a\b|विला|ولا\b/i, "villa"], [/محل|محلات|shop|\bma(7|h)al+\b|दुकान|دکان/i, "shop"],
     [/غرف[ةه]|غرف\b|سكن|room|\bghurfa\b|कमरा|کمرہ/i, "room"], [/تجاري|commercial|مكتب|office/i, "commercial"]];
   const kind = kinds.find(([re]) => re.test(asked))?.[1];
-  const rent = /(ايجار|إيجار|للايجار|للإيجار|rent|\be?i?jaa?r\b|شهري|किराए|किराया|کرایہ|کرائے)/i.test(asked), sale = /(بيع|للبيع|شراء|اشتري|أشتري|buy|sale)/i.test(asked);
+  const rent = /(ايجار|إيجار|للايجار|للإيجار|rent(?!ed\b)|\be?i?jaa?r\b|شهري|किराए|किराया|کرایہ|کرائے)/i.test(asked), sale = /(بيع|للبيع|شراء|اشتري|أشتري|buy|sale)/i.test(asked);
   let list = all.filter((l) => (!kind || typeIs(l.type, kind))
     && (!rent || l.purpose.startsWith("rent") || l.alsoForRentOMR) && (!sale || !l.purpose.startsWith("rent")));
   const byArea = list.filter((l) => [l.area, ...(l.areaNames ?? [])].some((n) => { const x = String(n ?? "").replace(/\s*\(.*\)/, "").trim(); return x.length >= 3 && (asked.includes(x) || oneWord(asked, x)); }));
@@ -2048,15 +2057,23 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   }
   // Registers the customer's search from what they wrote (when the model said or was asked to, but never called the tool).
   // Rent and sale are never mixed: listings of the other kind in a reply to a rent-only (or buy-only) customer.
+  // ("Is the MSQ villa rented?", "so I can't live in it?": a question about one listing is answered about that one, whatever it is for.)
+  const aboutOne = () => {
+    const said = (ctx.lastAsk ?? "").toLowerCase();
+    if (wishes(said).rent || wishes(said).sale) return undefined;
+    const where = placeFor(said);
+    const here = catalog.list.filter((l) => [l.area, ...(l.areaNames ?? [])].some((n) => !!n && (hasPlace(said, bareName(n)) || (!!where && [where.en, where.ar].some((w) => bareName(w) === bareName(n))))));
+    const kind = here.filter((l) => (KIND_ASK[String(l.type ?? "").toLowerCase()] ?? []).some((k) => said.includes(k)));
+    return here.length ? (kind.length === 1 ? kind[0].code : here.length === 1 ? here[0].code : undefined) : where ? undefined : ctx.chatFocus;
+  };
   const wrongPurpose = (text: string) => {
-    const asked = [...turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ")
-      .replace(/\brent(al)? (income|yield|return)s?|(دخل|عائد|مردود)\s*(ال)?[إا]يجار\S*/gi, " ");   // (what a villa for sale brings in)
-    const rentW = /(ايجار|إيجار|للايجار|للإيجار|استأجر|\brent|\brental)/i.test(asked), saleW = /(للبيع|شراء|اشتري|أشتري|اشتري|\bbuy|\bsale\b|purchase)/i.test(asked);
+    const asked = [...turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
+    const { rent: rentW, sale: saleW } = wishes(asked), one = aboutOne()?.toUpperCase();
     if (rentW === saleW) return [] as string[];
     const codes = [...new Set([...text.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()))];
     return codes.filter((c) => {
       const l = catalog.list.find((x) => String(x.code).toUpperCase() === c);
-      if (!l) return false;
+      if (!l || c === one) return false;
       const isRent = l.purpose.startsWith("rent") || !!l.alsoForRentOMR, isSale = !l.purpose.startsWith("rent");
       return rentW ? !isRent : !isSale;
     });
@@ -2315,7 +2332,12 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   const latestText = `\n\nANSWER THIS NOW (what the customer wrote since your last reply; everything before it is already answered, use it only as background): ${theirLatest}`;
   const leftOutText = leftOut.length ? `\n\nNOT OURS TODAY: earlier in this chat we named ${leftOut.join(", ")}. We don't have ${leftOut.length > 1 ? "them" : "it"} now, so nothing about ${leftOut.length > 1 ? "them" : "it"} is known: never repeat it. If the customer asks, call property_details with that code, say what it returns, and offer what we do have.` : "";
   const messages: ChatMessage[] = [{ role: "system", content: `${sys}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}${nearbyText ? `\n\n${nearbyText}` : ""}${notForText ? `\n\n${notForText}` : ""}${leftOutText}${latestText}` }, ...safeTurns];
-  const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
+  const send = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
+  // Our own notes to the model are in English: each one repeats the customer's language, or the rewrite can come in the other one.
+  const ask = (body: ChatRequest) => {
+    const last = body.messages.at(-1), note = String(last?.content ?? "");
+    return send(v2 && last?.role === "user" && note.startsWith("(system)") && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(lastIn.body) ? { ...body, messages: [...body.messages.slice(0, -1), { ...last, content: `${note} Write the reply in ${lang === "ar" ? "Omani Arabic" : "English"}.` }] } : body);
+  };
   /** Everything a reply may be based on, at this moment. */
   const factSrc = () => ({
     tools: [catalogText, nearbyText, ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? ""))].join(" "),

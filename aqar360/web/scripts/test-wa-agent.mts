@@ -1706,6 +1706,14 @@ try {
     await db.delete(activities).where(and(eq(activities.contactId, p3.id), eq(activities.type, "viewing")));
     const no2 = await chat([`شقة للإيجار بـ 380 ريال\n${url("A1")}\nتبا أحجز لك معاينة؟`], "لا ما اريد معاينة، بس كم غرفة فيها؟", [() => ({ text: "فيها غرفتين نوم." })]);
     check("'no viewing, how many rooms?': the answer, not a list of times", /غرفتين/.test(no2.t) && !/المواعيد/.test(no2.t), JSON.stringify({ t: no2.t, g: no2.guard }));
+    // "Is the villa rented?" asks about the villa for sale; it is no wish to rent, so its own answer stays.
+    const saleVilla = `The villa in Qurum Test is for sale at OMR 180,000. Its listing doesn't mention whether it is rented; I'll check and come back to you.\n${url("V1", "en")}`;
+    const heard: string[] = [];
+    const rentedQ = await chat([], "is the villa in Qurum Test rented?", [(req) => { heard.push(JSON.stringify(req.messages.at(-1))); return { text: saleVilla }; }, (req) => { heard.push(JSON.stringify(req.messages.at(-1))); return { text: saleVilla }; }]);
+    check("'is the Qurum villa rented?' is answered about that villa, in English", /180,000/.test(rentedQ.t) && !/[\u0600-\u06FF]/.test(rentedQ.t) && !/-A\d/.test(rentedQ.t), JSON.stringify({ t: rentedQ.t, g: rentedQ.guard }));
+    check("our own notes to the model name the reply's language", heard.slice(1).every((h) => !h.includes("(system)") || /in English/.test(h)), JSON.stringify(heard));
+    const wantsRent = await chat([], "I want to rent a villa in Qurum Test", [() => ({ text: saleVilla }), () => ({ text: "We have no villa for rent in Qurum Test right now." })]);
+    check("someone who wants to rent is told the villa is for sale, not rent", /not rent|no villa/i.test(wantsRent.t), JSON.stringify({ t: wantsRent.t, g: wantsRent.guard }));
     // A question about paying, answered with viewing times and a viewing request nobody made.
     const payIn = [`Villa for rent, OMR 380 per month.\n${url("A1", "en")}\nWould you like to see it? Tell me which time suits you and I'll book it.`];
     const cheques = "First month in advance, then rent cheques. If you transfer the rent first, the owner's team returns the cheque once receipt is confirmed.";
