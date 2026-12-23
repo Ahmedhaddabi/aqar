@@ -411,6 +411,8 @@ export function timesIn(text: string) {
   return out;
 }
 
+/** Further than this, a listing is in another part of the country, not "nearest". */
+const FAR_KM = 100;
 /** The day, part of day or hour the customer asked to see a place ("السبت الساعة 4", "tomorrow afternoon"), and whether a free time fits it. */
 export function viewingWish(ask: string) {
   const night = /(الليل[ةه]|هالليل[ةه]|tonight)/i.test(ask);
@@ -502,6 +504,12 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       .sort((x, y) => (x.distanceKm ?? 999) - (y.distanceKm ?? 999)).slice(0, 5)
       // (In the very area they asked for, only with other rooms or price: no distance, or it reads as somewhere else.)
       .map(({ distanceKm: d, ...x }) => d === 0 ? { ...x, in_the_area_asked: true } : { ...x, distanceKm: d == null ? null : Math.round(d * 10) / 10 });
+    // Another part of the country (Salalah, Sohar): a list "845 km away" is no help. Say where we are, offer to take the request.
+    if (nearest.length && nearest.every((x) => (("distanceKm" in x ? x.distanceKm : 0) ?? 0) > FAR_KM)) {
+      ctx.nearest = undefined;
+      return { count: 0, listings: [], we_have_listings_only_in: [...new Set(others.map(({ a }) => (ctx.lang === "ar" ? a?.nameAr : a?.nameEn) ?? a?.nameEn).filter(Boolean))],
+        note: "Nothing in the area they asked for, and all our listings are far from it. Say that in one line, name where we have listings now, without listing them and without distances, then ask if one of those suits them or if they want their request registered (save_request after they agree)." };
+    }
     if (nearest.length) {
       const shown = new Set(nearest.map((x) => x.code));
       ctx.nearest = others.filter(({ p }) => shown.has(p.code)).map(({ p, a }) => ({ code: p.code,
@@ -851,7 +859,7 @@ export const DEFAULT_INSTRUCTIONS = `من نحن:
 - اعرف تدريجيًا: شراء أو إيجار، النوع، المناطق المفضلة والمرفوضة، الميزانية، الغرف، المساحة، التأثيث، الموعد.
 - اعرض أفضل 5 خيارات كحد أقصى مع رابط كل عقار وفرقه عن الطلب. إذا توجد نتائج أخرى اسأل: «هل ترغب في الاطلاع على خيارات إضافية؟» ثم أرسل الخمسة التالية دون تكرار.
 - إذا لم يوجد مطابق: اعرض بدائل قريبة بمرونة حتى 30% في السعر أو المساحة أو عدد الغرف (5 غرف ← 4 مقبول، 3 لا)، ووضّح الفرق. لا تتجاوز حدًا قال العميل إنه صارم ولا منطقة رفضها. لا تختلق بدائل.
-- إذا لا يوجد شيء في المنطقة المطلوبة: قل ذلك في سطر، ثم اعرض أقرب العقارات المتوفرة فعلًا من نتيجة البحث (nearestElsewhere) مع المنطقة والمسافة التقريبية، مثل: «لا يوجد حاليًا في القرم، لكن لدينا شقة في الموالح على بعد 10 كم تقريبًا، هل ترغب في التفاصيل؟» لا تذكر مناطق ليس لدينا فيها عقارات.
+- إذا لا يوجد شيء في المنطقة المطلوبة: قل ذلك في سطر، ثم اعرض أقرب العقارات المتوفرة فعلًا من نتيجة البحث (nearestElsewhere) مع المنطقة والمسافة التقريبية، مثل: «لا يوجد حاليًا في القرم، لكن لدينا شقة في الموالح على بعد 10 كم تقريبًا، هل ترغب في التفاصيل؟» لا تذكر مناطق ليس لدينا فيها عقارات. أما إذا كانت المنطقة بعيدة (صلالة، صحار…) فلا تعرض قائمة ولا مسافات: قل أين توجد عقاراتنا الآن واعرض تسجيل طلبه.
 - التزم بما طلبه العميل: إيجار فقط ← اعرض الإيجار فقط (purpose = rent)، بيع فقط ← اعرض البيع فقط (purpose = buy)، وإذا قال الاثنين (مثل «سواء إيجار أو للبيع») ← purpose = any واعرض الاثنين مع توضيح أيهما للإيجار وأيهما للبيع. لا تخلط بينهما ولا تغيّر طلبه من نفسك.
 - إذا طلب العميل أن نبلغه عند توفر شيء («سجل رقمي وبلغني») فهذه موافقة: سجّل طلبه فورًا (save_request) بما تعرفه، ثم أكد له التسجيل.
 - إذا لا يوجد شيء مناسب: «لا يوجد موعد محدد للتوفر حاليًا. يمكننا إبلاغك عند توفر خيار يناسب طلبك.» واعرض تسجيل طلبه (save_request) بعد موافقته. يمكنك دعوته لمتابعة حساباتنا مرة واحدة، لا في كل رد.
@@ -2248,7 +2256,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         // (A listing whose exact place is not shared is measured from its area.)
         const far = all.map((p) => { const lat = p.exact && p.lat != null ? p.lat : p.aLat, lng = p.exact && p.lng != null ? p.lng : p.aLng;
           return lat == null || lng == null || p.areaId === n.id ? null : { code: p.code, distanceKm: Math.max(1, Math.round(metres(n.lat!, n.lng!, lat, lng) / 1000)) }; })
-          .filter((x): x is { code: string; distanceKm: number } => !!x).sort((x, y) => x.distanceKm - y.distanceKm);
+          .filter((x): x is { code: string; distanceKm: number } => !!x && x.distanceKm <= FAR_KM).sort((x, y) => x.distanceKm - y.distanceKm);
         if (far.length) nearbyText += `${nearbyText ? "\n" : ""}DISTANCES from ${(lang === "ar" ? n.nameAr : n.nameEn) ?? n.nameAr}, straight line, nearest first (say "about N km in a straight line"; for a home near their work or school offer homes only, nearest first): ${JSON.stringify(far)}`;
       }
     }

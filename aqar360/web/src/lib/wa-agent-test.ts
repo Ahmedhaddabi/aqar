@@ -182,6 +182,7 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
       : name === "set_listing_price" ? await tryPrice(input)
       : name === "edit_listing" ? await tryText(input, said)
       : name === "create_listing" && (!input.kind || !(Number(input.price) > 0)) ? { error: "kind and price are needed" }
+      : name === "add_photos" ? { error: "No new photos from this admin in the last hour, so nothing was added. Ask them to send the photos here first, then say which listing they are for." }
       : name === "set_plan_price" && priceMistake(input) ? { error: priceMistake(input) }
       : name === "set_plan_price" && await noPrice(input) ? { error: "Nothing was changed: no price is set yet, so there is nothing to change by a percentage" }
       : { ok: true, simulated: true, done: name, ...input, ...(name === "add_instruction" ? { saved_exactly: input.text, line: 1 } : {}), ...(name === "set_agent" && input.on !== true ? { back_on_by_itself_at: pauseEnd(input, said ?? "")?.toISOString() ?? "never, until an admin turns it on" } : {}), ...(name === "create_listing" ? { code: "AQ-90001", public: false, photos_attached: 0 } : {}) };

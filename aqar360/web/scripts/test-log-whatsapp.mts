@@ -52,8 +52,8 @@ async function says(text: string, tool: Tool | null, deps: Record<string, unknow
   return { rows, result };
 }
 const line = (r: LogRow) => `${r.who} | ${r.label} | ${r.item} | ${r.lines.map((l) => `${l.field}: ${l.from || "—"} ← ${l.to}`).join("; ")}${r.note ? ` | ${r.note}` : ""}`;
-async function change(text: string, tool: Tool, want: (r: LogRow[]) => boolean) {
-  const { rows, result } = await says(text, tool);
+async function change(text: string, tool: Tool, want: (r: LogRow[]) => boolean, deps: Record<string, unknown> = {}) {
+  const { rows, result } = await says(text, tool, deps);
   const ok = rows.length > 0 && rows.every((r) => r.who === NAME && r.via === "whatsapp" && r.said === text) && want(rows);
   check(`«${text}»`, ok, { result, rows });
   for (const r of rows) console.log(`        ${line(r)}`);
@@ -85,6 +85,9 @@ try {
   await change(`${C} انأجرت`, { name: "set_listing_status", input: { code: C, status: "rented" } }, (r) => has(r, "متاح", "مؤجر"));
   await change(`رجع ${C} متاح`, { name: "set_listing_status", input: { code: C, status: "available" } }, (r) => has(r, "مؤجر", "متاح"));
   await change("ضيف عقار جديد شقة غرفتين للإيجار 320 ريال", { name: "create_listing", input: { kind: "Apartment", purpose: "rent", price: 320, bedrooms: 2, description_ar: "شقة غرفتين" } }, (r) => text(r, "320"));
+
+  await arrive(phone, { type: "image", image: { id: `ph-${tag}` } });
+  await change(`زيد هالصورة لـ ${C}`, { name: "add_photos", input: { code: C } }, (r) => text(r, C), { download: async () => ({ data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), mime: "image/jpeg" }) });
 
   // A customer, their viewing and their question
   const cust = (await arrive(other, { type: "text", text: { body: "مرحبا" } }, `Salim ${tag}`)).row.contactId!;

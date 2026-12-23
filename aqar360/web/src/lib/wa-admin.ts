@@ -111,6 +111,8 @@ const TOOLS: Tool[] = [
       add_ar: { type: "string", description: "a line to ADD to the Arabic description, the rest stays ('write in the description that…', 'اكتب في الوصف إن…', 'ضيف')" }, add_en: { type: "string", description: "the same added line in English" },
       remove_line: { type: "string", description: "words of the line to take out of the description" },
       description_ar: { type: "string", description: "ONLY when the admin wrote a whole new description: it replaces everything there now" }, description_en: { type: "string" } }, ["code"]) },
+  { name: "add_photos", description: "Add the photos the admin sent here in the last hour to a listing that already exists (code from our_listings). If they sent none, it says so.",
+    parameters: obj({ code: { type: "string" } }, ["code"]) },
   { name: "create_listing", description: "Create a new listing as a DRAFT (not on the website until approved) from what the admin wrote, with the photos they sent in the last hour. Use only facts the admin gave; leave the rest out.",
     parameters: obj({ kind: { type: "string", description: "Apartment, Villa, Townhouse, Land, Shop, Office, Commercial, Room…" }, purpose: { type: "string", enum: ["rent", "sale"] },
       price: { type: "number", description: "OMR; monthly for rent" }, area: { type: "string", description: "neighbourhood or wilayat as the admin wrote it" },
@@ -252,6 +254,27 @@ export function listingDescription(p: Described, input: Record<string, unknown>,
   return out;
 }
 
+/** The admin's photos from the last hour that no listing has used yet become this listing's photos (after the ones it has). */
+async function attachPhotos(ctx: AdminCtx, propertyId: number) {
+  const recent = await db.select().from(waMessages).where(and(eq(waMessages.contactId, ctx.contactId), eq(waMessages.direction, "in"), gte(waMessages.createdAt, new Date(Date.now() - 3_600_000))))
+    .orderBy(asc(waMessages.id));
+  const [had] = await db.select({ n: sql<number>`count(*)::int`, last: sql<number>`coalesce(max(${images.sort}), -1)::int` }).from(images).where(and(eq(images.ownerType, "property"), eq(images.ownerId, propertyId)));
+  const [p] = await db.select({ cover: properties.coverImage }).from(properties).where(eq(properties.id, propertyId));
+  let photos = 0, storage = true, cover = !!p?.cover;
+  for (const m of recent) {
+    const photo = m.media.find((x) => x.caption === "photo");
+    if (!photo || photos >= 12) continue;
+    const file = await (ctx.download ?? downloadMedia)(photo.url.slice(VOICE_URL.length));
+    if (!file) continue;
+    const up = await uploadImage(new File([new Uint8Array(file.data)], "photo", { type: file.mime }), "properties");
+    if (!up.ok) { storage = up.error !== "storage"; if (!storage) break; continue; }
+    await db.insert(images).values({ ownerType: "property", ownerId: propertyId, url: up.url, sort: had.last + 1 + photos });
+    if (!cover) { await db.update(properties).set({ coverImage: up.url }).where(eq(properties.id, propertyId)); cover = true; }
+    photos++;
+    await db.update(waMessages).set({ media: m.media.map((x) => (x === photo ? { ...x, caption: "photo:used" } : x)) }).where(eq(waMessages.id, m.id));
+  }
+  return { photos, storage, had: had.n };
+}
 export async function runAdminTool(name: string, input: Record<string, unknown>, ctx: AdminCtx = { contactId: 0 }): Promise<unknown> {
   const who = actor();
   if (!who) return asActor({ via: "whatsapp", name: "Admin", said: "" }, () => runAdminTool(name, input, ctx));
@@ -499,27 +522,19 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       sizeSqm: typeof input.size_sqm === "number" && input.size_sqm > 0 ? input.size_sqm : null, furnished: input.furnished ? String(input.furnished).slice(0, 40) : null,
       descriptionAr: textToHtml(String(input.description_ar ?? "").slice(0, 4000)), descriptionEn: textToHtml(String(input.description_en ?? "").slice(0, 4000)),
       title: `${kind}${input.area ? ` in ${String(input.area).slice(0, 60)}` : ""}`, status: "available", public: false }).returning();
-    // The admin's photos from the last hour that no listing has used yet.
-    const since = new Date(Date.now() - 3_600_000);
-    const recent = await db.select().from(waMessages).where(and(eq(waMessages.contactId, ctx.contactId), eq(waMessages.direction, "in"), gte(waMessages.createdAt, since)))
-      .orderBy(asc(waMessages.id));
-    let photos = 0;
-    let storage = true;
-    for (const m of recent) {
-      const photo = m.media.find((x) => x.caption === "photo");
-      if (!photo || photos >= 12) continue;
-      const file = await (ctx.download ?? downloadMedia)(photo.url.slice(VOICE_URL.length));
-      if (!file) continue;
-      const up = await uploadImage(new File([new Uint8Array(file.data)], "photo", { type: file.mime }), "properties");
-      if (!up.ok) { storage = up.error !== "storage"; if (!storage) break; continue; }
-      await db.insert(images).values({ ownerType: "property", ownerId: created.id, url: up.url, sort: photos });
-      if (!photos) await db.update(properties).set({ coverImage: up.url }).where(eq(properties.id, created.id));
-      photos++;
-      await db.update(waMessages).set({ media: m.media.map((x) => (x === photo ? { ...x, caption: "photo:used" } : x)) }).where(eq(waMessages.id, m.id));
-    }
+    const { photos, storage } = await attachPhotos(ctx, created.id);
     await audit("wa_admin_listing_created", "property", created.id, { photos, after: { kind, purpose, ...(purpose === "rent" ? { rentPrice: price } : { salePrice: price }) } });
     return { ok: true, code: created.code, draft: true, photos, area_found: !!areaId, ...(storage ? {} : { photo_note: "photo storage is not set up, so no photos were saved" }),
       next: `Not on the website yet. Tell the admin they can write "publish ${created.code}" (انشر ${created.code}) here, or check it first: ${siteUrl}/admin/properties/${created.id}` };
+  }
+  if (name === "add_photos") {
+    const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = upper(${String(input.code ?? "").trim()})`);
+    if (!p) return { error: "no listing with this code; use our_listings to find it" };
+    const { photos, storage, had } = await attachPhotos(ctx, p.id);
+    if (!photos) return { error: storage ? "No new photos from this admin in the last hour, so nothing was added. Ask them to send the photos here first, then say which listing they are for." : "photo storage is not set up, so no photos were saved" };
+    await audit("wa_admin_photos_added", "property", p.id, { photos, before: { photos: had }, after: { photos: had + photos } });
+    return { ok: true, code: p.code, added: photos, photos_now: had + photos, on_website: p.public, link: `${siteUrl}/${ctx.lang ?? "ar"}/properties/${encodeURIComponent(p.code)}`,
+      note: "Say how many were added and how many it has now. Photos that arrive after this message are added when the admin asks again. Removing or reordering photos is done on the listing's page in the admin." };
   }
   if (name === "our_listings") {
     const rows = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
@@ -594,13 +609,16 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const filed = last.length ? await db.select().from(requests).where(inArray(requests.contactId, found.map((c) => c.id))).orderBy(desc(requests.id)).limit(20) : [];
     const registered = filed.map((r) => ({ customer: found.find((c) => c.id === r.contactId)?.name, number: r.number, kind: r.kind, wants: [r.propertyType, r.subtype].filter(Boolean).join(" ") || null, status: r.status }));
     const [openAll] = await db.select({ n: sql<number>`count(*)::int` }).from(agentQuestions).where(eq(agentQuestions.status, "open"));
-    return { customers: chats.length, ...(chats.length ? { registered_requests: registered.length ? registered : "none of these customers has a registered request" } : {}), questions_waiting_in_all: openAll.n, chats, ...(questions.length ? { questions } : {}), note: chats.length ? `One entry per customer, ${chats.length} in all${who || chats.length >= many ? "" : " (no more customers have written): say so if they asked for more, never list the same customer twice"}. A question waits only where questions says so, and a request is registered only if it is in registered_requests: when an old reply promised one that is not there, say that it was promised but is not registered. Say what was asked and what was answered, in a few lines, exactly as written here. 'agent' is our WhatsApp assistant and 'colleague' a person of the team: never tell the admin "you answered".` : who ? "No customer chat with that name or number." : "No customer has written yet." };
+    // (الخوض is Al Khoudh, الخوير is Al Khuwair: told in the other language, a place keeps its own name.)
+    const said = chats.flatMap((c) => c.messages.map((m) => m.text)).join("\n").toLowerCase();
+    const places = (await db.select({ ar: areas.nameAr, en: areas.nameEn }).from(areas)).filter((a) => a.ar && a.en && (said.includes(a.ar) || said.includes(a.en.toLowerCase()))).slice(0, 12).map((a) => `${a.ar} = ${a.en}`);
+    return { customers: chats.length, ...(places.length ? { place_names: places } : {}), ...(chats.length ? { registered_requests: registered.length ? registered : "none of these customers has a registered request" } : {}), questions_waiting_in_all: openAll.n, chats, ...(questions.length ? { questions } : {}), note: chats.length ? `One entry per customer, ${chats.length} in all${who || chats.length >= many ? "" : " (no more customers have written): say so if they asked for more, never list the same customer twice"}. A question waits only where questions says so, and a request is registered only if it is in registered_requests: when an old reply promised one that is not there, say that it was promised but is not registered. Say what was asked and what was answered, in a few lines, exactly as written here. 'agent' is our WhatsApp assistant and 'colleague' a person of the team: never tell the admin "you answered".` : who ? "No customer chat with that name or number." : "No customer has written yet." };
   }
   if (name === "recent_changes") {
     const today = Date.parse(`${muscatDay(new Date())}T00:00:00Z`) - OFFSET, days = input.period === "month" ? 30 : input.period === "week" ? 7 : 0;
     const { rows, next } = await changeLog({ from: new Date(today - days * 86_400_000), limit: 60 }, "ar");
     const byPeople = rows.filter((r) => r.via === "admin" || r.via === "whatsapp");
-    return { count: byPeople.length, changes: byPeople.slice(0, 15).map((r) => ({ when: showDay(r.at), who: r.who, how: r.via === "whatsapp" ? "WhatsApp" : "admin website", what: r.label, item: r.item, ...(r.lines.length ? { from_to: r.lines.slice(0, 4).map((l) => `${l.field}: ${l.from} → ${l.to}`) } : {}) })),
+    return { count: byPeople.length, order: "oldest first: the last line about an item is how it stands now", changes: byPeople.slice(0, 15).reverse().map((r) => ({ when: showDay(r.at), who: r.who, how: r.via === "whatsapp" ? "WhatsApp" : "admin website", what: r.label, item: r.item, ...(r.lines.length ? { from_to: r.lines.slice(0, 4).map((l) => `${l.field}: ${l.from} → ${l.to}`) } : {}) })),
       ...(byPeople.length > 15 || next ? { more: "older ones are on the page" } : {}), page: `${siteUrl}/admin/log`, note: byPeople.length ? "Say who changed what, from what to what." : "Nobody changed anything in this period." };
   }
   if (name === "market_prices") {
@@ -699,6 +717,7 @@ const WRITE_INTENT: Record<string, RegExp> = {
   set_listing_price: /(سعر|ايجار|إيجار|بيع|ريال|خصم|نزل|ارفع|price|rent|\d)/i,
   set_listing_status: /(محجوز|حجز|عربون|reserv|مؤجر|مأجر|تأجر|انأجر|استأجر|انباع|مباع|بيع|تباع|متاح|متوفر|رجع|اخف|أخف|وقف الإعلان|نشر|انشر|rented|sold|available|publish|hide|status)/i,
   edit_listing: /(غي[ّ]?ر|عد[ّ]?ل|حد[ّ]?ث|خل|حط|اكتب|ضيف|أضف|اضف|شيل|احذف|انشر|نشر|اعرض|أظهر|اظهر|اخف|أخف|نز[ّ]?ل|صار|\b(change|edit|update|set|make|add|remove|write|publish|show|hide|unpublish)\b)/i,
+  add_photos: /(صور|تصوير|photo|pic|image)/i,
   create_listing: /(جديد|جديدة|ضيف|أضف|اضف|نزل|سجل|عقار|إعلان|اعلان|new|add|draft|listing)/i,
   add_instruction: /(قول|تقول|يقول|قل|لا تذكر|ما تذكر|تذكر|خل الوكيل|خلي الوكيل|قاعدة|قاعده|اسلوب|أسلوب|ممنوع|تكلم|يتكلم|رد|يرد|رسمي|مختصر|كن|خلك|rule|say|mention|tell|speak|tone|reply|never|always|avoid|don'?t)/i,
   remove_instruction: /(احذف|حذف|شيل|امسح|الغ|ألغ|remove|delete)/i,
@@ -750,7 +769,7 @@ export const CLOCK_RULE = (t: string) => /((لا|ما)\s*[تي]رد|وقف (ال
   && /(الساع[ةه]\s*\d|(بعد|قبل|من)\s*(ال)?(ساع[ةه]\s*)?[\d٠-٩]{1,2}(?!\s*(ر|عق|سؤ|رس))|بالليل|الليل|منتصف الليل|\b(after|before|from)\s+\d{1,2}\b|\d\s*(am|pm)\b|at night|midnight)/iu.test(t);
 export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || WRITE_INTENT[tool].test(request)
   || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
-export const WRITES = ["book_viewing", "set_website_contact", "set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
+export const WRITES = ["book_viewing", "add_photos", "set_website_contact", "set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
 const ASKS = /([؟?]|(?<![\p{L}])[وف]?(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
 const NO = /^\s*(لا|لأ|خلاص|مو الحين|no|nope|never mind|leave it)(?![\p{L}])/iu;
 const NEW_ASK = /^\s*(ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|اعرض|وريني|ارسل|أرسل|عطني|أعطني|اعطني|i want|i need|show|send|give|list)(?![\p{L}])/iu;
@@ -797,6 +816,7 @@ export function doneText(calls: { name: string; input: Record<string, unknown> }
     if (name === "set_listing_price") return price != null ? (ar ? `سعر ${code} صار ${price} ريال` : `${code} is now ${price} OMR`) : ar ? `تغير سعر ${code}` : `the price of ${code} changed`;
     if (name === "set_listing_status") { const w = STATUS_WORD[String(i.status ?? "")]; return ar ? `${code} صار ${w?.[0] ?? i.status}` : `${code} is now ${w?.[1] ?? i.status}`; }
     if (name === "edit_listing") return ar ? `تعدل إعلان ${code}` : `the listing ${code} was edited`;
+    if (name === "add_photos") return ar ? `انضافت الصور إلى ${code}` : `the photos were added to ${code}`;
     if (name === "add_instruction") return ar ? "انضافت القاعدة" : "the rule was added";
     if (name === "remove_instruction") return ar ? "انشالت القاعدة" : "the rule was removed";
     if (name === "set_website_contact") return ar ? "تغيرت بيانات التواصل في الموقع" : "the website's contact details were changed";
@@ -833,7 +853,7 @@ export async function adminAssistant(contactId: number, text: string, deps: { ch
   const lang = adminLang(text, history), request = wholeRequest(text, history);
   const say = (ar: string, en: string) => (lang === "ar" ? ar : en);
   const messages: ChatMessage[] = [{ role: "system", content: `You are AQAR's control assistant on the admin's own WhatsApp. The admin manages the company's customer WhatsApp agent and its viewing calendar through you, in plain words (Arabic or English, voice notes arrive as 🎤 text).
-What you can do, with your tools: mark listings rented/sold/available, change prices, change what a listing shows (description, rooms, size, furnishing) and put it on or off the website, create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, book (for a customer), move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
+What you can do, with your tools: mark listings rented/sold/available, change prices, change what a listing shows (description, rooms, size, furnishing) and put it on or off the website, add the photos they send here to an existing listing (add_photos), create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, book (for a customer), move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
 - Do what the admin asks with the tools, then confirm in one or two short lines what changed (in the admin's language), with line numbers or ids so they can undo it ("شيل القاعدة رقم 4").
 - Arabic replies in Omani (Muscat) style, short and friendly like a colleague ("تم، غيرت السعر", "ما عندك مواعيد باكر"), not formal Arabic. Speak to the admin in the masculine ("تبا", "قول لي", never "تبين", "قولي"). Never name tools, settings or fields (remove_instruction, kind avoid, waBotAvoid…): say it in plain words.
 - "Don't say / don't mention X" → add_instruction kind avoid. "Talk like / always / tell customers" → kind instruction. One rule per line: a clear short sentence keeping the admin's exact meaning and words (quote the word or phrase they named); never add anything they did not say, never merge or rewrite other lines. Then tell the admin the exact line you saved (saved_exactly) and its number.

@@ -452,6 +452,10 @@ try {
   const wdraft = await runAdminTool("create_listing", { kind: "Villa", purpose: "rent", price: 900, area: "Al Mouj", bedrooms: 4, description_ar: "فيلا 4 غرف" }, actx) as { ok?: boolean; code?: string; photos?: number; draft?: boolean };
   const [dp] = wdraft.code ? await db.select().from(properties).where(eq(properties.code, wdraft.code)) : [];
   check("new listing from WhatsApp: a draft (not public) with the admin's photo and the area", wdraft.ok === true && !!dp && !dp.public && wdraft.photos === 1 && !!dp.areaId && Number(dp.rentPrice) === 900, JSON.stringify(wdraft));
+  const noFreshPics = await runAdminTool("add_photos", { code: wdraft.code }, actx) as { error?: string };
+  await waIn(adminNumber, { type: "image", image: { id: `img2-${tag}` } });
+  const more = await runAdminTool("add_photos", { code: wdraft.code }, actx) as { ok?: boolean; added?: number; photos_now?: number };
+  check("photos sent later are added to the same listing, a photo already used is not used twice", !!noFreshPics.error && more.ok === true && more.added === 1 && more.photos_now === 2, JSON.stringify([noFreshPics, more]));
   if (dp) { await db.delete(images).where(and(eq(images.ownerType, "property"), eq(images.ownerId, dp.id))); await db.delete(properties).where(eq(properties.id, dp.id)); }
   const nums = await runAdminTool("numbers", { period: "week" }, actx) as { new_requests?: number };
   check("numbers: counts come back", typeof nums.new_requests === "number");
@@ -731,6 +735,10 @@ try {
   const dists = none2.nearestElsewhere.map((x) => x.distanceKm ?? 999);
   check("nothing in the area: nearest real listings elsewhere, nearest first, with distance", none2.count === 0 && none2.nearestElsewhere.length > 0
     && dists.every((d, i) => i === 0 || d >= dists[i - 1]) && none2.nearestElsewhere.every((x) => !x.code.endsWith("-H1")) && none2.note.includes("nearest"), JSON.stringify(none2).slice(0, 300));
+  const [away] = await db.insert(areas).values({ slug: `far-${tag}`.toLowerCase(), nameEn: `Faraway ${tag}`, nameAr: `بعيدة ${tag}`, lat: 17.02, lng: 54.09 }).returning();
+  const noneFar = await runTool("search_properties", { purpose: "rent", property_type: "Apartment", area_ids: [away.id] }, { ...vctx }) as { nearestElsewhere?: unknown; we_have_listings_only_in?: string[] };
+  check("an area in another part of the country: no list 'nearest to it', only where we have listings", !noneFar.nearestElsewhere && (noneFar.we_have_listings_only_in?.length ?? 0) > 0, JSON.stringify(noneFar).slice(0, 300));
+  await db.delete(areas).where(eq(areas.id, away.id));
   const byWords = await runTool("viewing_times", { code: "the Qurum Test villa" }, { ...vctx, lastAsk: "I want to view the villa in Qurum Test tomorrow" }) as { times?: unknown[]; error?: string };
   check("a listing named by words (area + type), not a code, is found when only one fits", Array.isArray(byWords.times), JSON.stringify(byWords).slice(0, 200));
   const fakeCode = await runTool("viewing_times", { code: "AQ-2050" }, { ...vctx, lastAsk: "view AQ-2050 in Qurum Test villa" }) as { times?: unknown[] };
@@ -1844,6 +1852,7 @@ try {
     check("'I want to visit the room with my family' still does", /(المواعيد|يناسبك|معاين)/.test(seeRoom.t), JSON.stringify({ t: seeRoom.t, g: seeRoom.guard }));
     const none = await chat([bare], "كنسل الموعد", [() => ({ text: "تمام، ألغيته." })]);
     check("'cancel the viewing' with none booked: said so, nobody is called", /ما في موعد محجوز/.test(none.t) && none.status === "sent", JSON.stringify({ t: none.t, s: none.status }));
+    check("'بسأتأكد' reads 'بتأكد', 'بسألهم' stays", omaniWords("بسأتأكد من الفريق وبسأرد عليك، وبسألهم اليوم") === "بتأكد من الفريق وبرد عليك، وبسألهم اليوم", omaniWords("بسأتأكد من الفريق وبسأرد عليك، وبسألهم اليوم"));
     check("'المحل تجاري … لـمطعم' reads right", omaniWords("المحل تجاري في الخوض ما يصلح لـمطعم") === "المحل التجاري في الخوض ما يصلح لمطعم");
     // "لا خليها عشر": the viewing they have moves; one stays, at the new time.
     check("hours in words, as voice notes write them", viewingWish("طيب بشوفها الساعة تسع").hr === 9 && viewingWish("لا خليها عشر احسن").hr === 10 && viewingWish("make it 11").hr === 11 && viewingWish("خليها 3 غرف").hr < 0);
