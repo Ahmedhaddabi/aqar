@@ -256,6 +256,8 @@ const wrongSize = (typed: string, own: Source[]) => {
   }
   return null;
 };
+/** "All of them are empty and ready": available is all we know, not that somebody can sleep there tonight. */
+const READY = /(?<![\p{L}])(?:فاضي[ةه]|شاغر[ةه]?)(?![\p{L}])|(?<![\p{L}])جاهز[ةه]?\s+(?:لل(?:سكن|تسليم|انتقال)|تسكن|من الحين)|(?<![\p{L}])(?:و?كلها|و?هي|الشق[ةه]|الغرف[ةه]|الفيلا)\s+(?:\S+\s+){0,2}?و?جاهز[ةه]|\b(?:vacant|move-in ready|ready to move|ready for (?:you|tonight|moving))\b/iu;
 /** "Maybe they mean another property": what somebody else meant, thought up. (That a code may be wrong is a question back.) */
 const MAYBE = /(?<![\p{L}])(?:يمكن|ربما|لعل[\p{L}]*|[أا]حتمال|شكل[\p{L}]*)\s+(?:[أا]ن[\p{L}]*\s+)?(?:[يت]?قصد|[يت]كون|كان)[\p{L}]*|\b(?:they|he|she|that|it) (?:may|might|could|must) (?:have )?(?:mean|meant|be|been|refer)[a-z]*\b|\b(?:maybe|perhaps|probably) (?:they|he|she|it|that)\b/iu;
 /** "Photos aren't sent as photos": how management wants it done, told to the customer. */
@@ -282,6 +284,7 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   const none = l.k === "unknown" || l.k === "team" || /[؟?]/.test(typed) ? null : NO_SERVICE.exec(typed), service = none && (none[1] ?? none[2]).replace(/^[أا]/, "").slice(0, 4).toLowerCase();
   if (service && !own.some((s) => `${s.text} ${s.value ?? ""}`.toLowerCase().includes(service))) return "says we have none of it, but no source speaks of it: \"not mentioned\" is not \"no\"; make it \"unknown\" with its topic if they asked, else leave it out";
   if (l.k !== "unknown" && l.k !== "team" && MAYBE.test(typed) && !/[؟?]/.test(typed) && !/(كود|رمز|رابط|\b(?:code|link|typo)\b)/iu.test(typed) && !own.some((s) => MAYBE.test(s.text))) return "guesses what somebody meant or what may be: say only what is known";
+  if (l.k !== "unknown" && l.k !== "team" && READY.test(typed) && !/[؟?]|موعد|مواعيد|وقت|[أا]وقات|\b(?:time|slot|viewing)s?\b/iu.test(typed) && !own.some((s) => READY.test(s.text))) return "says it is empty or ready to move into: all we know is that it is available, say that";
   if (OUR_WAY.test(typed)) return "tells them how we do things inside (photos not sent as images): just give the page with the photos, warmly";
   const claim = l.k === "unknown" || l.k === "team" ? null : unbackedService(typed, own.map((s) => `${s.text} ${s.value ?? ""}`).join("\n"), "en");
   if (claim) return `speaks of ${claim}, and no source does, whatever an earlier message of ours said: make it "unknown" with its topic if they asked, else leave it out`;
