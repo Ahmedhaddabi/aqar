@@ -217,6 +217,8 @@ const saysNone = (typed: string, own: Source[]) => {
   return own.some((s) => s.text.split(/\n|\\n|•|[.،,]/).some((x) => no.test(x) && what.some((w) => x.toLowerCase().includes(w.toLowerCase()))));
 };
 const HAS_NOT = /(?<![\p{L}])(?:ما فيها|ما فيه|ما بها|ما به|ما تحتوي)(?!\s*(?:شي\s+)?(?:مشكل|تلف|داعي|مانع))(?![\p{L}])|\b(?:doesn'?t|does not) have\b|\bhas no\b/iu;
+/** "No, that isn't required": a rule about them that somebody must have written ("no ID needed" with nothing about IDs in its sources). */
+const NOT_NEEDED = /(?<![\p{L}])(?:ما شي|ماشي|ما في|مافي|لا يوجد)\s+شرط\s+|(?<![\p{L}])(?:مو|مب|غير|ما هو|ليس)\s*(?:شرط|لازم|ضروري|مطلوب|إلزامي|الزامي)(?:[ةه])?\s*|\b(?:not|isn'?t|aren'?t) (?:required|necessary|needed|mandatory)\b|\bno need for\b/iu;
 /** What code alone can see is wrong with a line; null when nothing is. */
 export function lineFault(l: Line, by: Map<string, Source>, /** tool results that succeeded in this turn */ okTools: Set<string>, customer: string): string | null {
   if (!l.t.trim()) return null;
@@ -249,6 +251,7 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   for (const n of thousands(typed)) if (have.has(n * 1000)) have.add(n);
   const loose = said.filter((n) => !have.has(n) && !(!Number.isNaN(worked) && near(n, worked)) && ![...have].some((h) => !Number.isInteger(h) && near(n, h)));
   if (l.k === "fact" && HAS_NOT.test(typed) && own.some((s) => s.code) && !saysNone(typed, own)) return "says it does not have something, but no source says so: \"not mentioned\" is not \"no\"";
+  if ((l.k === "fact" || l.k === "talk") && NOT_NEEDED.test(typed) && !/[؟?]/.test(typed) && !own.some((s) => NOT_NEEDED.test(s.text) || /(?:بدون|بلا|(?<![\p{L}])(?:ما|لا|مو|غير|ليس)(?![\p{L}]))|\b(?:no|not|without|optional|free)\b|اختياري/iu.test(s.text))) return "says something is not required, but no source says so: \"not mentioned\" is not \"not needed\"; make it \"unknown\" with its topic";
   return loose.length ? `the number ${loose.join(", ")} is in none of its sources` : null;
 }
 
@@ -299,6 +302,13 @@ async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<Source
   return null;
 }
 
+/** Two properties are being talked about and the message gives viewing times without a word on which one they are for. */
+export function whichVisit(lines: Line[], by: Map<string, Source>, turns: { content: string }[]) {
+  const text = lines.map((l) => filled(l, by)).join("\n"), talked = new Set(turns.slice(-5).flatMap((t) => [...t.content.matchAll(/\/properties\/([A-Za-z0-9-]+)/g)].map((m) => m[1].toUpperCase())));
+  if (talked.size < 2 || !/(?<!\d)\d{1,2}:\d{2}/.test(LATIN_DIGITS(text)) || !lines.some((l) => sourcesOf(l, by).some((s) => /^(V\d|D\d|BOOKED)/.test(s.id)))) return [];
+  if (/[A-Z]{2,6}-\d{3,}/.test(text) || /(?<![\p{L}])(?:و|ل|ب|ال|لل|بال)*(?:شق[ةه]|فيلا|محل|غرف[ةه]|أرض|ارض|مكتب|مساح[ةه]|عمار[ةه]|بناي[ةه])(?![\p{L}])|\b(?:flat|apartment|villa|shop|room|land|office|space|building)\b/iu.test(text)) return [];
+  return ["which property the viewing times are for: two are being talked about, so name it"];
+}
 /** A draft judged: what code sees, then what the reader sees. One reading can be wrong as well: a line it refuses is read once more
  * on its own, and only two refusals count. */
 export async function judge(lines: Line[], by: Map<string, Source>, okTools: Set<string>, input: Pick<SourcedInput, "rules" | "turns" | "latest">, deps: Pick<SourcedDeps, "ask" | "model">, guard: string[] = [], /** the lines that are new; the others were judged before */ only?: Set<number>) {
@@ -309,11 +319,11 @@ export async function judge(lines: Line[], by: Map<string, Source>, okTools: Set
   if (!lines.some((l) => l.k === "unknown" || l.k === "team")) lines.forEach((l, i) => { if (!bad.has(i) && NO_WORD.test(l.t) && !HOLE_ONE.test(l.t) && !/[؟?]/.test(l.t) && sourcesOf(l, by).some((s) => s.code)) bad.set(i, "says it isn't mentioned: that is \"unknown\" with its topic: say it isn't mentioned and that you've asked the team (it is asked for you); don't offer to ask"); });
   // ...and "I'll check with the team" is only said when the team is really asked.
   if (!lines.some((l) => l.k === "unknown" || l.k === "team") && ![...okTools].some((id) => /^(ask_team|handover)/.test(by.get(id)?.text ?? ""))) lines.forEach((l, i) => { if (!bad.has(i) && TELLS_ASK.test(l.t) && !/[؟?]|(?<![\p{L}])(?:إذا|اذا|لو)(?![\p{L}])|\bif\b/iu.test(l.t)) bad.set(i, "says the team is asked, but nothing goes to them: make it \"unknown\" (or \"team\") with its topic if they must be asked, else leave it out"); });
-  const v = await readBy(lines, by, input, deps, only);
-  if (!v) { guard.push("line check did not run"); return { bad, missed: [] as string[] }; }
+  const v = await readBy(lines, by, input, deps, only), which = whichVisit(lines, by, input.turns);
+  if (!v) { guard.push("line check did not run"); return { bad, missed: which }; }
   const doubt = new Set([...v.bad.keys()].filter((i) => !bad.has(i)));
   if (doubt.size) { const again = await readBy(lines, by, input, deps, doubt); for (const i of doubt) if (!again || again.bad.has(i)) bad.set(i, again?.bad.get(i) ?? v.bad.get(i)!); }
-  return { bad, missed: [...v.missed, ...(v.wrong ? ["they mean something else now: read their latest message again"] : [])] };
+  return { bad, missed: [...v.missed, ...which, ...(v.wrong ? ["they mean something else now: read their latest message again"] : [])] };
 }
 /** The lines after a repair ({"fix":[{"n":2,…}]}): line n written again, n + 0.5 a new line after it, an empty text takes it away. */
 export function fixLines(raw: string, base: Line[]): { lines: Line[]; changed: Set<number> } | null {

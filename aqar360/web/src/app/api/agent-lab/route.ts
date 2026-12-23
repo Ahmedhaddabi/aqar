@@ -65,6 +65,12 @@ export async function GET(request: NextRequest) {
   // sourced=1: the way of answering where every fact names its source; without it, the way customers are answered today.
   const sourced = q.get("sourced") === null ? undefined : q.get("sourced") === "1", think = q.get("think") === "1";
   // ?models=1: OpenRouter models that accept tools and a forced tool choice.
+  // How much OpenRouter credit is left (numbers only, never the key).
+  if (q.get("credit")) {
+    const key = (await integrationConfig("openrouter"))?.apiKey ?? "", ask = async (path: string) => (await fetch(`https://openrouter.ai/api/v1/${path}`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) }).then((r) => r.json()).catch((e) => ({ error: String(e) }))) as { data?: Record<string, unknown>; error?: unknown };
+    const [k, c] = await Promise.all([ask("key"), ask("credits")]), pick = (d?: Record<string, unknown>) => Object.fromEntries(Object.entries(d ?? {}).filter(([, v]) => typeof v === "number" || v === null));
+    return NextResponse.json({ key: pick(k.data), credits: pick(c.data), creditsError: c.error ? "not readable with this key" : undefined });
+  }
   if (q.get("models")) {
     const ai = await integrationConfig("openrouter");
     const res = await fetch("https://openrouter.ai/api/v1/models?supported_parameters=tool_choice", { headers: ai ? { Authorization: `Bearer ${ai.apiKey}` } : {} });

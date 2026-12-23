@@ -1092,7 +1092,8 @@ async function openRouterTry(apiKey: string, body: ChatRequest, attempt = 0): Pr
     // A busy provider (429), a gateway hiccup (502/503/504) or a dropped connection: the same model again, shortly,
     // up to twice, so a customer is not left without a reply because of one bad second at the provider.
     const msg = String((e as Error)?.message ?? e);
-    const transient = /^ai_(429|502|503|504|408)\b/.test(msg) || /(fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|network)/i.test(msg), slow = /(timeout|aborted)/i.test(msg) && !transient;
+    // (402 "given your current in-flight requests" passes as soon as the other chats have their answers; a real lack of credit does not say so.)
+    const transient = /^ai_(429|502|503|504|408)\b|^ai_402\b[\s\S]*in-flight/.test(msg) || /(fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|network)/i.test(msg), slow = /(timeout|aborted)/i.test(msg) && !transient;
     // No answer in 20 seconds: once more, answering straight away.
     if (slow && attempt === 0) { console.warn("ai answer took too long, asked again without thinking"); return openRouterTry(apiKey, { ...body, reasoning: { enabled: false } }, 2); }
     if (!transient || attempt >= 2) throw e;

@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { asMessage, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { whichVisit, asMessage, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -142,5 +142,9 @@ const J = (...lines: Partial<Line>[]) => JSON.stringify({ lines });
   check("a list line standing alone before its own list goes", msg.match(/السبت/g)?.length === 1 && /^1\. السبت/m.test(msg) && /^2\. الأحد/m.test(msg), msg); }
 { const a = await reply("can i open a restaurant?", { write: [J({ t: "What kind of restaurant? I'll check with the team about it.", k: "talk" }, { t: "بتأكد من الفريق وأرد عليك", k: "talk" }), J({ t: "بتأكد من الفريق وأرد عليك", k: "unknown", topic: "restaurant licence", s: ["AQ-1.what"] })] });
   check("'I'll check with the team' really asks them", a.asked.length === 1 && a.told.some((t) => /nothing goes to them/.test(t)), [a.out, a.asked]); }
+{ const m = new Map([["R1", { id: "R1", text: "Viewings are by appointment, Saturday to Thursday." }], ["R2", { id: "R2", text: "الكفيل غير مطلوب" }], ["V1", { id: "V1", text: "Monday 2:00 PM", value: "الاثنين ٢:٠٠ م" }]] as [string, Source][]), f = (t: string, s: string[], k: Line["k"] = "fact") => lineFault({ t, s, k }, m, new Set(), "");
+  check("'no ID needed' with nothing about it in the sources is a guess", !!f("لا عادي، ما شي شرط بطاقة للدخول", ["R1"]) && !!f("عادي، البطاقة مو لازمة", [], "talk") && !!f("An ID is not required", ["R1"]) && !f("الكفيل مو مطلوب", ["R2"]) && !f("تبا مواعيد؟ مو لازم اليوم", [], "talk"));
+  const turns = [{ content: "شقة https://x.om/ar/properties/AQ-1001" }, { content: "فيلا https://x.om/ar/properties/AQ-1005" }], w = (t: string, x = turns) => whichVisit([{ t, s: ["V1"], k: "fact" }], m, x).length;
+  check("times are told with the property they are for when two are spoken of", w("فاضي {V1}، يناسبك؟") === 1 && !w("فيلا بوشر فاضية {V1}، تناسبك؟") && !w("فاضي {V1}، يناسبك؟", turns.slice(1))); }
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);

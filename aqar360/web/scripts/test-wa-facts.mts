@@ -72,6 +72,12 @@ check("'so I can see whether it has a balcony' claims no balcony", !madeUpFact("
   const late = await openRouterChat("k", { model: "m", messages: [], max_tokens: 2500, temperature: 0, provider: { require_parameters: true } }).catch((e) => String(e));
   globalThis.fetch = real;
   check("no answer in 20 seconds: asked once more without the thinking", typeof late !== "string" && late.choices?.[0]?.message?.content === "ok" && bodies.length === 2 && bodies[1].reasoning?.enabled === false, { late, bodies }); }
+{ const real = globalThis.fetch; let asked = 0; const run = async (message: string, fails: number) => { asked = 0;
+    globalThis.fetch = (async () => { asked++; return asked <= fails ? new Response(JSON.stringify({ error: { code: 402, message } }), { status: 402 }) : new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "ok" } }] }), { status: 200 }); }) as never;
+    const res = await openRouterChat("k", { model: "m", messages: [], max_tokens: 100, temperature: 0, provider: { require_parameters: true } }).catch((e) => String(e)); return typeof res === "string" ? res : "ok"; };
+  const busy = await run("This request would exceed your available credits given your current in-flight requests. Retry after in-flight requests settle, or add credits.", 1), n = asked, empty = await run("Insufficient credits", 9), m = asked;
+  globalThis.fetch = real;
+  check("credit held by other chats: asked again shortly; no credit at all: said at once", busy === "ok" && n === 2 && /ai_402/.test(empty) && m === 1, [busy, n, empty, m]); }
 { const cut = (t: string, chat = "") => { const re = strayLetters(t, chat); return re ? t.replace(re, "") : t; };
   check("a Chinese word in an Arabic reply is a slip; a Russian name or a Hindi reply is not", cut("وموضوع الحيوانات已回答 من قبل") === "وموضوع الحيوانات من قبل" && !!strayLetters("The villa 可以 is free now, tell me", "is it free")
     && !strayLetters("تم، حجزت للعميل Иван السبت", "احجز Иван السبت") && !strayLetters("जी हाँ, एक फ्लैट उपलब्ध है AQ-1001", "koi flat hai") && !strayLetters("هلا والله 👋 200 ر.ع", ""), cut("وموضوع الحيوانات已回答 من قبل"));
