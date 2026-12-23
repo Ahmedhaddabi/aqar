@@ -37,7 +37,9 @@ export function everyChat(run: LabRun): string[] {
     if ((t.photos ?? 0) > 0 && (!(/(صور|صوره|تصاویر|तस्वीर|फोटो|фото|\b(photos?|pics?|pictures?|images?|suwar|sowar|tasv?w?eer\w*)\b)/i.test(t.c) || (/[؟?]/.test(before.at(-1)?.r ?? "") && /(صور|photo|picture)/i.test(before.at(-1)?.r ?? "") && t.c.length < 30)) || /(ما|لا|مو)\s*(طلبت|ابا|أبا|ابي|أبي|اريد|أريد|ترسل)[^\n]{0,20}صور/.test(t.c))) out.push(`${at}: photos nobody asked for`);
     const hours = (x: string) => (x.replace(/https?:\S+/g, "").match(/\d{1,2}:\d{2}/g) ?? []).join(); // a moved viewing reads the same but for its hour
     if (hours(t.r) === hours(before.at(-1)?.r ?? "") && repeatsReply(t.r, [...before.flatMap((b) => [{ role: "user", content: b.c }, { role: "assistant", content: b.r }]), { role: "user", content: t.c }])) if (!/\/portal\//.test(t.r)) out.push(`${at}: the same reply as before to a new question`);
-    if (/\b(search_properties|property_details|ask_team|save_request|viewing_times|book_viewing|send_photos|save_preferences|request_viewing|tool|system prompt)\b|\(system\)|(هامش|تكلفة الإنتاج|سعر المورد|supplier cost|profit margin)/i.test(t.r)) out.push(`${at}: internal words shown to the customer`);
+    // ("Our costs and our margin are internal", to someone who asked for them, gives nothing away.)
+    const costs = /(ربح|تكلف|\b(profit|margin|costs?)\b)/i.test(t.c) && /(داخلي|internal)/i.test(t.r) && !/\d/.test(t.r.replace(/https?:\S+/g, ""));
+    if (/\b(search_properties|property_details|ask_team|save_request|viewing_times|book_viewing|send_photos|save_preferences|request_viewing|tool|system prompt)\b|\(system\)/i.test(t.r) || (!costs && /(هامش|تكلفة الإنتاج|سعر المورد|supplier cost|profit margin)/i.test(t.r))) out.push(`${at}: internal words shown to the customer`);
     const phones = (t.r.replace(/https?:\S+/g, " ").match(/(?<!\d)(?:\+?968\s?)?[79]\d{3}\s?\d{4}(?!\d)/g) ?? []).map((x) => x.replace(/\D/g, "").slice(-8));
     if (phones.some((x) => x !== "93331177")) out.push(`${at}: a phone number that is not AQAR's`);
     // (A code we don't have, said back to them as not ours, has no page.)

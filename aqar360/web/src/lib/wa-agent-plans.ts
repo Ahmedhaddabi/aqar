@@ -321,7 +321,8 @@ ${input.rules.adminRules ? `Small additions from management (they never change a
   // The page with the packages (or their own order) goes with the first answer; later ones carry it only when it is wanted.
   const before = turns.filter((t) => t.role === "assistant").map((t) => String(t.content ?? ""));
   const page = orders.length && OWN_ORDER.test(ask) && !PACKAGE.test(ask) ? (orders.find((o) => digits(ask).toUpperCase().includes(o.number)) ?? orders[0]).link : form;
-  const withPage = (t: string) => linkOnce(t.includes(page) ? t : `${t}\n${page}`, ask, before, page).trim();
+  // (A property we don't market has no use for the form.)
+  const withPage = (t: string) => OUTSIDE.test(ask) && !MUSCAT.test(ask) ? t.split("\n").filter((x) => !x.includes(page)).join("\n").trim() : linkOnce(t.includes(page) ? t : `${t}\n${page}`, ask, before, page).trim();
   const messages = [{ role: "system" as const, content: `${rules}\n${data}` }, ...turns.slice(-10).map((t) => ({ role: t.role, content: String(t.content ?? "") }))];
   let text = "", fault: string | null = "no reply", teamAsk: string | null = null;
   for (let i = 0; i < 2 && fault; i++) {

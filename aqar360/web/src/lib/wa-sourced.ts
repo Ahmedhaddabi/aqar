@@ -140,6 +140,11 @@ Asked in general what we have: name every listing that fits what they said, none
 A property they name that is for sale only when they speak of rent (or the reverse): say which of the two it is, with its price, before offering anything else.
 A property that is only for some people (its "who" line) is named with that condition the first time you offer it, and is not offered at all to someone who told you they are not of them (the women's room to a man or a family, the families' flat to a bachelor): say plainly that it isn't for them, and offer to register their wish.
 An advert they saw somewhere else: you can't see it, so never say it is ours, or another one. Name what we have that fits and ask if that is the one.
+A shoot, a drone or a marketing order is not a wish for a property: the team fixes it. Pass it on at once ("team") and give our form's link; never save_request, and never ask them to say "register".
+They ask to change a rule of ours (a shorter lease, no cheques): the first line is the rule itself ("لا، أقل مدة سنة كاملة"), then that it is our approved policy.
+They only ask to be registered: do it and say in one or two lines that it is done and for what (kind, area, budget). No properties again.
+Angry, or calling us names: stay kind, never ask why they say so; show what we really have.
+A day for a viewing is only named after viewing_times gave it.
 property_details is only for what lies near a property; everything else about it stands above.
 Not mentioned is not "no". A source for one property says nothing about another. What seems likely, what is usual elsewhere, a reason nobody gave: leave it out.
 "We have nothing like that" rests on [ALL] or on a search result, and is only for the kind, place, budget or rooms you really checked.
@@ -203,6 +208,7 @@ const NO_WORD = /(?<![\p{L}])ما عند(?:ي|نا)\s+(?:\S+\s+)?(?:مسافة|�
 const OFFERS_ASK = /(?<![\p{L}])(?:أقدر|اقدر|تبا(?:ني)?|تبي(?:ني)?|تحب(?:ني)?|إذا تبا|اذا تبا)[،,]?\s+(?:أ|ا)س[أا]ل(?:\s+لك)?\s+(?:ال)?فريق|\b(?:shall|should|can|could|would you like me to|want me to|I can)\s+(?:I\s+)?ask (?:the|our) team\b/iu;
 const MOMENT = /(?<![\p{L}])(?:[أا]عطني|عطني|انتظر(?:ني)?|ثواني|دقيق[ةه]|لحظ[ةه])\s+(?:\S+\s+)?(?:[أا]شوف|[أا]تأكد|[أا]شيك|و[أا]شوف|و[أا]رد)|\b(?:give me a (?:moment|minute|second)|one moment|let me check and)\b/iu;
 const DENIES = /(?<![\p{L}])(?:ما|لم)\s*(?:قد\s+)?(?:ذكرت|قلت|أذكر|اذكر|أقل|كتبت|ذكرنا|قلنا)\s*(?:لك|لكم)(?![\p{L}])|\b(?:I|we) (?:didn'?t|did not|never) (?:say|mention|tell|write)\b/iu;
+const VIEW_DAY = /(?:معاين|موعد|زيار|\bviewing|\bvisit)[^\n؟?]{0,40}(?<![\p{L}])(?:باكر|بكر[ةه]|بكرا|اليوم|الليل[ةه]|غد[اًا]?|today|tonight|tomorrow)(?![\p{L}])/iu;
 /** A source that denies that very thing ("no parking", "الماء غير مشمول"), not just any "no" in a long text. */
 const saysNone = (typed: string, own: Source[]) => {
   const at = HAS_NOT.exec(typed), what = (at ? typed.slice(at.index + at[0].length) : "").match(/[\p{L}]{3,}/gu)?.slice(0, 2).map((w) => w.replace(/^(?:وال|بال|ال)/, "").slice(0, 5)) ?? [];
@@ -226,6 +232,9 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (l.k !== "done" && l.k !== "unknown" && l.k !== "team" && DONE_WORDS.test(typed) && !own.some((s) => okTools.has(s.id) || /^(B\d|T\d|R\d|YOU|TEAM|BOOKED|REQUEST|[A-Z]+-[^.]+\.(t|a)\d)/.test(s.id))) return "says something was booked, registered or changed: that is \"done\", with the tool result as its source";
   if (OFFERS_ASK.test(typed)) return "offers to ask the team: don't offer, ask. Say it isn't mentioned and that you've asked them (kind \"unknown\" with its topic)";
   if (MOMENT.test(typed)) return "tells them to wait while you look: look it up now with the tool, or leave the line out";
+  if (/[؟?]\s*(?:لا|نعم|إيوا|ايوا|ايوه|no|yes)\s*[،,.]/iu.test(typed)) return "asks itself a question and answers it: just say what is known";
+  if (holes.some((id, i) => holes.indexOf(id) !== i && /^https?:/.test(valueOf(by.get(id)) ?? "")) || new Set(l.t.match(/https?:\S+/g) ?? []).size < (l.t.match(/https?:\S+/g) ?? []).length) return "the same link twice in one line: once is enough";
+  if (l.k === "talk" && by.has("ALL") && VIEW_DAY.test(typed) && ![...by.keys()].some((id) => /^(V\d|D\d|B[1-9]|BOOKED)/.test(id))) return "names a day for a viewing nobody looked up: call viewing_times, or offer a viewing without a day";
   if (DENIES.test(typed)) return "denies what we wrote before: if it was wrong, say sorry for the mistake; else leave it out";
   if ((l.k === "unknown" || l.k === "team") && !l.topic) return `"${l.k}" needs its topic`;
   // Numbers: only what its own sources (or the customer) wrote, or a sum of those.
@@ -350,6 +359,9 @@ const ASKED: Record<"ar" | "en", (topic: string) => string> = {
   en: (t) => `${t ? `About ${t}: ` : ""}I don't have confirmed information, so I've asked the team and will reply to you here.`,
 };
 
+/** A line that is only a greeting. */
+const HELLO = /^\s*(?:هلا(?: والله)?|أهلا(?: وسهلا)?|مرحبا|حيّ?اك(?: الله)?)(?:[\s،,!.🙏👋🌿🌟]*(?:وسهلا|(?:و?حيّ?اك|يا هلا|الله|فيك|أخوي|بك)))*[\s،,!.🙏👋🌿🌟]*$/u;
+const HELLO_THEIRS = /(سلام|مرحبا|هلا|صباح|مساء|\b(?:hi|hello|hey|salam)\b)/i;
 /** The lines as one message: a listing's page goes with it the first time it is spoken of, and not again under every reply. */
 export function asMessage(lines: Line[], by: Map<string, Source>, before: string[], ask: string): string {
   const out: string[] = [], sent = before.join("\n"), last = before.at(-1) ?? "", wantsLink = /(رابط|لينك|الموقع|تفاصيل|link|url|website|details)/i.test(ask);
@@ -369,6 +381,10 @@ export function asMessage(lines: Line[], by: Map<string, Source>, before: string
   });
   // "Here it is on the map:" with nothing under it says nothing: it goes. A list that lost a line is counted again.
   const kept = out.filter((t, i) => !(/(?:موقع|خريط|لوكيشن|رابط|\bmap\b|\blink\b|location)[^\n]*[:：👇]\s*$/iu.test(t) && !/https?:/.test(t) && !/https?:/.test(out.slice(i + 1).find((x) => x.trim()) ?? "")));
+  // A line of a list standing alone that comes again in the list itself; a greeting they already had.
+  const item = (t?: string) => /^\s*\d{1,2}[.)]\s/.test(t ?? "");
+  for (let i = kept.length - 1; i >= 0; i--) if (item(kept[i]) && !item(kept[i - 1]) && !item(kept[i + 1]) && kept.filter((t) => t.trim() === kept[i].trim()).length > 1) kept.splice(i, 1);
+  if (kept.length > 1 && HELLO.test(kept[0]) && !HELLO_THEIRS.test(ask) && before.some((t) => HELLO.test(t.split("\n")[0]))) kept.splice(0, 1);
   let n = 0;
   const counted = kept.map((t) => { const m = /^(\s*)(\d{1,2})([.)]\s)/.exec(t); if (!m) { if (t.trim() && !/^\s*https?:/.test(t)) n = 0; return t; } n++; return `${m[1]}${n}${t.slice(m[1].length + m[2].length)}`; });
   return counted.join("\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -385,11 +401,14 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   const team = add(input.team.map((t, i) => ({ id: `TEAM${i + 1}`, text: `a colleague wrote in this chat: ${t}` })));
   const customer = input.turns.filter((t) => t.role === "user").map((t) => t.content).join("\n");
   add([{ id: "YOU", text: `the customer wrote: ${customer.slice(-3_000)}` }]);
+  // A code they name that is none of ours: that is known, not a question for the team.
+  const strange = input.complete ? [...new Set(input.latest.toUpperCase().match(/\b[A-Z]{2,6}(?:-[A-Z])?-\d[\w-]*/g) ?? [])].filter((c) => !by.has(`${c}.what`)).slice(0, 3) : [];
+  const none = add(strange.map((c, i) => ({ id: `NONE${i + 1}`, text: `we have no property with the code ${c} (whether it ever was ours is not known): say so and ask them to check the code or say what they look for. Nothing for the team.` })));
   let n = 0;
   const okTools = new Set<string>();
   const ready = (input.ready ?? []).map((x) => { const got = add(toolSources(x.name, x.out, ++n, input.lang, (c) => by.has(`${c}.what`), x.asked)); if ((x.out as { ok?: unknown })?.ok === true) for (const s of got) okTools.add(s.id); return show(got); }).join("\n");
   // (What is the same for every customer comes first: the provider then reads it only once.)
-  const system = `${rules.shown}\n\nOUR LISTINGS (the only properties that exist)\n${listings.map(show).join("\n\n")}\n\n${RULES}\n\n${guide.shown}\n\n${show([...everything, ...mine, ...team])}${near.shown.trim() ? `\n\nPLACES AND DISTANCES\n${near.shown}` : ""}${ready ? `\n\nLOOKED UP JUST NOW FOR THIS MESSAGE (done already: no need to do it or look it up again)\n${ready}` : ""}`;
+  const system = `${rules.shown}\n\nOUR LISTINGS (the only properties that exist)\n${listings.map(show).join("\n\n")}\n\n${RULES}\n\n${guide.shown}\n\n${show([...everything, ...none, ...mine, ...team])}${near.shown.trim() ? `\n\nPLACES AND DISTANCES\n${near.shown}` : ""}${ready ? `\n\nLOOKED UP JUST NOW FOR THIS MESSAGE (done already: no need to do it or look it up again)\n${ready}` : ""}`;
   const messages: ChatMessage[] = [{ role: "system", content: system }, ...input.turns.map((t) => (t.role === "assistant" ? { ...t, content: JSON.stringify({ sent: t.content.split("\n") }) } : t)), { role: "user", content: `(system) Answer this now, everything before it is answered already: ${JSON.stringify(input.latest)}. Use a tool if one is needed, else hand the reply over as {"lines":[{"t":"…","k":"…","s":[…]}, …]} ("sent" above is what they already got from us).` }];
   // All we have stands above: searching it again would only cost time. Asking the team and keeping their wishes go with the lines.
   const tools = deps.tools?.filter((t) => !["ask_team", "save_preferences", ...(input.complete ? ["search_properties", "recommend_properties"] : [])].includes(t.function.name));
@@ -442,8 +461,8 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   const before = input.turns.filter((t) => t.role === "assistant").map((t) => t.content).join("\n");
   const unsaidWhom = (list: Line[]) => {
     const all = `${before}\n${list.map((l) => filled(l, by)).join("\n")}\n${customer}`;
-    return [...new Set(list.filter((l) => l.k === "fact" && !l.s.some((x) => /^R\d/.test(x)) && new Set(sourcesOf(l, by).map((s) => s.code).filter(Boolean)).size === 1 && !list.some((x) => sourcesOf(x, by).some((s) => s.id.endsWith(".who") && sourcesOf(l, by).some((y) => y.code === s.code)))).flatMap((l) => sourcesOf(l, by).filter((s) => /\.(price|link|rooms|size|rent|what|t\d+)$/.test(s.id)).map((s) => s.code)))].filter((c): c is string => !!c && by.has(`${c}.who`) && !before.includes(by.get(`${c}.link`)?.value ?? "\u0000"))
-      .filter((c) => { const w = by.get(`${c}.who`)!.text; return WOMEN.test(w) ? !WOMEN.test(all) && !/(طالب[ةه]|موظف[ةه]|بنات|نساء|مستأجر[ةه]|student)/i.test(all) : !/(عوائل|عائل|عوايل|عايل|famil)/i.test(all)
+    return [...new Set(list.filter((l) => l.k === "fact" && !l.s.some((x) => /^R\d/.test(x)) && sourcesOf(l, by).some((s) => s.code)).flatMap((l) => sourcesOf(l, by).filter((s) => /\.(price|link|rooms|size|rent|what|t\d+)$/.test(s.id) && !list.some((x) => sourcesOf(x, by).some((y) => y.id === `${s.code}.who`))).map((s) => s.code)))].filter((c): c is string => !!c && by.has(`${c}.who`) && !before.includes(by.get(`${c}.link`)?.value ?? "\u0000"))
+      .filter((c) => { const w = by.get(`${c}.who`)!.text; return WOMEN.test(w) ? !WOMEN.test(all) && !/(طالب[ةه]|موظف[ةه]|بنات|نساء|student)/i.test(all) : !/(عوائل|عائل|عوايل|عايل|famil)/i.test(all)
         // ("How much is the flat in Mawaleh?" asks about one they know: the price is the answer.)
         && !((WOMEN.test(w) ? [] : input.listings.find((l) => l.code === c)?.areaNames as string[] | undefined) ?? []).some((a) => input.latest.toLowerCase().includes(a.toLowerCase())); })
   };
@@ -454,6 +473,16 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
       const w = by.get(`${c}.who`)!.text, women = WOMEN.test(w), phrase = ar ? /\(([^()]*فقط[^()]*)\)/.exec(w)?.[1] ?? (women ? null : "للعوائل فقط") : women ? (/طالبات/.test(w) && /موظفات/.test(w) ? "for female students and working women only" : null) : "families only";
       const i = out.findIndex((l) => l.k === "fact" && sourcesOf(l, by).some((s) => s.code === c && /\.(price|rooms|size|rent|what|t\d+)$/.test(s.id)) && l.t.replace(HOLE, "").trim().length > 3 && new Set(sourcesOf(l, by).map((s) => s.code).filter(Boolean)).size === 1);
       if (!phrase) continue;
+      // (Told together with others in one line: named in a line under it.)
+      const many = i < 0 ? out.findLastIndex((l) => l.k === "fact" && new Set(sourcesOf(l, by).map((s) => s.code).filter(Boolean)).size > 1 && sourcesOf(l, by).some((s) => s.code === c)) : -1;
+      if (many >= 0) {
+        const p = input.listings.find((l) => l.code === c)!, kind = String(p.type ?? "").toLowerCase(), names = (p.areaNames as string[] | undefined) ?? [];
+        const place = names.find((x) => /[\u0600-\u06FF]/.test(x) === ar) ?? (ar ? String(p.area ?? "") : ""), what = ar ? `${(KIND[kind] ?? "العقار")} ${place}`.trim() : `the ${kind || "property"}${place ? ` in ${place}` : ""}`;
+        const note = out[many + 1]?.s.some((x) => x.endsWith(".who")) && /^(وللعلم|Please note)/.test(out[many + 1].t) ? out[many + 1] : null;
+        if (note) out[many + 1] = { ...note, t: `${note.t.replace(/\.$/, "")}${ar ? "، و" : ", and "}${what} ${phrase}.`, s: [...note.s, `${c}.who`] };
+        else out.splice(many + 1, 0, { t: ar ? `وللعلم، ${what} ${phrase}.` : `Please note, ${what} is ${phrase}.`, k: "fact", s: [`${c}.who`] });
+        continue;
+      }
       // (No price or rooms told: a short line of its own.)
       if (i < 0) { const at = out.findLastIndex((l) => l.k === "fact" && sourcesOf(l, by).some((s) => s.code === c)); if (at >= 0) out.splice(at + 1, 0, { t: ar ? `وللعلم، هي ${phrase}.` : `Just so you know, it's ${phrase}.`, k: "fact", s: [`${c}.who`] }); continue; }
       out[i] = { ...out[i], t: out[i].t.replace(/\s*([.،,:：👇]*)\s*$/u, (_m, end: string) => ` (${phrase})${end}`), s: [...new Set([...out[i].s, `${c}.who`])] };
