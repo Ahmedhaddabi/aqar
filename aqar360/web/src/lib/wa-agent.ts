@@ -2184,6 +2184,8 @@ If the message asks several things, answer each one briefly.`;
   const placeNames = !v2 ? [] : (await db.select({ ar: areas.nameAr, en: areas.nameEn }).from(areas))
     .map((a) => [a.ar, a.en].filter((x): x is string => !!x).map((x) => x.replace(/\s*\(.*\)\s*/g, "").trim()).filter((x) => x.length >= 3))
     .filter((n) => n.length && !n.some((x) => COMMON_WORD_PLACES.has(x)));
+  const onlyOnes = [...new Set(catalog.list.map((l) => String(l.type ?? "").toLowerCase()))].filter((t) => t && !catalog.more && catalog.list.filter((l) => String(l.type ?? "").toLowerCase() === t).length === 1)
+    .map((t) => `${t} (${KIND_AR[t] ?? t}) = ${catalog.list.find((l) => String(l.type ?? "").toLowerCase() === t)!.code}`).join(", ");
   const places = placeNames.flat(), siteFaq = getDictionary(lang).site.faq;
   // Who the customer said they are (a man, a single man, a family): listings that exclude them are known up front.
   {
@@ -2201,7 +2203,8 @@ Every listing here is available now: rented and sold ones are taken off. "Is it 
 Sums from the listing's own numbers are fine when they ask ("how many years until the rent pays it back": price ÷ yearly income, say it is before costs); rent income is not a bank loan.
 Who a home suits: only what its "about" says. When it says nothing about bachelors, pets or companies, say it isn't mentioned and ask_team; never "it could suit you".
 They ask about one property: answer about that one; do not add another listing unless they ask for more or this one does not fit them.
-They ask for photos or details of "the flat / the kitchen" and no property was named in the chat: ask which one, do not pick one.
+They ask for photos or details of "the flat / the kitchen" and no property was named in the chat: ask which one, do not pick one.${onlyOnes ? ` But we have only one of these kinds, so "the apartment / الشقة" and the like is that one, no need to ask which: ${onlyOnes}.` : ""}
+They want the property itself held or reserved for them ("احجزها لي لين آخر الشهر", "keep it for me"): that is not a viewing, so no viewing times as the answer. You cannot hold a property: say the team decides that, ask_team, and offer a viewing in one line.
 Not mentioned is not "none": never "there is no deposit / no lift" when the data only does not say; say it isn't mentioned and ask_team, once, not both.
 They drop the matter ("ok forget it", "خلاص مو لازم"): accept it in one kind line; no photos, no list, no new offer.
 A price below the listed one: say you pass their number to the team; never "من راسي" or other talk about what you may promise.
@@ -3346,7 +3349,10 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const ask = (ctx.lastAsk ?? "").toLowerCase();
     const ours = (n: string) => catalog.list.some((l) => [l.area, ...(l.areaNames ?? []), ...(l.wilayatNames ?? [])].some((x) => !!x && String(x).replace(/\s*\(.*\)/, "").toLowerCase().includes(n.toLowerCase())));
     const empty = placeNames.map((g) => g.find((n) => n.length >= 3 && hasPlace(ask, n.toLowerCase()))).filter((n): n is string => !!n && !ours(n) && !/^(مسقط|muscat|عمان|oman|السلطنة)$/i.test(n.trim()));
-    for (const n of [...new Set(empty)].slice(0, 2)) {
+    // ("I'm from Sohar", "I have a plot in Al Amerat": where they are or what they own, not where they are looking.)
+    const notWanted = (n: string) => new RegExp(`((?<![\\p{L}])من|\\bfrom)\\s+(ال|al[- ])?${n.toLowerCase().replace(/^(ال|al[- ])/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "iu").test(ask)
+      || /(?<![\p{L}])(عندي|لدي|أملك|املك)\s+(شق|فيل|فل[ةه]|بيت|محل|[اأ]رض|عمار|غرف|مكتب|عقار|بناي)|\b(i (have|own|'ve got)|my) (a |an |the )?(\w+ )?(flat|apartment|villa|house|land|plot|shop|building|property)\b/iu.test(ask);
+    for (const n of [...new Set(empty)].filter((x) => !notWanted(x)).slice(0, 2)) {
       const name = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), none = "(لا يوجد|ما عندنا|ماعندنا|ما شي|ماشي|ما في|مافي|ما لقيت|don't have|do not have|have no|nothing|no listings|none)";
       const said = new RegExp(`${none}[^.\\n]{0,60}${name}|${name}[^.\\n]{0,30}${none}`, "i").test(text.replace(/[’‘]/g, "'"));
       if (!said) {

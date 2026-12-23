@@ -1692,6 +1692,12 @@ try {
     const reg = await chat([offer], "ok register my request", [pics, () => ({ text: "Sure, tell me your budget and I'll register it." })]);
     const yesPics = await chat([offer], "ok please", [pics, () => ({ text: `Here are the photos 👇\n${url("A1", "en")}` })]);
     check("'ok register my request' gets no photos, 'ok please' does", !reg.photos && !!yesPics.photos, { reg: [reg.photos, reg.t], yes: [yesPics.photos, yesPics.t] });
+    // "I'm from X" / "my plot in X" is not a search in X; "a villa in X" is.
+    const empty = (await db.select({ ar: areas.nameAr, id: areas.id }).from(areas)).filter((a) => !!a.ar && a.ar.length >= 4 && !/\s|مسقط|عمان/.test(a.ar) && !/Test/.test(a.ar));
+    const used = new Set((await db.select({ a: properties.areaId }).from(properties)).map((p) => p.a)), nowhere = empty.find((a) => !used.has(a.id))?.ar ?? "القرم";
+    const say1 = () => ({ text: "زين، قول لي ايش تبا بالضبط وأشوف لك مع فريق عقار." });
+    const places3 = await Promise.all([`عندي ارض في ${nowhere} كم تسوى`, `ابا اشوف محل وانا من ${nowhere}`, `ابا فيلا في ${nowhere}`].map((q) => chat([], q, [say1, say1, say1])));
+    check("'I am from X' and 'my plot in X' get no 'we have nothing in X', a search there does", places3.slice(0, 2).every((x) => !x.t.includes(`ما عندنا شي في ${nowhere}`)) && places3[2].t.includes(nowhere), [nowhere, ...places3.map((x) => x.t)]);
     // Free times looked up, then no words at all: the times are the answer, for the right listing.
     const mute = await chat([], `Can I view ${tag}-A2 this week?`, [() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), () => ({ text: "" }), () => ({ text: "" })]);
     check("free times looked up and an empty reply: the free times are sent", /^1\. .*\n2\. /m.test(mute.t) && mute.t.includes(url("A2", "en")), mute.t);
