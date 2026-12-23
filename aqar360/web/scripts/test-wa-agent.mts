@@ -12,7 +12,7 @@ import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { omaniWords } from "@/lib/text";
 import { linkOnce } from "@/lib/wa-agent-plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { adminMessage, agentReply, relayAnswer, customerReply, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns, viewingWish } from "@/lib/wa-agent";
+import { weekLater, adminMessage, agentReply, relayAnswer, customerReply, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns, viewingWish } from "@/lib/wa-agent";
 import { asActor } from "@/lib/actor";
 import { adminAssistant } from "@/lib/wa-admin";
 import { SOURCED, speakSourced } from "./sourced-adapter.mts";
@@ -1966,12 +1966,18 @@ try {
     check("'change it to Monday, same time' moves the viewing to that day at the same hour", mv2s.length === 1 && !!mv2s[0].dueAt && mus(mv2s[0].dueAt.toISOString()).getUTCDay() === mus(other.time).getUTCDay() && mus(mv2s[0].dueAt.toISOString()).getUTCHours() === 10
       && !/DSML/.test(mv2o.text ?? ""), JSON.stringify({ t: mv2o.text, n: mv2s.map((x) => x.dueAt), want: other, g: mv2o.guard }));
     // "Changed my mind, make it Saturday" wants another day; "changed my mind" on its own wants none.
-    const sat = await customerSays(`+9689000${String(3100 + k - 1)}`, "لا غيرت رايي خليها السبت");
-    const sato = await agentReply(sat.contactId, sat.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), () => ({ text: "أي وقت يناسبك يوم السبت؟" })]) });
+    // (A day whose coming ten o'clock is free: when it is taken, the week after is never booked without a word, checked below.)
+    const soon = (t: { time: string }) => Math.floor((new Date(t.time).getTime() + 4 * 3_600_000) / 86_400_000) - Math.floor((Date.now() + 4 * 3_600_000) / 86_400_000) <= 7;
+    const to = free.find((t) => soon(t) && mus(t.time).getUTCHours() === 10 && mus(t.time).getUTCDay() !== mus(other.time).getUTCDay() && mus(t.time).getUTCDay() !== mus(later.time).getUTCDay())!, toDay = mus(to.time).getUTCDay();
+    const sat = await customerSays(`+9689000${String(3100 + k - 1)}`, `لا غيرت رايي خليها ${DAYS_AR[toDay]}`);
+    const sato = await agentReply(sat.contactId, sat.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), () => ({ text: `أي وقت يناسبك يوم ${DAYS_AR[toDay]}؟` })]) });
     check("'changed my mind, make it Saturday' is not a cancellation", !/ما عاد تبا/.test(sato.text ?? ""), JSON.stringify({ t: sato.text, g: sato.guard }));
     // ...and with the model only looking at the calendar, the viewing is moved there, at its hour, without calling the team.
     const sats = await mine(mv.id);
-    check("'make it Saturday' moves the viewing though the model only read the calendar", sats.length === 1 && mus(sats[0].dueAt!.toISOString()).getUTCDay() === 6 && mus(sats[0].dueAt!.toISOString()).getUTCHours() === 10 && !sato.handedOver && (mus(other.time).getUTCDay() === 6 || /غيرت لك موعد/.test(sato.text ?? "")), JSON.stringify({ t: sato.text, at: sats.map((x) => x.dueAt), g: sato.guard }));
+    check("'make it Saturday' moves the viewing though the model only read the calendar", sats.length === 1 && sats[0].dueAt!.toISOString() === new Date(to.time).toISOString() && !sato.handedOver && /غيرت لك موعد/.test(sato.text ?? ""), JSON.stringify({ t: sato.text, at: sats.map((x) => x.dueAt), want: to, g: sato.guard }));
+    { const t = (d: string) => new Date(d), now = t("2026-12-23T08:00:00Z").getTime(), mon = viewingWish("الاثنين الساعة 1 الظهر");
+      check("a named weekday is the coming one: the week after it is not booked without a word", weekLater(t("2027-01-04T09:00:00Z"), mon, "الاثنين الساعة 1 الظهر", now) && !weekLater(t("2026-12-28T09:00:00Z"), mon, "الاثنين الساعة 1 الظهر", now)
+        && !weekLater(t("2027-01-04T09:00:00Z"), mon, "الاثنين القادم الساعة 1", now) && !weekLater(t("2027-01-04T09:00:00Z"), mon, "الاثنين ٤ يناير", now) && !weekLater(t("2027-01-04T09:00:00Z"), viewingWish("الساعة 1"), "الساعة 1", now)); }
     const noMore = await customerSays(`+9689000${String(3100 + k - 1)}`, "غيرت رايي ما اريد المعاينة");
     const noMoreO = await agentReply(noMore.contactId, noMore.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "المواعيد يوم السبت ٣ م." })]) });
     check("'changed my mind, no viewing' still tells the team", /ما عاد تبا/.test(noMoreO.text ?? ""), JSON.stringify({ t: noMoreO.text, g: noMoreO.guard }));

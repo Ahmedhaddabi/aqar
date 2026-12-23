@@ -98,3 +98,10 @@ export function omaniWords(text: string) {
   // (Real verbs that end in ش stay: يعيش، يناقش، يفتش…)
   return t.replace(new RegExp(`${start}(و?ما )([بنيتأ]\\S{2,7})ش${end}`, "gm"), (all, ma, v) => (/(عي|ناق|فت|هم|غ|نق|رش|دش|كم|طن)$/.test(v) ? all : `${ma}${v}`));
 }
+
+/** Stiff written Arabic said the way people text in Muscat ("هل ترغب في معاينة؟" → "تبا معاينة؟"). Words only: the meaning, numbers and links stay. */
+export function chattyAr(text: string) {
+  const swap: [string, string][] = [["هل (?:تود|ترغب|تريد|تفضل|تحب) (?:في |أن |ان |ب(?=\\S))?", "تبا "], ["(?:تود|ترغب) (?:في |أن |ان )", "تبا "], ["تريد(?![\\p{L}])", "تبا"], ["يمكنني(?![\\p{L}])", "أقدر"], ["يمكنك(?![\\p{L}])", "تقدر"], ["(?:إذا|اذا) كان لديك(?![\\p{L}])", "إذا عندك"], ["هل لديك(?![\\p{L}])", "عندك"],
+    ["لدينا(?![\\p{L}])", "عندنا"], ["لديك(?![\\p{L}])", "عندك"], ["سيتم(?![\\p{L}])", "بيتم"], ["أخبرني(?![\\p{L}])", "خبرني"], ["لا (?:يوجد|توجد)(?![\\p{L}])", "ما شي"], ["غرفتا نوم(?![\\p{L}])", "غرفتين نوم"], ["دورتا مياه(?![\\p{L}])", "دورتين مياه"]];
+  return swap.reduce((t, [from, to]) => t.replace(new RegExp(`(?<![\\p{L}])([وف]?)${from}`, "gu"), `$1${to}`), text);
+}

@@ -35,7 +35,7 @@ import { repeatsReply } from "./wa-agent-repeat";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer } from "./wa-agent-truth";
 import { type Listing, sourcedReply } from "./wa-sourced";
 import { plansText, publicPlans } from "./plans";
-import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords } from "./text";
+import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords, chattyAr } from "./text";
 import { bookForChat, cancelOnline, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
 import { adminPhones, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, type WaAdmin, parseAdmins, waReady, windowOpen } from "./whatsapp";
 
@@ -452,6 +452,9 @@ export const meantOf = (list: string[], at: number, justNow: string[]): string |
 /** "Are you a bot?", "أنت شخص ولا؟": the question whether a person answers them. */
 export const asksIfBot = (ask: string) => /(?<![\p{L}])([أإا]نت|انتو|[أإا]نتم|معي|معاي|وياي|[أا]كلم|يكلمني)\s*(الحين\s*)?(شخص|انسان|إنسان|بشر|روبوت|بوت|آلي|الي|ذكاء|حقيقي)(?![\p{L}])|\b(are you|is this|am i (talking|speaking|chatting) (to|with)) (a |an )?(real |live |actual )?(human|person|bot|chat ?bot|robot|ai|machine|automated|real)\b/iu.test(ask);
 const SAYS_BOT = /(مساعد|رد|نظام)\s*[^\n]{0,12}(آلي|الي|ذكي)|روبوت|بوت|ذكاء (ا|إ)صطناعي|(مو|لست|ما ?ني|مش|مب)\s*(شخص|انسان|إنسان|بشر)|\b(automated|bot|robot|ai|virtual|not a (real )?(person|human))\b/iu;
+/** A weekday they named without a date, and this time is not on the coming one but a week or more after it. */
+export const weekLater = (at: Date, wish: { wd?: unknown }, ask: string, now = Date.now()) => !!wish.wd && !/(القادم|الجاي|بعد القادم|\bnext\b|الثاني)/i.test(ask) && !/\d{1,2}\s*(?:st|nd|rd|th)?\s*(?:of\s+)?(?:يناير|فبراير|مارس|[أا]بريل|مايو|يونيو|يوليو|[أا]غسطس|سبتمبر|[أا]كتوبر|نوفمبر|ديسمبر|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|[/-]\s*\d)/i.test(LATIN(ask))
+  && Math.floor((at.getTime() + 4 * 3_600_000) / 86_400_000) - Math.floor((now + 4 * 3_600_000) / 86_400_000) > 7;
 export function viewingWish(ask: string, /** the viewing they have: "Monday, same time" takes its hour, and so does a new day with no hour */ own?: Date) {
   const night = /(الليل[ةه]|هالليل[ةه]|tonight)/i.test(ask);
   const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ask) ? 1 : night || TODAY.test(ask) ? 0 : -1;
@@ -739,11 +742,13 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
       // "Saturday at 4" is this coming Saturday, not a choice between it and the next one.
       const firstDay = wish.wd && fit.length && !/(القادم|الجاي|بعد القادم|next|الثاني)/i.test(ctx.lastAsk ?? "") ? fit.filter((t) => t.getTime() - fit[0].getTime() < 86_400_000) : fit;
       const times = (firstDay.length ? firstDay.slice(0, 6) : near).map(say);
+      // "Monday at 1" while the coming Monday at 1 is taken: the Monday after it is another day, and never theirs without a word.
+      const later = firstDay.length > 0 && weekLater(firstDay[0], wish, ctx.lastAsk ?? "");
       const hour = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" });
       const dayName = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Muscat" });
       const free_by_day = days.filter((d) => d.slots.length).slice(0, 7).map((d) => `${dayName.format(d.slots[0])}: ${d.slots.map((t) => hour.format(t)).join("، ")}`);
       return times.length ? { code: row.p.code, ...already, times, free_by_day,
-        note: fit.length ? "These are free and are what the customer asked for: offer exactly these. If they named one exact day and hour, that is their choice: book it."
+        note: later ? "The coming day they named is not free at that hour; the times above are a week later. Say that first, offer this one or another hour on the day they meant (free_by_day), and ask. Do not book yet." : fit.length ? "These are free and are what the customer asked for: offer exactly these. If they named one exact day and hour, that is their choice: book it."
           : wish.any ? "Nothing is free for the day or hour the customer asked for: say that first, then offer these nearest times."
           : "A few of the free times. Every free time is in free_by_day; never say these are the only ones." } : { code: row.p.code, ...already, times: [], note: "No free time soon. Use request_viewing." };
     }
@@ -772,6 +777,7 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
       const dayOf = (t: Date) => muscatDay(t);
       const fit = slotsAll.filter((t) => wish0.fits({ time: t.toISOString() }) && (wish0.wd || wish0.rel >= 0 || dayOf(t) === dayOf(old.at)));
       moveTo = fit[0];
+      if (moveTo && weekLater(moveTo, wish0, ctx.theySaid?.[0] ?? "")) return { ok: false, error: `Not changed: that hour is not free on the coming day they named, only a week later. Their viewing stands as it is (${old.say}). Say both plainly and ask: the later week, or another hour on the day they meant (viewing_times).` };
       if (!moveTo) return { ok: false, error: `Not changed: that time is not free. Their viewing stands as it is (${old.say}). Say both plainly, then offer free times from viewing_times.` };
     }
     // "تمام احجزه" about the viewing they already have: it is booked, nothing to do twice.
@@ -803,6 +809,8 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
       // They named an exact day and hour and it is free: that is what "ok, book it" means.
       const exact = wish && wish.hr >= 0 && (wish.wd || wish.rel >= 0) ? slots.find((t) => wish.fits({ time: t.toISOString() })) : undefined;
       if (exact) at = exact;
+      if (exact && weekLater(exact, wish!, ctx.theySaid.find((t) => viewingWish(t).any) ?? "") && !LATIN(ctx.weSaid ?? "").includes(LATIN(new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { day: "numeric", month: "long", timeZone: "Asia/Muscat" }).format(exact)))) return { ok: false,
+        error: `Not booked: the coming day they named is not free at that hour. The same hour is free a week later (${new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(exact)}). Say both plainly and ask if that suits them, or offer another hour on the day they meant. Never say it is booked.` };
       const offered = new Set(LATIN(ctx.weSaid ?? "").match(/\d{1,2}[:٫]\d{2}/g) ?? []).size;
       if (wish ? !wish.fits({ time: at.toISOString() }) : offered !== 1) return { ok: false, error: wish
         ? "Not booked: this is not the time the customer asked for, and they have not chosen it. Say plainly whether the time they asked for is free (call viewing_times), and ask which time they want. Never say it is booked."
@@ -2666,13 +2674,12 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         ...(!ctx.booked && !ctx.photos.length && repeatsReply(t, turns.map((x) => ({ role: x.role, content: String(x.content ?? "") }))) ? ["this repeats a reply they already have: answer only what is new in their latest message, in a line or two, and take the next step instead of listing the same again"] : []),
         ...(asksIfBot(ctx.lastAsk ?? "") && !SAYS_BOT.test(t) ? ["they ask if you are a person: say plainly that you are AQAR's automated assistant"] : []),
       ],
-      style: (t) => (lang === "ar" && !urdu && FORMAL_AR.test(t) ? "The Arabic is too formal: say the same thing in natural Omani dialect, as a friendly colleague in Muscat would text it." : null),
     }).catch((e) => { (ctx.guard ??= []).push(`sourced reply failed: ${String((e as Error)?.message ?? e).slice(0, 120)}`); return null; });
     if (done) {
       (ctx.guard ??= []).push(...done.guard, `sourced: ${done.lines.filter((l) => l.t.trim()).map((l) => `${l.k}[${l.s.join(",")}]`).join(" ").slice(0, 600)}`);
       if (urdu) return finish(forWhatsApp(done.text));
       const told = forWhatsApp(lang === "ar" && !SHE.test(ctx.convo ?? "") ? masculine(done.text) : done.text);
-      return finish(fixWeekdays(greetingFirst(lang === "ar" ? omaniWords(told) : told)));
+      return finish(fixWeekdays(greetingFirst(lang === "ar" ? omaniWords(chattyAr(told)) : told)));
     }
   }
   let text = "";
