@@ -540,7 +540,8 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const asks = last.length ? await db.select({ c: agentQuestions.contactId, id: agentQuestions.id, question: agentQuestions.question, status: agentQuestions.status }).from(agentQuestions)
       .where(inArray(agentQuestions.contactId, last.map((c) => c.id))).orderBy(desc(agentQuestions.id)).limit(20) : [];
     const questions = asks.map((q) => ({ id: q.id, customer: last.find((c) => c.id === q.c)?.name, question: q.question.slice(0, 160), state: q.status === "open" ? "waiting for the admin" : "already answered" }));
-    return { customers: chats.length, chats, ...(questions.length ? { questions } : {}), note: chats.length ? `One entry per customer, ${chats.length} in all${who || chats.length >= many ? "" : " (no more customers have written): say so if they asked for more, never list the same customer twice"}. A question waits only where questions says so. Say what was asked and what was answered, in a few lines, exactly as written here. 'agent' is our WhatsApp assistant and 'colleague' a person of the team: never tell the admin "you answered".` : who ? "No customer chat with that name or number." : "No customer has written yet." };
+    const [openAll] = await db.select({ n: sql<number>`count(*)::int` }).from(agentQuestions).where(eq(agentQuestions.status, "open"));
+    return { customers: chats.length, questions_waiting_in_all: openAll.n, chats, ...(questions.length ? { questions } : {}), note: chats.length ? `One entry per customer, ${chats.length} in all${who || chats.length >= many ? "" : " (no more customers have written): say so if they asked for more, never list the same customer twice"}. A question waits only where questions says so. Say what was asked and what was answered, in a few lines, exactly as written here. 'agent' is our WhatsApp assistant and 'colleague' a person of the team: never tell the admin "you answered".` : who ? "No customer chat with that name or number." : "No customer has written yet." };
   }
   if (name === "recent_changes") {
     const today = Date.parse(`${muscatDay(new Date())}T00:00:00Z`) - OFFSET, days = input.period === "month" ? 30 : input.period === "week" ? 7 : 0;
@@ -953,7 +954,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         .filter((c) => !reply.toUpperCase().includes(c));
       if (reply && codes.length) reply = `${reply.trim()}\n(${codes.join("، ")})`;
       // "Which customer questions are waiting?": the open questions from the database, never "none" from the model's head.
-      if (/(سؤال|اسئل|أسئل|question)/i.test(text) && /(ما رد|ما ترد|بانتظار|منتظر|معلق|ينتظر|باقي|waiting|pending|unanswered|open)/i.test(text)) {
+      // (Not when they just answered one: "answer the waiting question: try again".)
+      if (!calls_made.some((c) => WRITES.includes(c.name)) && /(سؤال|اسئل|أسئل|question)/i.test(text) && /(ما رد|ما ترد|بانتظار|منتظر|معلق|ينتظر|باقي|waiting|pending|unanswered|open)/i.test(text)) {
         const ar = lang === "ar";
         reply = open.length
           ? `${ar ? (open.length === 1 ? "عندك سؤال واحد ينتظر ردك:" : `عندك ${open.length} أسئلة تنتظر ردك:`) : `${open.length} customer question${open.length === 1 ? "" : "s"} waiting for you:`}\n${open.map((q) => `#${q.id}: ${q.question.slice(0, 160)}${q.code ? ` (${q.code})` : ""}`).join("\n")}\n\n${ar ? "رد علي بالجواب وأوصله للعميل." : "Reply with the answer and I'll pass it on."}`

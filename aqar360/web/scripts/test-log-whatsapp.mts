@@ -10,7 +10,7 @@ import { changeLog, type LogRow } from "@/lib/change-log";
 import { createOrder } from "@/lib/plan-orders";
 import { internalPlans } from "@/lib/plans";
 import { adminMessage, type ChatResponse } from "@/lib/wa-agent";
-import { runAdminTool, WRITES, wrongViewing } from "@/lib/wa-admin";
+import { adminAssistant, runAdminTool, WRITES, wrongViewing } from "@/lib/wa-admin";
 import { handleWebhook } from "@/lib/whatsapp";
 
 let failures = 0;
@@ -102,6 +102,15 @@ try {
   await change("خل ساعات المعاينة من 11 إلى 16", { name: "set_viewing_hours", input: { start: 11, end: 16 } }, (r) => text(r, "11") && text(r, "16"));
   const [q] = await db.insert(agentQuestions).values({ contactId: cust, propertyCode: C, question: "هل يسمح بالقطط؟" }).returning();
   await change("نعم مسموح بالقطط", { name: "answer_question", input: { question_id: q.id, answer: "نعم مسموح بالقطط" } }, (r) => text(r, "مسموح بالقطط"));
+  {
+    // An answer to "the waiting question" is told as sent, not as still waiting.
+    const [q2] = await db.insert(agentQuestions).values({ contactId: cust, question: "الرابط ما يفتح" }).returning();
+    let k = 0;
+    const out = await adminAssistant(cust, "رد على السؤال المنتظر قول له جرب مرة ثانية", { tool: async () => ({ ok: true, sent: "جرب مرة ثانية" }),
+      chat: (async () => ({ choices: [{ message: k++ ? { content: "تم، أرسلت له: جرب مرة ثانية." } : { content: null, tool_calls: [{ id: "a", type: "function", function: { name: "answer_question", arguments: JSON.stringify({ question_id: q2.id, answer: "جرب مرة ثانية" }) } }] } }] })) as never });
+    check("an answered question is not called waiting", /أرسلت له/.test(out?.reply ?? "") && !/ينتظر/.test(out?.reply ?? ""), out);
+    await db.delete(agentQuestions).where(eq(agentQuestions.id, q2.id));
+  }
   {
     const actx = { contactId: cust } as never;
     const one = await runAdminTool("our_listings", { code: C }, actx) as { count: number; listings: { about?: string; photos: number }[] };
