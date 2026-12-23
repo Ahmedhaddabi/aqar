@@ -10,6 +10,7 @@ import { db } from "@/db";
 import { activities, agentKnowledge, agentQuestions, areas, auditLog, requests as requestsT, chatUsage, contacts, images, marketingPlans, marketProjects, notifications, properties, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { omaniWords } from "@/lib/text";
+import { linkOnce } from "@/lib/wa-agent-plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
 import { adminMessage, agentReply, relayAnswer, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
 import { asActor } from "@/lib/actor";
@@ -1100,7 +1101,7 @@ try {
     const ofOut = await agentReply(of.contactId, of.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "السعر 180000 ريال وما يقبل التفاوض." })]) });
     const ofQ = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, of.contactId));
     check("'lower the villa to 150000?' (by code, 'لـ' offer): listed price, offer to the team, no 'not negotiable'",
-      /180000/.test(ofOut.text ?? "") && !/يقبل التفاوض/.test(ofOut.text ?? "") && ofQ.length === 1, ofOut.text);
+      /180,?000/.test(ofOut.text ?? "") && !/يقبل التفاوض/.test(ofOut.text ?? "") && ofQ.length === 1, ofOut.text);
   }
   {
     const sis = await customerSays("+96890000178", "ابا غرفة لأختي، هي موظفة");
@@ -1675,6 +1676,23 @@ try {
     const cl = await chat([`شقة بـ 380 ريال\n${url("A1")}`], "كم التأمين وكم غرفة؟", [() => ({ text: "فيها غرفتين نوم.\n\nتبا الصور أو نرتب لك معاينة؟" })]);
     check("a note is never left under the closing question", /[؟]\s*$/.test(cl.t) || !/نرتب لك معاينة/.test(cl.t), JSON.stringify({ t: cl.t, g: cl.guard }));
     check("'تبا أشوف صور' reads 'تبا تشوف صور'", omaniWords("تبا أشوف صورها؟ تبا أشوف لك شي ثاني؟") === "تبا تشوف صورها؟ تبا أشوف لك شي ثاني؟", omaniWords("تبا أشوف صورها؟ تبا أشوف لك شي ثاني؟"));
+    const nego = await chat([`فيلا للبيع بـ 180,000 ريال\n${url("V1")}`], "لو دفعت كاش تنزلون السعر؟", [() => ({ text: "بسأل الفريق." })]);
+    check("'lower the price if I pay cash?': the listed price and the team (or non-negotiable)", /180,000/.test(nego.t) && /(لفريق|غير قابل للتفاوض)/.test(nego.t), JSON.stringify({ t: nego.t, g: nego.guard }));
+    const [v1] = await db.select().from(properties).where(eq(properties.code, `${tag}-V1`));
+    await db.update(properties).set({ descriptionAr: "فيلا للبيع\n• مسبح خاص\n• حديقة", descriptionEn: "" }).where(eq(properties.id, v1.id));
+    const pool = await chat([`فيلا للبيع بـ 180,000 ريال\n${url("V1")}`], "المسبح نظيف؟ متى اخر صيانة", [() => ({ text: "الفيلا مرتبة وجاهزة." })]);
+    const pool2 = await chat([`فيلا للبيع بـ 180,000 ريال\n${url("V1")}`], "فيها مسبح؟", [() => ({ text: "تحب أرتب لك معاينة؟" })]);
+    const elec = await chat([`فيلا للبيع بـ 180,000 ريال\n${url("V1")}`], "كم كهربتها بالشهر؟", [() => ({ text: "حوالي 50 ريال." })]);
+    await db.update(properties).set({ descriptionAr: v1.descriptionAr, descriptionEn: v1.descriptionEn }).where(eq(properties.id, v1.id));
+    check("'is the pool clean?' is never answered 'yes, it has a pool'", !/نعم/.test(pool.t) && /الفريق/.test(pool.t), JSON.stringify({ t: pool.t, g: pool.guard }));
+    check("'does it have a pool?' still is", /نعم/.test(pool2.t) && /مسبح/.test(pool2.t), JSON.stringify({ t: pool2.t, g: pool2.guard }));
+    check("'كهربتها' is named 'الكهرباء' in our note", !/الكهربتها/.test(elec.t) && !/50/.test(elec.t), JSON.stringify({ t: elec.t, g: elec.guard }));
+    const none = await chat([bare], "كنسل الموعد", [() => ({ text: "تمام، ألغيته." })]);
+    check("'cancel the viewing' with none booked: said so, nobody is called", /ما في موعد محجوز/.test(none.t) && none.status === "sent", JSON.stringify({ t: none.t, s: none.status }));
+    check("'المحل تجاري … لـمطعم' reads right", omaniWords("المحل تجاري في الخوض ما يصلح لـمطعم") === "المحل التجاري في الخوض ما يصلح لمطعم");
+    const form = `${siteUrl}/ar/market-my-property`;
+    const ownr = linkOnce(`الفريق يدرس العقار ويعطيك تصور واضح. إذا تحب، عبّي النموذج ويتواصلون معك:\n${form}`, "كم تضمنون لي تنباع؟", [`عبّي النموذج:\n${form}`]);
+    check("the form link left out the second time leaves no hanging colon", !ownr.includes(form) && !/:\s*$/.test(ownr), ownr);
   }
   // A lease left behind by a crashed server expires on its own.
   await db.insert(chatUsage).values({ day: "2000-01-01", key: `wa_turn:${c1.contactId}`, count: 1 })
