@@ -139,6 +139,38 @@ const PLATFORMS: [string, RegExp][] = [["meta", /(انستا|إنستا|انست
 const NOT = /(ما |مو |غير |ليس|لا |بدون|ما\s?في|not |isn't|aren't|don't|doesn't|no |without|n't|only|فقط|بس )/i;
 const GUARANTEE = /(نضمن|أضمن|اضمن|مضمون|بضمان|ضمان (ال)?(بيع|تأجير|ايجار|إيجار)|guarantee)/i;
 
+/** What two packages share and where they differ, worked out from the data, so that the reply does not have to. */
+export function planDiff(ask: string, plans: PublicPlan[], lang: Lang): string {
+  const named = plans.filter((p) => has(ask, nameWords(p)));
+  if (plans.length < 2 || !(named.length > 1 || /(الفرق|فرق|قارن|مقارن|difference|compare|\bvs\b)/iu.test(ask))) return "";
+  const parts = (p: PublicPlan) => [...p.features, ...p.paid.map((c) => (lang === "ar" ? `إعلانات مدفوعة على ${c.name}` : `paid ads on ${c.name}`)), ...p.published_on.map((c) => (lang === "ar" ? `نشر على ${c.name}` : `published on ${c.name}`))];
+  const show = named.length > 1 ? named : plans, sets = show.map(parts), sep = lang === "ar" ? "، " : ", ";
+  const all = sets[0].filter((x) => sets.every((l) => l.includes(x)));
+  return [`\nCOMPARISON of ${show.map((p) => p.name).join(" / ")} (use this; what all of them have is never a difference):`, `- The same in all of them: ${all.join(sep) || "-"}`,
+    ...show.map((p, i) => `- ${p.name}, besides that: ${sets[i].filter((x) => !all.includes(x)).join(sep) || "nothing more"}`)].join("\n") + "\n";
+}
+/** "Basic: a vertical video only … Advanced: a video and photos", while Basic has photos too: the comparison leaves something out. */
+const KINDS: [string, RegExp][] = [["photos", /(صور(?!ة جوي)|تصوير(?! جوي)|photos?\b|pictures?\b)/iu], ["video", /(فيديو|\bvideos?\b)/iu]];
+export function comparisonFault(reply: string, plans: PublicPlan[]): string | null {
+  const said = new Map<string, string>();
+  let now: PublicPlan | null = null;
+  for (const line of reply.replace(/https?:\/\/\S+/g, " ").split(/\n|(?<=[.!؟?])\s+/)) {
+    const inLine = plans.filter((p) => has(line, [p.name]));
+    if (inLine.length > 1 || /(الاثنتين|الاثنين|كلهم|كلها|الثنتين|الثلاث|الباقتين|both|all (of them|three|packages))/iu.test(line)) { for (const p of inLine.length > 1 ? inLine : plans) said.set(p.key, `${said.get(p.key) ?? ""} ${line}`); now = null; continue; }
+    if (inLine.length) now = inLine[0];
+    if (now) said.set(now.key, `${said.get(now.key) ?? ""} ${line}`);
+  }
+  const compared = plans.filter((p) => said.has(p.key));
+  if (compared.length < 2) return null;
+  for (const [kind, re] of KINDS) {
+    const have = compared.filter((p) => re.test(p.features.join(" , ")));
+    const missing = have.filter((p) => !re.test(said.get(p.key)!));
+    // (Only when it is presented as something the other one has.)
+    if (missing.length && have.some((p) => re.test(said.get(p.key)!))) return `${missing[0].name} includes ${kind} too, and the comparison leaves that out`;
+  }
+  return null;
+}
+
 /** What in a reply is not in the public view (null = everything matches). */
 export function planReplyFault(reply: string, src: { ask: string; said: string; plans: PublicPlan[]; orders: OwnOrder[]; extra?: string }): string | null {
   const text = digits(reply).replace(/ر\.\s?ع\.?/g, "ريال").replace(/https?:\/\/[^\s)]+/g, (u) => ` ${u} `);
@@ -255,7 +287,7 @@ export async function planAnswer(input: { ask: string; turns: Turn[]; lang: Lang
   const agreement = (fits.length ? fits : terms).map((t) => `${t.title} (${t.purpose === "sale" ? "owners selling" : "owners renting out"}): ${form}/agreement/${t.purpose}${wholeText ? `\n${clauses(t.body.slice(0, 24_000))}` : ""}`).join("\n\n");
   const own = orders.map((o) => `${o.number}: package ${plans.find((p) => p.key === o.planKey)?.name ?? o.planKey}, ${o.purpose}, ${o.days} days, stage "${STAGE_NAMES[o.stage][lang]}"${o.total != null ? `, agreed total ${o.total} OMR` : ", price not set yet"}, their order page: ${o.link}`).join("\n");
   const data = `MARKETING PACKAGES FOR PROPERTY OWNERS (all that customers may know):\n${plansText(plans, lang, siteUrl) || "(no package is open right now)"}
-${agreement ? `\nAGREEMENT IN FORCE:\n${agreement}\n` : ""}${own ? `\nTHIS CUSTOMER'S OWN ORDERS:\n${own}\n` : ""}`;
+${planDiff(ask, plans, lang)}${agreement ? `\nAGREEMENT IN FORCE:\n${agreement}\n` : ""}${own ? `\nTHIS CUSTOMER'S OWN ORDERS:\n${own}\n` : ""}`;
   const rules = `You are the WhatsApp assistant of AQAR, a real estate marketing company in Oman. The customer is asking about AQAR's marketing packages for property owners, or about their own order. Answer only from the data below.
 - Language: ${ar ? "Omani Arabic (Muscat), like an Omani colleague on WhatsApp: warm, short, clear. Start with the answer itself. Never Saudi, Egyptian or stiff formal Arabic." : "the customer's language, short and natural."}
 - 1 to 6 short lines. No bold, no stars, no headings. Do not greet again in the middle of a chat.
@@ -287,7 +319,7 @@ ${input.rules.adminRules ? `Small additions from management (they never change a
     teamAsk = tag ? (tag[1] ?? "").trim() || ask : null;
     text = raw.replace(new RegExp(TEAM.source, "gi"), "").replace(/\n{3,}/g, "\n\n").trim();
     const wrongLang = ar ? !/[\u0600-\u06FF]/.test(text) : /[\u0600-\u06FF]{3}/.test(text) && !/[\u0600-\u06FF]/.test(ask);
-    fault = !text ? "no reply" : wrongLang ? "the wrong language" : OUTSIDE.test(ask) && !MUSCAT.test(text) ? "we only market properties in Muscat Governorate, and the reply does not tell them" : planReplyFault(text, { ask: heard, said, plans, orders, extra });
+    fault = !text ? "no reply" : wrongLang ? "the wrong language" : OUTSIDE.test(ask) && !MUSCAT.test(text) ? "we only market properties in Muscat Governorate, and the reply does not tell them" : planReplyFault(text, { ask: heard, said, plans, orders, extra }) ?? (planDiff(ask, plans, lang) ? comparisonFault(text, plans) : null);
     if (fault) {
       guard.push(`packages: ${fault} ← ${text.slice(0, 140)}`);
       messages.push({ role: "assistant", content: raw || "-" }, { role: "user", content: `(system) Your reply contains something the data does not say: ${fault}. Reply again to the customer using only the data, word for word for prices, periods and platforms.` });

@@ -17,7 +17,7 @@ import { addTerms, approveTerms, belowCost, calcPrice, editChannel, editFeature,
 import { adminAssistant, runAdminTool } from "@/lib/wa-admin";
 import { numbersNotSaid, planWriteAsked, fullPriceOrder, planChangeAsked, runPlanTool } from "@/lib/wa-admin-plans";
 import { agentReply, type ChatRequest, type ChatResponse } from "@/lib/wa-agent";
-import { aboutPlans, planReplyFault } from "@/lib/wa-agent-plans";
+import { aboutPlans, comparisonFault, planDiff, planReplyFault } from "@/lib/wa-agent-plans";
 import { siteUrl } from "@/lib/config";
 import { handleWebhook } from "@/lib/whatsapp";
 
@@ -310,6 +310,13 @@ try {
   const plain = { ask: "", said: "", plans: now, orders: [] }, offered = plansText(now, "ar", "https://x"), offeredEn = plansText(now, "en", "https://x");
   check("agent knows the form's own choices: periods, platforms, content only", /أسبوعان/.test(offered) && /حتى البيع/.test(offered) && /واتساب/.test(offered) && /تصوير فقط/.test(offered) && /2 weeks/.test(offeredEn) && /content only/.test(offeredEn), offered.slice(-600));
   check("guard: the form's two weeks and platforms are fine, another package's platform is not", !planReplyFault("تقدر تختار أسبوعين (14 يوم) في النموذج، وتختار تيك توك وواتساب بس", plain) && !planReplyFault("You can pick TikTok in the form.", plain) && !!planReplyFault("الباقة الأساسية تشمل جوجل", plain));
+  // Comparing packages: what both have is never shown as a difference.
+  const two = [{ ...now[0], name: "الأساسية", features: ["فيديو عمودي", "صور عمودية وأفقية"], paid: [], published_on: [] }, { ...now[1], name: "المتقدمة", features: ["فيديو عمودي", "صور عمودية وأفقية", "فيديو أفقي"], paid: [], published_on: [] }] as typeof now;
+  check("compare: shared and extra parts come from the data", /The same in all of them: فيديو عمودي، صور عمودية وأفقية/.test(planDiff("وش الفرق بين الباقة الأساسية والمتقدمة", two, "ar")) && /المتقدمة, besides that: فيديو أفقي/.test(planDiff("وش الفرق بين الباقة الأساسية والمتقدمة", two, "ar"))
+    && planDiff("كم سعر الباقة الأساسية", two, "ar") === "", planDiff("وش الفرق بين الباقة الأساسية والمتقدمة", two, "ar"));
+  check("compare: photos left out of the basic one is a fault, said for both is not", /photos/.test(comparisonFault("الأساسية: فيديو عمودي بس.\n\nالمتقدمة: فيديو عمودي وأفقي، وصور.", two) ?? "")
+    && !comparisonFault("الاثنتين فيهم فيديو عمودي وصور.\nالأساسية ما فيها غيرهم.\nالمتقدمة: تزيد فيديو أفقي.", two) && !comparisonFault("الأساسية: فيديو وصور.\nالمتقدمة: فيديو عمودي وأفقي، وصور.", two) && !comparisonFault("المتقدمة: فيديو وصور.", two),
+    comparisonFault("الاثنتين فيهم فيديو عمودي وصور.\nالأساسية ما فيها غيرهم.\nالمتقدمة: تزيد فيديو أفقي.", two));
   check("guard: percentages and periods we do not publish", !!planReplyFault("نسبتنا 10% من السعر", { ask: "", said: "", plans: now, orders: [] }) && !!planReplyFault("نجهز الفيديو خلال 5 يوم", { ask: "", said: "", plans: now, orders: [] }));
 
   // ---- Still available? -------------------------------------------------------------------------------------------------------------
