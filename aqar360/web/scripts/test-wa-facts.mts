@@ -3,7 +3,7 @@ import { fixWeekdays, omaniWords } from "@/lib/text";
 import { CLOCK_RULE, listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
+import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -431,6 +431,11 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   const none = (t: string) => madeUpFact(t, { ...src, tools: "", said: "بوشر الموالح", customer: "", listings: flat, placeNames: [["بوشر", "Bawshar"], ["الموالح", "Al Mawaleh"]], places: ["بوشر", "الموالح"] } as never);
   check("'in Bawshar we have no flats' is true with a flat in Al Mawaleh; 'in Al Mawaleh we have none' is not", !none("في بوشر ما عندنا شقق حاليًا") && !!none("ما عندنا شقق حاليًا") && !!none("في الموالح ما عندنا شقق حاليًا"), [none("في بوشر ما عندنا شقق حاليًا"), none("في الموالح ما عندنا شقق حاليًا")]);
   check("landmarks: the airport and the university, not the city of the same name", landmarksNamed("كم تبعد عن المطار").length === 1 && landmarksNamed("near sultan qaboos university").length === 1 && !landmarksNamed("فيلا مدينة السلطان قابوس").length && !landmarksNamed("شهادة جامعية").length);
+  check("our general viewing hours are no made-up times; a free slot still is one", ["من 9 الصباح إلى 6 المساء، من السبت", "between 9 am and 6 pm, Saturday", "from 9:00 AM to 6:00 PM", "من ٩ ص إلى ٦ م"].every((t) => !/\d/.test(withoutHours(t, 9, 18)))
+    && /10/.test(withoutHours("Saturday at 10 am is free", 9, 18)) && /4/.test(withoutHours("من 9 الصباح إلى 4 العصر", 9, 18)), ["من 9 الصباح إلى 6 المساء، من السبت", "between 9 am and 6 pm, Saturday", "from 9:00 AM to 6:00 PM", "من ٩ ص إلى ٦ م"].map((t) => withoutHours(t, 9, 18)));
+  check("the language they ask for", ["ممكن تكلمني بالانجليزي", "تعرف انجليزي؟", "can you speak english", "english please"].every((t) => languageAsked(t) === "en") && ["تكلم عربي", "can you write in arabic?"].every((t) => languageAsked(t) === "ar")
+    && ["المدرسة الانجليزية قريبة؟", "is there an english school near", "ابغى شقة", "بالشهر كم"].every((t) => languageAsked(t) === null), ["ممكن تكلمني بالانجليزي", "تعرف انجليزي؟", "المدرسة الانجليزية قريبة؟"].map(languageAsked));
+  check("مأجورة is said مؤجرة", omaniWords("الشقة مأجورة الحين") === "الشقة مؤجرة الحين", omaniWords("الشقة مأجورة الحين"));
   check("a rule by the clock is told from other rules", ["لا ترد على احد بعد الساعة 10 بالليل", "don't reply to anyone after 10 pm", "لا ترد من 11 بالليل"].every(CLOCK_RULE)
     && !["لا ترد على اسئلة العمولة", "لا تقول حبيبي", "رد على الزباين بسرعة", "don't answer questions about the owner"].some(CLOCK_RULE));
 }

@@ -482,9 +482,9 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const list = rows.filter(({ p, a }) => (input.purpose === "rent" ? p.purpose !== "sale" : input.purpose === "sale" ? p.purpose !== "rent" : true)
       && (!kind || kindMatches(p.kind, kind)) && (!area || `${a?.nameEn ?? ""} ${a?.nameAr ?? ""}`.toLowerCase().includes(area)));
     const pics = await db.select({ id: images.ownerId, n: sql<number>`count(*)::int` }).from(images).where(eq(images.ownerType, "property")).groupBy(images.ownerId);
-    return { count: list.length, listings: list.slice(0, 15).map(({ p, a }) => ({ photos: pics.find((x) => x.id === p.id)?.n ?? 0, code: p.code, type: p.kind, area: a?.nameAr ?? a?.nameEn ?? "", purpose: p.purpose,
+    return { count: list.length, listings: list.slice(0, 40).map(({ p, a }) => ({ photos: pics.find((x) => x.id === p.id)?.n ?? 0, code: p.code, type: p.kind, area: a?.nameAr ?? a?.nameEn ?? "", purpose: p.purpose,
       rent: p.rentPrice ? Number(p.rentPrice) : null, sale: p.salePrice ? Number(p.salePrice) : null, bedrooms: p.bedrooms, sizeSqm: p.sizeSqm, status: p.status, public: p.public,
-      link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` })), ...(list.length > 15 ? { more: list.length - 15 } : {}) };
+      link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` })), ...(list.length > 40 ? { more: list.length - 40 } : {}) };
   }
   if (name === "numbers") {
     const days = input.period === "month" ? 30 : input.period === "week" ? 7 : 0;

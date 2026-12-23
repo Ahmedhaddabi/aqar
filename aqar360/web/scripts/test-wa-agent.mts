@@ -1492,13 +1492,24 @@ try {
     const vfOut = await agentReply(vf.contactId, vf.messageId, { waitMs: 0, verify: true, chat: fakeAi([
       () => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }),
       () => ({ text: `The apartment ${tag}-A1 is OMR 300 a month. The owner renovated it completely last year.\nhttp://localhost:3000/en/properties/${tag}-A1\n\nWant photos?` }),
-      (req) => { checkReq = req; return { text: '{"unsupported":[{"n":2,"topic":"renovation"}]}' }; },
+      (req) => { checkReq ??= req; return { text: '{"unsupported":[{"n":2,"topic":"renovation"}]}' }; },
     ]) });
     const cr = checkReq as Req | null;
     check("fact check gets the database facts and the numbered reply", !!cr && /\[2\] The owner renovated/.test(String(cr.messages[1]?.content)) && String(cr.messages[1]?.content).includes(`${tag}-A1`) && cr.response_format?.type === "json_object", String(cr?.messages[1]?.content ?? "").slice(-400));
     check("fact check: the unbacked sentence is gone, the listing and link stay, the customer is told we're checking", !/renovated/.test(vfOut.text ?? "") && /OMR 300/.test(vfOut.text ?? "") && /properties\//.test(vfOut.text ?? "") && /asked the AQAR team/.test(vfOut.text ?? ""), vfOut.text);
     const asked = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, vf.contactId));
     check("fact check: the team is asked the customer's question", asked.length === 1 && /renovation/.test(asked[0].summary ?? ""), JSON.stringify(asked.map((a) => a.summary)));
+    // Our own addition ("it suits you well") that nobody asked about: it goes without a note, when the rest answers.
+    const vf4 = await customerSays("+96890000302", `how much is ${tag}-A1?`);
+    made.contacts.push(vf4.contactId);
+    let looks = 0;
+    const vf4Out = await agentReply(vf4.contactId, vf4.messageId, { waitMs: 0, verify: true, chat: fakeAi([
+      () => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }),
+      () => ({ text: `The apartment ${tag}-A1 in Al Khoudh Test is OMR 300 a month. It suits newcomers very well.\nhttp://localhost:3000/en/properties/${tag}-A1` }),
+      () => ({ text: looks++ ? '{"unsupported":[],"answers":true}' : '{"unsupported":[{"n":2,"topic":"suits newcomers"}],"answers":true}' }),
+    ]) });
+    const vf4Q = await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, vf4.contactId));
+    check("fact check: our own addition goes without a note, and the team is not asked", /OMR 300/.test(vf4Out.text ?? "") && !/newcomers|asked the AQAR team/.test(vf4Out.text ?? "") && !vf4Q.length, JSON.stringify({ t: vf4Out.text, g: vf4Out.guard, q: vf4Q.length }));
     const vf2 = await customerSays("+96890000121", `how much is ${tag}-A1?`);
     made.contacts.push(vf2.contactId);
     const vf2Out = await agentReply(vf2.contactId, vf2.messageId, { waitMs: 0, verify: true, chat: fakeAi([

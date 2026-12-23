@@ -302,6 +302,18 @@ export function areasNamed<A extends { nameAr: string | null; nameEn: string | n
     // (صور is also "photos", غلا "dearness": a place only after "in", "from" or "near".)
     && (COMMON_WORD_PLACES.has(n) ? new RegExp(`(?<![\\p{L}])(في|عن|من|in|from|near)\\s+${flat(n)}(?!\\p{L})(?!\\s+ال)`, "u").test(t) : forms(n).some((f) => f.length >= 3 && hasPlace(t, f)))));
 }
+/** "Viewings are from 9 am to 6 pm" gives our general viewing hours, not a free time: that range is left out before times are looked for. */
+export function withoutHours(text: string, start: number, end: number): string {
+  const h = (x: number) => `${x % 12 || 12}`, W = "(?:\\s*:\\s*00)?(?:\\s*(?:am|pm|a\\.m\\.?|p\\.m\\.?|ص(?!\\p{L})|م(?!\\p{L})|(?:في\\s+)?(?:ال)?(?:صباح|صبح|مسا|مغرب|عصر|ظهر|ليل)\\S*?(?=[\\s.،,)]|$)))?";
+  return LATIN(text).replace(new RegExp(`(?<!\\d)(?:${h(start)}|${start})${W}\\s*(?:إلى|الى|لين|لـ?|و|حتى|to|and|until|till|-|–)\\s*(?:الساع[ةه]\\s*)?(?:${h(end)}|${end})(?!\\d)${W}`, "giu"), " ");
+}
+/** "Can you talk to me in English?" / "تكلم عربي": the language they ask for, whatever language they ask it in. */
+export function languageAsked(text: string): "ar" | "en" | null {
+  if (text.length > 80) return null;
+  const en = /((تكلم|تحكي|كلم|[اأ]كتب|رد|تعرف|بال)\S*\s*(\S+\s+)?(ال|بال)?([اإ]ن[جق]ل[يش]\S*))|\b(speak|talk|write|reply|answer|chat|in|only)\b[^.?]{0,15}\benglish\b|^\s*english\b/iu.test(text);
+  const ar = /((تكلم|تحكي|كلم|[اأ]كتب|رد)\S*\s*(\S+\s+)?(ال|بال)?عربي)|\b(speak|talk|write|reply|answer|chat|in)\b[^.?]{0,15}\barabic\b|^\s*arabic\b/iu.test(text);
+  return en === ar ? null : en ? "en" : "ar";
+}
 /** Places in Muscat people measure from (points from GeoNames, like the areas'). */
 const LANDMARKS: { re: RegExp; nameAr: string; nameEn: string; lat: number; lng: number }[] = [
   { re: /مطار|airport/i, nameAr: "مطار مسقط الدولي", nameEn: "Muscat International Airport", lat: 23.6009, lng: 58.28605 },
@@ -1016,7 +1028,7 @@ In the CHAT only the Customer's lines, "AQAR team (confirmed)" lines, and viewin
 Supported means stated there, in any language or wording, or a direct consequence of it, a sum of its own numbers included (e.g. "it won't suit you" for a single man when the listing is for families only; "unfurnished" when the data says Unfurnished).
 Always fine (never list them): greetings, thanks, questions to the customer, offers (photos, viewing, registering a request), saying we will ask the team or get back, saying the listing or data does not mention something, repeating what the customer said, listing links.
 Same meaning counts as supported: other wording, another language, synonyms (land = plot, AC = air conditioning, flat = apartment, pool = بركة/مسبح), rounding, and a list line that repeats a fact of the listing being discussed.
-Mark a sentence unsupported only when you searched the sources and that fact is absent or contradicted. A likely or common-sense guess is unsupported. So is a reason nobody gave: why a price is what it is ("because of the pool", "that's what pushes the rent up"), why the owner decided something, why nobody answered the phone or came ("the line was busy"); and "it suits you / them" when the listing does not say who it is for. A policy in the RULES may be given as the reason ("we keep owners' details private, everything goes through us"): that is supported. A denial needs a source too: "there is no deposit / no lift / no fees" is unsupported when the data only does not mention it (saying that it is not mentioned is fine; "we have no such listing" is fine when the listings show none). Example: the listing says nothing about electricity, the reply says "electricity is not included" -> unsupported.
+Mark a sentence unsupported only when you searched the sources and that fact is absent or contradicted. A likely or common-sense guess is unsupported. So is a reason nobody gave: why a price is what it is ("because of the pool", "that's what pushes the rent up"), why the owner decided something, why nobody answered the phone or came ("the line was busy"); and "it suits you / them" when the listing does not say who it is for (when it does, and the customer said they are that, "it suits you" is supported: a room for students and a customer who is a student). A policy in the RULES may be given as the reason ("we keep owners' details private, everything goes through us"): that is supported. A denial needs a source too: "there is no deposit / no lift / no fees" is unsupported when the data only does not mention it (saying that it is not mentioned is fine; "we have no such listing" is fine when the listings show none). Example: the listing says nothing about electricity, the reply says "electricity is not included" -> unsupported.
 Second, decide "answers": does the reply as a whole deal with the customer's LATEST MESSAGE? true when it answers it, does what was asked, honestly says we don't have it / it isn't mentioned / the team was asked, or asks back one sensible question needed for it. false only when it ignores what they wrote, answers an older question, talks about a property they did not mean, or leaves out most of what they asked. When unsure, true.
 Answer with JSON only: {"unsupported":[{"n":<sentence number>,"topic":"<2 to 5 words naming what was claimed, in the reply's language>"}],"answers":true} and an empty list when every fact is supported.`;
 
@@ -1980,7 +1992,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const withWords = rows.filter((m) => m.direction === "in" && m.body !== UNHEARD && /\p{L}/u.test(langText(m.body))).map((m) => langText(m.body));
   const latest = withWords.at(-1) ?? "";
   // ("mafi ghair hay?" after "abi sha8a": Arabic in Latin letters stays Arabic until they write real English.)
-  const lang = staysArabizi(latest, spokenBefore(withWords)) ? "ar" : languageOf((latest.match(/\p{L}/gu) ?? []).length >= 6 ? latest : withWords.slice(-2).join(" ") || " ");
+  const lang = languageAsked(latest) ?? (staysArabizi(latest, spokenBefore(withWords)) ? "ar" : languageOf((latest.match(/\p{L}/gu) ?? []).length >= 6 ? latest : withWords.slice(-2).join(" ") || " "));
   if (state.language !== lang) await savePrefs(contactId, {}, lang);
   const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [], lastAsk: lastIn.body.replace(/^🎤\s*/, "") };
   /** Sends the finished reply, keeps it as a draft for staff, or (dry run) only returns it. */
@@ -2138,7 +2150,7 @@ When the customer asks what we have ("ويش عندكم", "الموجود", "wha
 "sizeSqm" is the listed (built-up) size, never the land or plot size. Land or plot size, year built, floors and any detail not in a listing's row: call property_details and answer only from its description; if it is not there, say the listing does not mention it and ask_team.
 Conditions in a listing's "about" (who it is for, e.g. women only; what the rent includes; contract terms) are facts: mention the ones that matter to the customer's question (e.g. a women-only room for someone asking for bachelors).
 A listing's "teamAnswers" are what AQAR's team already answered about it: facts like the rest, for that listing only. When the customer asks the same thing in any words, answer from them straight away; never say it is not mentioned and never ask_team again for it. Say only what the answer says: nothing that seems to follow from it ("no filming at night" does not say when we film).
-Every listing here is available now: rented and sold ones are taken off. "Is it still available / empty / فاضية / موجودة؟" → yes, it is available now (never ask_team for that). When they can move in is not known unless the listing says so.
+Every listing here is available now: rented and sold ones are taken off. "Is it still available / empty / فاضية / موجودة؟", "when will it be free / متى تفضى؟" → it is available now (never ask_team for that). When they can move in is not known unless the listing says so.
 "Why this price / why so expensive / ليش غالي": you do not know why the owner set it. Say in one line that the owner sets the price, then what the listing offers, as facts and not as the reason.
 Sums from the listing's own numbers are fine when they ask ("how many years until the rent pays it back": price ÷ yearly income, say it is before costs); rent income is not a bank loan.
 Who a home suits: only what its "about" says. When it says nothing about bachelors, pets or companies, say it isn't mentioned and ask_team; never "it could suit you".
@@ -2146,9 +2158,10 @@ They ask about one property: answer about that one; do not add another listing u
 They ask for photos or details of "the flat / the kitchen" and no property was named in the chat: ask which one, do not pick one.
 Not mentioned is not "none": never "there is no deposit / no lift" when the data only does not say; say it isn't mentioned and ask_team, once, not both.
 A price below the listed one: say you pass their number to the team; never "من راسي" or other talk about what you may promise.
+An advert they saw somewhere else (Dubizzle, Instagram, a friend): you cannot see it, so never say it is ours or not. Say which of our listings fits what they describe, with its link, and ask if that is the one.
 Never guess why something went wrong (nobody answered, someone did not come): say sorry, and pass it on.
 Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
-Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool or a DISTANCES line gave the distance.
+Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool or a DISTANCES line gave the distance and it is under about 5 km; else give the distance alone.
 Address the customer in the masculine/neutral form (تبا، قول لي) unless they say they are a woman; never switch to feminine forms on your own.
 Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby". Give a map link only where exactLocation is a link.${plans.length ? `
 
@@ -2431,7 +2444,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const viewingAsked = !!pickOrd || VIEWING_TALK.test(theirs) || VIEWING_ASK.test(theirs) || TIME_WORDS.test(theirs)
           || (theirs.length < 40 && VIEWING_TALK.test(ctx.weSaid ?? "") && !/[?؟]|^\s*(how|what|who|where|why|is|are|do|does|can|كم|كيف|وين|ليش|شو|ايش|أيش|ويش|هل|من)(?!\p{L})/iu.test(theirs));
         const fakeBooking = !ownTold && !passedOn && ((CLAIMS_BOOKING.test(text) && !ctx.booked)
-          || (NAMES_TIMES.test(text) && VIEWING_TALK.test(text) && !ctx.used?.includes("viewing_times") && !ctx.booked));
+          || (NAMES_TIMES.test(withoutHours(text, vr.start, vr.end)) && VIEWING_TALK.test(text) && !ctx.used?.includes("viewing_times") && !ctx.booked));
         // Every price and listing code in the reply must come from a tool result (this turn) or from what we already told
         // the customer earlier: anything else was made up.
         const loose = madeUpFact(text, factSrc());
@@ -2601,7 +2614,16 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const notAFact = /(موعد|مواعيد|الساع[ةه]|عرض|\boffer\b|viewing|appointment|\btime\b|forward|pass (it|this|on))/i;
       // Topics in the reply's language only (the checker sometimes names them in English for an Arabic reply).
       const topics = [...new Set(fc.removed.map((r) => r.topic).filter((t) => !!t && !notAFact.test(t) && (!ar || /[\u0600-\u06FF]/.test(t)) && aboutIt(t)))].slice(0, 3).join(ar ? " و" : ", ");
-      if (!ctx.used?.includes("ask_team")) {
+      // Something the customer never asked about ("it suits you", "shops usually have a street front") was only our own addition:
+      // it goes, and there is nothing to ask the team, as long as what is left still answers them (checked again).
+      const KIND_WORDS = /(ال|لل|بال)?(مساح[ةه] (ال)?تجاري[ةه]|شق[ةه]|شقق|فيل[اه]|فل[ةه]|فلل|محل(ات)?|غرف[ةه]?|عقار(ات)?|بيت|إعلان|اعلان)(?!\p{L})|\b(commercial space|flats?|apartments?|villas?|shops?|rooms?|house|propert(y|ies)|listing)\b/giu;
+      const theirWords = (ctx.lastAsk ?? "").toLowerCase().replace(KIND_WORDS, " ");
+      const theyAsked = fc.removed.some((r) => r.topic.toLowerCase().replace(KIND_WORDS, " ").split(/[^\p{L}\p{N}]+/u).some((w) => w.length >= 3 && theirWords.includes(w.replace(/^ال/, "").slice(0, 5))));
+      const left = fc.text.trim();
+      const again = !theyAsked && left.replace(/https?:\S+/g, "").trim().length > 40 ? await checkReply(left) : null;
+      const opinion = !!again && again.answers === true && !again.removed.length;
+      if (opinion) (ctx.guard ??= []).push("our own addition dropped, the rest answers");
+      if (!opinion && !ctx.used?.includes("ask_team")) {
         const code = [...text.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1);
         await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: code,
           summary: `${ar ? "سؤال ما عندنا جوابه في البيانات" : "Not in our data"}: ${topics} (${ar ? "أُرسل تلقائيًا بعد فحص الحقائق" : "sent automatically by the fact check"}).` }, ctx).catch(() => null);
@@ -2612,7 +2634,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       // An offer to ask ("If you'd like, I can ask the team") is not the answer: the team was asked, so the note says what.
       const OFFER_ASK = /(if you(\'d| would)? like,? i can (ask|check)|want me to ask|shall i ask|should i ask|i can ask the team|إذا تبا|اذا تبا|إذا تبي|اذا تبي|تبا أسأل|تبا اسأل|تبي أسأل|أقدر أسأل|اقدر اسأل)/i;
       const kept2 = kept.split("\n").map((ln) => ln.split(/(?<=[.!؟?])\s+/).filter((x) => !(OFFER_ASK.test(x) && /(team|الفريق|اسأل|أسأل|ask)/i.test(x))).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
-      if (kept2 && ((ASKS_TEAM(kept2) && !OFFER_ASK.test(kept2)) || fc.removed.every((r) => notAFact.test(r.topic)))) text = kept2;
+      if (opinion) text = kept2;
+      else if (kept2 && ((ASKS_TEAM(kept2) && !OFFER_ASK.test(kept2)) || fc.removed.every((r) => notAFact.test(r.topic)))) text = kept2;
       else if (!kept2) text = line;
       else {
         // The note goes before a closing question ("Want photos?"), and leads when only links and labels are left.
