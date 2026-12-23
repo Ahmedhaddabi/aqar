@@ -421,6 +421,12 @@ try {
   const free = await freeSlots({ agentId: null, propertyId: vprop.id, rules: { ...rules, days: [0, 1, 2, 3, 4, 5, 6], start: 8, end: 18, noticeHours: 0 } });
   const freeThatDay = free.find((d) => d.day === day(2))?.slots.map((x) => x.toISOString().slice(11, 16)) ?? [];
   check("control: closed times cannot be booked, the rest of the day can", !freeThatDay.some((t) => t >= "05:00" && t < "09:00") && freeThatDay.includes("09:00") && freeThatDay.includes("04:00"), freeThatDay.join(","));
+  const { writeAsked } = await import("@/lib/wa-admin");
+  const gate: [string, string, boolean][] = [["close_times", "وقف المعاينات يوم الخميس", true], ["close_times", "الجمعة إجازة عندنا", true], ["close_times", "انا مشغول باكر من 4 الى 6", true], ["close_times", "no viewings on Friday please", true],
+    ["close_times", "لا معاينات يوم الجمعة", true], ["close_times", "لا، خل الخميس مثل ما هو", false], ["close_times", "كم معاينة عندنا الخميس؟", false], ["set_listing_status", "بعنا الفيلا اللي في بوشر", true], ["set_listing_status", "أجرنا شقة الموالح", true], ["set_listing_status", "كم سعر الفيلا؟", false],
+    ["move_viewing", "خلي المعاينة الساعة 5", true], ["remove_instruction", "ما أبا هالقاعدة رقم 2", true], ["remove_instruction", "ايه ارسل", false], ["cancel_viewing", "وقف المعاينات يوم الخميس", false], ["create_listing", "ايه ارسل", false]];
+  const gateWrong = gate.filter(([t, m, yes]) => writeAsked(t, m) !== yes);
+  check("control: an order counts in any usual words, a question never does", !gateWrong.length, JSON.stringify(gateWrong));
   // Listings from WhatsApp: rented, price, a new draft from photos, numbers and market prices.
   const { runAdminTool, plainWords } = await import("@/lib/wa-admin");
   const { numbersNotSaid } = await import("@/lib/wa-admin-plans");

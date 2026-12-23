@@ -542,13 +542,27 @@ const WRITE_INTENT: Record<string, RegExp> = {
   add_instruction: /(قول|تقول|يقول|قل|لا تذكر|ما تذكر|تذكر|خل الوكيل|خلي الوكيل|قاعدة|قاعده|اسلوب|أسلوب|ممنوع|تكلم|يتكلم|رد|يرد|رسمي|مختصر|كن|خلك|rule|say|mention|tell|speak|tone|reply|never|always|avoid|don'?t)/i,
   remove_instruction: /(احذف|حذف|شيل|امسح|الغ|ألغ|remove|delete)/i,
   set_agent: /(وقف|أوقف|اوقف|شغل|شغّل|طف|اطفي|سكر الوكيل|الوكيل|البوت|stop|start|pause|resume|turn|\bon\b|\boff\b|agent|bot)/i,
-  close_times: /(سكر|اقفل|أقفل|قفل|اغلق|أغلق|سد|لا تسمح|ما تسمح|ما ابا حجز|block|close|no booking)/i,
+  close_times: /(وق[ّ]?ف|أوقف|اوقف|stop|pause|سكر|اقفل|أقفل|قفل|اغلق|أغلق|سد|لا تسمح|ما تسمح|ما ابا حجز|block|close|no booking)/i,
   reopen_times: /(افتح|فتح|رجع|الغ|ألغ|open|reopen|unblock)/i,
   set_viewing_hours: /(ساعات|ساعة|الساعه|من\s*\d|الى\s*\d|إلى\s*\d|hours|from\s*\d|to\s*\d)/i,
-  move_viewing: /(انقل|نقل|غير|غيّر|أجل|اجل|قدم|بدل|move|reschedule|change|postpone)/i,
+  move_viewing: /(خل[ّ]?(ي|ها|ه)|انقل|نقل|غير|غيّر|أجل|اجل|قدم|بدل|move|reschedule|change|postpone)/i,
   cancel_viewing: /(الغ|ألغ|إلغ|كنسل|شيل|احذف|cancel|delete|remove)/i,
   send_listing: /(ارسل|أرسل|ارسله|أرسله|ابعث|send)/i,
 };
+/**
+ * What each change is about. An admin orders in many words ("وقف المعاينات الخميس", "الجمعة إجازة", "بعنا الفيلا"), so a
+ * message that is no question and is about the very thing the tool changes counts as the order too.
+ */
+const PLACE_TALK = /(\bAQ-\d|شق[ةه]|فيل[اه]|فل[ةه]|غرف[ةه]|محل|عقار|[أا]رض|مكتب|بيت|\b(flat|apartment|villa|room|shop|house|office|land|listing|property)\b)/iu;
+const CALENDAR_TALK = /(معاين|زيار|حجز|حجوز|موعد|مواعيد|[إا]جاز[ةه]|عطل[ةه]|مشغول|مسافر|(السبت|الأحد|الاحد|الاثنين|الإثنين|الثلاثاء|الأربعاء|الاربعاء|الخميس|الجمعة|الجمعه)|\b(viewings?|visits?|bookings?|appointments?|slots?|calendar|holiday|busy|away|(sun|mon|tues|wednes|thurs|fri|satur)day)\b)/iu;
+const WRITE_ABOUT: Record<string, RegExp> = {
+  set_listing_status: PLACE_TALK, close_times: CALENDAR_TALK, reopen_times: CALENDAR_TALK, set_viewing_hours: CALENDAR_TALK, move_viewing: CALENDAR_TALK,
+  remove_instruction: /(قاعد[ةه]|قواعد|تعليم|ممنوع|\brules?\b|\binstructions?\b)/iu,
+};
+/** "No, leave it" takes an order back; "no viewings on Friday" / "لا معاينات الخميس" gives one. */
+const REFUSES = /^\s*(لا|لأ|no|nope)\s*([،,.!]|$)|^\s*(خلاص|مو الحين|never mind|leave it)|لا تسوي|\bdon'?t do\b/iu;
+export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || WRITE_INTENT[tool].test(request)
+  || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
 export const WRITES = ["set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", ...PLAN_WRITES];
 const ASKS = /([؟?]|(?<![\p{L}])(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
 const NO = /^\s*(لا|لأ|خلاص|مو الحين|no|nope|never mind|leave it)(?![\p{L}])/iu;
@@ -836,7 +850,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // A write the admin's message didn't ask for ("ايه ارسل" → also created a listing, removed a rule…) is refused.
       const asked = WRITE_INTENT[call.function.name];
       const planWrite = PLAN_WRITES.includes(call.function.name);
-      const unasked = planWrite ? !planWriteAsked(call.function.name, request, lastBotText) : !!asked && !asked.test(request) && !(call.function.name === "send_listing" && YES.test(text));
+      const unasked = planWrite ? !planWriteAsked(call.function.name, request, lastBotText) : !writeAsked(call.function.name, request) && !(call.function.name === "send_listing" && YES.test(text));
       const tooMany = planWrite ? calls_made.filter((c) => PLAN_WRITES.includes(c.name)).length >= 12 : !!asked && !unasked && calls_made.filter((c) => WRITE_INTENT[c.name]).length >= 3;
       // "Change the Basic package price": never a listing's price; and package numbers are the admin's own, never worked out by the model.
       const wrongKind = call.function.name === "set_listing_price" && PLAN_TALK.test(request) && !/AQ-\d/i.test(request);

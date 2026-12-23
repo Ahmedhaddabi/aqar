@@ -26,7 +26,7 @@ import { nearbyPlaces } from "./nearby";
 import { notify } from "./notify";
 import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
-import { aboutPlans, availabilityReply, declinesMarketing, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
+import { aboutPlans, availabilityReply, declinesMarketing, justTalks, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
 import { repeatsReply } from "./wa-agent-repeat";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer } from "./wa-agent-truth";
 import { plansText, publicPlans } from "./plans";
@@ -246,7 +246,7 @@ type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: 
   /** What really happened in this turn (tools that succeeded), to catch a reply that claims more. */
   /** The customer picked a line of our list ("٣", "the first one"): that time is booked in code, not by the model. */
   pickInCode?: boolean;
-  booked?: boolean; bookedAt?: Date; bookedCode?: string; bookedLink?: string; saved?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[]; v2?: boolean; lastAsk?: string;
+  booked?: boolean; bookedAt?: Date; bookedCode?: string; bookedLink?: string; bookedMoved?: boolean; saved?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[]; v2?: boolean; lastAsk?: string;
   /** The whole chat so far (both sides), to check a listing was really talked about. */
   convo?: string;
   /** The customer's last messages (newest first) and our last one, to see which viewing time they really chose. */
@@ -291,6 +291,7 @@ const goneNote = (p: typeof properties.$inferSelect | null) => p?.status === "re
   ? { code: p.code, status: "rented", note: "This property is rented and no longer available. Say so plainly and offer similar options." }
   : p?.status === "sold" && p.public ? { code: p.code, status: "sold", note: "This property is sold and no longer available. Say so plainly and offer similar options." }
   : p?.status === "reserved" && p.public ? { code: p.code, status: "reserved", note: "This property is reserved at the moment. Say so and offer similar options." }
+  : !p ? { error: "We have no listing with that code. Say we have no property with this code and ask them to check it (never say it was sold, rented or used to be listed), and offer to show what we have." }
   : { error: "No available listing with that code. Say it is no longer listed (never say sold or rented) and offer similar options." };
 
 /** Approved answers the agent may reuse (from the admin's choice 1 or 2). */
@@ -655,6 +656,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       : booked.reason === "limit" ? "The customer already has the most upcoming viewings allowed; use request_viewing." : "Online booking is switched off." };
     ctx.booked = true;
     ctx.bookedAt = at;
+    if (moveTo) ctx.bookedMoved = true;
     if (moveTo) ctx.own = (ctx.own ?? []).filter((v) => v !== old);
     ctx.bookedCode = row.p.code;
     ctx.bookedLink = portalLink(ctx.contactId);
@@ -697,6 +699,8 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (name === "ask_team") {
     const question = String(input.question ?? "").trim().slice(0, 1000);
     if (!question) return { ok: false, error: "Write the customer's question." };
+    // A greeting or a chat ("وينك؟", "بس اسولف معك") is not a question for the team.
+    if (ctx.v2 && justTalks(ctx.lastAsk ?? "")) return { ok: false, error: "Not sent: the customer only greeted you or is just chatting. Answer them yourself, warmly and briefly, and do not mention the team." };
     const code = typeof input.property_code === "string" && input.property_code.trim() ? input.property_code.trim().slice(0, 40) : null;
     // A second ask_team in the same reply joins the first question: the admin gets one message per customer message.
     if (ctx.askedQ) {
@@ -1335,6 +1339,8 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   for (const m of text.matchAll(/(ما عندنا|ما في|ما شي|ما فيه|ما متوفر|لا يوجد|لا توجد|ليس لدينا|\bno\b|don't have|do not have|nothing|not have any)[^.\n،,!؟?]{0,40}/gi)) {
     for (const names of src.placeNames ?? []) {
       if (!names.some((n) => hasPlace(m[0].toLowerCase(), n.toLowerCase()))) continue;
+      // "Nothing other than this one in P" says what we do have there.
+      if (/(?<![\p{L}])(غير|إلا|الا|سوى)(?![\p{L}])|\b(except|other than|besides|apart from|but)\b/iu.test(m[0])) continue;
       // (Voice notes and typing swap close letters: "الكرم" / "الغرم" is Qurum.)
       if (!names.some((n) => hasPlace(LATIN(src.customer).toLowerCase(), n.toLowerCase()) || hasPlace(soundsLike(LATIN(src.customer).toLowerCase()), soundsLike(n.toLowerCase())))) return `nothing-in ${names[0]} (customer asked elsewhere)`;
     }
@@ -2009,8 +2015,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const l = catalog.list.find((x) => x.code === code);
     const what = l ? (lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`) : code;
     const callNote = sys.match(/نرجو الاتصال على (\d{8,12}) قبل الموعد بساعتين/)?.[1];
-    return lang === "ar" ? `تم، حجزت لك معاينة ${what} يوم ${say} 👍${callNote ? `\nنرجو الاتصال على ${callNote} قبل الموعد بساعتين لتأكيده.` : ""}${see ? `\nتقدر تشوف الموعد أو تغيره من هني: ${see}` : ""}`
-      : `Done, your viewing of ${what} is booked for ${say} 👍${callNote ? `\nPlease call ${callNote} two hours before the viewing to confirm.` : ""}${see ? `\nYou can see or change it here: ${see}` : ""}`;
+    return lang === "ar" ? `${ctx.bookedMoved ? "تم، غيرت لك موعد معاينة" : "تم، حجزت لك معاينة"} ${what} ${ctx.bookedMoved ? "إلى " : ""}يوم ${say} 👍${callNote ? `\nنرجو الاتصال على ${callNote} قبل الموعد بساعتين لتأكيده.` : ""}${see ? `\nتقدر تشوف الموعد أو تغيره من هني: ${see}` : ""}`
+      : `Done, your viewing of ${what} is ${ctx.bookedMoved ? "moved to" : "booked for"} ${say} 👍${callNote ? `\nPlease call ${callNote} two hours before the viewing to confirm.` : ""}${see ? `\nYou can see or change it here: ${see}` : ""}`;
   };
   try {
     let nudged = false;

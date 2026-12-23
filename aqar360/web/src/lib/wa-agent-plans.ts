@@ -42,16 +42,19 @@ const SMALL_TALK = /^[\s👍🙏❤️😊.!،,]*((شكر\S*|مشكور\S*|يع�
 const GREETING = /^[\s👋🙏❤️😊🌹.!؟?،,]*((و?عليكم )?(ال)?سلام( عليكم)?( و?رحم[ةه] الله)?( و?بركاته)?|هلا( والله| وغلا| فيك)?|هلو|يا هلا|أهلا|اهلا|أهلين|اهلين|مرحبا(ن|ا)?( بك)?|(كيف|شو|ايش|كيفك)( ال| )?(حال|احوال|أحوال)?(ك|كم)?( اليوم)?|كيفك|كيفكم|(أ|ا)خبار(ك|كم)|(شو|ايش) (أ|ا)خبار(ك|كم)|شحال(ك|كم)|شلون(ك|كم)|علوم(ك|كم)|وين(ك|كم)|صباح (ال)?(خير|نور)|مساء (ال)?(خير|نور)|(الو|ألو)|hi|hey|hello|salam|good (morning|evening|afternoon)|how are you|are you there|anyone there)([\s👋🙏❤️😊🌹.!؟?،,]+((و?عليكم )?(ال)?سلام( عليكم)?( و?رحم[ةه] الله)?( و?بركاته)?|هلا|كيف (ال)?حال(ك|كم)?|كيفك|(أ|ا)خبار(ك|كم)|شحال(ك|كم)|الزميل|اخوي|أخوي|اخي|أخي|there|how are you))*[\s👋🙏❤️😊🌹.!؟?،,]*$/iu;
 /** "ما اريد اسوق", "I don't want to advertise": they turned the marketing down. ("Don't you want…?", "can't I…" are questions.) */
 const DECLINES = /((?<![\p{L}])(ما|مو|لا|مش|ماني|مب)\s*(ا?أ?بي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|احتاج|أحتاج|محتاج|مهتم|ودي|ناوي)[^\n؟?]{0,20}(تسوي?ق|[أا]سوق|باق|[أا]علان|[أا]علن|[أا]عرض|[أا]بيع|[أا][أا]?جر)|\b(don'?t|do not|didn'?t|not) (want|need|interested|looking|ask(ed|ing)?)\b[^\n?]{0,30}\b(market|advertis|promot|packages?|sell)\w*)/iu;
+export const justTalks = (ask: string) => GREETING.test(ask) || (/((?<![\p{L}])[انت]?سولف|سوالف|\bjust (chat|talk)ing\b)/iu.test(ask) && !/[؟?]/.test(ask));
 export const declinesMarketing = (ask: string) => DECLINES.test(ask);
 /** They ask for the page itself, or are ready to order: then the link goes out again. */
 const WANTS_PAGE = /(رابط|لينك|الموقع|الصفح|نموذج|النموذج|(?<![\p{L}])(و|ب)?(ا|أ)?طلب(ها|ه)?(?![\p{L}])|اشترك|أشترك|(ا|أ)سج[ّ]?ل|(ا|أ)قد[ّ]?م|(ا|أ)بدأ|نبدا|نبدأ|ادفع|أدفع|احجز|أحجز|اكد|أكد|ثبت|ثبّت|وين (اعبي|أعبي|اشوف|أشوف)|درون|تصوير|\b(link|page|website|form|order|sign ?up|subscribe|register|apply|start|pay|book|confirm|url|drone|shoot)\b)/iu;
+const ASKS_LINK = /(رابط|لينك|الموقع|الصفح|نموذج|وين (اعبي|أعبي|اشوف|أشوف)|\b(link|page|website|form|url)\b)/iu;
 /**
  * The marketing page's link is sent once, not under every reply: a line that only points to it goes when it is in one of
  * our last replies already (`before`), and always under a greeting or a "no thanks". Asked for, it is sent again.
  */
 export function linkOnce(text: string, ask: string, before: string[], page = PLANS_PATH): string {
   if (!text.includes(page)) return text;
-  const unwanted = GREETING.test(ask) || DECLINES.test(ask);
+  // (Right under our message with the link, only asking for the link itself brings it again.)
+  const unwanted = GREETING.test(ask) || DECLINES.test(ask) || (!!before.at(-1)?.includes(page) && !ASKS_LINK.test(ask));
   if (!unwanted && (WANTS_PAGE.test(ask) || !before.slice(-4).some((t) => t.includes(page)))) return text;
   const lines = text.split("\n"), gone = new Set<number>();
   lines.forEach((l, i) => {
