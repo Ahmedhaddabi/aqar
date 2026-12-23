@@ -302,6 +302,14 @@ export function areasNamed<A extends { nameAr: string | null; nameEn: string | n
     // (صور is also "photos", غلا "dearness": a place only after "in", "from" or "near".)
     && (COMMON_WORD_PLACES.has(n) ? new RegExp(`(?<![\\p{L}])(في|عن|من|in|from|near)\\s+${flat(n)}(?!\\p{L})(?!\\s+ال)`, "u").test(t) : forms(n).some((f) => f.length >= 3 && hasPlace(t, f)))));
 }
+/** Places in Muscat people measure from (points from GeoNames, like the areas'). */
+const LANDMARKS: { re: RegExp; nameAr: string; nameEn: string; lat: number; lng: number }[] = [
+  { re: /مطار|airport/i, nameAr: "مطار مسقط الدولي", nameEn: "Muscat International Airport", lat: 23.6009, lng: 58.28605 },
+  { re: /جامع[ةه] (ال)?سلطان|sultan qab[ou]+s univ|\bsqu\b/i, nameAr: "جامعة السلطان قابوس", nameEn: "Sultan Qaboos University", lat: 23.59115, lng: 58.17136 },
+  { re: /المستشفى السلطاني|royal hospital/i, nameAr: "المستشفى السلطاني", nameEn: "the Royal Hospital", lat: 23.57549, lng: 58.38811 },
+  { re: /(الجامع|جامع السلطان قابوس) ال[أا]كبر|grand mosque/i, nameAr: "جامع السلطان قابوس الأكبر", nameEn: "Sultan Qaboos Grand Mosque", lat: 23.58374, lng: 58.38903 },
+];
+export const landmarksNamed = (text: string) => LANDMARKS.filter((l) => l.re.test(text)).map((l) => ({ id: undefined, nameAr: l.nameAr, nameEn: l.nameEn, lat: l.lat, lng: l.lng }));
 async function findListing(code: unknown, ctx?: Pick<Ctx, "lastAsk">) {
   if (typeof code !== "string" || !code.trim()) return null;
   const [row] = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
@@ -695,12 +703,14 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       if (!about.size && ctx.chatFocus) about.add(ctx.chatFocus);
       const kindSaid = (KIND_ASK[String(row.p.kind ?? "").toLowerCase()] ?? []).some((w) => latest.includes(w));
       const areaSaid = [row.a?.nameAr, row.a?.nameEn].some((n) => !!n && hasPlace(latest, n.replace(/\s*\(.*\)/, "").toLowerCase()));
-      // "The villa" is no choice while the two we showed are both villas, unless they said which (to rent, to buy).
-      const sameKind = kindSaid && !areaSaid && about.size > 1 ? (await db.select({ purpose: properties.purpose }).from(properties)
-        .where(and(inArray(sql`upper(${properties.code})`, [...about]), eq(properties.kind, row.p.kind ?? "")))) : [];
+      // "The villa" is no choice while the two we showed are both villas; "the one for rent" is one when a single one of them is.
+      const shown = about.size > 1 ? await db.select({ code: properties.code, purpose: properties.purpose, kind: properties.kind }).from(properties)
+        .where(inArray(sql`upper(${properties.code})`, [...about])) : [];
+      const sameKind = kindSaid && !areaSaid ? shown.filter((x) => x.kind === row.p.kind) : [];
       const RENT_SAID = /(للإيجار|للايجار|إيجار|ايجار|استأجر|[اأ]جار|\brent)/i, SALE_SAID = /(للبيع|بيع|شراء|[اأ]شتري|\b(sale|buy))/i;
-      const purposeSaid = RENT_SAID.test(latest) !== SALE_SAID.test(latest) && sameKind.filter((x) => (RENT_SAID.test(latest) ? /rent/i : /sale/i).test(x.purpose)).length === 1;
-      const picked = up(latest).has(mine) || (kindSaid && (sameKind.length < 2 || purposeSaid)) || areaSaid || /(الأول|الاول|أول|اول|ثاني|ثالث|رابع|آخر|اخر|first|second|third|last)/i.test(latest);
+      const ofPurpose = RENT_SAID.test(latest) === SALE_SAID.test(latest) ? [] : (kindSaid ? sameKind : shown).filter((x) => (RENT_SAID.test(latest) ? /rent/i : /sale/i).test(x.purpose));
+      const purposeSaid = ofPurpose.length === 1 && ofPurpose[0].code.toUpperCase() === mine;
+      const picked = up(latest).has(mine) || (kindSaid && sameKind.length < 2) || purposeSaid || areaSaid || /(الأول|الاول|أول|اول|ثاني|ثالث|رابع|آخر|اخر|first|second|third|last)/i.test(latest);
       if (about.size && !picked && (!about.has(mine) || about.size > 1)) {
         return { ok: false, error: `Not booked: the chat is about ${[...about].join(", ")}, and the customer has not said the viewing is for ${row.p.code}. Ask which property they want to see (name each by type and area with its link). Never say it is booked.` };
       }
@@ -1417,7 +1427,9 @@ export function crossCheck(reply: string, listings: ListingFacts[], places: stri
   // The intro is what comes before the first list item or listing ("عندنا في بوشر:"), never a list item's own header.
   const firstItem = text.search(/(^|\n)\s*(?:\d+[.)]|[٠-٩]+[.)]|[-•*])\s/);
   const firstCode = Math.min(...listings.map((l) => text.indexOf(l.code)).filter((i) => i >= 0), text.length);
-  const intro = text.slice(0, Math.min(firstItem >= 0 ? firstItem : text.length, firstCode));
+  // (A paragraph before it with its own price is about another listing, whose link was left out: no heading either.)
+  const intro = text.slice(0, Math.min(firstItem >= 0 ? firstItem : text.length, firstCode)).split(/\n\s*\n/)
+    .filter((x) => !/\d[\d,.]*\s*(ر\.?\s?ع|ريال|omr|rial)|(ر\.?ع|omr)\s*\d/i.test(LATIN(x)) || /[:：]\s*$/.test(x.trim())).join("\n\n");
   // ("ما عندنا شي في القرم، بس عندنا هذي:" names a place we are NOT offering: no area claim then.)
   // Only a heading over the list ("عندنا في بوشر:", "here are our options in Bawshar") places what follows; a first line that
   // is itself about another listing does not.
@@ -1437,6 +1449,8 @@ export function crossCheck(reply: string, listings: ListingFacts[], places: stri
     // ("Nothing for young men at 175. The nearest is the flat at 200": 175 is no price of the flat.)
     for (const x of offered.matchAll(/(\d[\d,٬.]*)\s*(?:ريال|ر\.ع|OMR|rial|RO\b)/gi)) {
       const n = x[1].replace(/[,٬]/g, "").replace(/\.0+$/, "");
+      // ("Within 300 there is only the flat in Al Mawaleh": their budget, and the flat is within it.)
+      if (/(ضمن|حدود|تحت|دون|[أا]قل من|لين|لغاية|ميزاني\S*|within|under|below|up to|budget( of| is)?)\s*(ال|ب|:)?\s*$/iu.test(offered.slice(0, x.index)) && prices.some((v) => Number(v) <= Number(n))) continue;
       // (Its own text may give more: "yearly rent OMR 17,400" on a villa for sale.)
       if (prices.length && !prices.includes(n) && !new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}(?![\\d])`).test(LATIN(l.about ?? "").replace(/[,٬](?=\d{3})/g, ""))) return `${l.code} price ${x[1]}`;
     }
@@ -1602,6 +1616,9 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
       const has = (src.listings as { type?: string | null; purpose?: string; bedrooms?: number | null; furnished?: string | null }[]).some((l) => String(l.type ?? "").toLowerCase() === t[1]
         && (Number.isNaN(beds) || l.bedrooms === beds) && (furn == null || /^(furnished|مؤثث)/i.test(String(l.furnished ?? "")) === furn)
         && (!rentW || String(l.purpose ?? "").startsWith("rent")) && (!saleW || !String(l.purpose ?? "").startsWith("rent")));
+      // ("In Bawshar we have no flats now": the place stands before it. Judged with its place, below.)
+      const before = text.slice(0, m.index).split(/[.\n،,؟?!]/).at(-1)!.toLowerCase();
+      if ((src.placeNames ?? []).flat().some((n) => n.length >= 3 && hasPlace(before, n.toLowerCase()))) continue;
       if (has && plainNone(m[2], src.placeNames)) return `nothing-type ${t[1]}`;
     }
   }
@@ -1619,7 +1636,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
       if (/(عوائل|عائل|famil|عزاب|bachelor|pool|برك|مسبح|cheap|رخص|sea|بحر|أكبر|اكبر|bigger|other|another|ثاني|غيرها|غير هذ|تناسب|مناسب|match|suit|ميزاني|budget|مفروش|مؤثث|furnished|أقل|اقل)/i.test(no![1])) continue;
       const rentW = /(إيجار|ايجار|\brent)/i.test(no![1]), saleW = /(بيع|\bsale\b|\bbuy)/i.test(no![1]);
       if (!plainNone(no![1], src.placeNames)) continue;
-      const place = (src.placeNames ?? []).find((names) => names.some((n) => hasPlace(no![1].toLowerCase(), n.toLowerCase())));
+      const place = (src.placeNames ?? []).find((names) => names.some((n) => hasPlace(`${sent.slice(0, no!.index).split(/[،,]/).at(-1)} ${no![1]}`.toLowerCase(), n.toLowerCase())));
       if (place && src.listings.some((l) => isType(l, type[1]) && [l.area, ...(l.areaNames ?? [])].some((a) => !!a && place.includes(String(a).replace(/\s*\(.*\)/, "").trim()))
         && (!rentW || String(l.purpose ?? "").startsWith("rent") || !!l.alsoForRentOMR) && (!saleW || !String(l.purpose ?? "").startsWith("rent")))) return `nothing-type ${type[1]} in ${place[0]}`;
     }
@@ -1994,7 +2011,8 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // Registers the customer's search from what they wrote (when the model said or was asked to, but never called the tool).
   // Rent and sale are never mixed: listings of the other kind in a reply to a rent-only (or buy-only) customer.
   const wrongPurpose = (text: string) => {
-    const asked = [...turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
+    const asked = [...turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ")
+      .replace(/\brent(al)? (income|yield|return)s?|(دخل|عائد|مردود)\s*(ال)?[إا]يجار\S*/gi, " ");   // (what a villa for sale brings in)
     const rentW = /(ايجار|إيجار|للايجار|للإيجار|استأجر|\brent|\brental)/i.test(asked), saleW = /(للبيع|شراء|اشتري|أشتري|اشتري|\bbuy|\bsale\b|purchase)/i.test(asked);
     if (rentW === saleW) return [] as string[];
     const codes = [...new Set([...text.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()))];
@@ -2087,9 +2105,11 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // (lib/wa-agent-plans.ts). Everything below is about listings.
   const [plans, orders] = await Promise.all([publicPlans(lang).catch(() => []), ownOrders(contactId).catch(() => [])]);
   const now = deps.now ?? new Date();
+  const vr = await viewingRules(), clock = (h: number) => `${h % 12 || 12}${h < 12 || h === 24 ? " am" : " pm"}`;
+  const hoursSay = `by appointment, ${clock(vr.start)} to ${clock(vr.end)}, on ${vr.days.map((d) => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d]).join(", ")}`;
   const context = `This chat: customer "${contact.name}". ${arabizi(latest) || (lang === "ar" && !/[\u0600-\u06FF]/.test(latest) && staysArabizi(latest, spokenBefore(withWords))) ? "Their latest message is Arabic typed in Latin letters: reply in Omani Arabic, in Arabic script, never in English, and don't mention the language." : "Reply in the language of their latest message (Arabic, English or any other language they use)."} Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
 Saved preferences: ${JSON.stringify(state.preferences)}.
-Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}.
+Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}. Viewings in general: ${hoursSay} (say so when they ask when viewings are; for one listing's free times call viewing_times). This is when homes can be seen; when the company itself is open is not in our data.
 Their viewings in our calendar (the only bookings that exist): ${ctx.own!.length ? `${ctx.own!.map((v) => `${v.code} ${v.say}`).join("; ")}. These stand: never say such a time is not free, never offer it as a new choice. If they want another day or hour for one of them, call book_viewing with that code and the new time (customer_agreed true): it moves the viewing.` : "none. If they speak of a viewing they already booked, say kindly that you find no booking under this number and offer to book one now; never confirm it."}${lastList.length ? `
 Our last list to them, in order: ${lastList.map((c, i) => `${i + 1} = ${c}`).join(", ")}.${ordinal ? ` They now mean ${ordinal}: answer about that one.` : ""}` : ""}
 If they ask about something you do not have today, or say you told them something you can't see here, never argue or deny it: say sorry, say it isn't in our listings now, and offer what is.
@@ -2125,6 +2145,7 @@ Who a home suits: only what its "about" says. When it says nothing about bachelo
 They ask about one property: answer about that one; do not add another listing unless they ask for more or this one does not fit them.
 They ask for photos or details of "the flat / the kitchen" and no property was named in the chat: ask which one, do not pick one.
 Not mentioned is not "none": never "there is no deposit / no lift" when the data only does not say; say it isn't mentioned and ask_team, once, not both.
+A price below the listed one: say you pass their number to the team; never "من راسي" or other talk about what you may promise.
 Never guess why something went wrong (nobody answered, someone did not come): say sorry, and pass it on.
 Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
 Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool or a DISTANCES line gave the distance.
@@ -2150,7 +2171,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     nearbyText = found.filter(Boolean).join("\n");
     // "Something near my work in Al Azaiba", "how far is it?": every listing's distance from the places they name, worked out here.
     const spoken = (ctx.theySaid ?? []).join("\n").toLowerCase();
-    const named = areasNamed(spoken, await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas)).slice(0, 2);
+    const named = [...landmarksNamed(spoken), ...areasNamed(spoken, await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas))].slice(0, 2);
     if (named.length) {
       const all = await db.select({ code: properties.code, lat: properties.lat, lng: properties.lng, exact: properties.showExactLocation, areaId: properties.areaId, aLat: areas.lat, aLng: areas.lng })
         .from(properties).leftJoin(areas, eq(properties.areaId, areas.id)).where(and(...listed())).limit(30);
@@ -3594,9 +3615,10 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const lines = text.split("\n");
       const flat = (x: string) => LATIN(x).replace(/[,٬](?=\d{3})/g, "").toLowerCase();
       const kindW = KIND_ASK[String(l.type ?? "").toLowerCase()] ?? [];
-      const at = lines.findIndex((x) => new RegExp(`(?<![\\w-])${l.code}(?![\\w-])`, "i").test(x)
-        || (!!l.priceOMR && new RegExp(`(^|[^\\d.])${l.priceOMR}(?![\\d])`).test(flat(x)) && kindW.some((w) => flat(x).includes(w))
-          && [l.area, ...(l.areaNames ?? [])].some((a) => !!a && hasPlace(flat(x), String(a).replace(/\s*\(.*\)/, "").trim().toLowerCase()))));
+      const over = (i: number) => (i > 0 && lines[i - 1].trim() && !/\/properties\//.test(lines[i - 1]) ? `${lines[i - 1]} ${lines[i]}` : lines[i]);
+      const at = lines.findIndex((x, i) => new RegExp(`(?<![\\w-])${l.code}(?![\\w-])`, "i").test(x)
+        || (!!l.priceOMR && new RegExp(`(^|[^\\d.])${l.priceOMR}(?![\\d])`).test(flat(x)) && kindW.some((w) => flat(over(i)).includes(w))
+          && [l.area, ...(l.areaNames ?? [])].some((a) => !!a && hasPlace(flat(over(i)), String(a).replace(/\s*\(.*\)/, "").trim().toLowerCase()))));
       // (Several codes in one line, only as examples to choose from: no pile of links under it.)
       if (at < 0 || (catalog.list.filter((x) => lines[at].toUpperCase().includes(String(x.code).toUpperCase())).length > 1 && !(l.priceOMR && flat(lines[at]).includes(String(l.priceOMR))))) continue;
       lines.splice(at + 1, 0, String(l.link));

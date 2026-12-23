@@ -1606,6 +1606,15 @@ try {
       check(`two flats offered and only a time chosen: nothing is booked (${tools ? "the AI tries" : "in code"})`, !got.length && /تقصد/.test(o.text ?? ""), JSON.stringify({ t: o.text, got: got.length, g: o.guard }));
       if (got.length) await db.delete(activities).where(inArray(activities.id, got.map((w) => w.id)));
     }
+    // "The one for rent" names one of two when only one of them is to rent.
+    const p3 = await customerSays("+96890000301", "ابا اشوف عقار");
+    made.contacts.push(p3.contactId);
+    await agentReply(p3.contactId, p3.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `أي واحد تقصد؟\n1. فيلا للبيع\n${siteUrl}/ar/properties/${tag}-V1\n2. شقة للإيجار\n${siteUrl}/ar/properties/${tag}-A3` })]) });
+    const p4 = await customerSays("+96890000301", `اللي للإيجار يوم ${day} الساعة 11 الصبح`);
+    const o4 = await agentReply(p4.contactId, p4.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A3`, time: slot.time, customer_agreed: true } }] }), () => ({ text: `تم حجز معاينة الشقة ${tag}-A3 ${slot.say}` })]) });
+    const got4 = await db.select().from(activities).where(and(eq(activities.contactId, p4.contactId), eq(activities.type, "viewing")));
+    check("'the one for rent' of a villa for sale and a flat to rent is the flat: booked", got4.length === 1, JSON.stringify({ t: o4.text, got: got4.length, g: o4.guard }));
+    if (got4.length) await db.delete(activities).where(inArray(activities.id, got4.map((w) => w.id)));
   }
   {
     // 12 December: the admin wrote "Test" and the customer was told "pets are not allowed".
@@ -1767,7 +1776,7 @@ try {
     await db.update(properties).set({ descriptionAr: v1.descriptionAr, descriptionEn: v1.descriptionEn }).where(eq(properties.id, v1.id));
     check("'is the pool clean?' is never answered 'yes, it has a pool'", !/نعم/.test(pool.t) && /الفريق/.test(pool.t), JSON.stringify({ t: pool.t, g: pool.guard }));
     check("'does it have a pool?' still is", /نعم/.test(pool2.t) && /مسبح/.test(pool2.t), JSON.stringify({ t: pool2.t, g: pool2.guard }));
-    check("'كهربتها' is named 'الكهرباء' in our note", !/الكهربتها/.test(elec.t) && !/50/.test(elec.t), JSON.stringify({ t: elec.t, g: elec.guard }));
+    check("'كهربتها' is named 'الكهرباء' in our note", !/الكهربتها/.test(elec.t) && !/50/.test(elec.t.replace(/https?:\S+/g, "")), JSON.stringify({ t: elec.t, g: elec.guard }));
     // 23 December: "water and electricity on you?" got the electric cooker, "visa or school" got the card payment rules.
     const [flatA1] = await db.select().from(properties).where(eq(properties.code, `${tag}-A1`));
     await db.update(properties).set({ descriptionAr: "شقة للإيجار\n• ثلاجة ومايكروويف وطباخة كهربائية\n\nالماء والكهرباء والإنترنت غير مشمولة في الإيجار.", descriptionEn: `Flat for rent\n• Fridge and electric hob\n\nWater, electricity and internet are not included. ${"A quiet building with wide parking. ".repeat(10)}First month in advance, then 11 rent cheques plus cheque no. 12. Cheque no. 12 covers maintenance when you move out, or counts as month 13 if you stay.` }).where(eq(properties.id, flatA1.id));

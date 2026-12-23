@@ -1,9 +1,9 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
 import { fixWeekdays, omaniWords } from "@/lib/text";
-import { listingDescription } from "@/lib/wa-admin";
+import { CLOCK_RULE, listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
+import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -417,6 +417,22 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   check("the judge's choice is read, and nothing readable or too slow is no choice", (await betterReply(A, B, src, say('{"best":"A","why":"B is about cards"}'), "m"))?.best === "A"
     && (await betterReply(A, B, src, say("hmm"), "m")) === null && (await betterReply(A, B, src, () => new Promise(() => null), "m", 30)) === null);
   check("another reply is told from a small change", sameReply(A, B) < 0.6 && sameReply(A, `${A}\nhttps://x.example/en/properties/AQ-1`) > 0.9 && sameReply("السعر 200 ريال بالشهر", "السعر 200 ريال بالشهر، والشقة للعوائل") >= 0.6);
+}
+
+// A villa described without its link, then the shops under their own heading: the villa's area is not the shops'.
+{
+  const l = [{ code: "AQ-1002", area: "الخوض", areaNames: ["الخوض", "Al Khoudh"], wilayatNames: [] }, { code: "AQ-1006", area: "مدينة السلطان قابوس", areaNames: ["مدينة السلطان قابوس"], wilayatNames: [] }] as never;
+  const places = ["الخوض", "مدينة السلطان قابوس"];
+  check("another listing described above is no heading for the ones below", !crossCheck("للبيع عندنا فيلا في مدينة السلطان قابوس، السعر 220,000 ر.ع.\n\nوللإيجار:\nمحل 160 م² AQ-1002", l, places)
+    && !!crossCheck("عندنا في مدينة السلطان قابوس:\n\nمحل 160 م² AQ-1002", l, places));
+  const flat = [{ code: "AQ-1001", area: "الموالح", areaNames: ["الموالح"], wilayatNames: [], priceOMR: 200, type: "Apartment", purpose: "rent" }];
+  check("'within 300 only the flat' gives the budget, not a price", !crossCheck("ضمن 300 ر.ع ما شي غير شقة الموالح AQ-1001", flat as never, ["الموالح"]) && !crossCheck("Within 300 OMR we have only AQ-1001", flat as never, ["الموالح"])
+    && !!crossCheck("AQ-1001 الإيجار 300 ر.ع", flat as never, ["الموالح"]) && !!crossCheck("ضمن 150 ر.ع عندنا AQ-1001", flat as never, ["الموالح"]));
+  const none = (t: string) => madeUpFact(t, { ...src, tools: "", said: "بوشر الموالح", customer: "", listings: flat, placeNames: [["بوشر", "Bawshar"], ["الموالح", "Al Mawaleh"]], places: ["بوشر", "الموالح"] } as never);
+  check("'in Bawshar we have no flats' is true with a flat in Al Mawaleh; 'in Al Mawaleh we have none' is not", !none("في بوشر ما عندنا شقق حاليًا") && !!none("ما عندنا شقق حاليًا") && !!none("في الموالح ما عندنا شقق حاليًا"), [none("في بوشر ما عندنا شقق حاليًا"), none("في الموالح ما عندنا شقق حاليًا")]);
+  check("landmarks: the airport and the university, not the city of the same name", landmarksNamed("كم تبعد عن المطار").length === 1 && landmarksNamed("near sultan qaboos university").length === 1 && !landmarksNamed("فيلا مدينة السلطان قابوس").length && !landmarksNamed("شهادة جامعية").length);
+  check("a rule by the clock is told from other rules", ["لا ترد على احد بعد الساعة 10 بالليل", "don't reply to anyone after 10 pm", "لا ترد من 11 بالليل"].every(CLOCK_RULE)
+    && !["لا ترد على اسئلة العمولة", "لا تقول حبيبي", "رد على الزباين بسرعة", "don't answer questions about the owner"].some(CLOCK_RULE));
 }
 
 console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");

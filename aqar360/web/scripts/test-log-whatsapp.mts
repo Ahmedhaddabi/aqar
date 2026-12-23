@@ -10,7 +10,7 @@ import { changeLog, type LogRow } from "@/lib/change-log";
 import { createOrder } from "@/lib/plan-orders";
 import { internalPlans } from "@/lib/plans";
 import { adminMessage, type ChatResponse } from "@/lib/wa-agent";
-import { WRITES } from "@/lib/wa-admin";
+import { WRITES, wrongViewing } from "@/lib/wa-admin";
 import { handleWebhook } from "@/lib/whatsapp";
 
 let failures = 0;
@@ -90,6 +90,12 @@ try {
   const day = at(3, 10).toISOString().slice(0, 10);
   const [visit] = await db.insert(activities).values({ contactId: cust, propertyId: prop.id, type: "viewing", dueAt: at(3, 10), source: "online", body: "test" }).returning();
   await change("انقل معاينة سالم إلى الساعة 5 العصر", { name: "move_viewing", input: { viewing_id: visit.id, new_time: `${day} 17:00` } }, (r) => r.some((x) => x.lines.length === 1 && x.lines[0].from !== x.lines[0].to) && text(r, "Salim"));
+  {
+    const on = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"], d = at(3, 10).getUTCDay();
+    const no = await wrongViewing("cancel_viewing", { viewing_id: visit.id }, `الغي معاينة ${on[(d + 2) % 7]}`), yes = await wrongViewing("cancel_viewing", { viewing_id: visit.id }, `الغي معاينة ${on[d]}`);
+    const move = await wrongViewing("move_viewing", { viewing_id: visit.id }, `انقل معاينة سالم إلى ${on[(d + 2) % 7]}`), wrongMove = await wrongViewing("move_viewing", { viewing_id: visit.id }, `انقل معاينة ${on[(d + 1) % 7]} إلى ${on[(d + 2) % 7]}`);
+    check("a viewing on another day than the one named is not cancelled or moved", !!no && !yes && !move && !!wrongMove, { no, yes, move, wrongMove });
+  }
   await change("الغ معاينة سالم", { name: "cancel_viewing", input: { viewing_id: visit.id } }, (r) => text(r, "Salim"));
   await change("سكر المواعيد من 2 إلى 4", { name: "close_times", input: { from: `${day} 14:00`, to: `${day} 16:00`, note: "اجتماع" } }, (r) => text(r, "اجتماع"));
   await change("افتح الوقت اللي سكرته", { name: "reopen_times", input: { number: 1 } }, (r) => r.length === 1 && !!r[0].note);

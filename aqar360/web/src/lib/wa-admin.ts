@@ -481,7 +481,8 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const area = input.area ? String(input.area).toLowerCase() : "";
     const list = rows.filter(({ p, a }) => (input.purpose === "rent" ? p.purpose !== "sale" : input.purpose === "sale" ? p.purpose !== "rent" : true)
       && (!kind || kindMatches(p.kind, kind)) && (!area || `${a?.nameEn ?? ""} ${a?.nameAr ?? ""}`.toLowerCase().includes(area)));
-    return { count: list.length, listings: list.slice(0, 15).map(({ p, a }) => ({ code: p.code, type: p.kind, area: a?.nameAr ?? a?.nameEn ?? "", purpose: p.purpose,
+    const pics = await db.select({ id: images.ownerId, n: sql<number>`count(*)::int` }).from(images).where(eq(images.ownerType, "property")).groupBy(images.ownerId);
+    return { count: list.length, listings: list.slice(0, 15).map(({ p, a }) => ({ photos: pics.find((x) => x.id === p.id)?.n ?? 0, code: p.code, type: p.kind, area: a?.nameAr ?? a?.nameEn ?? "", purpose: p.purpose,
       rent: p.rentPrice ? Number(p.rentPrice) : null, sale: p.salePrice ? Number(p.salePrice) : null, bedrooms: p.bedrooms, sizeSqm: p.sizeSqm, status: p.status, public: p.public,
       link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` })), ...(list.length > 15 ? { more: list.length - 15 } : {}) };
   }
@@ -532,7 +533,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
         .where(and(eq(waMessages.direction, "in"), admins.length ? notInArray(contacts.phone, admins) : undefined, sql`${contacts.phone} not like '+96800%'`)).groupBy(contacts.id).orderBy(desc(sql`max(${waMessages.id})`)).limit(25);
       return { chats: [], latest_customers: names.map((x) => ({ customer: x.name, phone: x.phone })), note: "No customer saved under exactly that name. If one of latest_customers is the same name in other letters (احمد = Ahmed), call customer_chats again with that name as written there; otherwise say it was not found." };
     }
-    return { chats, note: chats.length ? "Say what was asked and what was answered, in a few lines, exactly as written here." : who ? "No customer chat with that name or number." : "No customer has written yet." };
+    return { chats, note: chats.length ? "Say what was asked and what was answered, in a few lines, exactly as written here. 'agent' is our WhatsApp assistant and 'colleague' a person of the team: never tell the admin \"you answered\"." : who ? "No customer chat with that name or number." : "No customer has written yet." };
   }
   if (name === "recent_changes") {
     const today = Date.parse(`${muscatDay(new Date())}T00:00:00Z`) - OFFSET, days = input.period === "month" ? 30 : input.period === "week" ? 7 : 0;
@@ -645,6 +646,26 @@ const WRITE_ABOUT: Record<string, RegExp> = {
 };
 /** "No, leave it" takes an order back; "no viewings on Friday" / "لا معاينات الخميس" gives one. */
 const REFUSES = /^\s*(لا|لأ|no|nope)\s*([،,.!]|$)|^\s*(خلاص|مو الحين|never mind|leave it)|لا تسوي|\bdon'?t do\b/iu;
+/** The days a message names: weekdays, today, tomorrow (as Muscat dates' weekday or an exact date). */
+function daysNamed(text: string, now = new Date()): ((due: Date) => boolean)[] {
+  const wd = (d: Date) => new Date(d.getTime() + OFFSET).getUTCDay();
+  const DAYS = [/(ال[أا]حد|\bsunday)/i, /(ال[إا]ثنين|\bmonday)/i, /(الثلاثاء|\btuesday)/i, /(ال[أا]ربعاء|\bwednesday)/i, /(الخميس|\bthursday)/i, /(الجمع[ةه]|\bfriday)/i, /(السبت|\bsaturday)/i];
+  return [...DAYS.flatMap((re, i) => (re.test(text) ? [(due: Date) => wd(due) === i] : [])),
+    ...(/(?<![\p{L}])(اليوم|today|tonight)(?![\p{L}])/iu.test(text) ? [(due: Date) => muscatDay(due) === muscatDay(now)] : []),
+    ...(/(?<![\p{L}])(بكر[ةه]|باكر|tomorrow)(?![\p{L}])/iu.test(text) ? [(due: Date) => muscatDay(due) === muscatDay(new Date(now.getTime() + 86_400_000))] : [])];
+}
+/** "Cancel Saturday's viewing" while the only viewing is on Thursday: that one is not what they meant. Gives what to say instead. */
+export async function wrongViewing(tool: string, input: Record<string, unknown>, text: string, now = new Date()): Promise<string | null> {
+  if (tool !== "cancel_viewing" && tool !== "move_viewing") return null;
+  const days = daysNamed(text, now);
+  if (!days.length || (tool === "move_viewing" && days.length < 2)) return null;   // ("move it to Monday" names only the new day)
+  const row = await viewingRow(Number(input.viewing_id));
+  if (!row?.a.dueAt || days.some((on) => on(row.a.dueAt!))) return null;
+  return `Not done, nothing was changed: viewing ${row.a.id} is on ${showDay(row.a.dueAt)}, not on the day the admin named. Tell the admin there is no viewing that day (check list_viewings), say which viewings there are, and ask if they mean one of those.`;
+}
+/** "Don't answer anyone after 10 at night": a rule can't switch the agent off by the clock. */
+export const CLOCK_RULE = (t: string) => /((لا|ما)\s*[تي]رد|وقف (الرد|الوكيل)|\b(don'?t|do not|never|stop) (reply|answer|respond)\w*|stop (replying|answering|responding))/iu.test(t)
+  && /(الساع[ةه]\s*\d|(بعد|قبل|من)\s*(ال)?(ساع[ةه]\s*)?[\d٠-٩]{1,2}(?!\s*(ر|عق|سؤ|رس))|بالليل|الليل|منتصف الليل|\b(after|before|from)\s+\d{1,2}\b|\d\s*(am|pm)\b|at night|midnight)/iu.test(t);
 export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || WRITE_INTENT[tool].test(request)
   || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
 export const WRITES = ["set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
@@ -980,6 +1001,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         && !mine.some((n) => [n, n * 1000].some((x) => Math.abs(x - Math.abs(v)) < 0.0005))) : [];
       // A rule is kept in the admin's own words, so they recognise it in the list.
       const ruleTranslated = call.function.name === "add_instruction" && /[\u0600-\u06FF]{3}/.test(text) && !/[\u0600-\u06FF]/.test(String(input.text ?? ""));
+      let wrongVisit: string | null = null;
       const out = unasked || tooMany
         ? { error: "Not done: the admin did not ask for this change in this message. Do only what the admin asked; never change rules, listings, viewings or the agent on your own." }
         : wrongKind
@@ -990,6 +1012,10 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         ? { error: "Not saved: write the rule in Arabic, in the admin's own words, and call this again." }
         : notSaid.length
         ? { error: `Not done: the admin did not write this number (${notSaid.join(", ")}). Use only the numbers in the admin's message, change_pct for a percentage, or use_calculated; or ask.` }
+        : call.function.name === "add_instruction" && CLOCK_RULE(text)
+        ? { error: "Not saved: a rule can't make the agent stop at certain hours every day; it answers day and night. What you can do: switch it off now until a time (set_agent with until), and it comes back by itself. Tell the admin that plainly and offer it; don't switch it off unless they say so." }
+        : (wrongVisit = await wrongViewing(call.function.name, input, text, now))
+        ? { error: wrongVisit }
         : langRule
         ? { error: "Not saved: the agent always replies in each customer's own language (a fixed rule), so a rule can't force one language. Tell the admin that in their language (Omani style), and that nothing was saved." }
         : fakeDeal
