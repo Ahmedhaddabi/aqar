@@ -116,9 +116,9 @@ export async function GET(request: NextRequest) {
   // ?suite=omani|arabic|english|other|break|all or ?ids=a,b: the built-in conversations, side by side.
   const group = q.get("suite"), ids = (q.get("ids") ?? "").split(",").filter(Boolean);
   // ?exam=1-8: those chats of the fixed exam (lib/wa-agent-lab-suite.ts), told in short with every fault the checks find.
-  const exam = q.get("exam")?.match(/^(\d+)-(\d+)$/);
+  const exam = q.get("exam")?.match(/^(\d+)-(\d+)$/), part = q.get("part")?.match(/^(\d+)-(\d+)$/); // (?part=1-15 of a suite)
   if (group || ids.length || exam) {
-    const list = exam ? EXAM.slice(Number(exam[1]) - 1, Math.min(Number(exam[2]), Number(exam[1]) + 15)) : LAB_SUITE.filter((x) => (ids.length ? ids.includes(x.id) : group === "all" || x.group === group));
+    const list = exam ? EXAM.slice(Number(exam[1]) - 1, Math.min(Number(exam[2]), Number(exam[1]) + 15)) : LAB_SUITE.filter((x) => (ids.length ? ids.includes(x.id) : group === "all" || x.group === group)).slice(part ? Number(part[1]) - 1 : 0, part ? Number(part[2]) : undefined);
     // (The phone on our website is ours too.)
     const site = String((await db.select().from(settings).where(eq(settings.key, "contactPhone")))[0]?.value ?? "").replace(/\D/g, "").slice(-8);
     const ourPhones = (run: { turns: { r: string }[] }) => site.length === 8 && !everyChat({ tools: [], calls: [], turns: run.turns.map((t) => ({ c: "", s: "sent", tools: [], r: t.r.replace(/(?<=\d)\s(?=\d)/g, "").replaceAll(site, "") })) }).some((f) => /phone number that is not/.test(f));

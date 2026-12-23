@@ -8,7 +8,7 @@
 // A line that fails is written again by the agent, knowing why; one that keeps failing is left out and the team is asked.
 // Off unless the setting waAgentSourced is true (or the lab asks for it).
 import type { ChatMessage, ChatRequest, ChatResponse } from "./wa-agent";
-import { MANNER_RULES } from "./wa-agent-truth";
+import { MANNER_RULES, unbackedService } from "./wa-agent-truth";
 
 export type Source = { id: string; text: string; /** what {id} becomes in the message */ value?: string; /** the listing it belongs to */ code?: string; /** what a tool wants instead of the id (a time in ISO) */ arg?: string; /** known to us, not shown to the writer */ quiet?: boolean };
 export type Line = { t: string; s: string[]; k: "fact" | "talk" | "unknown" | "done" | "team"; topic?: string; calc?: string };
@@ -274,6 +274,8 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (l.k !== "unknown" && l.k !== "team" && USUAL.test(typed) && !/[؟?]/.test(typed) && !own.some((s) => USUAL.test(s.text) || s.id === "YOU")) return "says what is usual or happens sometimes, and no source says that: it is a guess, leave it out";
   const none = l.k === "unknown" || l.k === "team" || /[؟?]/.test(typed) ? null : NO_SERVICE.exec(typed), service = none && (none[1] ?? none[2]).replace(/^[أا]/, "").slice(0, 4).toLowerCase();
   if (service && !own.some((s) => `${s.text} ${s.value ?? ""}`.toLowerCase().includes(service))) return "says we have none of it, but no source speaks of it: \"not mentioned\" is not \"no\"; make it \"unknown\" with its topic if they asked, else leave it out";
+  const claim = l.k === "unknown" || l.k === "team" ? null : unbackedService(typed, own.map((s) => `${s.text} ${s.value ?? ""}`).join("\n"), "en");
+  if (claim) return `speaks of ${claim}, and no source does, whatever an earlier message of ours said: make it "unknown" with its topic if they asked, else leave it out`;
   const size = wrongSize(typed, own);
   if (size) return `calls ${size} m² ${LAND.test(typed) ? "land, but its source says built-up" : "built-up, but its source says land"}`;
   // (Every source of the listings the line is about counts, also one it forgot to name.)

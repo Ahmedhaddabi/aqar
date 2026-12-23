@@ -262,7 +262,7 @@ export function addedToAnswer(reply: string, answer: string, question: string): 
 
 /** Services and promises the agent once made up: allowed only when our rules, tools or a colleague say them. */
 const CLAIMS: { topic: [string, string]; says: RegExp; source: RegExp }[] = [
-  { topic: ["البطاقة الشخصية", "ID documents"], says: /(البطاق[ةه] (الشخصي[ةه]|المدني[ةه])|بطاقتك|جواز (ال)?سفر|\bID card\b|\byour ID\b|passport|civil id)/i, source: /(البطاق[ةه] (الشخصي[ةه]|المدني[ةه])|بطاقتك|جواز (ال)?سفر|\bID card\b|\byour ID\b|passport)/i },
+  { topic: ["البطاقة الشخصية", "ID documents"], says: /(البطاق[ةه] (الشخصي[ةه]|المدني[ةه])|بطاقتك|بطاق[ةه] (ال)?هوي[ةه]|هويتك|جواز (ال)?سفر|\bID card\b|\byour ID\b|passport|civil id)/i, source: /(البطاق[ةه] (الشخصي[ةه]|المدني[ةه])|بطاقتك|بطاق[ةه] (ال)?هوي[ةه]|هويتك|جواز (ال)?سفر|\bID card\b|\byour ID\b|passport)/i },
   { topic: ["التمويل", "financing"], says: /((قسم|زميل\S*|موظف\S*|فريق)[^.\n]{0,15}(التمويل|القروض)|نساعدك[^.\n]{0,20}(تمويل|قرض)|(financing|mortgage|loan) (department|team|colleague|specialist)|help you (get|with)[^.\n]{0,15}(financ|mortgage|loan))/i, source: /(تمويل|قرض|قروض|financ|mortgage|loan)/i },
   { topic: ["التفاوض على السعر", "negotiating the price"], says: /((نساعدك|بنساعدك|أساعدك|اساعدك|بساعدك|نتفاوض|بنتفاوض|أتفاوض)[^.\n]{0,20}(تفاوض|السعر)|(help you|we('ll| will| can)) negotiat)/i, source: /(نساعد\S* [^.\n]{0,15}تفاوض|help \w+ negotiat)/i },
   { topic: ["الجولة الافتراضية", "virtual tours"], says: /(جول[ةه] (افتراضي[ةه]|ثلاثي[ةه])|جولات (افتراضي[ةه]|ثلاثي[ةه])|\b(3d|virtual|360) ?-?(degree )?tours?)/i, source: /(جول[ةه] (افتراضي|ثلاثي)|جولات (افتراضي|ثلاثي)|(3d|virtual|360) ?-?(degree )?tour)/i },
