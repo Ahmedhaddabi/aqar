@@ -56,7 +56,7 @@ const PLAN_AREA = new RegExp(`${PLAN_TALK.source}|(منص[ةه]|منصات|سن�
 const PLAN_VERB = /(?<![\p{L}])(?:[وف]?[يتنأا]?|بن?|ون)(غي[ّ]?ر|عد[ّ]?ل|خل|حط|نز[ّ]?ل|ارفع|رفع|زيد|زو[ّ]?د|نق[ّ]?ص|قل[ّ]?ل|خف[ّ]?ض|انشر|نشر|ينشر|تنشر|اعرض|(?<=[يت])عرض|يظهر|تظهر|اظهر|أظهر|بي[ّ]?ن|اخف|أخف|خف[يِ]|شيل|احذف|امسح|ضيف|أضف|اضف|بد[ّ]?ل|سم[ّ]?|رج[ّ]?ع|تراجع|الغ|ألغ|شغ[ّ]?ل|وق[ّ]?ف|أوقف|اوقف|انقل|ابدأ|ابدا|ابدي|كن?سل|سو[ّ]?(?!ي?ق)|اعتمد|استخدم|صار|يصير|\b(change|set|make|update|raise|lower|increase|decrease|publish|unpublish|show|hide|add|remove|delete|rename|call|undo|revert|cancel|start|stop|move|use|put)\b)/iu;
 /** "سعر الأساسية 300": a bare statement with the new number is a change; a question never is. */
 const STATES = /(سعر|السعر|price|رسوم|نسب[ةه]|دولار|dollar|rate|fee|cost)[^\n]*[\d٠-٩]/i;
-const QUESTION = /([؟?]|(?<![\p{L}])(كم|بكم|ايش|شو|ويش|هل|متى)(?![\p{L}])|\b(what|how much|which|when)\b)/iu;
+const QUESTION = /([؟?]|(?<![\p{L}])[وف]?(كم|بكم|ايش|شو|ويش|هل|متى)(?![\p{L}])|\b(what|how much|which|when)\b)/iu;
 const YES = /^\s*(اي|إي|ايه|إيه|ايوه|أيوه|نعم|اوكي|أوكي|تمام|يلا|اوك|زين|ok|okay|yes|yep|sure|go ahead|publish)(?![\p{L}])/iu;
 const UNDO = /(تراجع|رج[ّ]?ع|الغ|ألغ|ارجع|undo|revert|back|cancel)/i;
 /** Did the admin's own message ask for a package change? A short "yes" or "make it 330" counts after a message about packages. */

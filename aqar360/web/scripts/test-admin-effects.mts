@@ -9,7 +9,7 @@ import { marketingPlans, planChanges, planPrices, properties, settings } from "@
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { publicPlans } from "@/lib/plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { adminAssistant, minutesSaid, runAdminTool, wholeRequest } from "@/lib/wa-admin";
+import { adminAssistant, minutesSaid, runAdminTool, wholeRequest, writeAsked } from "@/lib/wa-admin";
 import { botSettings, catalogFor, runTool, systemPrompt } from "@/lib/wa-agent";
 
 let failures = 0;
@@ -113,6 +113,8 @@ try {
   check("details we asked for belong to the order", wholeRequest("شقة في العذيبة غرفتين ايجار 350 مفروشة", [{ role: "user", content: "ابا اضيف عقار جديد" }, { role: "assistant", content: "حياك، جاهز. أرسل لي الصور مع التفاصيل: نوع العقار، السعر، المنطقة." }]).includes("اضيف عقار")
     && wholeRequest("كم طلب عندنا", [{ role: "user", content: "ابا اضيف عقار جديد" }, { role: "assistant", content: "أرسل لي التفاصيل" }]) === "كم طلب عندنا");
   await admin("set_agent", { on: true });
+  const open = await admin("list_closed_times", {}) as { normal_hours?: string; open_days?: string[] };
+  check("'what are the viewing hours?' has hours and days, and is no order", /\d+:00–\d+:00/.test(open.normal_hours ?? "") && !!open.open_days?.length && !writeAsked("set_viewing_hours", "وشو اوقات المعاينات الحين") && writeAsked("set_viewing_hours", "خلي المعاينات من 10 الى 6"), open);
   check("agent on again", (await botSettings()).enabled === true);
 
   await admin("set_plan_price", { plan: "basic", purpose: "rent", days: "30", total: 291, publish: true });

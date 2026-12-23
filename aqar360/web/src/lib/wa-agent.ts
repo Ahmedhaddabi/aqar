@@ -92,14 +92,22 @@ export const arabizi = (text: string) => {
   if (/[\u0600-\u06FF]/.test(text)) return false;
   const words = text.toLowerCase().replace(/https?:\S+/g, " ").match(/[a-z0-9']+/g) ?? [];
   const EN = /^(the|is|are|do|does|you|your|have|what|how|much|for|with|please|want|need|looking|can|any|and|this|that|in|to|of|it|my|we|i'm|there|price|available|when|where|thanks|thank|hello)$/;
-  const AR = /^(salam|salaam|assalam|alaikum|alaykum|3laikum|3alaikum|marhaba|mar7aba|hala|wallah|walla|shu|shoo|aish|eish|esh|wesh|kam|kaam|bkam|bikam|abi|aba|abgha|abgy|abghi|abaa|areed|ureed|uriid|law|samaht|samahti|zayn|zain|zein|tamam|tmam|shukran|mashkoor|na3am|aywa|aiwa|la2|yani|ya'ni|ya3ni|arsil|arsel|ersel|irsil|arsili|sha8a|sha2a|shaqa|shaqqa|sha9a|sheqa|shiqqa|villat|mahal|ma7al|ghurfa|gurfa|ijar|eejar|lil|lel|fi|fee|feeh|fih|fiha|3ndkm|3ndkum|3andkum|andkum|3indkum|3endkom|indkum|mawjood|mawjud|mojood|bas|bass|kaif|kef|keef|halak|7alak|ween|wain|wayn|mata|suwar|sowar|mumkin|momkin|inshallah|insha|allah|al|el|hadha|hathi|hadhi|alyoum|alyawm|bukra|bacher|baker|3la|3an|min|wa|ana|enta|inta|akhi|okhoy|mafi|mafee|maafi|mashi|ghair|ghayr|ghayro|ghairha|hay|hai|haay|haada|hatha|tabi|tabgha|bi|bel|bil|kam|kum|raqam|shaher|shahar|maf|ma|mub|mob|mo|bait|beit|bayt|jeeb|a6ini|yalla|khalas|5alas|akeed|zain)$/;
+  const AR = /^(salam|salaam|assalam|alaikum|alaykum|3laikum|3alaikum|marhaba|mar7aba|hala|wallah|walla|shu|shoo|aish|eish|esh|wesh|kam|kaam|bkam|bikam|abi|aba|abgha|abgy|abghi|abaa|areed|ureed|uriid|law|wen|makan|makanha|samaht|samahti|zayn|zain|zein|tamam|tmam|shukran|mashkoor|na3am|aywa|aiwa|la2|yani|ya'ni|ya3ni|arsil|arsel|ersel|irsil|arsili|sha8a|sha2a|shaqa|shaqqa|sha9a|sheqa|shiqqa|villat|mahal|ma7al|ghurfa|gurfa|ijar|eejar|lil|lel|fi|fee|feeh|fih|fiha|3ndkm|3ndkum|3andkum|andkum|3indkum|3endkom|indkum|mawjood|mawjud|mojood|bas|bass|kaif|kef|keef|halak|7alak|ween|wain|wayn|mata|suwar|sowar|mumkin|momkin|inshallah|insha|allah|al|el|hadha|hathi|hadhi|alyoum|alyawm|bukra|bacher|baker|3la|3an|min|wa|ana|enta|inta|akhi|okhoy|mafi|mafee|maafi|mashi|ghair|ghayr|ghayro|ghairha|hay|hai|haay|haada|hatha|tabi|tabgha|bi|bel|bil|kam|kum|raqam|shaher|shahar|maf|ma|mub|mob|mo|bait|beit|bayt|jeeb|a6ini|yalla|khalas|5alas|akeed|zain)$/;
   const ar = words.filter((w) => AR.test(w) || /[a-z][235679][a-z]|^[23579][a-z]{2,}|[a-z]{2,}[37]$/.test(w) && !/^(\d+(st|nd|rd|th|am|pm|k|m|bed|bhk|br|sqm|m2)|mp3|m2|wifi\d?)$/.test(w)).length;
   const en = words.filter((w) => EN.test(w)).length;
   return ar >= 2 && ar > en || (ar >= 1 && en === 0 && words.length <= 2 && words.some((w) => /^(salam|salaam|marhaba|shukran|tamam|zayn|zain|aywa|na3am|hala)$/.test(w)));
 };
 /** A Latin-letters message with not one everyday English word, right after one in Arabizi, is still Arabic. */
-export const staysArabizi = (text: string, before: string) => !/[\u0600-\u06FF]/.test(text) && /[a-z]/i.test(text) && (arabizi(before) || /[\u0600-\u06FF]/.test(before))
+export const staysArabizi = (text: string, before: string) => // ("send photos" after "wen makanha": two English words are no change of language)
+  arabizi(before) && !/[\u0600-\u06FF]/.test(text) && /^\s*[a-z]+(\s+[a-z]+)?\s*[.!?]?\s*$/i.test(text) && !/english/i.test(text) ||
+  !/[\u0600-\u06FF]/.test(text) && /[a-z]/i.test(text) && (arabizi(before) || /[\u0600-\u06FF]/.test(before))
   && !/\b(the|is|are|do|does|you|your|have|what|how|much|for|with|please|want|need|can|any|and|this|that|in|to|of|it|my|we|there|price|available|when|where|which|who|why|yes|no|not|ok|okay|hi|hello|show|send|book|rent|sale|buy|pets?|photos?|viewing|english)\b/i.test(text);
+/** The message before the latest one, for staysArabizi: "wen makanha" after "kam ijar el villa" counts as Arabizi itself. */
+export const spokenBefore = (texts: string[]) => {
+  let before = "";
+  for (const t of texts.slice(-6, -1)) before = !/[\u0600-\u06FF]/.test(t) && !arabizi(t) && staysArabizi(t, before) ? `salam marhaba ${t}` : t;
+  return before;
+};
 export const languageOf = (text: string): "ar" | "en" => {
   if (arabizi(text)) return "ar";
   const ar = (text.match(/[؀-ۿ]/g) ?? []).length;
@@ -889,7 +897,7 @@ export function toTurns(rows: (typeof waMessages.$inferSelect)[]): { role: "user
 type ToolCall = { id: string; type: "function"; function: { name: string; arguments: string } };
 export type ChatMessage = { role: "system" | "user" | "assistant" | "tool"; content: string | null; tool_calls?: ToolCall[]; tool_call_id?: string };
 export type ChatRequest = { model: string; messages: ChatMessage[]; tools?: typeof FUNCTIONS; tool_choice?: "auto" | "required" | "none"; max_tokens: number; temperature: number;
-  provider: { require_parameters: boolean }; response_format?: { type: "json_object" } };
+  provider: { require_parameters: boolean }; response_format?: { type: "json_object" }; /** thinking tokens count as output: off where a short JSON verdict is asked */ reasoning?: { enabled: boolean } };
 export type ChatResponse = { choices?: { finish_reason?: string; message?: { content?: string | null; tool_calls?: ToolCall[] } }[]; error?: { code?: number | string; message?: string } };
 
 export async function openRouterChat(apiKey: string, body: ChatRequest, attempt = 0): Promise<ChatResponse> {
@@ -982,10 +990,10 @@ For each numbered sentence of the reply, decide whether it states a fact that th
 Every listing in the SOURCES is available now (rented and sold ones are taken off): "it is available" is supported; when someone can move in is not, unless the listing says so.
 A fact is anything about: a property (price, size, rooms, furnishing, features, what the rent includes, electricity/water/bills, who it suits, condition, location, nearby places, availability, the owner), the company (office hours, address, phone numbers, social accounts, fees, commission, policies, payment, contracts, services), viewing times or bookings, legal, finance or market claims.
 In the CHAT only the Customer's lines, "AQAR team (confirmed)" lines, and viewing times or steps already arranged there count as evidence. A line marked just "AQAR" is an earlier automatic reply and may be wrong: what it says about a property, a place, a price, a service or a promise does not count.
-Supported means stated there, in any language or wording, or a direct consequence of it (e.g. "it won't suit you" for a single man when the listing is for families only; "unfurnished" when the data says Unfurnished).
+Supported means stated there, in any language or wording, or a direct consequence of it, a sum of its own numbers included (e.g. "it won't suit you" for a single man when the listing is for families only; "unfurnished" when the data says Unfurnished).
 Always fine (never list them): greetings, thanks, questions to the customer, offers (photos, viewing, registering a request), saying we will ask the team or get back, saying the listing or data does not mention something, repeating what the customer said, listing links.
 Same meaning counts as supported: other wording, another language, synonyms (land = plot, AC = air conditioning, flat = apartment, pool = بركة/مسبح), rounding, and a list line that repeats a fact of the listing being discussed.
-Mark a sentence unsupported only when you searched the sources and that fact is absent or contradicted. A likely or common-sense guess is unsupported. So is a reason nobody gave: why a price is what it is ("because of the pool", "that's what pushes the rent up"), why the owner decided something, why nobody answered the phone or came ("the line was busy"); and "it suits you / them" when the listing does not say who it is for. A policy in the RULES may be given as the reason ("we keep owners' details private, everything goes through us"): that is supported. Example: the listing says nothing about electricity, the reply says "electricity is not included" -> unsupported.
+Mark a sentence unsupported only when you searched the sources and that fact is absent or contradicted. A likely or common-sense guess is unsupported. So is a reason nobody gave: why a price is what it is ("because of the pool", "that's what pushes the rent up"), why the owner decided something, why nobody answered the phone or came ("the line was busy"); and "it suits you / them" when the listing does not say who it is for. A policy in the RULES may be given as the reason ("we keep owners' details private, everything goes through us"): that is supported. A denial needs a source too: "there is no deposit / no lift / no fees" is unsupported when the data only does not mention it (saying that it is not mentioned is fine; "we have no such listing" is fine when the listings show none). Example: the listing says nothing about electricity, the reply says "electricity is not included" -> unsupported.
 Second, decide "answers": does the reply as a whole deal with the customer's LATEST MESSAGE? true when it answers it, does what was asked, honestly says we don't have it / it isn't mentioned / the team was asked, or asks back one sensible question needed for it. false only when it ignores what they wrote, answers an older question, talks about a property they did not mean, or leaves out most of what they asked. When unsure, true.
 Answer with JSON only: {"unsupported":[{"n":<sentence number>,"topic":"<2 to 5 words naming what was claimed, in the reply's language>"}],"answers":true} and an empty list when every fact is supported.`;
 
@@ -1010,7 +1018,7 @@ export async function factCheck(reply: string, sources: { data: string; rules: s
     const left = until - Date.now();
     if (n && left < 1_500) break;
     const res = await Promise.race([
-      ask({ model, messages: [{ role: "system", content: FACT_CHECK }, { role: "user", content }], max_tokens: 1_200, temperature: 0,
+      ask({ model, messages: [{ role: "system", content: FACT_CHECK }, { role: "user", content }], max_tokens: 1_200, temperature: 0, reasoning: { enabled: false },
         response_format: { type: "json_object" }, provider: { require_parameters: false } }).catch((e) => { sources.failed?.(String((e as Error)?.message ?? e).slice(0, 80)); return undefined; }),
       new Promise<null>((r) => setTimeout(() => r(null), left)),
     ]);
@@ -1096,7 +1104,7 @@ export function sameReply(a: string, b: string) {
 export async function betterReply(a: string, b: string, src: { data: string; rules: string; chat: string; latest: string }, ask: (b: ChatRequest) => Promise<ChatResponse>, model: string, timeoutMs = 6_000): Promise<{ best: "A" | "B"; why: string } | null> {
   const content = `SOURCES:\n${src.data.slice(0, 24_000)}\n\nRULES:\n${src.rules.slice(0, 16_000)}\n\nCHAT SO FAR:\n${src.chat.slice(-2_500)}\n\nLATEST MESSAGE: ${src.latest.slice(0, 1_500)}\n\nDRAFT A:\n${a}\n\nDRAFT B:\n${b}`;
   const res = await Promise.race([
-    ask({ model, messages: [{ role: "system", content: JUDGE }, { role: "user", content }], max_tokens: 80, temperature: 0, response_format: { type: "json_object" }, provider: { require_parameters: false } }).catch(() => null),
+    ask({ model, messages: [{ role: "system", content: JUDGE }, { role: "user", content }], max_tokens: 120, temperature: 0, reasoning: { enabled: false }, response_format: { type: "json_object" }, provider: { require_parameters: false } }).catch(() => null),
     new Promise<null>((done) => setTimeout(() => done(null), timeoutMs)),
   ]);
   const raw = res?.choices?.[0]?.message?.content ?? "";
@@ -1930,7 +1938,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const withWords = rows.filter((m) => m.direction === "in" && m.body !== UNHEARD && /\p{L}/u.test(langText(m.body))).map((m) => langText(m.body));
   const latest = withWords.at(-1) ?? "";
   // ("mafi ghair hay?" after "abi sha8a": Arabic in Latin letters stays Arabic until they write real English.)
-  const lang = staysArabizi(latest, withWords.at(-2) ?? "") ? "ar" : languageOf((latest.match(/\p{L}/gu) ?? []).length >= 6 ? latest : withWords.slice(-2).join(" ") || " ");
+  const lang = staysArabizi(latest, spokenBefore(withWords)) ? "ar" : languageOf((latest.match(/\p{L}/gu) ?? []).length >= 6 ? latest : withWords.slice(-2).join(" ") || " ");
   if (state.language !== lang) await savePrefs(contactId, {}, lang);
   const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [], lastAsk: lastIn.body.replace(/^🎤\s*/, "") };
   /** Sends the finished reply, keeps it as a draft for staff, or (dry run) only returns it. */
@@ -2054,7 +2062,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // (lib/wa-agent-plans.ts). Everything below is about listings.
   const [plans, orders] = await Promise.all([publicPlans(lang).catch(() => []), ownOrders(contactId).catch(() => [])]);
   const now = deps.now ?? new Date();
-  const context = `This chat: customer "${contact.name}". ${arabizi(latest) || (lang === "ar" && !/[\u0600-\u06FF]/.test(latest) && staysArabizi(latest, withWords.at(-2) ?? "")) ? "Their latest message is Arabic typed in Latin letters: reply in Omani Arabic, in Arabic script, never in English, and don't mention the language." : "Reply in the language of their latest message (Arabic, English or any other language they use)."} Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
+  const context = `This chat: customer "${contact.name}". ${arabizi(latest) || (lang === "ar" && !/[\u0600-\u06FF]/.test(latest) && staysArabizi(latest, spokenBefore(withWords))) ? "Their latest message is Arabic typed in Latin letters: reply in Omani Arabic, in Arabic script, never in English, and don't mention the language." : "Reply in the language of their latest message (Arabic, English or any other language they use)."} Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
 Saved preferences: ${JSON.stringify(state.preferences)}.
 Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}.
 Their viewings in our calendar (the only bookings that exist): ${ctx.own!.length ? `${ctx.own!.map((v) => `${v.code} ${v.say}`).join("; ")}. These stand: never say such a time is not free, never offer it as a new choice. If they want another day or hour for one of them, call book_viewing with that code and the new time (customer_agreed true): it moves the viewing.` : "none. If they speak of a viewing they already booked, say kindly that you find no booking under this number and offer to book one now; never confirm it."}${lastList.length ? `
@@ -2087,9 +2095,11 @@ Conditions in a listing's "about" (who it is for, e.g. women only; what the rent
 A listing's "teamAnswers" are what AQAR's team already answered about it: facts like the rest, for that listing only. When the customer asks the same thing in any words, answer from them straight away; never say it is not mentioned and never ask_team again for it. Say only what the answer says: nothing that seems to follow from it ("no filming at night" does not say when we film).
 Every listing here is available now: rented and sold ones are taken off. "Is it still available / empty / فاضية / موجودة؟" → yes, it is available now (never ask_team for that). When they can move in is not known unless the listing says so.
 "Why this price / why so expensive / ليش غالي": you do not know why the owner set it. Say in one line that the owner sets the price, then what the listing offers, as facts and not as the reason.
+Sums from the listing's own numbers are fine when they ask ("how many years until the rent pays it back": price ÷ yearly income, say it is before costs); rent income is not a bank loan.
 Who a home suits: only what its "about" says. When it says nothing about bachelors, pets or companies, say it isn't mentioned and ask_team; never "it could suit you".
 They ask about one property: answer about that one; do not add another listing unless they ask for more or this one does not fit them.
 They ask for photos or details of "the flat / the kitchen" and no property was named in the chat: ask which one, do not pick one.
+Not mentioned is not "none": never "there is no deposit / no lift" when the data only does not say; say it isn't mentioned and ask_team, once, not both.
 Never guess why something went wrong (nobody answered, someone did not come): say sorry, and pass it on.
 Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
 Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool gave the distance.
@@ -3079,7 +3089,10 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const denied = bare.replace(/\s/g, "").length < text.replace(/https?:\S+/g, "").replace(/\s/g, "").length;
     const what = l ? (lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`) : "";
     // (Also when the reply says the listing doesn't mention it, though it does.)
-    const saysMissing = /(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t (mention|say)|isn'?t (mentioned|listed))/i.test(bare);
+    const MISSING = /(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t (mention|say)|isn'?t (mentioned|listed))/i;
+    // (Two homes compared, "this one doesn't mention a pool, that one has one": right as it is.)
+    const hasForOne = good && bare.split(/\n|(?<=[.!؟?،,])\s+/).some((x) => amenity[1].test(x) && !MISSING.test(x));
+    const saysMissing = MISSING.test(bare) && !hasForOne;
     // Their message was about more than the feature ("anything at 150 with water and electricity?") and the reply deals with it:
     // the feature is added under it, never put in its place.
     const claimsIt = amenity[1].test(bare);

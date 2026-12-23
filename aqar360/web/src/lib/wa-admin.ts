@@ -83,7 +83,7 @@ const TOOLS: Tool[] = [
     parameters: obj({ viewing_id: { type: "integer" }, tell_customer: { type: "boolean" } }, ["viewing_id"]) },
   { name: "close_times", description: "Stop anyone booking viewings between two times (Muscat, 'YYYY-MM-DD HH:MM'). Existing viewings in that time are listed, not cancelled.",
     parameters: obj({ from: { type: "string" }, to: { type: "string" }, note: { type: "string" } }, ["from", "to"]) },
-  { name: "list_closed_times", description: "Times closed for booking, numbered.", parameters: obj({}) },
+  { name: "list_closed_times", description: "The normal viewing hours and days, and the times closed for booking, numbered.", parameters: obj({}) },
   { name: "reopen_times", description: "Reopen one closed time by its number from list_closed_times.", parameters: obj({ number: { type: "integer" } }, ["number"]) },
   { name: "set_viewing_hours", description: "Normal viewing hours: start and end hour (0-24) and the days (0 Sunday … 6 Saturday). Give only what changes.",
     parameters: obj({ start: { type: "integer" }, end: { type: "integer" }, days: { type: "array", items: { type: "integer" } } }) },
@@ -334,7 +334,10 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const [row] = await db.select().from(settings).where(eq(settings.key, BLOCKS_KEY));
     const blocks = activeBlocks(row?.value);
     const listed = () => blocks.map((b, i) => `${i + 1}. ${show(new Date(b.from))} → ${show(new Date(b.to))}${b.note ? ` (${b.note})` : ""}`);
-    if (name === "list_closed_times") return { closed: listed() };
+    if (name === "list_closed_times") {
+      const r = await viewingRules();
+      return { normal_hours: `${r.start}:00–${r.end}:00 (Muscat, 24-hour clock)`, open_days: r.days.map((d) => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d]), closed: listed() };
+    }
     if (name === "reopen_times") {
       const i = Number(input.number) - 1;
       if (!(i >= 0 && i < blocks.length)) return { error: `no closed time ${input.number}`, closed: listed() };
@@ -639,7 +642,7 @@ const REFUSES = /^\s*(لا|لأ|no|nope)\s*([،,.!]|$)|^\s*(خلاص|مو الح
 export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || WRITE_INTENT[tool].test(request)
   || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
 export const WRITES = ["set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
-const ASKS = /([؟?]|(?<![\p{L}])(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
+const ASKS = /([؟?]|(?<![\p{L}])[وف]?(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
 const NO = /^\s*(لا|لأ|خلاص|مو الحين|no|nope|never mind|leave it)(?![\p{L}])/iu;
 const NEW_ASK = /^\s*(ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|اعرض|وريني|ارسل|أرسل|عطني|أعطني|اعطني|i want|i need|show|send|give|list)(?![\p{L}])/iu;
 /**

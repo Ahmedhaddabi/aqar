@@ -3,7 +3,7 @@ import { fixWeekdays, omaniWords } from "@/lib/text";
 import { listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
+import { audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -396,6 +396,7 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   check("hours under one day are times of that day", hours.length === 3 && hours[1] === "الخميس 3:00 م" && timesIn("السبت عندنا ١٢:٠٠ م، ١:٠٠ م").length === 2 && timesIn("- الخميس ٢٤ ديسمبر، ٩:٠٠ ص\n- السبت ٢٦ ديسمبر، ١٠:٠٠ ص")[1] === "السبت 26 ديسمبر، 10:00 ص", hours.join("|"));
   check("Arabizi stays Arabic without English words", staysArabizi("mafi ghair hay?", "abi sha8a fi alkhoudh") && !staysArabizi("do you have photos", "abi sha8a fi alkhoudh") && !staysArabizi("mafi ghair hay?", "I want a flat"));
   check("... also after a message in Arabic letters, not when it is English", staysArabizi("feha mawaqef?", "السلام عليكم") && !staysArabizi("is it available", "السلام عليكم"));
+  check("two English words after Arabizi do not change the language", staysArabizi("send photos", spokenBefore(["kam ijar el villa", "feha mawaqef", "send photos"])) && !staysArabizi("send photos", spokenBefore(["kam ijar el villa", "what is the price", "send photos"])) && !staysArabizi("send photos", "where is the villa") && !staysArabizi("english please", "wen makanha el villa"));
   check("a check cut off in the middle keeps its whole entries", readVerdict('{"unsupported":[{"n":2,"topic":"reason for price"},{"n":3,"top')?.unsupported.length === 1
     && readVerdict('{"unsupported":[],"answers":true}')?.unsupported.length === 0 && readVerdict('{"unsupported":[') === null && readVerdict("sorry") === null);
 
