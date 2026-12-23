@@ -3,7 +3,7 @@ import { askedNotChecked, fixWeekdays, masculine, omaniWords } from "@/lib/text"
 import { CLOCK_RULE, ONE_LISTING, listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { asksIfBot, cancelsViewing, KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
+import { meantOf, asksIfBot, cancelsViewing, KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -53,6 +53,16 @@ check("'Sunday 5 المغرب' is 17:00", eve.fits(at("2026-12-27T17:00")) && !e
 check("'change the time to 5' is five o'clock; a date or a number of rooms is not", ["غير الوقت الى 5", "ممكن تغير الموعد الى ٥ بدل ٤", "change the time to 5", "can you move it to 5 please"].every((t) => viewingWish(t).hr === 17)
   && ["move it to 28 December", "غير الموعد الى 5 يناير", "change it to 3 bedrooms", "ابا اغير الموعد"].every((t) => viewingWish(t).hr < 0), ["غير الوقت الى 5", "ممكن تغير الموعد الى ٥ بدل ٤", "change the time to 5", "can you move it to 5 please", "move it to 28 December", "غير الموعد الى 5 يناير", "change it to 3 bedrooms"].map((t) => viewingWish(t).hr));
 // 23 December: "can I see the flat and the room on the same day" was answered "nothing is free today".
+// 23 December: two villas shown, number 2 spoken of, "and the second?" was taken for number 2 again (and took over a minute).
+check("'the second' after speaking of number 2 is the other of two; else as numbered", meantOf(["A", "B"], 1, ["B"]) === "A" && meantOf(["A", "B"], 1, ["A"]) === "B" && meantOf(["A", "B"], 1, ["A", "B"]) === "B" && meantOf(["A", "B"], 0, ["A"]) === "A"
+  && meantOf(["A", "B", "C"], 1, ["B"]) === undefined && meantOf(["A", "B", "C"], 1, ["A"]) === "B" && meantOf([], 1, []) === undefined);
+{ const src = { tools: "suits a coffee shop, restaurant or salon", said: "", customer: "can I open a gym?", rules: "" } as never;
+  check("'a gym isn't mentioned' stands, 'it has a gym' does not", !madeUpFact("The listing says it suits a coffee shop — a gym isn't mentioned.", src) && !madeUpFact("The listing doesn't mention a gym.", src) && !!madeUpFact("It has a gym.", src), [madeUpFact("The listing says it suits a coffee shop — a gym isn't mentioned.", src), madeUpFact("The listing doesn't mention a gym.", src)]);
+  const real = globalThis.fetch, bodies: { reasoning?: { enabled: boolean } }[] = [];
+  globalThis.fetch = (async (_u: unknown, init: RequestInit) => { bodies.push(JSON.parse(String(init.body))); if (bodies.length === 1) throw new DOMException("The operation was aborted due to timeout", "TimeoutError"); return new Response(JSON.stringify({ choices: [{ finish_reason: "stop", message: { content: "ok" } }] }), { status: 200 }); }) as never;
+  const late = await openRouterChat("k", { model: "m", messages: [], max_tokens: 2500, temperature: 0, provider: { require_parameters: true } }).catch((e) => String(e));
+  globalThis.fetch = real;
+  check("no answer in half a minute: asked once more without the thinking", typeof late !== "string" && late.choices?.[0]?.message?.content === "ok" && bodies.length === 2 && bodies[1].reasoning?.enabled === false, { late, bodies }); }
 check("'the same day' is not today", viewingWish("ممكن اشوف الشقة والغرفة بنفس اليوم").rel === -1 && viewingWish("can I see both on the same day").rel === -1 && viewingWish("اليوم الثاني يناسبني").rel === -1 && viewingWish("ابا اشوفها اليوم").rel === 0 && viewingWish("today please").rel === 0);
 check("نجوف is said نشوف, تجويف and الجوف stay", omaniWords("ونجوف لك حل") === "ونشوف لك حل" && omaniWords("في الجوف تجويف") === "في الجوف تجويف", omaniWords("ونجوف لك حل"));
 check("'are you a bot?' is that question; 'are you open?' and 'is this real estate?' are not", ["are you a bot?", "am I talking to a real person", "يعني أنت شخص ولا ويش وضعك ؟", "انت روبوت؟"].every(asksIfBot)

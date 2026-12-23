@@ -9,7 +9,7 @@ import { marketingPlans, planChanges, planPrices, properties, settings } from "@
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { publicPlans } from "@/lib/plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { fromLater, answersNothingNamed, offerTaken, announcesDeal, stopsTooEarly, adminAssistant, minutesSaid, runAdminTool, wholeRequest, writeAsked } from "@/lib/wa-admin";
+import { doneText, offersIn, fromLater, answersNothingNamed, offerTaken, announcesDeal, stopsTooEarly, adminAssistant, minutesSaid, runAdminTool, wholeRequest, writeAsked } from "@/lib/wa-admin";
 import { botSettings, catalogFor, runTool, systemPrompt } from "@/lib/wa-agent";
 
 let failures = 0;
@@ -149,6 +149,8 @@ try {
   check("a question answered from the chats is no failed change", /Ahmed asked today/.test(String(didAny?.reply)), didAny?.reply);
   const enOnly = await said([{ tool: "show_instructions", input: {} }], "خلي الوكيل يرد بالانجليزي بس");
   check("one language for everybody: said plainly that it can't be", /بلغته/.test(String(enOnly?.reply)) && !/AQ-/.test(String(enOnly?.reply)), enOnly?.reply);
+  check("our offer of two things counts as two", offersIn(OFFER.split("\n").at(-1)!) === 2 && offersIn("Shall I close Thursday and save it for the agent?") === 2 && offersIn("تبا أسكر الخميس؟") === 1, offersIn(OFFER));
+  check("nothing but 'done' tells what was done", /تسكرت/.test(doneText([{ name: "close_times", input: {} }], "ar")));
   check("details we asked for belong to the order", wholeRequest("شقة في العذيبة غرفتين ايجار 350 مفروشة", [{ role: "user", content: "ابا اضيف عقار جديد" }, { role: "assistant", content: "حياك، جاهز. أرسل لي الصور مع التفاصيل: نوع العقار، السعر، المنطقة." }]).includes("اضيف عقار")
     && wholeRequest("كم طلب عندنا", [{ role: "user", content: "ابا اضيف عقار جديد" }, { role: "assistant", content: "أرسل لي التفاصيل" }]) === "كم طلب عندنا");
   await admin("set_agent", { on: true });

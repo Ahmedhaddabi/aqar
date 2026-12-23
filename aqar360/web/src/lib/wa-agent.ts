@@ -422,6 +422,17 @@ const FAR_KM = 100;
 const MOVES = /(غي[ّ]?ر|بد[ّ]?ل|[اأ]ج[ّ]?ل|قد[ّ]?م|انقل|حو[ّ]?ل|خل[ّ]?[يو]?(ه|ها)|\b(change|move|reschedul|postpone|make it|instead|shift)\w*)/iu;
 /** Today: not "بنفس اليوم" (both on one day) nor "اليوم الثاني" (the day after). */
 const TODAY = /(?<!نفس\s)(?<!same\s)(اليوم(?!\s*(الثاني|التالي|اللي))|today)/i;
+/** The listings our latest reply linked. */
+const lastOurCodes = (turns: { role: string; content?: unknown }[]) => [...String([...turns].reverse().find((t) => t.role === "assistant")?.content ?? "").matchAll(/\/properties\/([A-Za-z0-9-]+)/g)].map((m) => m[1].toUpperCase());
+/**
+ * "And the second one?" after we spoke of number 2 alone: of two it is the other one; of three or more it is not clear, so the
+ * number is not forced on the reply.
+ */
+export const meantOf = (list: string[], at: number, justNow: string[]): string | undefined => {
+  const it = list[at];
+  if (!it || justNow.length !== 1 || justNow[0] !== it || at === 0) return it;
+  return list.length === 2 ? list[0] : undefined;
+};
 /** "Are you a bot?", "أنت شخص ولا؟": the question whether a person answers them. */
 export const asksIfBot = (ask: string) => /(?<![\p{L}])([أإا]نت|انتو|[أإا]نتم|معي|معاي|وياي|[أا]كلم|يكلمني)\s*(الحين\s*)?(شخص|انسان|إنسان|بشر|روبوت|بوت|آلي|الي|ذكاء|حقيقي)(?![\p{L}])|\b(are you|is this|am i (talking|speaking|chatting) (to|with)) (a |an )?(real |live |actual )?(human|person|bot|chat ?bot|robot|ai|machine|automated|real)\b/iu.test(ask);
 const SAYS_BOT = /(مساعد|رد|نظام)\s*[^\n]{0,12}(آلي|الي|ذكي)|روبوت|بوت|ذكاء (ا|إ)صطناعي|(مو|لست|ما ?ني|مش|مب)\s*(شخص|انسان|إنسان|بشر)|\b(automated|bot|robot|ai|virtual|not a (real )?(person|human))\b/iu;
@@ -1004,12 +1015,15 @@ export async function openRouterChat(apiKey: string, body: ChatRequest, attempt 
   try {
     const res = await openRouterOnce(apiKey, body);
     // Cut off in the middle ("ما عنده سؤال منتظر، فما"): the model's thinking used up the room. Asked once more with enough of it.
-    return res.choices?.[0]?.finish_reason === "length" && body.max_tokens < 6000 ? await openRouterOnce(apiKey, { ...body, max_tokens: 6000 }).catch(() => res) : res;
+    // (Without the thinking this time: a second round of it took the customer over a minute.)
+    return res.choices?.[0]?.finish_reason === "length" && body.max_tokens < 6000 ? await openRouterOnce(apiKey, { ...body, max_tokens: 6000, reasoning: { enabled: false } }).catch(() => res) : res;
   } catch (e) {
     // A busy provider (429), a gateway hiccup (502/503/504) or a dropped connection: the same model again, shortly,
     // up to twice, so a customer is not left without a reply because of one bad second at the provider.
     const msg = String((e as Error)?.message ?? e);
-    const transient = /^ai_(429|502|503|504|408)\b/.test(msg) || /(fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|network)/i.test(msg);
+    const transient = /^ai_(429|502|503|504|408)\b/.test(msg) || /(fetch failed|ECONNRESET|ETIMEDOUT|socket hang up|network)/i.test(msg), slow = /(timeout|aborted)/i.test(msg) && !transient;
+    // No answer in half a minute: once more, answering straight away.
+    if (slow && attempt === 0) { console.warn("ai answer took too long, asked again without thinking"); return openRouterChat(apiKey, { ...body, reasoning: { enabled: false } }, 2); }
     if (!transient || attempt >= 2) throw e;
     await new Promise((r) => setTimeout(r, attempt === 0 ? 1200 : 3000));
     return openRouterChat(apiKey, body, attempt + 1);
@@ -1017,7 +1031,7 @@ export async function openRouterChat(apiKey: string, body: ChatRequest, attempt 
 }
 
 async function openRouterOnce(apiKey: string, body: ChatRequest): Promise<ChatResponse> {
-  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(60_000),
+  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal: AbortSignal.timeout(30_000),
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json", "X-Title": "AQAR WhatsApp agent" }, body: JSON.stringify(body) });
   const json = (await res.json().catch(() => ({}))) as ChatResponse;
   // Some providers serve a model but not every parameter (e.g. a forced tool choice): then any provider of it may answer.
@@ -1842,7 +1856,7 @@ const GUESS = /(احتمال\s*(كبير|وارد)?\s*(يكون|انه|إنه|أ
 /** Features and what the rent includes: only known from a tool (description, property_details), never assumed. */
 const AMENITY = /(كهرب|مياه|الماء|ماء\s|انترنت|إنترنت|واي\s?فاي|wifi|wi-fi|مسبح|حمام سباحة|حديق[ةه]|موقف|مواقف|باركنق|مصعد|جيم|نادي|تكييف|مكيف|مكيفات|غاز|بلكون|شرف[ةه]|غرف[ةه] خادم|خادمة|electricity|utilities|\bwater\b|internet|\bpool\b|garden|parking|elevator|\blift\b|\bgym\b|air[- ]?con|\bAC\b|balcony|maid)/i;
 /** "That's not in the listing / I'll ask" framing: an amenity named only to say we don't know it. */
-const UNKNOWN_FRAME = /(ما عند(ي|نا) (تفاصيل|معلوم)|(?:مو|غير|ما|مش|مب)(?:\s+(?:هي|هو|هن|هم))?\s+مذكور|ما في معلوم|أسأل|اسأل|سألت|أتأكد|اتأكد|بتأكد|الفريق|فريق|not (in the (listing|ad|details)|listed|mentioned|stated)|don't have (that|details|info)|I'll (ask|check)|asked the|team)/i;
+const UNKNOWN_FRAME = /(ما عند(ي|نا) (تفاصيل|معلوم)|(?:مو|غير|ما|مش|مب)(?:\s+(?:هي|هو|هن|هم))?\s+مذكور|ما في معلوم|أسأل|اسأل|سألت|أتأكد|اتأكد|بتأكد|الفريق|فريق|ما ي?ت?ذكر|(?:not|n['’]t) (in the (listing|ad|details)|listed|mentioned|stated)|(?:not|n['’]t) (mention|say|state)|don't have (that|details|info)|I'll (ask|check)|asked the|team)/i;
 const LOCATION_ASK = /(وين|موقع|لوكيشن|لوكيشين|location|where|map|خريط)/i;
 const NEAR_TALK = /(قريب[ةه]?\s+(?:من|على|ع)(?![\p{L}])(?!\s*(?:ال)?(?:ميزاني|سعر|طلب|مواصفات|اللي|هالسعر|هالميزاني|\d))|بجانب|جنب\s|بالقرب|مقابل(?!\s*(?:رسوم|مبلغ|إضاف|اضاف|زياد))|دقائق\s+(من|عن)|الطريق\s+الرئيسي|شارع\s+\S+|هايبر|سوبر\s*ماركت|مول\s|\bnear(by)?\b(?! your (budget|price))|next to|walking distance|minutes? (from|away)|close to(?! (your|the|this|that) (budget|price|amount|range))|opposite)/iu;
 /** Named landmarks (a street, a mall, a hypermarket): never fine without property_details, even next to "nearest listings". */
@@ -2241,7 +2255,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     const bare = LATIN(ask).trim().match(/^(?:رقم|الخيار|خيار|option|no\.?|#)?\s*(\d)\s*[.!]?$/i);
     const hits = O.filter(([re]) => re.test(ask));
     const at = bare ? Number(bare[1]) - 1 : hits.length === 1 ? hits[0][1] : -1;
-    return lastList[at];
+    return meantOf(lastList, at, [...new Set([...lastOurCodes(turns)])]);
   })();
   if (ordinal) ctx.focus = ctx.chatFocus = ordinal;
 
@@ -2256,7 +2270,7 @@ Saved preferences: ${JSON.stringify(state.preferences)}.
 Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}. Viewings in general: ${hoursSay} (say so when they ask when viewings are; for one listing's free times call viewing_times). This is when homes can be seen; when the company itself is open is not in our data.
 Their viewings in our calendar (the only bookings that exist): ${ctx.own!.length ? `${ctx.own!.map((v) => `${v.code} ${v.say}`).join("; ")}. These stand: never say such a time is not free, never offer it as a new choice. If they want another day or hour for one of them, call book_viewing with that code and the new time (customer_agreed true): it moves the viewing.` : "none. If they speak of a viewing they already booked, say kindly that you find no booking under this number and offer to book one now; never confirm it."}${lastList.length ? `
 Our last list to them, in order: ${lastList.map((c, i) => `${i + 1} = ${c}`).join(", ")}.${ordinal ? ` They now mean ${ordinal}: answer about that one.` : ""}` : ""}
-If they ask about something you do not have today, or say you told them something you can't see here, never argue or deny it: say sorry, say it isn't in our listings now, and offer what is.
+If they ask about something you do not have today, or say you told them something you can't see here, never argue or deny it: say sorry, say it isn't in our listings now, and offer what is.${/نفس (ال)?يوم|same day/i.test(latest) ? `\n"بنفس اليوم" / "on the same day" here means both on one and the same day, not today.` : ""}
 If the message asks several things, answer each one briefly.`;
   // The catalogue in the prompt plus the place and surroundings checks are switched on by the setting waAgentV2
   // (or per call by the agent lab), so they can be tested with the real model before customers get them.

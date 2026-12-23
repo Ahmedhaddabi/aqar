@@ -956,6 +956,8 @@ const THANKS = /^[\s\p{P}\p{Emoji}]*((شكرا|شكرًا|مشكور(ين|ة)?|�
 /** The separate things one message orders ("نزل سعر الشقة 10 وخل المحل محجوز"): how many changes it asks for. */
 const ORDER_VERB = /(?<![\p{L}])(?:و|ف|ثم\s+|وبعدين\s+)?(?:غي[ّ]?ر|عد[ّ]?ل|خل[يّ]?|حط|نز[ّ]?ل|ارفع|زيد|زود|ضيف|أضف|اضف|شيل|احذف|امسح|سك[ّ]?ر|اقفل|افتح|الغ|ألغ|انقل|أج[ّ]?ل|وق[ّ]?ف|شغ[ّ]?ل|اكتب|ارسل|أرسل|احجز|سج[ّ]?ل)(?:ي|ه|ها|وا|لي|لنا)?(?![\p{L}])|\b(?:change|set|make|raise|lower|add|remove|delete|close|open|cancel|move|stop|start|write|send|mark|put|hide|publish)\b/giu;
 export const ordersIn = (t: string) => (t.match(ORDER_VERB) ?? []).length;
+/** The same in our own offer, which speaks of ourselves ("أسكر الخميس، وأحفظ للوكيل يخبرهم"). */
+export const offersIn = (t: string) => (t.replace(/(?<![\p{L}])ما\s+[أا]قدر\s+[^\n.،]*|\b(can'?t|cannot)\b[^\n.,]*/giu, " ").match(/(?<![\p{L}])و?[أا](?:سك[ّ]?ر|حفظ|رسل|غي[ّ]?ر|عد[ّ]?ل|شيل|ضيف|حط|فتح|نقل|لغي|كتب|وق[ّ]?ف|شغ[ّ]?ل|حجز|نشر|خفي|رج[ّ]?ع|نز[ّ]?ل|رفع)(?:ه|ها|هن|لك)?(?![\p{L}])|\b(?:change|set|raise|lower|add|remove|delete|close|reopen|cancel|move|stop|save|write|send|mark|hide|publish)\b/giu) ?? []).length;
 const STATUS_WORD: Record<string, [string, string]> = { available: ["متاح", "available"], reserved: ["محجوز", "reserved"], rented: ["مؤجر", "rented"], sold: ["مباع", "sold"], hidden: ["مخفي", "hidden"] };
 /** What was really done, in words, when the model says nothing. */
 export function doneText(calls: { name: string; input: Record<string, unknown> }[], lang: "ar" | "en") {
@@ -1110,10 +1112,10 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       }
       // Two orders in one message and only one done: the rest is asked for once, so nothing the admin wrote is dropped quietly.
       const didWrites = calls_made.filter((c) => WRITES.includes(c.name));
-      const orders = ordersIn(request);
+      const whole = taken && !orderGiven(text) ? taken : request, orders = whole === request ? ordersIn(request) : offersIn(whole);
       if (!restAsked && step < 6 && didWrites.length && orders >= 2 && didWrites.length < orders) {
         restAsked = true;
-        messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: `(system) Before that reply is sent: the admin's whole message is "${request}". Done so far: ${didWrites.map((c) => `${c.name} ${JSON.stringify(c.input)}`).join("; ")}. If anything else in that message is not done yet, do it now with the right tool. If all of it is done, reply with one short line per change saying what changed. If a part can't be done, say which and why.` });
+        messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: `(system) Before that reply is sent: ${whole === request ? `the admin's whole message is "${request}"` : `the admin said yes to all of what you offered: "${whole}"`}. Done so far: ${didWrites.map((c) => `${c.name} ${JSON.stringify(c.input)}`).join("; ")}. If anything else in that message is not done yet, do it now with the right tool. If all of it is done, reply with one short line per change saying what changed. If a part can't be done, say which and why.` });
         continue;
       }
       // An empty reply, or one that was only about tools: once more, instead of "I didn't understand you".
@@ -1210,6 +1212,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // One language for every customer: a fixed rule, whatever the model wrote about it.
       else if (LANG_RULE.test(text) && !ASKS.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) reply = say("هذي ما تتغير: الوكيل يرد على كل عميل بلغته، العربي بالعربي والإنجليزي بالإنجليزي. ما تغير شي.",
         "That can't be changed: the agent answers each customer in their own language, Arabic in Arabic and English in English. Nothing was changed.");
+      // A bare "done" says nothing: what was done.
+      else if (/^[\s\p{P}\p{Emoji}]*(تم|تمام|done|ok)[\s\p{P}\p{Emoji}]*$/iu.test(reply) && calls_made.some((c) => WRITES.includes(c.name))) reply = doneText(calls_made, lang);
       // News for everybody ("we are closed on Thursday") is no listing: what can be done with it instead.
       else if (MASS_SEND.test(text) && NEWS.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) reply = say("ما أقدر أرسل رسالة لكل الزبائن مرة وحدة. اللي أقدر عليه: أسكر مواعيد المعاينة في ذاك اليوم، وأحفظ للوكيل يخبر كل من يراسلنا. تباني أسويهن؟",
         "I can't message every customer at once. What I can do: close the viewing times for that day, and save it so the agent tells everyone who writes to us. Shall I do both?");
@@ -1312,6 +1316,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         ? { error: "Not saved: keep only what the admin states in this message, in their own words. If they asked something, answer them (saved_answers shows what is kept)." }
         : call.function.name === "save_answer" && answersNothingNamed(text, String(input.question ?? ""), lastBotText)
         ? { error: `Not saved: the admin did not say which question this answers, so never pick one yourself. Ask them in one line which question they mean${open.length ? ` and show the waiting ones: ${open.map((q) => `#${q.id}: ${q.question.slice(0, 120)}`).join(" | ")}` : ""}.` }
+        : call.function.name === "answer_question" && !open.some((q) => q.id === Number(input.question_id)) && answersNothingNamed(text, "", lastBotText) && !new RegExp(`(?<!\\d)${Number(input.question_id)}(?!\\d)`).test(latinDigits(`${text} ${lastBotText}`))
+        ? { error: `Not sent: that question is not waiting any more, and the admin did not say which one they mean. Ask them in one line${open.length ? `, and show the waiting ones: ${open.map((q) => `#${q.id}: ${q.question.slice(0, 120)}`).join(" | ")}` : ""}.` }
         : call.function.name === "answer_question" && fromAdmin < 0.3
         ? { error: "Not sent: the admin did not write this answer. Never answer a customer by yourself; only pass on the admin's own words when the admin is answering that question." }
         : await (deps.tool ? deps.tool(call.function.name, input, said, lang) : runAdminTool(call.function.name, input, { contactId, lang, download: deps.download, batch, said })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
@@ -1324,6 +1330,6 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       messages.push({ role: "tool", tool_call_id: call.id, content: JSON.stringify(out).slice(0, 6000) });
     }
   }
-  return { reply: calls_made.some((c) => WRITES.includes(c.name)) ? say("✅ تم.", "✅ Done.") : say("ما قدرت أكمل الطلب، جرب مرة ثانية.", "I couldn't finish that, please try again."), done, calls: calls_made };
+  return { reply: calls_made.some((c) => WRITES.includes(c.name)) ? doneText(calls_made, lang) : say("ما قدرت أكمل الطلب، جرب مرة ثانية.", "I couldn't finish that, please try again."), done, calls: calls_made };
 }
 
