@@ -52,13 +52,15 @@ const ASKS_LINK = /(رابط|لينك|الموقع|الصفح|نموذج|وين 
  * our last replies already (`before`), and always under a greeting or a "no thanks". Asked for, it is sent again.
  */
 export function linkOnce(text: string, ask: string, before: string[], page = PLANS_PATH): string {
-  if (!text.includes(page)) return text;
+  // (The agreement's own address starts the same way: that is the proof of what we say, never a repeat of the page.)
+  const points = (l: string) => new RegExp(`${esc(page)}(?!/agreement)`).test(l);
+  if (!points(text)) return text;
   // (Right under our message with the link, only asking for the link itself brings it again.)
   const unwanted = GREETING.test(ask) || DECLINES.test(ask) || (!!before.at(-1)?.includes(page) && !ASKS_LINK.test(ask));
   if (!unwanted && (WANTS_PAGE.test(ask) || !before.slice(-4).some((t) => t.includes(page)))) return text;
   const lines = text.split("\n"), gone = new Set<number>();
   lines.forEach((l, i) => {
-    if (!l.includes(page)) return;
+    if (!points(l)) return;
     const words = l.replace(/https?:\S+/g, "").trim();
     // "شوف التفاصيل هني: <link>" goes whole; a sentence that says more keeps its words.
     // (A greeting or thanks in that line stays: "هلا والله! عبّي النموذج هنا: <link>".)

@@ -3,6 +3,7 @@
 // npm run test:plans
 import "./test-guard.mts";
 
+import { fullAnswer, learnFrom } from "@/lib/wa-agent-memory";
 import { and, eq, inArray, like, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
@@ -234,6 +235,16 @@ try {
     && aboutPlans("إذا بعت البيت بنفسي ترجعون فلوسي؟", "لا، الباقة الأساسية ما فيها تصوير جوي.", pub, []));
   // ---- The admin chat: whole orders, undo, languages ----
   const adminSays = async (text: string, ...turns: Out[]) => { const m = await says(phones[2], text); return (await adminAssistant(m.contactId, text, { chat: ai(...turns) }))!; };
+  // 23 December, a real answer: it reached the customer, and the admin was then told "nothing was changed" because it spoke of packages.
+  {
+    const words = "هلا أخ أحمد، باقات التسويق تغطي تكاليف الإعلان. ولكن الباقة لا تضمن بيع العقار، ولا يتم استرجاع مبلغ الباقة إذا تم تنفيذ الخدمات وتغيير الإعلان.";
+    const m = await says(phones[2], words), did: string[] = [];
+    const r = (await adminAssistant(m.contactId, words, { tool: async (name) => { did.push(name); return { ok: true, sent: true }; },
+      chat: ai({ tools: [{ name: "answer_question", input: { question_id: 1, answer: words } }] }, { text: "تم، وصل جوابك للعميل." }) }))!;
+    check("admin chat: an answer to a customer about the packages is no unfinished order", did.join() === "answer_question" && /وصل/.test(r.reply) && !/ما تم/.test(r.reply), { r, did });
+    const l = await learnFrom({ question: "إذا ما انباعت الشقة، هل ترجعون فلوس الباقة؟", propertyCode: null }, words, { saved: [], waiting: [] }, async () => '{"answers":true,"about":"company","question":"هل ترجعون فلوس الباقة إذا ما انباعت الشقة؟"}');
+    check("kept answers: a package answer is for everyone, without that customer's name", l.keep === "all" && fullAnswer(words, null).startsWith("باقات التسويق تغطي"), l);
+  }
   const said1 = await adminSays("غير سعر الباقة الأساسية إلى 333.5", { tools: [{ name: "set_plan_price", input: { plan: "basic", purpose: "both", days: "all", total: 333.5 } }] }, { text: "هالسعر للبيع أو للإيجار؟ وكم يوم؟" });
   await db.insert(waMessages).values({ contactId: admin.contactId, direction: "out", phone: phones[2], body: said1.reply, status: "sent", bot: true });
   const wasBasic = (await priceTable()).find((r) => r.plan === "basic" && r.purpose === "sale" && r.days === 60)?.total;

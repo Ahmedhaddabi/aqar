@@ -46,6 +46,7 @@ const at = (d: string) => ({ time: `${d}:00+04:00` });
 const sat = viewingWish("سجل لي موعد السبت الساعة 4"), eve = viewingWish("أقدر أجي أشوفه الأحد 5 المغرب؟"), am = viewingWish("ok can someone show me on Sunday morning");
 check("'Saturday at 4' is 16:00 on a Saturday", sat.any && sat.fits(at("2026-12-26T16:00")) && !sat.fits(at("2026-12-26T09:00")) && !sat.fits(at("2026-12-27T16:00")));
 check("'Sunday 5 المغرب' is 17:00", eve.fits(at("2026-12-27T17:00")) && !eve.fits(at("2026-12-27T10:00")));
+check("'after Asr' is three or later, 'after 4' four or later", !viewingWish("ايش احسن يوم بعد العصر").fits(at("2026-12-26T13:00")) && viewingWish("بعد العصر").fits(at("2026-12-26T16:00")) && viewingWish("بعد الساعة 4").fits(at("2026-12-26T17:00")) && !viewingWish("بعد الساعة 4").fits(at("2026-12-26T15:00")) && viewingWish("tomorrow afternoon").pm);
 check("'Sunday morning' and '5pm'", am.fits(at("2026-12-27T09:00")) && !am.fits(at("2026-12-27T14:00")) && viewingWish("at 5pm").hr === 17 && !viewingWish("ابا أشوفها").any);
 const nr = (t: string, tools = "") => madeUpFact(t, { tools, said: "", customer: "فيلا قريبة من المطار", rules: "" });
 check("'Bawshar is close to the airport' from nowhere is caught", !!nr("الإعلان ما يذكر المسافة، لكن بوشر بشكل عام قريبة من المطار.")?.startsWith("near"), String(nr("بوشر بشكل عام قريبة من المطار.")));
@@ -376,7 +377,6 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   const wrong = [...no.filter((t) => CLAIMS_BOOKING.test(t)), ...yes.filter((t) => !CLAIMS_BOOKING.test(t))];
   check("'once receipt is confirmed' is no booking; 'your viewing is confirmed' is", !wrong.length, wrong.join(" | "));
 }
-console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 // ---- 23 December: a right reply is never thrown away for one loose sentence, and Arabizi is read as Arabic ----
 {
   const L = [{ code: "AQ-1001", type: "Apartment", area: "الموالح", areaNames: ["Al Mawaleh"], purpose: "rent", priceOMR: 200 }, { code: "AQ-1002", type: "Shop", area: "الخوض", areaNames: ["Al Khoudh"], purpose: "rent", priceOMR: 700 }] as never[];
@@ -389,7 +389,11 @@ console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed")
   const cut = withoutFault("That listing isn't with us now, so it may have been withdrawn or probably rented. I've asked the AQAR team about it and I'll reply here.", fault);
   check("the loose sentence goes, the answer stays", cut === "I've asked the AQAR team about it and I'll reply here.", String(cut));
   check("nothing but a question left is no answer", withoutFault("It probably has a pool. Want photos?", fault) === null);
+  check("cheque 12 is never for the rent", !!madeUpFact("Payment is first month in advance, then 11 rent cheques plus cheque no. 12 for the remaining months.", { ...s, customer: "" }) && !madeUpFact("First month in advance, 11 cheques for the remaining months, and cheque no. 12 for damage.", { ...s, customer: "" }));
+  const hours = timesIn("باكر الخميس عندنا أوقات فاضية العصر. أي وقت يناسبك؟\n\n1) 2:00 م\n2) 3:00 م\n3) 4:00 م");
+  check("hours under one day are times of that day", hours.length === 3 && hours[1] === "الخميس 3:00 م" && timesIn("السبت عندنا ١٢:٠٠ م، ١:٠٠ م").length === 2 && timesIn("- الخميس ٢٤ ديسمبر، ٩:٠٠ ص\n- السبت ٢٦ ديسمبر، ١٠:٠٠ ص")[1] === "السبت 26 ديسمبر، 10:00 ص", hours.join("|"));
   check("Arabizi stays Arabic without English words", staysArabizi("mafi ghair hay?", "abi sha8a fi alkhoudh") && !staysArabizi("do you have photos", "abi sha8a fi alkhoudh") && !staysArabizi("mafi ghair hay?", "I want a flat"));
 }
 
+console.log(failed ? `\n${failed} check(s) failed` : "\nAll fact checks passed");
 process.exit(failed ? 1 : 0);

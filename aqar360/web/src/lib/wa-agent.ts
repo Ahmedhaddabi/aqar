@@ -335,10 +335,26 @@ function offersNearest(text: string, nearest: NonNullable<Ctx["nearest"]>) {
     || (n.price != null && n.names.some((w) => t.includes(w.toLowerCase())) && t.includes(String(Math.round(n.price)))));
 }
 
-/** Each day-with-an-hour written in a message, in order ("الخميس ٢٤ ديسمبر، ٩:٠٠ ص", "Saturday 26 December at 10:00 am"). */
+/**
+ * Each day-with-an-hour written in a message, in order ("الخميس ٢٤ ديسمبر، ٩:٠٠ ص", "Saturday 26 December at 10:00 am"). An hour
+ * without its own day takes the one before it in its line, or the heading's ("باكر الخميس عندنا:" then "1) 2:00 م").
+ */
 export function timesIn(text: string) {
   const day = "(?:ال[أا]حد|ال[إا]ثنين|الثلاثاء|ال[أا]ربعاء|الخميس|الجمع[ةه]|السبت|sunday|monday|tuesday|wednesday|thursday|friday|saturday)";
-  return [...LATIN(text).matchAll(new RegExp(`${day}(?:(?!${day})[^\\n]){0,30}?\\d{1,2}:\\d{2}(?:\\s*(?:ص|م|am|pm)(?![\\p{L}]))?`, "giu"))].map((m) => m[0]);
+  const out: string[] = [];
+  let heading = "";
+  for (const line of LATIN(text).split("\n")) {
+    let at = -1, lead = "", hours = 0;
+    for (const m of line.matchAll(new RegExp(`(${day})|\\d{1,2}:\\d{2}(?:\\s*(?:ص|م|am|pm)(?![\\p{L}]))?`, "giu"))) {
+      if (m[1]) { at = m.index; lead = ""; continue; }
+      hours++;
+      if (at >= 0 && !lead && m.index - at <= 45) lead = line.slice(at, m.index);
+      if (lead) out.push(`${lead}${m[0]}`);
+      else if (heading && at < 0) out.push(`${heading} ${m[0]}`);
+    }
+    if (at >= 0) heading = hours ? "" : line.slice(at).match(new RegExp(`^${day}(?:\\s+\\d{1,2}\\s+\\p{L}+)?`, "iu"))?.[0] ?? "";
+  }
+  return out;
 }
 
 /** The day, part of day or hour the customer asked to see a place ("السبت الساعة 4", "tomorrow afternoon"), and whether a free time fits it. */
@@ -357,10 +373,13 @@ export function viewingWish(ask: string) {
   const hm = L.match(/(?:الساع[ةه]|خلها|خليها|خلّيها|خله|خليه|\bat|\bmake it)\s*(?:على\s+|at\s+)?(\d{1,2})(?![\d.])(?!\s*(?:غرف|ريال|شهر|omr|month|bed))/i) ?? L.match(/(?<![\d:.])(\d{1,2})(?::\d{2})?\s*(?:العصر|المغرب|الظهر|الصبح|صباح|مساء|بالليل|pm\b|am\b)/i);
   const hr = hm ? ((Number(hm[1]) <= 7 || pm) && !am && Number(hm[1]) < 12 ? Number(hm[1]) + 12 : Number(hm[1])) : -1;
   const day0 = new Date(Date.now() + 4 * 3_600_000 + Math.max(rel, 0) * 86_400_000).toISOString().slice(0, 10);
+  // "After Asr" starts at three, sunset and evening later: one o'clock is neither. "After 4" is four or later.
+  const from = hr >= 0 ? 12 : /(المغرب|المسا|مساء|بالليل|evening)/i.test(ask) ? 16 : /عصر/.test(ask) ? 15 : 12;
+  const after = hr >= 0 && /(بعد|من بعد|after|from)\s*(ال)?(ساع[ةه])?\s*\d/i.test(L);
   const fits = (t: { time?: string }) => {
     if (!t.time) return false;
     const d = new Date(new Date(t.time).getTime() + 4 * 3_600_000), h = d.getUTCHours();
-    return (rel < 0 || d.toISOString().slice(0, 10) === day0) && (!wd || d.getUTCDay() === wd[1]) && (!pm || h >= 12) && (!am || h < 12) && (hr < 0 || h === hr);
+    return (rel < 0 || d.toISOString().slice(0, 10) === day0) && (!wd || d.getUTCDay() === wd[1]) && (!pm || h >= from) && (!am || h < 12) && (hr < 0 || h === hr || (after && h > hr));
   };
   return { night, rel, wd, pm, am, hr, fits, any: rel >= 0 || !!wd || pm || am || hr >= 0 };
 }
@@ -732,7 +751,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const reason = String(input.reason ?? "").slice(0, 300);
     // A person takes over only when the customer asks for one or wants to cancel/change a booking (or something only
     // staff can do); rudeness or a hard question is answered calmly by the assistant, from our real listings.
-    if (ctx.v2 && !WANTS_HUMAN.test(ctx.lastAsk ?? "") && !/(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|أأجل|أجل|reschedule|postpone|شكوى|complain|عقد|contract|دفع|payment|refund|استرجاع)/i.test(ctx.lastAsk ?? "")) {
+    if (ctx.v2 && !WANTS_HUMAN.test(ctx.lastAsk ?? "") && !/(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|أأجل|أجل|reschedule|postpone|شكوى|complain)/i.test(ctx.lastAsk ?? "")) {
       return { ok: false, error: "Not handed over: the customer did not ask for a person. Answer them yourself, calmly and briefly, from our real listings (with links) or ask_team for a question you can't answer." };
     }
     ctx.handedOver = reason || "handover";
@@ -1382,6 +1401,9 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   const text = LATIN(reply);
   // Eleven rent cheques and the twelfth: any other number of cheques is a wrong sum, unless a listing or the customer says it.
   for (const m of text.matchAll(/(\d+)\s*(?:شيك|cheques?\b|checks\b)/gi)) if (!["1", "11", "12"].includes(m[1]) && !new RegExp(`(?<!\\d)${m[1]}\\s*(شيك|cheque|check)`, "i").test(LATIN(`${src.tools} ${src.customer} ${(src.listings ?? []).map((l) => l.about ?? "").join(" ")}`))) return `cheques ${m[1]} (it is 12 in all: 11 for the rent and the twelfth)`;
+  // The twelfth covers damage and comes back: it is never "for the remaining months".
+  const twelfth = /(شيك|cheques?|checks?)\s*(?:رقم|no\.?|number|#)?\s*12(?!\d)[^.\n،,;؛]{0,30}(remaining|rest of the|لبقي[ةه]|المتبقي|باقي)/i.test(text);
+  if (twelfth) return "cheque no. 12 is not for the rent (it covers damage from misuse and is returned)";
   const flat = (t: string) => LATIN(t).replace(/[,٬]/g, "");
   const known = `${flat(src.tools)} ${flat(src.said)}`;
   const num = (v: string) => v.replace(/[,٬]/g, "").replace(/\.0+$/, "");
@@ -2298,6 +2320,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
             : / (placed in|is not in) /.test(madeUpWhat ?? "") || madeUpWhat?.startsWith("nothing-in") ? "(system) " + madeUpWhat + ": each listing's area is only the one shown for it. Reply again: give each listing with its own area exactly as shown, and do not say any listing is near or next to a place unless a tool gave the distance. If we have nothing where they asked, say that in one line first."
             : madeUpWhat?.startsWith("facts of another listing") ? "(system) " + madeUpWhat.slice(26) + ". Reply again giving each listing only its own rooms, bathrooms and size exactly as its data shows (or leave them out)."
             : madeUpWhat?.startsWith("shop for a home") ? "(system) The customer is looking for a home to live in; your reply offers a shop or office. Call search_properties for the kind of home they asked for (rent or sale) in the area they named, then reply: if there is none there, say so in one line and offer the nearest home from the result with its area and link. Never offer shops."
+            : madeUpWhat?.startsWith("cheque") ? "(system) Wrong about the cheques: " + madeUpWhat + ". The policy is: first month in advance, 11 rent cheques for the other months, and cheque no. 12 against damage from misuse, returned if there is none. Correct that part and keep the rest."
             : madeUpWhat?.startsWith("land size") ? "(system) " + madeUpWhat + " is not a land or plot size any listing gives: \"sizeSqm\" is the built-up size, not the land. Call property_details for that listing and give the land/plot size only as its description writes it; if it does not say, tell the customer the listing does not mention it and call ask_team."
             : madeUpWhat?.startsWith("amenity") ? "(system) Your reply states a feature or what the rent includes (" + madeUpWhat.slice(8) + ") that no tool returned, so it is a guess. Call property_details for that listing; if it does not say, tell the customer it is not in the listing and call ask_team so the team answers."
             : nearMadeUp ? "(system) Your reply describes the surroundings (streets, shops, landmarks, distances), but you have not called property_details, so that is made up. Call property_details for that listing and use only its \"nearby\" and \"location\"; if they are empty, say only the area."
@@ -2512,7 +2535,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const byWd = lwd != null && lh ? r?.times?.filter((t) => muscat(t.time).getUTCDay() === lwd && muscat(t.time).getUTCHours() === (lpm && lh < 12 ? lh + 12 : lh)) : [];
         const dom = Number(line.match(/(\d{1,2})\s*(?:ديسمبر|يناير|فبراير|مارس|أبريل|ابريل|مايو|يونيو|يوليو|أغسطس|اغسطس|سبتمبر|أكتوبر|اكتوبر|نوفمبر|dec|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov)/i)?.[1]);
         const hm = line.match(/(?:في|الساعة|الساعه|at)\s*(\d{1,2})/i) ?? line.match(/(\d{1,2}):\d\d/);
-        if (!dom || !hm) return byWd?.length === 1 ? byWd[0] : undefined;
+        if (!dom || !hm) return byWd?.[0]; // (no date: the coming one)
         let hr = Number(hm[1]);
         if (/(\bpm\b|(?<![\p{L}])م(?![\p{L}])|العصر|المغرب|مساء)/iu.test(line) && hr < 12) hr += 12;
         return r?.times?.find((t) => muscat(t.time).getUTCDate() === dom && muscat(t.time).getUTCHours() === hr);
@@ -2615,7 +2638,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const pm = /(العصر|عصر|المغرب|المسا|مساء|بالليل|بعد الظهر|الظهر|afternoon|evening|after noon|\bpm\b)/i.test(ctx.lastAsk ?? "");
       const am = !pm && /(الصبح|الصباح|صباح|morning|\bam\b)/i.test(ctx.lastAsk ?? "");
       const hourOf = (t: { time?: string }) => t.time ? new Date(new Date(t.time).getTime() + 4 * 3_600_000).getUTCHours() : -1;
-      const fits = (t: { say: string; time?: string }) => onDay(t) && (!pm || hourOf(t) >= 12) && (!am || (hourOf(t) >= 0 && hourOf(t) < 12));
+      const fits = (t: { say: string; time?: string }) => onDay(t) && (!pm || viewingWish(ctx.lastAsk ?? "").fits(t)) && (!am || (hourOf(t) >= 0 && hourOf(t) < 12));
       if ((day || pm || am) && r?.times?.length) {
         const ok = r.times.filter(fits);
         r = ok.length ? { ...r, times: ok } : null;

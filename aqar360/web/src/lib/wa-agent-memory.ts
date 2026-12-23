@@ -37,7 +37,7 @@ export async function learnFrom(q: { question: string; summary?: string | null; 
   const out = ask ? json(await ask(`A customer of a real estate company asked something, and the company's admin answered. Decide if the answer can be given to OTHER customers who ask the same later. Reply with one JSON object only:
 {"answers": true|false, "about": "property"|"company"|"customer", "question": "...", "replaces": [], "also_answers": []}
 - answers: false if the admin's words do not answer the question (a test, a greeting, "I'll check", "call me").
-- about: "customer" if it concerns only this customer or this moment (their price offer or a discount, their booking, visit or call, their request, their documents, something true only today). "company" only for the company itself (office address, working hours, social media accounts, services). Everything else is "property": pets, water and electricity, furniture, a feature, who may rent or buy, how to pay, commission, deposit, lease, age, permitted activity.
+- about: "customer" if it concerns only this customer or this moment (their price offer or a discount, their booking, visit or call, their request, their documents, something true only today). "company" only for the company itself (office address, working hours, social media accounts, its services, its marketing packages for owners and what they cover, refunds of a package, its general policies). Everything else is "property": pets, water and electricity, furniture, a feature, who may rent or buy, how to pay, commission, deposit, lease, age, permitted activity.
 - question: the question alone, short and clear on its own, in the customer's language, with exactly the same meaning; never turn it round ("are pets forbidden?" stays that) and never put the answer in it.
 - replaces: ids of the KEPT answers that answered this very same question before (the new answer takes their place).
 - also_answers: ids of the WAITING questions that ask this very same thing, so the same answer is right for them. When unsure leave them out.`,
@@ -53,7 +53,9 @@ export async function learnFrom(q: { question: string; summary?: string | null; 
 
 /** A bare "no" means nothing later without its question, so the full sentence the customer got (checked against it) is kept with it. */
 export const fullAnswer = (answer: string, told: string | null | undefined) => {
-  const a = answer.trim();
+  // "Hello Ahmed, the packages…": the greeting and the name were for that customer.
+  const bare = answer.trim().replace(/^(هلا|هلو|مرحبا|أهلا|اهلا|السلام عليكم|وعليكم السلام|حياك|hi|hello|hey|dear)(?![\p{L}])[^،,.!:\n]{0,30}[،,.!:\n]\s*/iu, "");
+  const a = bare.length > 3 ? bare : answer.trim();
   return told && told.trim() !== a && a.length < 30 ? `${a} (${told.trim()})`.slice(0, 2000) : a;
 };
 

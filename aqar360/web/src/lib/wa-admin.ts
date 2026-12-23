@@ -754,13 +754,15 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         return { reply: await customerViewText(text, lang), done, calls: calls_made };
       // Anything about the packages is read from the system first: an answer or a question back ("you have two prices, which
       // one?") written without looking is the model's own idea of what exists.
-      if (PLAN_TALK.test(request) && !/AQ-\d/i.test(request) && !lookup && !done.some(isPlanTool)) {
+      // (Their message was the answer to a customer, about packages or anything else, and it went out: nothing was left undone.)
+      const answered = calls_made.some((c) => c.name === "answer_question" || c.name === "save_answer");
+      if (!answered && PLAN_TALK.test(request) && !/AQ-\d/i.test(request) && !lookup && !done.some(isPlanTool)) {
         lookup = mustUse = true;
         messages.push({ role: "assistant", content: reply }, { role: "user", content: `(system) You answered about the marketing packages without looking at them, so that reply was not sent. ${fullPriceOrder(request) ? "The admin's message has the package, sale or rent, the days and the number: call set_plan_price now." : "Make the change with the right package tool, or read show_plans (or plan_orders) first, then answer only from it."}` });
         continue;
       }
       // An order about the packages ("add a line", "remove Snapchat") answered with a promise ("it will be removed") is not done.
-      if (planChangeAsked(request) && !done.some((n) => PLAN_WRITES.includes(n)) && (fullPriceOrder(request) || !/[؟?]/.test(reply))) {
+      if (!answered && planChangeAsked(request) && !done.some((n) => PLAN_WRITES.includes(n)) && (fullPriceOrder(request) || !/[؟?]/.test(reply))) {
         if (!ordered) {
           ordered = mustUse = true;
           messages.push({ role: "assistant", content: reply }, { role: "user", content: "(system) Nothing has been changed yet and that reply was not sent. Make the change the admin asked for now, with the package tool that fits (price, name, a line of what it includes, a platform, costs, an order), using only the admin's own words and numbers." });
@@ -771,7 +773,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // Any other order ("غير وصف AQ-1001…", "غير نسبة الإدارة…") that ended without its tool, a question back or a refusal.
       // ("Give me the listing's code" is no fair question: the system can find it.)
       const asksCode = /(كود|رمز|\bcode\b)/i.test(reply) && !/AQ-\d/i.test(reply);
-      if (orderGiven(request) && !done.some((n) => WRITES.includes(n)) && !told && (asksCode || !/[؟?]/.test(reply))) {
+      if (!answered && orderGiven(request) && !done.some((n) => WRITES.includes(n)) && !told && (asksCode || !/[؟?]/.test(reply))) {
         told = mustUse = true;
         messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: `(system) That reply was not sent: the admin gave an order and nothing has been changed yet. The order: "${request}". Call the tool that does it now (find a listing's code with our_listings first if needed), using only the admin's words and numbers. If it cannot be done from this chat, say so plainly in one line.` });
         continue;
