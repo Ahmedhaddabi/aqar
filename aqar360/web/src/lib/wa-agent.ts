@@ -33,7 +33,7 @@ import { aboutPlans, availabilityReply, declinesMarketing, justTalks, linkOnce, 
 import { repeatsReply } from "./wa-agent-repeat";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer } from "./wa-agent-truth";
 import { plansText, publicPlans } from "./plans";
-import { fixWeekdays, htmlToText, omaniWords } from "./text";
+import { masculine, fixWeekdays, htmlToText, omaniWords } from "./text";
 import { bookForChat, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
 import { adminPhones, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, type WaAdmin, parseAdmins, waReady, windowOpen } from "./whatsapp";
 
@@ -318,10 +318,13 @@ export function languageAsked(text: string): "ar" | "en" | null {
 }
 /** "Ok forget it", "خلاص مو لازم": the matter is dropped, whatever "ok" it starts with. */
 export const dropsIt = (t: string) => t.length < 80 && /\b(forget (it|about it)|never ?mind|leave it|no (thanks|thank you|need)|not (now|interested)|don'?t (want|need) (it|them|any)|maybe later)\b|(?<!\p{L})(خلاص|انس[ىي]?|ان[سص]ا(ه|ها)|مو لازم|ما يحتاج|ما له داعي|ما ابا|ما أبا|ما نبا|ما اريد|لا شكرا|بعدين)(?!\p{L})/iu.test(t);
+/** The customer said she is a woman. */
+const SHE = /([اأ]نا (بنت|امرأ[ةه]|طالب[ةه]|موظف[ةه]|حرم[ةه]|[اأ]م\s)|[اأ]ختك)/;
 /** Places in Muscat people measure from (points from GeoNames, like the areas'). */
 const LANDMARKS: { re: RegExp; nameAr: string; nameEn: string; lat: number; lng: number }[] = [
   { re: /مطار|airport/i, nameAr: "مطار مسقط الدولي", nameEn: "Muscat International Airport", lat: 23.6009, lng: 58.28605 },
-  { re: /جامع[ةه] (ال)?سلطان|sultan qab[ou]+s univ|\bsqu\b/i, nameAr: "جامعة السلطان قابوس", nameEn: "Sultan Qaboos University", lat: 23.59115, lng: 58.17136 },
+  // ("The university" with no other name is the one our listings are next to.)
+  { re: /جامع[ةه] (ال)?سلطان|sultan qab[ou]+s univ|\bsqu\b|(?<![\p{L}])(ال|لل|بال)جامع[ةه](?!\s+(?!مشي|كم|قريب|بعيد|او|أو|و)\p{L})|\bthe (university|uni)\b(?! of)/iu, nameAr: "جامعة السلطان قابوس", nameEn: "Sultan Qaboos University", lat: 23.59115, lng: 58.17136 },
   { re: /المستشفى السلطاني|royal hospital/i, nameAr: "المستشفى السلطاني", nameEn: "the Royal Hospital", lat: 23.57549, lng: 58.38811 },
   { re: /(الجامع|جامع السلطان قابوس) ال[أا]كبر|grand mosque/i, nameAr: "جامع السلطان قابوس الأكبر", nameEn: "Sultan Qaboos Grand Mosque", lat: 23.58374, lng: 58.38903 },
 ];
@@ -2305,7 +2308,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         return { status: "failed", reason: (error as Error).message.slice(0, 200) };
       }
     }
-    if (reply) return finish(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(reply)))));
+    if (reply) return finish(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(lang === "ar" && !SHE.test(ctx.convo ?? "") ? masculine(reply) : reply)))));
   }
 
   // The team already answered this very question about this property: their words go out, without asking them again.
@@ -3852,9 +3855,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     if (kept.length > 15) text = kept;
   }
   // Masculine/neutral address unless the customer said she is a woman.
-  if (lang === "ar" && !/(انا بنت|أنا بنت|انا امرأة|أنا امرأة|انا طالبة|أنا طالبة|انا موظفة|أنا موظفة|اختك|أختك)/.test(ctx.convo ?? "")) {
-    text = text.replace(/قوليلي|قولي لي/g, "قول لي").replace(/(?<![\p{L}])قولي(?![\p{L}])/gu, "قول لي").replace(/(?<![\p{L}])تبين(?![\p{L}])/gu, "تبا");
-  }
+  if (lang === "ar" && !SHE.test(ctx.convo ?? "")) text = masculine(text);
   // A JSON blob (tool arguments typed as text) never reaches the customer.
   if (/\{\s*"[a-z_]+"\s*:/i.test(text)) {
     text = text.replace(/(```\s*)?(\bjson\b\s*)?\{\s*"[a-z_]+"\s*:[\s\S]*?\}(\s*```)?/gi, "").trim();

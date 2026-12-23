@@ -1,5 +1,5 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
-import { fixWeekdays, omaniWords } from "@/lib/text";
+import { fixWeekdays, masculine, omaniWords } from "@/lib/text";
 import { CLOCK_RULE, ONE_LISTING, listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
@@ -437,6 +437,8 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
     && !!crossCheck("AQ-1001 الإيجار 300 ر.ع", flat as never, ["الموالح"]) && !!crossCheck("ضمن 150 ر.ع عندنا AQ-1001", flat as never, ["الموالح"]));
   const none = (t: string) => madeUpFact(t, { ...src, tools: "", said: "بوشر الموالح", customer: "", listings: flat, placeNames: [["بوشر", "Bawshar"], ["الموالح", "Al Mawaleh"]], places: ["بوشر", "الموالح"] } as never);
   check("'in Bawshar we have no flats' is true with a flat in Al Mawaleh; 'in Al Mawaleh we have none' is not", !none("في بوشر ما عندنا شقق حاليًا") && !!none("ما عندنا شقق حاليًا") && !!none("في الموالح ما عندنا شقق حاليًا"), [none("في بوشر ما عندنا شقق حاليًا"), none("في الموالح ما عندنا شقق حاليًا")]);
+  check("landmarks: 'the university' alone is SQU, another university by name is not", [["الغرفة قريبة من الجامعة مشي؟", 1], ["how far is it from the university", 1], ["قريب من الجامعة؟", 1], ["قريب من الجامعة الألمانية", 0], ["the university of Nizwa", 0], ["الجامع الأكبر", 1]].every(([t, n]) => landmarksNamed(String(t)).length === n), "");
+  check("a customer who did not say she is a woman is addressed neutrally; other words stay", masculine("ارسلي النموذج وشوفي الصور، تبين موعد؟ تقدرين تكتبين؟") === "ارسل النموذج وشوف الصور، تبا موعد؟ تقدر تكتبين؟" && masculine("الأرض عليها بناء حالي، ومبنى تجاري") === "الأرض عليها بناء حالي، ومبنى تجاري" && masculine("ارسلها لي وأرسليها له") === "ارسلها لي وأرسلها له", masculine("ارسلي النموذج وشوفي الصور، تبين موعد؟ تقدرين تكتبين؟"));
   check("landmarks: the airport and the university, not the city of the same name", landmarksNamed("كم تبعد عن المطار").length === 1 && landmarksNamed("near sultan qaboos university").length === 1 && !landmarksNamed("فيلا مدينة السلطان قابوس").length && !landmarksNamed("شهادة جامعية").length);
   check("our general viewing hours are no made-up times; a free slot still is one", ["من 9 الصباح إلى 6 المساء، من السبت", "between 9 am and 6 pm, Saturday", "from 9:00 AM to 6:00 PM", "من ٩ ص إلى ٦ م"].every((t) => !/\d/.test(withoutHours(t, 9, 18)))
     && /10/.test(withoutHours("Saturday at 10 am is free", 9, 18)) && /4/.test(withoutHours("من 9 الصباح إلى 4 العصر", 9, 18)), ["من 9 الصباح إلى 6 المساء، من السبت", "between 9 am and 6 pm, Saturday", "from 9:00 AM to 6:00 PM", "من ٩ ص إلى ٦ م"].map((t) => withoutHours(t, 9, 18)));
