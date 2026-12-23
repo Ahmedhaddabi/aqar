@@ -1634,6 +1634,9 @@ export function crossCheck(reply: string, listings: ListingFacts[], places: stri
       const n = x[1].replace(/[,٬]/g, "").replace(/\.0+$/, "");
       // ("Within 300 there is only the flat in Al Mawaleh": their budget, and the flat is within it.)
       if (/(ضمن|حدود|تحت|دون|[أا]قل من|لين|لغاية|ميزاني\S*|within|under|below|up to|budget( of| is)?)\s*(ال|ب|:)?\s*$/iu.test(offered.slice(0, x.index)) && prices.some((v) => Number(v) <= Number(n))) continue;
+      // ("How much is that a year?": twelve times its monthly rent.)
+      const monthly = String(l.purpose ?? "").startsWith("rent") ? l.priceOMR : l.alsoForRentOMR;
+      if (monthly && Number(n) === monthly * 12 && /(سن[ةه]|سنوي|بالعام|في العام|year|annual|12\s*(شهر|months))/i.test(LATIN(offered.slice(Math.max(0, x.index - 80), x.index + 60)))) continue;
       // (Its own text may give more: "yearly rent OMR 17,400" on a villa for sale.)
       if (prices.length && !prices.includes(n) && !new RegExp(`(^|[^\\d.])${n.replace(".", "\\.")}(?![\\d])`).test(LATIN(l.about ?? "").replace(/[,٬](?=\d{3})/g, ""))) return `${l.code} price ${x[1]}`;
     }
@@ -2351,7 +2354,7 @@ They want the property itself held or reserved for them ("احجزها لي لي
 You need to know which property they mean before the team can answer (two villas fit "the villa"): ask that alone, in one line; ask_team once they have said it, never both at once.
 Not mentioned is not "none": never "there is no deposit / no lift" when the data only does not say; say it isn't mentioned and ask_team, once, not both.
 They drop the matter ("ok forget it", "خلاص مو لازم"): accept it in one kind line; no photos, no list, no new offer.
-A price below the listed one: say you pass their number to the team; never "من راسي" or other talk about what you may promise.
+A price below the listed one: ask which price suits them ("كم السعر اللي يناسبك؟", never "عطني رقمك": that asks for a phone number, and you have theirs already) and say you pass that price to the team; never "من راسي" or other talk about what you may promise.
 An advert they saw somewhere else (Dubizzle, Instagram, a friend): you cannot see it, so never say it is ours or not. Say which of our listings fits what they describe, with its link, and ask if that is the one.
 Never guess why something went wrong (nobody answered, someone did not come): say sorry, and pass it on.
 Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
@@ -3029,7 +3032,14 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
           text = bookedText(code, pick.say, b.see_or_change);
         }
       }
-      if (code && !pick && !ctx.booked && !several.length) {
+      // "4" when none of the listed times is at four: the free days at that hour, not a request with no day in it.
+      const hourSaid = ord.idx != null && /^\D*\d\s*[.!]?$/.test(LATIN((ctx.lastAsk ?? "").trim())) ? ord.idx + 1 : 0;
+      const atHour = !pick && hourSaid ? (r?.times ?? []).filter((t) => muscat(t.time).getUTCHours() % 12 === hourSaid % 12).slice(0, 3) : [];
+      if (code && !pick && atHour.length) {
+        (ctx.guard ??= []).push(`hour ${hourSaid} not in the list, its free days given`);
+        const list = atHour.map((t, i) => `${i + 1}. ${t.say}`).join("\n");
+        text = lang === "ar" ? `الساعة ${hourSaid} فاضية في هالأيام:\n${list}\n\nأي يوم يناسبك؟` : `These days are free at ${hourSaid}:\n${list}\n\nWhich day suits you?`;
+      } else if (code && !pick && !ctx.booked && !several.length) {
         // A day/time we did not list: the team gets a request for it (they confirm), never a fake booking.
         const q = await runTool("request_viewing", { code, preferred_time: (ctx.lastAsk ?? "").slice(0, 200) }, ctx).catch(() => null) as { ok?: boolean } | null;
         if (q?.ok) text = lang === "ar" ? "هالوقت مو من المواعيد الفاضية عندي، فأرسلته للفريق كطلب معاينة، وبيأكدون لك هني قريب إن شاء الله."
@@ -3162,6 +3172,13 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const beyond = !!wd && wdDate > lastDay;
         const only = beyond || /((?<![\p{L}])(الا|إلا)(?![\p{L}])|بس |فقط|ما يناسبني غير|\bonly\b|\bjust\b|الساع[ةه]\s*\d|\bat \d)/iu.test(LATIN(ask));
         const q = only ? await runTool("request_viewing", { code, preferred_time: ask.slice(0, 200) }, ctx).catch(() => null) as { ok?: boolean } | null : null;
+        // "Tomorrow afternoon" is full and what we list are mornings: the nearest free afternoons instead.
+        const part = pm ? "العصر" : am ? "الصبح" : "", told = timesIn(text);
+        const samePart = part && !only && told.length && !told.some((x) => { const m = LATIN(x).match(/(\d{1,2}):\d{2}\s*(م|pm)?/i), h = m ? Number(m[1]) + (m[2] && Number(m[1]) < 12 ? 12 : 0) : 0; return pm ? h >= 12 : h < 12; }) ? r.times.filter(viewingWish(part).fits).slice(0, 3) : [];
+        if (samePart.length) {
+          const list = samePart.map((t, i) => `${i + 1}. ${t.say}`).join("\n");
+          text = lang === "ar" ? `${when} ما عندي وقت فاضي للمعاينة. أقرب الأوقات ${part}:\n${list}\n\nأي وقت يناسبك؟` : `There's no free viewing time ${when}. The nearest free ${pm ? "afternoons" : "mornings"}:\n${list}\n\nWhich one suits you?`;
+        }
         // The time they want is taken: the same day's nearest free ones go with it.
         const dayKey = wd ? wdDate : rel >= 0 ? new Date(todayM.getTime() + rel * 86_400_000).toISOString().slice(0, 10) : "";
         const sameDay = beyond || !dayKey ? [] : r.times.map((t) => ({ t, d: muscat(t) })).filter((x) => x.d?.toISOString().slice(0, 10) === dayKey)

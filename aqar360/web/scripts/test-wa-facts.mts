@@ -41,6 +41,9 @@ check("a true 'no 3-bedroom apartments' is fine", none("We have no 3-bedroom apa
 check("a false 'no 2-bedroom apartments' is caught", none("We have no 2-bedroom apartments right now.") === "nothing-type apartment");
 const OFFICE = "مساحة تجارية للإيجار. • 16 دورة مياه (8 للرجال و8 للنساء) • مواقف", ROOM = "غرف للإيجار (للطالبات والموظفات فقط). غرفة مؤثثة", FLAT = "شقة للإيجار في الموالح (للعوائل فقط). غير مؤثثة.";
 check("'8 bathrooms for women' does not make a shop women-only", audienceOf(OFFICE, "Commercial") === null && audienceOf(OFFICE) === null && excludes("أنا رجل وعندي عائلة", OFFICE) === null);
+{ const wed = new Date("2026-12-23T16:00:00Z"), fw = (t: string) => fixWeekdays(t, wed);
+  check("'tomorrow Wednesday' said on a Wednesday is Thursday; 'not tomorrow, Saturday is' stays", fw("ما شي مواعيد فاضية باكر الأربعاء العصر") === "ما شي مواعيد فاضية باكر الخميس العصر" && fw("nothing is free tomorrow (Friday)") === "nothing is free tomorrow (Thursday)"
+    && fw("مو باكر، السبت فاضي") === "مو باكر، السبت فاضي" && fw("not tomorrow, Saturday is free") === "not tomorrow, Saturday is free" && fw("باكر الخميس") === "باكر الخميس", [fw("ما شي مواعيد فاضية باكر الأربعاء العصر"), fw("nothing is free tomorrow (Friday)")]); }
 check("a room for his working wife is not a family's room, a home for both of them is", forAWoman("ابا غرفة لزوجتي موظفة") && excludes("ابا غرفة لزوجتي موظفة", ROOM, "Room") === null && excludes("a room for my wife, she works nearby", ROOM, "Room") === null
   && excludes("ابا غرفة لي ولزوجتي", ROOM, "Room") === "women only" && excludes("الغرفة تنفع لي انا وزوجتي", ROOM, "Room") === "women only" && excludes("a room for my wife and me", ROOM, "Room") === "women only" && excludes("انا رجال وابا الغرفة", ROOM, "Room") === "women only");
 const THREE = "أقرب الأوقات العصر:\n1. السبت ٢٦ ديسمبر، ٤:٠٠ م\n2. الأحد ٢٧ ديسمبر، ٤:٠٠ م\n3. الاثنين ٢٨ ديسمبر، ٣:٠٠ م";
@@ -471,6 +474,9 @@ check("a pool no listing mentions is still caught", !!pl2?.startsWith("amenity")
   const spotted = (t: string) => areasNamed(t, spots).map((x) => x.nameEn).join();
   check("places in a message are found however they are written, photos are not the town of Sur", spotted("ابغى شي قريب من شغلي في العذيبه") === "Al Azaiba" && spotted("near azaiba please") === "Al Azaiba" && spotted("ارسل لي صور الشقة") === "" && spotted("السعر غالي") === "" && spotted("مكتب في غلا") === "Ghala" && spotted("الحيل") === "", [spotted("ارسل لي صور الشقة"), spotted("مكتب في غلا"), spotted("ابغى شي قريب من شغلي في العذيبه")].join("|"));
   const homes = [{ code: "AQ-1001", type: "Apartment", area: "الموالح", areaNames: ["الموالح"], priceOMR: 200 }] as Parameters<typeof crossCheck>[1];
+  const shopY = [{ code: "AQ-1002", type: "Shop", area: "الخوض", areaNames: ["الخوض"], priceOMR: 700, purpose: "rent" }] as unknown as Parameters<typeof crossCheck>[1];
+  check("twelve times the monthly rent is its yearly rent, not a wrong price", !crossCheck("محل الخوض AQ-1002 بـ 700 ر.ع في الشهر، يعني 8,400 ر.ع في السنة.", shopY, ["الخوض"]) && !crossCheck("AQ-1002 is OMR 700 a month, so 8,400 OMR a year.", shopY, ["الخوض"])
+    && !!crossCheck("محل الخوض AQ-1002 بـ 8,400 ر.ع.", shopY, ["الخوض"]) && !!crossCheck("محل الخوض AQ-1002 بـ 8,000 ر.ع في السنة.", shopY, ["الخوض"]), crossCheck("محل الخوض AQ-1002 بـ 700 ر.ع في الشهر، يعني 8,400 ر.ع في السنة.", shopY, ["الخوض"]));
   check("'nearest to X' and a budget they named are no wrong place or price", !crossCheck("ما شي غرفة للشباب في حدود 175 ر.ع. أقرب وحدة للعذيبة هي شقة الموالح بـ 200 ر.ع، AQ-1001", homes, ["العذيبة", "الموالح"])
     && !!crossCheck("الشقة AQ-1001 في العذيبة", homes, ["العذيبة", "الموالح"]) && !!crossCheck("الشقة AQ-1001 بـ 175 ر.ع", homes, ["العذيبة", "الموالح"]));
   check("a check cut off in the middle keeps its whole entries", readVerdict('{"unsupported":[{"n":2,"topic":"reason for price"},{"n":3,"top')?.unsupported.length === 1

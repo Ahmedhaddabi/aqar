@@ -48,7 +48,12 @@ export function fixWeekdays(text: string, now = new Date()) {
   const arDay = "(ال(?:[أا]حد|[إا]ثنين|ثلاثاء|[أا]ربعاء|خميس|جمع[ةه]|سبت))";
   const enDay = "(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday)";
   const months = MONTHS_AR.map((m) => m.replace(/[أإآا]/g, any)).join("|");
+  // "باكر الأربعاء" said on a Wednesday: tomorrow's own name. ("Not tomorrow, Saturday is free" has a comma: another day.)
+  const today = new Date(now.getTime() + 4 * 3_600_000).getUTCDay();
   return text
+    .replace(new RegExp(`(باكر|بكر[ةه])(\\s+(?:يوم\\s+)?\\(?)${arDay}`, "g"), (_a, w, gap) => `${w}${gap}${DAYS_AR[(today + 1) % 7]}`)
+    .replace(new RegExp(`\\b(tomorrow|today)(\\s+\\(?)${enDay}\\b`, "gi"), (_a, w: string, gap) => `${w}${gap}${DAYS_EN[(today + (/^tom/i.test(w) ? 1 : 0)) % 7]}`)
+    .replace(new RegExp(`${enDay}(\\s+\\()(tomorrow|today)\\b`, "gi"), (_a, _d, gap, w: string) => `${DAYS_EN[(today + (/^tom/i.test(w) ? 1 : 0)) % 7]}${gap}${w}`)
     .replace(new RegExp(`${arDay}([،,]?\\s*\\(?(?:يوم\\s+)?)([\\d٠-٩]{1,2})(\\s+)(${months})`, "g"), (all, _d, gap, n, sp, m) => {
       const w = weekday(Number(plain(n)), arMonths.indexOf(plain(m)));
       return w < 0 ? all : `${DAYS_AR[w]}${gap}${n}${sp}${m}`;

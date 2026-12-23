@@ -805,6 +805,14 @@ try {
     const taOut = await agentReply(ta.contactId, ta.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A1` } }] }),
       (req) => ({ text: `المواعيد المتاحة:\n1. ${String(lastToolResults(req)[0]?.times?.[0]?.say ?? "")}\nأي وقت يناسبك؟ ${tag}-A1` })]) });
     check("asked 'tomorrow afternoon', none free then: said plainly before the other times", /^باكر العصر ما عندي وقت فاضي/.test(taOut.text ?? ""), taOut.text);
+    const { timesIn } = await import("@/lib/wa-agent");
+    const shown = timesIn(taOut.text ?? "");
+    check("... and those other times are afternoons", shown.length >= 2 && shown.every((x) => /م$/.test(x.trim())), shown);
+    // "5" right after them is five o'clock, not a fifth line; "9" is on no line: the days free at nine.
+    const nine = await customerSays("+96890000134", "9");
+    const nineOut = await agentReply(nine.contactId, nine.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "تمام." })]) });
+    check("an hour we did not list: the days free at that hour, no request without a day", /الساعة 9 فاضية/.test(nineOut.text ?? "") && timesIn(nineOut.text ?? "").every((x) => /9:00/.test(x))
+      && !(await db.select().from(activities).where(and(eq(activities.contactId, ta.contactId), eq(activities.type, "follow_up"), eq(activities.done, false)))).some((x) => /^Viewing request/.test(x.body ?? "")), JSON.stringify({ t: nineOut.text, g: nineOut.guard }));
     await db.delete(settings).where(eq(settings.key, "viewingBlocks"));
     // "Only Friday morning suits me" and the model lists other days: the team gets a request for Friday.
     const fo = await customerSays("+96890000140", `ابا معاينة ${tag}-A1 بس ما يناسبني الا يوم الجمعة الصبح`);
