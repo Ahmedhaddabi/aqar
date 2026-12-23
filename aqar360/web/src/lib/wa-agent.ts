@@ -96,7 +96,7 @@ export const arabizi = (text: string) => {
   return ar >= 2 && ar > en || (ar >= 1 && en === 0 && words.length <= 2 && words.some((w) => /^(salam|salaam|marhaba|shukran|tamam|zayn|zain|aywa|na3am|hala)$/.test(w)));
 };
 /** A Latin-letters message with not one everyday English word, right after one in Arabizi, is still Arabic. */
-export const staysArabizi = (text: string, before: string) => !/[\u0600-\u06FF]/.test(text) && /[a-z]/i.test(text) && arabizi(before)
+export const staysArabizi = (text: string, before: string) => !/[\u0600-\u06FF]/.test(text) && /[a-z]/i.test(text) && (arabizi(before) || /[\u0600-\u06FF]/.test(before))
   && !/\b(the|is|are|do|does|you|your|have|what|how|much|for|with|please|want|need|can|any|and|this|that|in|to|of|it|my|we|there|price|available|when|where|which|who|why|yes|no|not|ok|okay|hi|hello|show|send|book|rent|sale|buy|pets?|photos?|viewing|english)\b/i.test(text);
 export const languageOf = (text: string): "ar" | "en" => {
   if (arabizi(text)) return "ar";
@@ -277,6 +277,13 @@ type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: 
 
 const MAX_PHOTOS = 8;
 
+/** Is this listing (its code or its area) spoken of in the chat at all? The area as people say it: "Mawaleh" for "Al Mawaleh South". */
+function namedInChat(convo: string, row: { p: { code: string }; a: { nameAr: string | null; nameEn: string | null } | null }) {
+  const c = convo.toLowerCase();
+  const forms = (n: string) => { const base = n.replace(/\s*\(.*\)/, "").toLowerCase().trim(); const bare = base.replace(/^(al[- ]|ال)/, "");
+    return [base, bare, bare.split(/\s+/)[0]].filter((x) => x.length >= 4); };
+  return c.includes(row.p.code.toLowerCase()) || [row.a?.nameAr, row.a?.nameEn].some((n) => !!n && forms(n).some((f) => hasPlace(c, f)));
+}
 async function findListing(code: unknown, ctx?: Pick<Ctx, "lastAsk">) {
   if (typeof code !== "string" || !code.trim()) return null;
   const [row] = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
@@ -554,6 +561,9 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     }
     const row = await findListing(input.code, ctx);
     if (!row) return goneNote(await findAnyListing(input.code));
+    if (ctx.v2 && ctx.convo != null && !namedInChat(ctx.convo, row)
+      && !(KIND_ASK[String(row.p.kind ?? "").toLowerCase()] ?? []).some((w) => (ctx.theySaid ?? []).join("\n").toLowerCase().includes(w))
+      && !/\b(all|every|each)\b|كل ال|كلها|جميع/i.test(ctx.lastAsk ?? "")) return { error: "Not sent: the customer has not said which property they mean. Ask which one (or list our listings with links); do not pick one for them." };
     const room = MAX_PHOTOS - ctx.photos.length;
     if (room <= 0) return { error: `At most ${MAX_PHOTOS} photos per reply; offer to send more next.` };
     const all = await photosOf(row.p);
@@ -580,11 +590,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     if (!row) return goneNote(await findAnyListing(input.code));
     // A listing nobody mentioned (no code, no area in the chat): the customer hasn't said which property yet.
     if (ctx.v2 && ctx.convo != null) {
-      const c = ctx.convo.toLowerCase();
-      // The area as people say it: "Mawaleh" for "Al Mawaleh South", "الموالح" for "الموالح الجنوبية".
-      const forms = (n: string) => { const base = n.replace(/\s*\(.*\)/, "").toLowerCase().trim(); const bare = base.replace(/^(al[- ]|ال)/, "");
-        return [base, bare, bare.split(/\s+/)[0]].filter((x) => x.length >= 4); };
-      const named = c.includes(row.p.code.toLowerCase()) || [row.a?.nameAr, row.a?.nameEn].some((n) => !!n && forms(n).some((f) => hasPlace(c, f)));
+      const named = namedInChat(ctx.convo, row);
       if (!named) return { error: "The customer has not said which property they want to see. Ask which one (or list our listings with links); do not pick one for them." };
     }
     const rules = await viewingRules();
@@ -957,15 +963,27 @@ export function plainlyInSources(sentence: string, sources: string) {
   return hit / content.length >= 0.7;
 }
 
+/** The checker's JSON; a list that was cut off keeps the entries that are whole. */
+export function readVerdict(raw: string): { unsupported: { n?: unknown; topic?: unknown }[]; answers?: unknown } | null {
+  try {
+    const o = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)) as { unsupported?: unknown; answers?: unknown };
+    if (Array.isArray(o.unsupported)) return { unsupported: o.unsupported as { n?: unknown }[], answers: o.answers };
+  } catch { /* cut off: read below */ }
+  if (!/"unsupported"\s*:\s*\[/.test(raw)) return null;
+  const found = [...raw.matchAll(/\{\s*"n"\s*:\s*(\d+)\s*,\s*"topic"\s*:\s*"([^"]*)"\s*\}/g)].map((m) => ({ n: Number(m[1]), topic: m[2] }));
+  return found.length ? { unsupported: found } : null;
+}
+
 const FACT_CHECK = `You check a WhatsApp reply from AQAR (a real-estate agency in Oman) before it is sent to a customer.
 SOURCES (our database listings and tool results), RULES AND WEBSITE (our approved rules and company info) and CHAT SO FAR are the only truth.
 For each numbered sentence of the reply, decide whether it states a fact that the SOURCES, RULES or CHAT do not support.
+Every listing in the SOURCES is available now (rented and sold ones are taken off): "it is available" is supported; when someone can move in is not, unless the listing says so.
 A fact is anything about: a property (price, size, rooms, furnishing, features, what the rent includes, electricity/water/bills, who it suits, condition, location, nearby places, availability, the owner), the company (office hours, address, phone numbers, social accounts, fees, commission, policies, payment, contracts, services), viewing times or bookings, legal, finance or market claims.
 In the CHAT only the Customer's lines, "AQAR team (confirmed)" lines, and viewing times or steps already arranged there count as evidence. A line marked just "AQAR" is an earlier automatic reply and may be wrong: what it says about a property, a place, a price, a service or a promise does not count.
 Supported means stated there, in any language or wording, or a direct consequence of it (e.g. "it won't suit you" for a single man when the listing is for families only; "unfurnished" when the data says Unfurnished).
 Always fine (never list them): greetings, thanks, questions to the customer, offers (photos, viewing, registering a request), saying we will ask the team or get back, saying the listing or data does not mention something, repeating what the customer said, listing links.
 Same meaning counts as supported: other wording, another language, synonyms (land = plot, AC = air conditioning, flat = apartment, pool = بركة/مسبح), rounding, and a list line that repeats a fact of the listing being discussed.
-Mark a sentence unsupported only when you searched the sources and that fact is absent or contradicted. A likely or common-sense guess is unsupported. Example: the listing says nothing about electricity, the reply says "electricity is not included" -> unsupported.
+Mark a sentence unsupported only when you searched the sources and that fact is absent or contradicted. A likely or common-sense guess is unsupported. So is a reason nobody gave: why a price is what it is ("because of the pool", "that's what pushes the rent up"), why the owner decided something, why nobody answered the phone or came ("the line was busy"); and "it suits you / them" when the listing does not say who it is for. Example: the listing says nothing about electricity, the reply says "electricity is not included" -> unsupported.
 Second, decide "answers": does the reply as a whole deal with the customer's LATEST MESSAGE? true when it answers it, does what was asked, honestly says we don't have it / it isn't mentioned / the team was asked, or asks back one sensible question needed for it. false only when it ignores what they wrote, answers an older question, talks about a property they did not mean, or leaves out most of what they asked. When unsure, true.
 Answer with JSON only: {"unsupported":[{"n":<sentence number>,"topic":"<2 to 5 words naming what was claimed, in the reply's language>"}],"answers":true} and an empty list when every fact is supported.`;
 
@@ -974,7 +992,7 @@ Answer with JSON only: {"unsupported":[{"n":<sentence number>,"topic":"<2 to 5 w
  * the chat really say. Sentences with facts that nothing gave are dropped and their topics returned (the team is then
  * asked). Returns null when the check could not run (slow or broken): the reply then goes through the code checks only.
  */
-export async function factCheck(reply: string, sources: { data: string; rules: string; chat: string; /** what the customer wrote last: does the reply answer it? */ latest?: string; /** the lines of the chat that count as evidence (without: all of it) */ chatFacts?: string; listings?: Record<string, string>; /** already checked in code: never dropped */ trust?: (sentence: string) => boolean; max?: number }, ask: (b: ChatRequest) => Promise<ChatResponse>,
+export async function factCheck(reply: string, sources: { data: string; rules: string; chat: string; /** what the customer wrote last: does the reply answer it? */ latest?: string; /** the lines of the chat that count as evidence (without: all of it) */ chatFacts?: string; listings?: Record<string, string>; /** already checked in code: never dropped */ trust?: (sentence: string) => boolean; max?: number; /** told why the check could not run */ failed?: (why: string) => void }, ask: (b: ChatRequest) => Promise<ChatResponse>,
   model: string, timeoutMs = 9_000): Promise<{ text: string; removed: { n: number; topic: string }[]; answers?: boolean } | null> {
   const lines = sentencesOf(reply);
   const numbered: string[] = [];
@@ -982,15 +1000,23 @@ export async function factCheck(reply: string, sources: { data: string; rules: s
   for (const parts of lines) for (const x of parts) if (x.trim() && !/^\s*https?:\/\/\S+\s*$/.test(x)) numbered.push(`[${++n}] ${x.trim()}`);
   if (!n) return { text: reply, removed: [] };
   const content = `SOURCES:\n${sources.data.slice(0, sources.max ?? 24_000) || "(none)"}\n\nRULES AND WEBSITE:\n${sources.rules.slice(0, 16_000)}\n\nCHAT SO FAR:\n${sources.chat.slice(-3_000)}${sources.latest ? `\n\nLATEST MESSAGE (from the customer): ${sources.latest.slice(0, 1_500)}` : ""}\n\nREPLY SENTENCES:\n${numbered.join("\n")}`;
-  const res = await Promise.race([
-    ask({ model, messages: [{ role: "system", content: FACT_CHECK }, { role: "user", content }], max_tokens: 300, temperature: 0,
-      response_format: { type: "json_object" }, provider: { require_parameters: false } }).catch(() => null),
-    new Promise<null>((r) => setTimeout(() => r(null), timeoutMs)),
-  ]);
-  const raw = res?.choices?.[0]?.message?.content ?? "";
-  let parsed: { unsupported?: { n?: unknown; topic?: unknown }[]; answers?: unknown };
-  try { parsed = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)); } catch { return null; }
-  if (!Array.isArray(parsed.unsupported)) return null;
+  const until = Date.now() + timeoutMs;
+  let parsed: { unsupported?: { n?: unknown; topic?: unknown }[]; answers?: unknown } | null = null;
+  // An answer that is broken (cut off, no JSON, a provider error) is asked for once more: a reply that was never checked is
+  // where the guesses got through (5 of 14 replies in one round, 2026-12-23).
+  for (let n = 0; n < 2 && !parsed; n++) {
+    const left = until - Date.now();
+    if (n && left < 1_500) break;
+    const res = await Promise.race([
+      ask({ model, messages: [{ role: "system", content: FACT_CHECK }, { role: "user", content }], max_tokens: 1_200, temperature: 0,
+        response_format: { type: "json_object" }, provider: { require_parameters: false } }).catch((e) => { sources.failed?.(String((e as Error)?.message ?? e).slice(0, 80)); return undefined; }),
+      new Promise<null>((r) => setTimeout(() => r(null), left)),
+    ]);
+    if (res === null) { sources.failed?.("too slow"); break; }
+    parsed = readVerdict(res?.choices?.[0]?.message?.content ?? "");
+    if (res && !parsed) sources.failed?.(`no verdict (${res.choices?.[0]?.finish_reason ?? "?"}): ${(res.choices?.[0]?.message?.content ?? "").slice(0, 60)}`);
+  }
+  if (!Array.isArray(parsed?.unsupported)) return null;
   const answers = sources.latest && typeof parsed.answers === "boolean" ? { answers: parsed.answers } : {};
   const removed = parsed.unsupported.map((u) => ({ n: Number(u.n), topic: String(u.topic ?? "").replace(/[\n"]/g, " ").trim().slice(0, 60) }))
     .filter((u) => Number.isInteger(u.n) && u.n >= 1 && u.n <= n);
@@ -1049,8 +1075,9 @@ SOURCES (listings and tool results), RULES and the customer's own lines are the 
 In this order:
 1. A draft that states a fact, price, rule, service, time or booking the SOURCES and RULES do not give, or that contradicts them, loses.
 2. The draft that really answers the LATEST MESSAGE, all of it, wins. If the answer is in the SOURCES or RULES, the draft that gives it beats one that says it is not mentioned. If it is not there, the draft that says so and that the team was asked beats one that talks about something else or repeats listing details.
+   A draft that offers a home meant only for women or only for families without saying so loses to one that says it.
 3. The draft that follows the RULES (rental policy, privacy, nothing promised) wins.
-4. Otherwise the shorter, more natural one.
+4. Otherwise the shorter, more natural one, that says nothing twice.
 Answer with JSON only: {"best":"A" or "B","why":"<up to 8 words>"}`;
 
 /** How much of one reply is still in the other (0 to 1, the smaller side counts), links left out. */
@@ -1995,7 +2022,10 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const okThenAsks = /^[^\p{L}]*(طيب|زين|تمام|[اأ]وكي|حلو|ok(ay)?|good|great|fine)(?![\p{L}])[\s\S]*([؟?]|(?<![\p{L}])(وين|كم|متى|[اأ]يش|ليش|كيف|هل|عندكم|where|how|when|what|which|why|do you)(?![\p{L}]))/iu.test(ctx.lastAsk ?? "");
   // "تمام مشكور", "ok thanks" closes the subject; "نعم شكرًا" is a yes.
   const onlyThanks = /(شكر|مشكور|تسلم|العافي[ةه]|ما قصرت|thank|\bthx\b)/i.test(ctx.lastAsk ?? "") && !/(?<![\p{L}])(نعم|اي|إي|ايه|إيه|ايوه|أيوه|ارسل|أرسل|ارسلها|yes|yeah|sure|please|send)(?![\p{L}])/iu.test(ctx.lastAsk ?? "");
-  ctx.wantsPhotos = ASKS_PHOTOS.test(ctx.lastAsk ?? "") || (!okThenAsks && !onlyThanks && !NO_PHOTOS.test(ctx.lastAsk ?? "") && YES_WORD.test(ctx.lastAsk ?? "") && ctx.weSaid.split(/\n|(?<=[.!])\s+/).some((x) => /[؟?]/.test(x) && PHOTO_WORD.test(x)));
+  // ("Photos of the kitchen" → we ask which one → "the villa for rent": the photos are still what they want.)
+  const askedBefore = ctx.theySaid[1] ?? "", namesOne = Object.values(KIND_ASK).flat().some((w) => (ctx.lastAsk ?? "").toLowerCase().includes(w)) || /\b[A-Z]{2,}-\d+\b/i.test(ctx.lastAsk ?? "");
+  const saysWhich = ASKS_PHOTOS.test(askedBefore) && namesOne && !/[؟?]/.test(ctx.lastAsk ?? "") && (ctx.lastAsk ?? "").trim().split(/\s+/).length <= 7 && !okThenAsks && !NO_PHOTOS.test(ctx.lastAsk ?? "");
+  ctx.wantsPhotos = ASKS_PHOTOS.test(ctx.lastAsk ?? "") || saysWhich || (!okThenAsks && !onlyThanks && !NO_PHOTOS.test(ctx.lastAsk ?? "") && YES_WORD.test(ctx.lastAsk ?? "") && ctx.weSaid.split(/\n|(?<=[.!])\s+/).some((x) => /[؟?]/.test(x) && PHOTO_WORD.test(x)));
   // Our last list of several listings, in its order: "الأولى" / "the second one" means that line.
   const lastList = (() => {
     for (const x of [...turns].reverse().filter((t) => t.role === "assistant").slice(0, 3)) {
@@ -2053,6 +2083,11 @@ When the customer asks what we have ("ويش عندكم", "الموجود", "wha
 "sizeSqm" is the listed (built-up) size, never the land or plot size. Land or plot size, year built, floors and any detail not in a listing's row: call property_details and answer only from its description; if it is not there, say the listing does not mention it and ask_team.
 Conditions in a listing's "about" (who it is for, e.g. women only; what the rent includes; contract terms) are facts: mention the ones that matter to the customer's question (e.g. a women-only room for someone asking for bachelors).
 A listing's "teamAnswers" are what AQAR's team already answered about it: facts like the rest, for that listing only. When the customer asks the same thing in any words, answer from them straight away; never say it is not mentioned and never ask_team again for it. Say only what the answer says: nothing that seems to follow from it ("no filming at night" does not say when we film).
+Every listing here is available now: rented and sold ones are taken off. "Is it still available / empty / فاضية / موجودة؟" → yes, it is available now (never ask_team for that). When they can move in is not known unless the listing says so.
+"Why this price / why so expensive / ليش غالي": you do not know why the owner set it. Say in one line that the owner sets the price, then what the listing offers, as facts and not as the reason.
+Who a home suits: only what its "about" says. When it says nothing about bachelors, pets or companies, say it isn't mentioned and ask_team; never "it could suit you".
+They ask for photos or details of "the flat / the kitchen" and no property was named in the chat: ask which one, do not pick one.
+Never guess why something went wrong (nobody answered, someone did not come): say sorry, and pass it on.
 Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
 Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool gave the distance.
 Address the customer in the masculine/neutral form (تبا، قول لي) unless they say they are a woman; never switch to feminine forms on your own.
@@ -2254,7 +2289,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const ask = lastIn.body.replace(/^🎤\s*/, "");
         const arIn = (ask.match(/[\u0600-\u06FF]/g) ?? []).length, enIn = (ask.match(/[A-Za-z]/g) ?? []).length;
         const arOut = (text.match(/[\u0600-\u06FF]/g) ?? []).length, enOut = (text.replace(/https?:\S+/g, "").match(/[A-Za-z]/g) ?? []).length;
-        const latinAr = arabizi(ask);
+        const latinAr = arabizi(ask) || (lang === "ar" && arIn === 0 && enIn > 0);   // the language decided above, not a second opinion
         const wantEn = !latinAr && enIn >= 8 && arIn === 0, wantAr = latinAr || (arIn >= 4 && enIn < arIn / 3);
         const otherScript = /[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.exec(lastIn.body)?.[0];
         if (v2 && !langAsk && step < 5 && otherScript && !new RegExp(`[${otherScript}]`).test(text) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(text)) {
@@ -2461,8 +2496,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       data: [catalogText, nearbyText, ctx.own!.length ? `CUSTOMER'S VIEWINGS IN OUR CALENDAR: ${ctx.own!.map((v) => `${v.code} ${v.say}`).join("; ")}` : "The customer has no viewing booked in our calendar.", ...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")),
         ...full.map((f) => `FULL LISTING TEXT ${f.code} (sizeSqm ${f.size ?? "?"} is the built-up/listed size, not the land): ${[f.en, f.ar].filter(Boolean).join(" | ")}`)].join("\n"),
       rules: String(messages[0]?.content ?? "").replace(catalogText, "").replace(latestText, ""),
-      chat: chatLog, chatFacts,
-    }, ask, verifyModel || model).catch(() => null);
+      chat: chatLog, chatFacts, failed: (why) => (ctx.guard ??= []).push(`fact-check did not run: ${why}`),
+    }, ask, verifyModel || model).catch((e) => { (ctx.guard ??= []).push(`fact-check broke: ${String(e).slice(0, 120)}`); return null; });
   };
   if (v2 && verifyOn && text && !codeWrote && !ctx.handedOver) {
     const t0 = Date.now();
@@ -2518,6 +2553,16 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     } else if (fc) (ctx.guard ??= []).push(`fact-check ok (${Date.now() - t0} ms)`);
     // What passed the check: the rules below may still improve it, but never replace it with a worse answer (see the end).
     if (fc) checked = { text, photos: ctx.photos.length };
+  }
+
+  // Passed to a colleague: what the reply says beside that is checked too (a complaint got "maybe the line was busy").
+  else if (v2 && verifyOn && text && !codeWrote && ctx.handedOver) {
+    const fc = await checkReply(text);
+    if (fc?.removed.length) {
+      (ctx.guard ??= []).push(`fact-check at handover: ${fc.removed.map((r) => r.topic).join("; ")} ← ${text.slice(0, 160)}`);
+      const kept = fc.text.trim();
+      text = kept.replace(/https?:\S+/g, "").length > 25 ? kept : lang === "ar" ? "نعتذر منك. وصّلت كلامك لزميل من فريق عقار، وبيرد عليك هني قريب إن شاء الله." : "I'm sorry about that. I've passed this to a colleague from the AQAR team, and they'll reply to you here soon.";
+    }
   }
 
   // A service or promise nothing backs (an ID card to bring, a financing department, 3D tours, "guaranteed"): that sentence goes.
@@ -3717,7 +3762,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   }
   // The rules above work on words, and words mislead: "can you arrange a visa" became the card-payment rule, "are family visits
   // allowed" a list of viewing times. When they turned a checked reply into another one, the better answer is chosen by meaning.
-  if (v2 && checked && deps.judge !== false && text && !ctx.handedOver && !ctx.booked && !ctx.bookedAt && ctx.photos.length === checked.photos && sameReply(checked.text, text) < 0.6
+  if (v2 && checked && deps.judge !== false && text && !ctx.handedOver && !ctx.booked && !ctx.bookedAt && ctx.photos.length === checked.photos && sameReply(checked.text, text) < (good ? 0.85 : 0.6)
     && !madeUpFact(checked.text, factSrc()) && !(CLAIMS_BOOKING.test(checked.text) && !ctx.own!.some((v) => bookedAs(checked!.text, v.at) === "ok"))
     && !(NAMES_TIMES.test(checked.text) && VIEWING_TALK.test(checked.text) && !ctx.used?.includes("viewing_times"))) {
     const t1 = Date.now();
