@@ -89,6 +89,11 @@ try {
   await arrive(phone, { type: "image", image: { id: `ph-${tag}` } });
   await change(`زيد هالصورة لـ ${C}`, { name: "add_photos", input: { code: C } }, (r) => text(r, C), { download: async () => ({ data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), mime: "image/jpeg" }) });
 
+  await arrive(phone, { type: "image", image: { id: `ph2-${tag}` } });
+  await change(`زيد هالصورة بعد لـ ${C}`, { name: "add_photos", input: { code: C } }, (r) => text(r, C), { download: async () => ({ data: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 4, 5, 6]), mime: "image/jpeg" }) });
+  await change(`خل الصورة الثانية غلاف ${C}`, { name: "edit_photos", input: { code: C, action: "cover", number: 2 } }, (r) => text(r, C));
+  await change(`احذف الصورة رقم 2 من ${C}`, { name: "edit_photos", input: { code: C, action: "remove", number: 2 } }, (r) => text(r, C));
+
   // A customer, their viewing and their question
   const cust = (await arrive(other, { type: "text", text: { body: "مرحبا" } }, `Salim ${tag}`)).row.contactId!;
   const at = (d: number, h: number) => new Date(`${new Date(Date.now() + d * 86_400_000).toISOString().slice(0, 10)}T${String(h - 4).padStart(2, "0")}:00:00Z`);

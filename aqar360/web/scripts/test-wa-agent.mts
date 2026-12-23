@@ -456,6 +456,17 @@ try {
   await waIn(adminNumber, { type: "image", image: { id: `img2-${tag}` } });
   const more = await runAdminTool("add_photos", { code: wdraft.code }, actx) as { ok?: boolean; added?: number; photos_now?: number };
   check("photos sent later are added to the same listing, a photo already used is not used twice", !!noFreshPics.error && more.ok === true && more.added === 1 && more.photos_now === 2, JSON.stringify([noFreshPics, more]));
+  if (dp) {
+    const page = async () => { const [x] = await db.select().from(properties).where(eq(properties.id, dp.id)); const r = await db.select().from(images).where(and(eq(images.ownerType, "property"), eq(images.ownerId, dp.id))).orderBy(images.sort, images.id); return [...new Set([x.coverImage, ...r.map((i) => i.url)])]; };
+    const was = await page(), code = dp.code, say = (said: string) => ({ ...actx, said });
+    const which = await runAdminTool("edit_photos", { code, action: "remove", number: 1 }, say("احذف صورة من الفيلا")) as { error?: string };
+    const none = await runAdminTool("edit_photos", { code, action: "remove", number: 9 }, say("احذف الصورة رقم 9")) as { error?: string };
+    const cov = await runAdminTool("edit_photos", { code, action: "cover", number: 2 }, say("خل الصورة الثانية غلاف")) as { ok?: boolean };
+    const now = await page();
+    const off = await runAdminTool("edit_photos", { code, action: "remove", number: 1 }, say("شيل الأولى")) as { ok?: boolean; photos_now?: number };
+    const end = await page();
+    check("one photo: asked which when not said, made the cover, removed; the next one becomes the cover", !!which.error && !!none.error && was.length === 2 && cov.ok === true && now[0] === was[1] && now.length === 2 && off.ok === true && off.photos_now === 1 && end.length === 1 && end[0] === was[0], JSON.stringify([which, none, cov, off, was, now, end]));
+  }
   if (dp) { await db.delete(images).where(and(eq(images.ownerType, "property"), eq(images.ownerId, dp.id))); await db.delete(properties).where(eq(properties.id, dp.id)); }
   const nums = await runAdminTool("numbers", { period: "week" }, actx) as { new_requests?: number };
   check("numbers: counts come back", typeof nums.new_requests === "number");

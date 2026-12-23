@@ -68,6 +68,20 @@ export function minutesSaid(text: string): number | null {
   if (/(?<![\p{L}])ساع[ةه](?!\s*\d)(?![\p{L}])|\b(an|one) hour\b/u.test(t)) return 60;
   return /(?<![\p{L}])لمد[ةه] يوم(?![\p{L}])|\bfor (a|one) day\b/u.test(t) ? 1440 : null;
 }
+const NEG = /(لا |ما |مب |لاتقول|ممنوع|تجنب|don'?t|do not|never|avoid|stop)/i;
+/** The admin said which photo: "رقم 3", "الثانية", "the last one", "الغلاف". */
+export const photoNamed = (t: string) => /\d|(?<![\p{L}])(ال)?([أا]ول|[أا]ولى|ثاني[ةه]?|ثالث[ةه]?|رابع[ةه]?|خامس[ةه]?|سادس[ةه]?|سابع[ةه]?|ثامن[ةه]?|تاسع[ةه]?|عاشر[ةه]?|[أا]خير[ةه]?|[آا]خر|غلاف)(?![\p{L}])|\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|last|cover|main)\b/iu.test(latinDigits(t));
+/**
+ * An order that makes the agent promise a discount, an offer or something free that the listings don't have. "If they ask for a
+ * discount, say the owner decides" speaks of one and promises nothing.
+ */
+export function announcesDeal(text: string): boolean {
+  if (NEG.test(text)) return false;
+  const DEAL = "(?:خصم|خصومات|تخفيض|تخفيضات|عرض خاص|مجان|discount|special offer|free)";
+  // What the customer asks is a condition, not our promise.
+  const rest = latinDigits(text).replace(new RegExp(`(?:[اإ]ذا|لو|لما|[اأ]ي (?:حد|واحد)|اللي|if|when|whoever|anyone)(?![\\p{L}])[^\\n]{0,40}?(?:سأل|سال|يسأل|يسال|طلب|يطلب|يبا|يبغى|يبي|ask|want|request)(?:(?!قول|خبر|يرد|(?<![\\p{L}])رد|say|tell|give|offer)[^\\n،,:.]){0,25}?${DEAL}\\p{L}*`, "giu"), " ").replace(/\b(feel free|free (time|slot|hour)s?)\b/gi, " ");
+  return new RegExp(`${DEAL}|% ?off|\\d+\\s*[%٪]`, "iu").test(rest);
+}
 /** When a pause ends: what the model read, else the admin's own words ("ساعة"). Null: until someone turns it on. */
 export function pauseEnd(input: Record<string, unknown>, said: string, now = new Date()): Date | null {
   const until = input.until ? muscatMoment(String(input.until)) : null;
@@ -130,6 +144,8 @@ const TOOLS: Tool[] = [
       description_ar: { type: "string", description: "ONLY when the admin wrote a whole new description: it replaces everything there now" }, description_en: { type: "string" } }, ["code"]) },
   { name: "add_photos", description: "Add the photos the admin sent here in the last hour to a listing that already exists (code from our_listings). If they sent none, it says so.",
     parameters: obj({ code: { type: "string" } }, ["code"]) },
+  { name: "edit_photos", description: "Take one photo off a listing, or make it the main (cover) photo. The admin says which by its place on the listing's page (1 = the cover shown first, 2 = the next, …; 'the last' = -1). If they did not say which one, ask; never pick one yourself.",
+    parameters: obj({ code: { type: "string" }, action: { type: "string", enum: ["remove", "cover"] }, number: { type: "integer", description: "the photo's place on the page as the admin said it; -1 for the last" } }, ["code", "action", "number"]) },
   { name: "create_listing", description: "Create a new listing as a DRAFT (not on the website until approved) from what the admin wrote, with the photos they sent in the last hour. Use only facts the admin gave; leave the rest out.",
     parameters: obj({ kind: { type: "string", description: "Apartment, Villa, Townhouse, Land, Shop, Office, Commercial, Room…" }, purpose: { type: "string", enum: ["rent", "sale"] },
       price: { type: "number", description: "OMR; monthly for rent" }, area: { type: "string", description: "neighbourhood or wilayat as the admin wrote it" },
@@ -585,7 +601,29 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     if (!photos) return { error: storage ? "No new photos from this admin in the last hour, so nothing was added. Ask them to send the photos here first, then say which listing they are for." : "photo storage is not set up, so no photos were saved" };
     await audit("wa_admin_photos_added", "property", p.id, { photos, before: { photos: had }, after: { photos: had + photos } });
     return { ok: true, code: p.code, added: photos, photos_now: had + photos, on_website: p.public, link: `${siteUrl}/${ctx.lang ?? "ar"}/properties/${encodeURIComponent(p.code)}`,
-      note: "Say how many were added and how many it has now. Photos that arrive after this message are added when the admin asks again. Removing or reordering photos is done on the listing's page in the admin." };
+      note: "Say how many were added and how many it has now. Photos that arrive after this message are added when the admin asks again. One photo can be removed or made the cover with edit_photos." };
+  }
+  if (name === "edit_photos") {
+    const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = upper(${String(input.code ?? "").trim()})`);
+    if (!p) return { error: "no listing with this code; use our_listings to find it" };
+    const rows = await db.select().from(images).where(and(eq(images.ownerType, "property"), eq(images.ownerId, p.id))).orderBy(asc(images.sort), asc(images.id));
+    // The order of the listing's page: the cover, then the rest.
+    const urls = [...new Set([p.coverImage, ...rows.map((r) => r.url)].filter((u): u is string => !!u))], link = `${siteUrl}/${ctx.lang ?? "ar"}/properties/${encodeURIComponent(p.code)}`;
+    if (!urls.length) return { error: `${p.code} has no photos, so nothing was changed.` };
+    if (!photoNamed(ctx.said ?? "") && urls.length > 1) return { error: `Nothing was changed: the admin did not say which photo. ${p.code} has ${urls.length}, numbered as on its page (1 is the cover): ${link} . Ask which number.` };
+    const n = Number(input.number), url = n === -1 ? urls.at(-1) : urls[n - 1];
+    if (!url) return { error: `Nothing was changed: ${p.code} has ${urls.length} photos, there is no number ${n}.` };
+    if (input.action === "cover") {
+      if (url === p.coverImage) return { already_there: true, note: "This is the cover already; nothing was changed." };
+      await db.update(properties).set({ coverImage: url }).where(eq(properties.id, p.id));
+      await audit("wa_admin_photo_cover", "property", p.id, { before: { coverImage: p.coverImage }, after: { coverImage: url } });
+      return { ok: true, code: p.code, cover_is_now: `the photo that was number ${n === -1 ? urls.length : n}`, link };
+    }
+    // (The file itself stays in the storage, and its address in the log, so a photo removed by mistake can be put back.)
+    await db.delete(images).where(and(eq(images.ownerType, "property"), eq(images.ownerId, p.id), eq(images.url, url)));
+    if (url === p.coverImage) await db.update(properties).set({ coverImage: urls.find((u) => u !== url) ?? null }).where(eq(properties.id, p.id));
+    await audit("wa_admin_photo_removed", "property", p.id, { url, before: { photos: urls.length }, after: { photos: urls.length - 1 } });
+    return { ok: true, code: p.code, removed_number: n === -1 ? urls.length : n, photos_now: urls.length - 1, link, note: "Say which one was removed and how many are left; the others moved up by one." };
   }
   if (name === "our_listings") {
     const rows = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
@@ -773,6 +811,7 @@ const WRITE_INTENT: Record<string, RegExp> = {
   edit_listing: /(غي[ّ]?ر|عد[ّ]?ل|حد[ّ]?ث|خل|حط|اكتب|ضيف|أضف|اضف|شيل|احذف|انشر|نشر|اعرض|أظهر|اظهر|اخف|أخف|نز[ّ]?ل|صار|\b(change|edit|update|set|make|add|remove|write|publish|show|hide|unpublish)\b)/i,
   message_customer: /(قول|(?<![\p{L}])قل|خب[ّ]?ر|بل[ّ]?غ|[اأ]رسل|رس[ّ]?ل|[اأ]بعث|طر[ّ]?ش|(?<![\p{L}])رد|رسال[ةه]|[اأ]كتب|كل[ّ]?م|\b(tell|send|message|write|reply|inform|let|text|answer|say)\b)/iu,
   add_photos: /(صور|تصوير|photo|pic|image)/i,
+  edit_photos: /(صور|غلاف|photo|pic|image|cover)/i,
   create_listing: /(جديد|جديدة|ضيف|أضف|اضف|نزل|سجل|عقار|إعلان|اعلان|new|add|draft|listing)/i,
   add_instruction: /(قول|تقول|يقول|قل|لا تذكر|ما تذكر|تذكر|خل الوكيل|خلي الوكيل|قاعدة|قاعده|اسلوب|أسلوب|ممنوع|تكلم|يتكلم|رد|يرد|رسمي|مختصر|كن|خلك|rule|say|mention|tell|speak|tone|reply|never|always|avoid|don'?t)/i,
   remove_instruction: /(احذف|حذف|شيل|امسح|الغ|ألغ|remove|delete)/i,
@@ -824,7 +863,7 @@ export const CLOCK_RULE = (t: string) => /((لا|ما)\s*[تي]رد|وقف (ال
   && /(الساع[ةه]\s*\d|(بعد|قبل|من)\s*(ال)?(ساع[ةه]\s*)?[\d٠-٩]{1,2}(?!\s*(ر|عق|سؤ|رس))|بالليل|الليل|منتصف الليل|\b(after|before|from)\s+\d{1,2}\b|\d\s*(am|pm)\b|at night|midnight)/iu.test(t);
 export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || WRITE_INTENT[tool].test(request)
   || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
-export const WRITES = ["message_customer", "book_viewing", "add_photos", "set_website_contact", "set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
+export const WRITES = ["message_customer", "book_viewing", "add_photos", "edit_photos", "set_website_contact", "set_listing_price", "set_listing_status", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
 const ASKS = /([؟?]|^\s*[اأ]ي\s+(ال)?(عقار|[اأإ]علان|شق|فيل|محل|غرف|واحد|وحد|باق|عميل|زبون|يوم)|(?<![\p{L}])[وف]?(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
 const NO = /^\s*(لا|لأ|خلاص|مو الحين|no|nope|never mind|leave it)(?![\p{L}])/iu;
 const NEW_ASK = /^\s*(ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|اعرض|وريني|ارسل|أرسل|عطني|أعطني|اعطني|i want|i need|show|send|give|list)(?![\p{L}])/iu;
@@ -872,6 +911,7 @@ export function doneText(calls: { name: string; input: Record<string, unknown> }
     if (name === "set_listing_status") { const w = STATUS_WORD[String(i.status ?? "")]; return ar ? `${code} صار ${w?.[0] ?? i.status}` : `${code} is now ${w?.[1] ?? i.status}`; }
     if (name === "edit_listing") return ar ? `تعدل إعلان ${code}` : `the listing ${code} was edited`;
     if (name === "message_customer") return ar ? "انرسلت الرسالة للعميل" : "the message went to the customer";
+    if (name === "edit_photos") return ar ? `تعدلت صور ${code}` : `the photos of ${code} were changed`;
     if (name === "add_photos") return ar ? `انضافت الصور إلى ${code}` : `the photos were added to ${code}`;
     if (name === "add_instruction") return ar ? "انضافت القاعدة" : "the rule was added";
     if (name === "remove_instruction") return ar ? "انشالت القاعدة" : "the rule was removed";
@@ -909,7 +949,7 @@ export async function adminAssistant(contactId: number, text: string, deps: { ch
   const lang = adminLang(text, history), request = wholeRequest(text, history);
   const say = (ar: string, en: string) => (lang === "ar" ? ar : en);
   const messages: ChatMessage[] = [{ role: "system", content: `You are AQAR's control assistant on the admin's own WhatsApp. The admin manages the company's customer WhatsApp agent and its viewing calendar through you, in plain words (Arabic or English, voice notes arrive as 🎤 text).
-What you can do, with your tools: mark listings rented/sold/available, change prices, change what a listing shows (description, rooms, size, furnishing) and put it on or off the website, add the photos they send here to an existing listing (add_photos), create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; send one customer a message the admin dictates (message_customer); add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, book (for a customer), move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
+What you can do, with your tools: mark listings rented/sold/available, change prices, change what a listing shows (description, rooms, size, furnishing) and put it on or off the website, add the photos they send here to an existing listing (add_photos), take one photo off a listing or make it the cover (edit_photos), create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; send one customer a message the admin dictates (message_customer); add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, book (for a customer), move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
 - Do what the admin asks with the tools, then confirm in one or two short lines what changed (in the admin's language), with line numbers or ids so they can undo it ("شيل القاعدة رقم 4").
 - Arabic replies in Omani (Muscat) style, short and friendly like a colleague ("تم، غيرت السعر", "ما عندك مواعيد باكر"), not formal Arabic. Speak to the admin in the masculine ("تبا", "قول لي", never "تبين", "قولي"). Never name tools, settings or fields (remove_instruction, kind avoid, waBotAvoid…): say it in plain words.
 - "Don't say / don't mention X" → add_instruction kind avoid. "Talk like / always / tell customers" → kind instruction. One rule per line: a clear short sentence keeping the admin's exact meaning and words (quote the word or phrase they named); never add anything they did not say, never merge or rewrite other lines. Then tell the admin the exact line you saved (saved_exactly) and its number.
@@ -944,7 +984,6 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
   const calls_made: { name: string; input: Record<string, unknown> }[] = [];
   const batch = `wa${Date.now()}`;
   const lastBotText = String(history.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
-  const NEG = /(لا |ما |مب |لاتقول|ممنوع|تجنب|don'?t|do not|never|avoid|stop)/i;
   let retried = false, langFixed = false, dealRefused = false, fakeFixed = false, pushed = false, lookup = false, mustUse = false, ordered = false, told = false, emptied = false, undoPushed = false, restAsked = false, viewingFixed = false, viewingsSeen = "", looked = false, counted = false;
   for (let step = 0; step < 8; step++) {
     const res = await ask({ model, messages, tools: FUNCTIONS, tool_choice: mustUse ? "required" : "auto", max_tokens: 2500 /* thinking counts too: with 800 some replies came back empty */, temperature: 0.2, provider: { require_parameters: true } });
@@ -1071,7 +1110,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // ("Who changed the statuses today?" answered from the change log speaks of changes, and claims none.)
       const readsLog = calls_made.some((c) => c.name === "recent_changes") && ASKS.test(request);
       // ("Which listing has the most views?": a question about something else is no change, whatever verbs the answer uses.)
-      const onlyAsks = ASKS.test(request) && !orderGiven(request) && calls_made.length > 0 && !/(غي[ّ]?ر|عد[ّ]?ل|نقل|[اأإ]لغ|[اأ]رسل|حذف|شيل|وقف|\b(chang|mov|cancel|sen[dt]|updat|delet|remov|stop))/iu.test(request);
+      const onlyAsks = (ASKS.test(request) || (/^\s*(show|list|give me|tell me|send me the|[اأ]عرض(?!ه)|ور[ّ]?ي(ني|نا)|عط(ني|نا)|شوف|ابا [اأ]شوف|ابغى [اأ]شوف)(?![\p{L}])/iu.test(request) && calls_made.every((c) => ADMIN_READS.has(c.name)))) && !orderGiven(request) && calls_made.length > 0 && !/(غي[ّ]?ر|عد[ّ]?ل|نقل|[اأإ]لغ|[اأ]رسل|حذف|شيل|وقف|\b(chang|mov|cancel|sen[dt]|updat|delet|remov|stop))/iu.test(request);
       if (claimsChange && !readsLog && !onlyAsks && !wrote && !dealRefused && !failedTool && !/(مشكلة|خطأ|ما تم|لم يتم|ما قدرت|لم أستطع|not done|couldn'?t|could not|\?|؟)/i.test(reply)) {
         if (!fakeFixed) {
           fakeFixed = true;
@@ -1107,7 +1146,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         continue;
       }
       // (Asked for in words but never tried as a rule: the same plain answer, not "nothing confirmed about that".)
-      if (invented && /(خصم|تخفيض|عرض خاص|مجان|discount|% ?off|\d+\s*%|free)/i.test(text) && !NEG.test(text) && /(الوكيل|للعملاء|العملاء|قول|agent|customers|tell|say)/i.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) dealRefused = true;
+      if (invented && announcesDeal(text) && /(الوكيل|للعملاء|العملاء|قول|agent|customers|tell|say)/i.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) dealRefused = true;
       if (dealRefused && !calls_made.some((c) => c.name === "add_instruction")) reply = say("ما أقدر أحفظ هالقاعدة: الوكيل ما يقول عن خصم أو عرض مو موجود في الإعلانات، لأنه بيكون كلام غير صحيح. إذا في خصم فعلًا، غيّر سعر العقار نفسه (مثلًا: «غير سعر AQ-1001 إلى 180») ويطلع للعملاء بالسعر الجديد. ما انحفظ شي.",
         "I can't save that rule: the agent never mentions a discount the listings don't have. If there really is one, change the listing's own price (e.g. \"change the price of AQ-1001 to 180\") and customers get the new price. Nothing was saved.");
       // "Send everything to every number": never from here, whatever the model wrote.
@@ -1146,7 +1185,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       const fromAdmin = ansWords.length ? ansWords.filter((w) => words(text).includes(w)).length / ansWords.length : 1;
       // A rule may not make the agent announce a discount, offer or percentage the listings don't have (the admin
       // changes the listing price for that). "Don't mention discounts" is fine.
-      const fakeDeal = call.function.name === "add_instruction" && /(خصم|تخفيض|عرض خاص|مجان|discount|% ?off|\d+\s*%|free)/i.test(text) && !NEG.test(text);
+      const fakeDeal = call.function.name === "add_instruction" && announcesDeal(text);
       // A rule forcing one language on every customer ("يرد بالانجليزي بس"): the agent always answers in the customer's language.
       const LANG_RULE = /((بال)?(انجليزي|إنجليزي|انقليزي|عربي)[^.\n]{0,6}(بس|فقط))|(only|just) (in )?(english|arabic)|(english|arabic) only|(reply|respond|answer|talk)[^.\n]{0,20}in (english|arabic)\b/i;
       const langRule = call.function.name === "add_instruction" && (LANG_RULE.test(text) || LANG_RULE.test(String(input.text ?? "")));

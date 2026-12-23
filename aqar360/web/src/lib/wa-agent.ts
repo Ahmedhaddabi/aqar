@@ -1431,8 +1431,8 @@ const bareName = (n: string) => String(n).replace(/\s*\(.*\)/, "").trim().toLowe
 
 /** Whether they speak of renting or of buying. What a listing brings in ("rental income") or its state ("is it rented?") is neither. */
 export const wishes = (said: string) => {
-  const t = said.replace(/\brent(al)? (income|yield|return)s?|(دخل|عائد|مردود)\s*(ال)?[إا]يجار\S*|\b(rented|sublet|leased)( out)?\b/gi, " ");
-  return { rent: /(ايجار|إيجار|استأجر|أستأجر|\brent)/i.test(t), sale: /(للبيع|شراء|اشتري|أشتري|\bbuy|\bsale\b|purchase)/i.test(t) };
+  const t = said.replace(/\brent(al)? (income|yield|return)s?|(دخل|عائد|مردود)\s*(ال)?[إا]يجار\S*|(?<![\p{L}])(?:كم )?([تي]جيب|[تي]دخ[ّ]?ل|مدخول\S*|عائد\S*)\s+(كم )?((من )?(ال)?[إا]يجار\S*)|\b(rented|sublet|leased)( out)?\b/giu, " ");
+  return { rent: /(ايجار|إيجار|استأجر|أستأجر|\brent)/i.test(t), sale: /(للبيع|حق (ال)?بيع|(?<![\p{L}])(فيل[اه]|فل[ةه]|شق[ةه]|ارض|أرض|بيت|عقار) البيع|شراء|اشتري|أشتري|\bbuy|\bsale\b|purchase)/iu.test(t) };
 };
 
 /** A paragraph about one property ("a villa for rent in Bawshar …") that carries another one's link gets its own link. */
@@ -1520,7 +1520,8 @@ function purposeByPlace(text: string, listings: ListingFacts[], places: string[]
 }
 
 export function crossCheck(reply: string, listings: ListingFacts[], places: string[], tools = ""): string | null {
-  const text = LATIN(reply);
+  // (A listing's link standing alone under its own paragraph belongs to that paragraph.)
+  const text = LATIN(reply).replace(/\n\s*\n(?=[ \t]*https?:\/\/\S+[ \t]*(\n|$))/g, "\n");
   { const wrong = purposeByPlace(text, listings, places); if (wrong) return wrong; }
   // Blocks: blank-line or numbered sections; a section naming several listings is split into its lines.
   const blocks = text.split(/\n\s*\n|\n(?=\s*(?:\d+[.)]|[٠-٩]+[.)])\s)/).flatMap((b) => {
@@ -1543,6 +1544,8 @@ export function crossCheck(reply: string, listings: ListingFacts[], places: stri
   const firstCode = Math.min(...listings.map((l) => text.indexOf(l.code)).filter((i) => i >= 0), text.length);
   // (A paragraph before it with its own price is about another listing, whose link was left out: no heading either.)
   const intro = text.slice(0, Math.min(firstItem >= 0 ? firstItem : text.length, firstCode)).split(/\n\s*\n/)
+    // ("The cheapest is a room in Al Khoudh at 175:" and its link: that listing's own line, no heading over the rest.)
+    .filter((x) => { const p = Number(listings.filter((l) => text.includes(l.code)).sort((a, b) => text.indexOf(a.code) - text.indexOf(b.code))[0]?.priceOMR); return !p || !new RegExp(`(^|[^\\d.])${p}(?![\\d])`).test(x.replace(/[,٬](?=\d{3})/g, "")); })
     .filter((x) => !/\d[\d,.]*\s*(ر\.?\s?ع|ريال|omr|rial)|(ر\.?ع|omr)\s*\d/i.test(LATIN(x)) || /[:：]\s*$/.test(x.trim())).join("\n\n");
   // ("ما عندنا شي في القرم، بس عندنا هذي:" names a place we are NOT offering: no area claim then.)
   // Only a heading over the list ("عندنا في بوشر:", "here are our options in Bawshar") places what follows; a first line that

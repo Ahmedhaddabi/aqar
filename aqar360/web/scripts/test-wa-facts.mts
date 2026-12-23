@@ -64,6 +64,15 @@ check("a link sent before is not sent again, and 'here' points to it", /من ا�
   check("cancel: not an order", ["لا تلغي الموعد", "don't cancel my viewing", "اذا بغيت الغي الموعد كيف؟", "is there a fee to cancel the viewing", "ليش لغيتوا الموعد", "الغي طلبي", "cancel my package", "الغي الاحد وخليها الاثنين", "cancel Monday and book me Tuesday", "لغة العقد عربي؟", "تمام"].every((t) => on(t) === "null"), ["لا تلغي الموعد", "don't cancel my viewing", "اذا بغيت الغي الموعد كيف؟", "is there a fee to cancel the viewing", "ليش لغيتوا الموعد", "الغي طلبي", "cancel my package", "الغي الاحد وخليها الاثنين", "cancel Monday and book me Tuesday", "لغة العقد عربي؟", "تمام"].map((t) => on(t)));
   check("cancel: two viewings, the day picks one; none booked, or another subject, is nothing", on("الغي موعد الثلاثاء", two) === "[1]" && on("الغي الموعد", two) === "[0,1]" && on("الغي الموعد", []) === "null" && on("الغيه", one, "الباقة الأساسية فيها فيديو وصور") === "null", [on("الغي موعد الثلاثاء", two), on("الغي الموعد", two), on("الغيه", one, "الباقة الأساسية فيها فيديو وصور")]);
 }
+{
+  const ls = [{ code: "AQ-1003", type: "Room", purpose: "rent", area: "الخوض", areaNames: ["الخوض", "Al Khoudh"], priceOMR: 175 }, { code: "AQ-1001", type: "Apartment", purpose: "rent", area: "الموالح", areaNames: ["الموالح", "Al Mawaleh"], priceOMR: 200 }] as never[];
+  const u = (c: string) => `http://localhost:3000/ar/properties/${c}`, P = ["الخوض", "الموالح"];
+  const cheap = `أرخص شي عندنا الحين غرفة مفروشة في الخوض بـ 175 ر.ع شهريًا، للطالبات والموظفات فقط:\n\n${u("AQ-1003")}\n\nوبعدها شقة في الموالح بـ 200 ر.ع شهريًا، للعوائل:\n\n${u("AQ-1001")}`;
+  check("two listings, each with its link under it: right as written", !crossCheck(cheap, ls, P), crossCheck(cheap, ls, P));
+  check("a heading over the wrong place is still caught", !!crossCheck(`عندنا هذي الخيارات في الخوض:\n\n- شقة بـ 200 ر.ع: ${u("AQ-1001")}`, ls, P) && !!crossCheck(`شقة في الخوض بـ 200 ر.ع:\n\n${u("AQ-1001")}`, ls, P));
+  const wishOf = (t: string) => { const w = wishes(t); return `${w.rent ? "rent" : ""}${w.sale ? "sale" : ""}`; };
+  check("the rent a villa for sale brings in is no wish to rent", wishOf("الفيلا حق البيع كم تجيب ايجار وكم العائد") === "sale" && wishOf("ابا فيلا للايجار") === "rent" && wishOf("كم ايجار الشقة") === "rent" && wishOf("ابا بيت ايجار او شراء") === "rentsale", [wishOf("الفيلا حق البيع كم تجيب ايجار وكم العائد"), wishOf("كم ايجار الشقة")]);
+}
 check("'after Asr' is three or later, 'after 4' four or later", !viewingWish("ايش احسن يوم بعد العصر").fits(at("2026-12-26T13:00")) && viewingWish("بعد العصر").fits(at("2026-12-26T16:00")) && viewingWish("بعد الساعة 4").fits(at("2026-12-26T17:00")) && !viewingWish("بعد الساعة 4").fits(at("2026-12-26T15:00")) && viewingWish("tomorrow afternoon").pm);
 check("'Sunday morning' and '5pm'", am.fits(at("2026-12-27T09:00")) && !am.fits(at("2026-12-27T14:00")) && viewingWish("at 5pm").hr === 17 && !viewingWish("ابا أشوفها").any);
 const nr = (t: string, tools = "") => madeUpFact(t, { tools, said: "", customer: "فيلا قريبة من المطار", rules: "" });

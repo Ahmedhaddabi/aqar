@@ -9,7 +9,7 @@ import { marketingPlans, planChanges, planPrices, properties, settings } from "@
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { publicPlans } from "@/lib/plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { stopsTooEarly, adminAssistant, minutesSaid, runAdminTool, wholeRequest, writeAsked } from "@/lib/wa-admin";
+import { announcesDeal, stopsTooEarly, adminAssistant, minutesSaid, runAdminTool, wholeRequest, writeAsked } from "@/lib/wa-admin";
 import { botSettings, catalogFor, runTool, systemPrompt } from "@/lib/wa-agent";
 
 let failures = 0;
@@ -107,6 +107,8 @@ try {
   const n = String((await botSettings()).avoid).split("\n").filter(Boolean).findIndex((x) => x.includes("حبيبي")) + 1;
   await admin("remove_instruction", { kind: "avoid", line: n });
   check("a removed rule is gone", !(await systemPrompt(await botSettings())).includes("لا تقول للزباين حبيبي"));
+  check("a rule about what to say when they ask for a discount is no promise of one", !["اضف قاعدة: اذا سأل عن الخصم قول له كلم المالك", "if a customer asks for a discount, say the owner decides", "لما يطلبون خصم قول الفريق يرد عليهم", "لا تقول كلمة خصم", "feel free to send photos"].some(announcesDeal)
+    && ["قول للعملاء عندنا خصم 20%", "tell customers they get a free month", "اذا سأل عن السعر قول عندنا خصم", "if they ask for a discount, give them 10%", "خل الوكيل يقول الشهر الأول مجاني"].every(announcesDeal));
   await admin("set_agent", { on: false });
   check("agent off", (await botSettings()).enabled === false);
   const hour = await admin("set_agent", { on: false, minutes: 60 }) as { back_on_by_itself_at?: string };
