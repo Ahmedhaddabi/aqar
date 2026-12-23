@@ -648,7 +648,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const { rows, next } = await changeLog({ from: new Date(today - days * 86_400_000), limit: 60 }, "ar");
     const byPeople = rows.filter((r) => r.via === "admin" || r.via === "whatsapp");
     return { count: byPeople.length, order: "oldest first: the last line about an item is how it stands now", changes: byPeople.slice(0, 15).reverse().map((r) => ({ when: showDay(r.at), who: r.who, how: r.via === "whatsapp" ? "WhatsApp" : "admin website", what: r.label, item: r.item, ...(r.lines.length ? { from_to: r.lines.slice(0, 4).map((l) => `${l.field}: ${l.from} → ${l.to}`) } : {}) })),
-      ...(byPeople.length > 15 || next ? { more: "older ones are on the page" } : {}), page: `${siteUrl}/admin/log`, note: byPeople.length ? "Say who changed what, from what to what." : "Nobody changed anything in this period." };
+      ...(byPeople.length > 15 || next ? { more: "older ones are on the page" } : {}), page: `${siteUrl}/admin/log`, note: byPeople.length ? "Say who changed what, from what to what. The log also holds listings added, edited or removed: if one asked about is not here, it was added before this period; say that, never that the log does not record it." : "Nobody changed anything in this period." };
   }
   if (name === "market_prices") {
     const areaRows = await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr }).from(areas);

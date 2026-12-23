@@ -68,7 +68,8 @@ export function linkOnce(text: string, ask: string, before: string[], page = PLA
     const said = words.split(/(?<=[.!؟?])\s+/), keep = said.slice(0, -1).join(" ");
     if (words.length <= 60 && !/\d/.test(words)) { if (keep) lines[i] = keep; else gone.add(i); }
     else if (/(?<![\p{L}])(هنا|هني|هالرابط|here|this link|the link)[^\p{L}]*$/iu.test(words)) lines[i] = words.replace(/\s*(من\s+)?(?<![\p{L}])(هنا|هني|هالرابط|here|this link|the link)[^\p{L}]*$/iu, (/[\u0600-\u06FF]/.test(words) ? " من الرابط اللي أرسلته لك." : " at the link I sent you."));
-    else lines[i] = l.replace(/[\s:：(]*https?:\S+[)]?/g, "").trimEnd().replace(/\s*[:：]$/, ".");
+    // ("سجل من هنا والفريق يرد عليك: <link>": "here" would point at nothing.)
+    else lines[i] = l.replace(/[\s:：(]*https?:\S+[)]?/g, "").trimEnd().replace(/\s*[:：]$/, ".").replace(/(?<![\p{L}])من (هنا|هني)(?![\p{L}])/u, "من الرابط اللي أرسلته لك");
     // (The line that led to the link, over any empty line between them.)
     let lead = i - 1;
     while (lead > 0 && !lines[lead].trim()) lead--;

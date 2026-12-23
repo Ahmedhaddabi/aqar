@@ -1864,6 +1864,15 @@ try {
     const mvo = await agentReply(mvm.contactId, mvm.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A2`, time: later.time, customer_agreed: true } }] }), () => ({ text: "تم." })]) });
     const mvs = await mine(mv.id);
     check("'no, make it ten' moves the viewing: one booking, the new time, and the reply says it", mvs.length === 1 && mvs[0].dueAt?.toISOString() === later.time && (mvo.text ?? "").includes(later.say), JSON.stringify({ t: mvo.text, n: mvs.map((x) => x.dueAt), want: later, g: mvo.guard }));
+    // "Can I change it to Monday, same time?": the day named, the hour they have, even when the model writes its call as text.
+    const DAYS_AR = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+    const other = free.find((t) => mus(t.time).getUTCHours() === 10 && mus(t.time).getUTCDay() !== mus(later.time).getUTCDay())!;
+    const mv2 = await customerSays(`+9689000${String(3100 + k - 1)}`, `ممكن اغير الموعد ل${DAYS_AR[mus(other.time).getUTCDay()].replace(/^ا/, "")} نفس الوقت`);
+    const dsml = `<｜DSML｜ calls>\n<｜DSML｜ invoke name="book_viewing">\n<｜DSML｜ parameter name="code" string="true">${tag}-A2</｜DSML｜ parameter>\n<｜DSML｜ parameter name="time" string="true">${later.time}</｜DSML｜ parameter>\n<｜DSML｜ parameter name="customer_agreed" string="false">true</｜DSML｜ parameter>\n</｜DSML｜ invoke>\n</｜DSML｜ calls>`;
+    const mv2o = await agentReply(mv2.contactId, mv2.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: dsml }), () => ({ text: "تم." })]) });
+    const mv2s = await mine(mv.id);
+    check("'change it to Monday, same time' moves the viewing to that day at the same hour", mv2s.length === 1 && !!mv2s[0].dueAt && mus(mv2s[0].dueAt.toISOString()).getUTCDay() === mus(other.time).getUTCDay() && mus(mv2s[0].dueAt.toISOString()).getUTCHours() === 10
+      && !/DSML/.test(mv2o.text ?? ""), JSON.stringify({ t: mv2o.text, n: mv2s.map((x) => x.dueAt), want: other, g: mv2o.guard }));
     // "Changed my mind, make it Saturday" wants another day; "changed my mind" on its own wants none.
     const sat = await customerSays(`+9689000${String(3100 + k - 1)}`, "لا غيرت رايي خليها السبت");
     const sato = await agentReply(sat.contactId, sat.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), () => ({ text: "أي وقت يناسبك يوم السبت؟" })]) });

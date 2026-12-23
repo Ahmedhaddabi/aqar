@@ -1,5 +1,5 @@
 // Fact checks of the WhatsApp agent's replies (no database or AI): run with npx tsx scripts/test-wa-facts.mts
-import { fixWeekdays, masculine, omaniWords } from "@/lib/text";
+import { askedNotChecked, fixWeekdays, masculine, omaniWords } from "@/lib/text";
 import { CLOCK_RULE, ONE_LISTING, listingDescription } from "@/lib/wa-admin";
 import { declinesMarketing, linkOnce } from "@/lib/wa-agent-plans";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
@@ -46,6 +46,13 @@ const at = (d: string) => ({ time: `${d}:00+04:00` });
 const sat = viewingWish("سجل لي موعد السبت الساعة 4"), eve = viewingWish("أقدر أجي أشوفه الأحد 5 المغرب؟"), am = viewingWish("ok can someone show me on Sunday morning");
 check("'Saturday at 4' is 16:00 on a Saturday", sat.any && sat.fits(at("2026-12-26T16:00")) && !sat.fits(at("2026-12-26T09:00")) && !sat.fits(at("2026-12-27T16:00")));
 check("'Sunday 5 المغرب' is 17:00", eve.fits(at("2026-12-27T17:00")) && !eve.fits(at("2026-12-27T10:00")));
+{ const mine = new Date("2026-12-27T10:00:00+04:00"); // a Sunday
+  check("a new day keeps the hour of the viewing they have; an hour they name wins", viewingWish("ممكن اغيره للاثنين نفس الوقت", mine).hr === 10 && viewingWish("السبت بدل الاحد", mine).wd?.[1] === 6 && viewingWish("خليها الاثنين الساعة 4", mine).hr === 16
+    && viewingWish("خليها الاثنين العصر", mine).hr === -1 && viewingWish("ممكن الاثنين").hr === -1); }
+check("'خليها الاثنين' is Monday, not two o'clock", viewingWish("خليها الاثنين").hr === -1 && viewingWish("خليها الاثنين").wd?.[1] === 1 && viewingWish("خليها ثنتين").hr === 14);
+check("'I've checked with our team, will reply once I hear back' reads 'asked'", askedNotChecked("I've checked with our team on that and will reply here once I hear back.") === "I've asked our team about that and will reply here once I hear back."
+  && askedNotChecked("I've checked with our team: pets are allowed.") === "I've checked with our team: pets are allowed.");
+check("a link sent before is not sent again, and 'here' points to it", /من الرابط اللي أرسلته لك/.test(linkOnce("تبا تختار الباقة والمنصات؟ سجل من هنا والفريق يرد عليك بالسعر النهائي خلال وقت قريب: http://localhost:3000/ar/market-my-property", "كم تاخذون نسبة", ["http://localhost:3000/ar/market-my-property"])));
 check("'after Asr' is three or later, 'after 4' four or later", !viewingWish("ايش احسن يوم بعد العصر").fits(at("2026-12-26T13:00")) && viewingWish("بعد العصر").fits(at("2026-12-26T16:00")) && viewingWish("بعد الساعة 4").fits(at("2026-12-26T17:00")) && !viewingWish("بعد الساعة 4").fits(at("2026-12-26T15:00")) && viewingWish("tomorrow afternoon").pm);
 check("'Sunday morning' and '5pm'", am.fits(at("2026-12-27T09:00")) && !am.fits(at("2026-12-27T14:00")) && viewingWish("at 5pm").hr === 17 && !viewingWish("ابا أشوفها").any);
 const nr = (t: string, tools = "") => madeUpFact(t, { tools, said: "", customer: "فيلا قريبة من المطار", rules: "" });

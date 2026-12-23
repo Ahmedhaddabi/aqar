@@ -33,7 +33,7 @@ import { aboutPlans, availabilityReply, declinesMarketing, justTalks, linkOnce, 
 import { repeatsReply } from "./wa-agent-repeat";
 import { addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer } from "./wa-agent-truth";
 import { plansText, publicPlans } from "./plans";
-import { masculine, fixWeekdays, htmlToText, omaniWords } from "./text";
+import { masculine, fixWeekdays, htmlToText, askedNotChecked, omaniWords } from "./text";
 import { bookForChat, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
 import { adminPhones, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, type WaAdmin, parseAdmins, waReady, windowOpen } from "./whatsapp";
 
@@ -414,20 +414,25 @@ export function timesIn(text: string) {
 /** Further than this, a listing is in another part of the country, not "nearest". */
 const FAR_KM = 100;
 /** The day, part of day or hour the customer asked to see a place ("السبت الساعة 4", "tomorrow afternoon"), and whether a free time fits it. */
-export function viewingWish(ask: string) {
+/** They want the viewing they have at another time. */
+const MOVES = /(غي[ّ]?ر|بد[ّ]?ل|[اأ]ج[ّ]?ل|قد[ّ]?م|انقل|حو[ّ]?ل|خل[ّ]?[يو]?(ه|ها)|\b(change|move|reschedul|postpone|make it|instead|shift)\w*)/iu;
+export function viewingWish(ask: string, /** the viewing they have: "Monday, same time" takes its hour, and so does a new day with no hour */ own?: Date) {
   const night = /(الليل[ةه]|هالليل[ةه]|tonight)/i.test(ask);
   const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ask) ? 1 : night || /(اليوم|today)/i.test(ask) ? 0 : -1;
-  const WD: [RegExp, number, string, string][] = [[/(الأحد|الاحد|sunday)/i, 0, "الأحد", "Sunday"], [/(الإثنين|الاثنين|monday)/i, 1, "الاثنين", "Monday"], [/(الثلاثاء|tuesday)/i, 2, "الثلاثاء", "Tuesday"],
-    [/(الأربعاء|الاربعاء|wednesday)/i, 3, "الأربعاء", "Wednesday"], [/(الخميس|thursday)/i, 4, "الخميس", "Thursday"], [/(الجمع[ةه]|friday)/i, 5, "الجمعة", "Friday"], [/(السبت|saturday)/i, 6, "السبت", "Saturday"]];
-  const wd = rel < 0 ? WD.find(([re]) => re.test(ask)) : undefined;
+  const WD: [RegExp, number, string, string][] = [[/((?:ال|لل)[أا]حد|sunday)/i, 0, "الأحد", "Sunday"], [/((?:ال|لل)[إا]ثنين|monday)/i, 1, "الاثنين", "Monday"], [/((?:ال|لل)ثلاثاء|tuesday)/i, 2, "الثلاثاء", "Tuesday"],
+    [/((?:ال|لل)[أا]ربعاء|wednesday)/i, 3, "الأربعاء", "Wednesday"], [/((?:ال|لل)خميس|thursday)/i, 4, "الخميس", "Thursday"], [/((?:ال|لل)جمع[ةه]|friday)/i, 5, "الجمعة", "Friday"], [/((?:ال|لل)سبت|saturday)/i, 6, "السبت", "Saturday"]];
+  const days = rel < 0 ? WD.filter(([re]) => re.test(ask)) : [];
+  // ("Saturday instead of Sunday", with Sunday booked: Saturday is the wish.)
+  const wd = (own && days.length === 2 ? days.find((x) => x[1] !== new Date(own.getTime() + 4 * 3_600_000).getUTCDay()) : undefined) ?? days[0];
   const pm = night || /(العصر|عصر|المغرب|المسا|مساء|بالليل|بعد الظهر|afternoon|evening|(?<![a-z])pm\b)/i.test(ask);
   const am = !pm && /(الصبح|الصباح|صباح|morning|\d\s*am\b)/i.test(ask);
   // "الساعه ٣ مناسب" / "at 3": an hour with no day. 1–7 means the afternoon (viewings run in the day).
   // ("الساعة تسع", "خليها عشر": voice notes write the hour as a word.)
-  const HOUR: [string, number][] = [["احدعش|حدعش|احدى عشر|أحد عشر", 11], ["اثنعش|اثنا عشر|ثنعش|اثنى عشر", 12], ["وحد[ةه]|واحد[ةه]", 1], ["ثنتين|اثنين", 2], ["ثلاث[ةه]?", 3], ["[اأ]ربع[ةه]?", 4], ["خمس[ةه]?", 5], ["ست[ةه]?", 6], ["سبع[ةه]?", 7], ["ثمان[يةه]*", 8], ["تسع[ةه]?", 9], ["عشر[ةه]?", 10]];
+  const HOUR: [string, number][] = [["احدعش|حدعش|احدى عشر|أحد عشر", 11], ["اثنعش|اثنا عشر|ثنعش|اثنى عشر", 12], ["وحد[ةه]|واحد[ةه]", 1], ["ثنتين|(?<!ال)اثنين", 2], ["ثلاث[ةه]?", 3], ["[اأ]ربع[ةه]?", 4], ["خمس[ةه]?", 5], ["ست[ةه]?", 6], ["سبع[ةه]?", 7], ["ثمان[يةه]*", 8], ["تسع[ةه]?", 9], ["عشر[ةه]?", 10]];
   const L = HOUR.reduce((t, [w, n]) => t.replace(new RegExp(`((?:الساع[ةه]|خلها|خليها|خلّيها|خله|خليه)\\s+(?:على\\s+)?)(?:ال)?(?:${w})(?![\\p{L}])`, "u"), `$1${n}`), LATIN(ask));
   const hm = L.match(/(?:الساع[ةه]|خلها|خليها|خلّيها|خله|خليه|\bat|\bmake it)\s*(?:على\s+|at\s+)?(\d{1,2})(?![\d.])(?!\s*(?:غرف|ريال|شهر|omr|month|bed))/i) ?? L.match(/(?<![\d:.])(\d{1,2})(?::\d{2})?\s*(?:العصر|المغرب|الظهر|الصبح|صباح|مساء|بالليل|pm\b|am\b)/i);
-  const hr = hm ? ((Number(hm[1]) <= 7 || pm) && !am && Number(hm[1]) < 12 ? Number(hm[1]) + 12 : Number(hm[1])) : -1;
+  const hr = hm ? ((Number(hm[1]) <= 7 || pm) && !am && Number(hm[1]) < 12 ? Number(hm[1]) + 12 : Number(hm[1]))
+    : own && !pm && !am && (rel >= 0 || wd || /نفس (ال)?(وقت|ساع[ةه]|موعد)|same (time|hour)/i.test(ask)) ? new Date(own.getTime() + 4 * 3_600_000).getUTCHours() : -1;
   const day0 = new Date(Date.now() + 4 * 3_600_000 + Math.max(rel, 0) * 86_400_000).toISOString().slice(0, 10);
   // "After Asr" starts at three, sunset and evening later: one o'clock is neither. "After 4" is four or later.
   const from = hr >= 0 ? 12 : /(المغرب|المسا|مساء|بالليل|evening)/i.test(ask) ? 16 : /عصر/.test(ask) ? 15 : 12;
@@ -682,7 +687,8 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     }
     // "لا خليها عشر", "make it Sunday at 10": another time for the viewing they have. The new time is booked, then the old one goes.
     const slotsAll = days.flatMap((d) => d.slots);
-    const wish0 = viewingWish(ctx.theySaid?.[0] ?? "");
+    // ("Can I move it to Monday, same time?", "خليها الاثنين": a new day keeps the hour of the viewing they have.)
+    const wish0 = viewingWish(ctx.theySaid?.[0] ?? "", mineNow.length === 1 && MOVES.test(ctx.theySaid?.[0] ?? "") ? mineNow[0].at : undefined);
     const old = ctx.v2 && mineNow.length === 1 && mineNow[0].id && wish0.hr >= 0 && !wish0.fits({ time: mineNow[0].at.toISOString() }) ? mineNow[0] : undefined;
     let moveTo: Date | undefined;
     if (old) {
@@ -693,9 +699,10 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     }
     // "تمام احجزه" about the viewing they already have: it is booked, nothing to do twice.
     if (ctx.v2 && mineNow.length && !moveTo) {
-      const wish = (ctx.theySaid ?? []).map(viewingWish).find((w) => w.any);
+      const wish = (ctx.theySaid ?? []).map((t) => viewingWish(t)).find((w) => w.any);
       const want = new Date(String(input.time ?? "")).getTime();
-      const same = mineNow.find((v) => v.at.getTime() === want || v.at.getTime() === want - 4 * 3_600_000) ?? (wish ? mineNow.find((v) => wish.fits({ time: v.at.toISOString() })) : undefined);
+      // (They just named another day: the one they have is not "the same", whatever time the model passed.)
+      const same = wish0.any && !mineNow.some((v) => wish0.fits({ time: v.at.toISOString() })) ? undefined : mineNow.find((v) => v.at.getTime() === want || v.at.getTime() === want - 4 * 3_600_000) ?? (wish ? mineNow.find((v) => wish.fits({ time: v.at.toISOString() })) : undefined);
       if (same) {
         ctx.booked = true; ctx.bookedAt = same.at; ctx.bookedCode = same.code; ctx.bookedLink = portalLink(ctx.contactId);
         return { ok: true, already_booked: true, booked_time: same.say, note: "This viewing was already booked and it stands: tell the customer that day and hour.", see_or_change: portalLink(ctx.contactId) };
@@ -715,7 +722,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     // "Ok, book it" after they asked for Sunday at 5 and we listed other times is no choice of one of ours: the time booked
     // must be the one they named, or the only one we offered.
     if (ctx.v2 && ctx.theySaid && !ctx.bookingInCode && !moveTo) {
-      const wish = ctx.theySaid.map(viewingWish).find((w) => w.any);
+      const wish = ctx.theySaid.map((t) => viewingWish(t)).find((w) => w.any);
       // They named an exact day and hour and it is free: that is what "ok, book it" means.
       const exact = wish && wish.hr >= 0 && (wish.wd || wish.rel >= 0) ? slots.find((t) => wish.fits({ time: t.toISOString() })) : undefined;
       if (exact) at = exact;
@@ -921,7 +928,7 @@ ${approved.length ? `
 Answers approved by AQAR's team (use them when the same question comes up):
 ${approved.map((k) => `- Q: ${k.question}\n  A: ${k.answer}`).join("\n")}
 ` : ""}
-AQAR's contacts: phone ${site.phone || "93331177"}${site.instagram ? `, Instagram ${site.instagram}` : ""}, website ${siteUrl}.
+AQAR's contacts: phone ${site.phone || "93331177"}${site.email ? `, email ${site.email}` : ""}${site.instagram ? `, Instagram ${site.instagram}` : ""}${site.facebook ? `, Facebook ${site.facebook}` : ""}${site.threads ? `, Threads ${site.threads}` : ""} (all on our website: give the one they ask for, no need to ask the team), website ${siteUrl}.
 Areas (id: English / Arabic, wilayat): ${await areaList()}.`;
 }
 
@@ -1235,6 +1242,17 @@ const NEEDS_DATA = /(عقار|شق[ةه]|شقق|فيل[اه]|فلل|بيت|من�
 
 /** A tool call the model wrote as text, e.g. ```json {"function": "search_properties", "parameters": {…}}```. */
 export function toolCallInText(text: string, step: number, names: string[] = TOOLS.map((t) => t.name)): ToolCall | null {
+  // The newer markup: <｜DSML｜ invoke name="book_viewing"> <｜DSML｜ parameter name="code" string="true">AQ-1005</｜DSML｜ parameter>
+  const inv = /<｜DSML｜\s*invoke\s+name="([a-z_]+)"\s*>([\s\S]*?)(?:<\/｜DSML｜\s*invoke>|$)/i.exec(text);
+  if (inv && names.includes(inv[1])) {
+    const args: Record<string, unknown> = {};
+    for (const m of inv[2].matchAll(/<｜DSML｜\s*parameter\s+name="([a-z_]+)"(?:\s+string="(true|false)")?\s*>([\s\S]*?)<\/｜DSML｜\s*parameter>/gi)) {
+      let v: unknown = m[3].trim();
+      if (m[2] !== "true") try { v = JSON.parse(m[3]); } catch { /* plain text */ }
+      args[m[1]] = v;
+    }
+    return { id: `text_${step}`, type: "function", function: { name: inv[1], arguments: JSON.stringify(args) } };
+  }
   // DeepSeek's own markup leaking into the text: "function<｜tool▁sep｜>viewing_times\n```json\n{"code":"AQ-1005"}\n```".
   const ds = /<｜tool[▁_ ]sep｜>\s*([a-z_]+)\s*(?:```)?\s*(?:json)?\s*(\{[\s\S]*?\})/i.exec(text);
   if (ds && names.includes(ds[1])) {
@@ -2137,7 +2155,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     const intent = /(احجز|أحجز|حجز|ثبت|ثبّت|يناسبني|\bbook|\breserve)/i.test(ask) || /(موعد|الوقت|خيار|اختيار|option|choice|\bone\b|\btime\b|\bslot\b)/i.test(ask) || words <= 3;
     if (ord && intent) return { idx: ord[1] } as { idx?: number; day?: number; hour?: number };
     // "الخميس الساعة 9", "Thursday 10am": a weekday plus an hour that we listed; a weekday alone ("الخميس") narrows the list.
-    const WD: [RegExp, number][] = [[/(الأحد|الاحد|sunday)/i, 0], [/(الإثنين|الاثنين|monday)/i, 1], [/(الثلاثاء|tuesday)/i, 2], [/(الأربعاء|الاربعاء|wednesday)/i, 3], [/(الخميس|thursday)/i, 4], [/(الجمع[ةه]|friday)/i, 5], [/(السبت|saturday)/i, 6]];
+    const WD: [RegExp, number][] = [[/((?:ال|لل)[أا]حد|sunday)/i, 0], [/((?:ال|لل)[إا]ثنين|monday)/i, 1], [/((?:ال|لل)ثلاثاء|tuesday)/i, 2], [/((?:ال|لل)[أا]ربعاء|wednesday)/i, 3], [/((?:ال|لل)خميس|thursday)/i, 4], [/((?:ال|لل)جمع[ةه]|friday)/i, 5], [/((?:ال|لل)سبت|saturday)/i, 6]];
     const wd = WD.find(([re]) => re.test(ask))?.[1];
     const h = Number(ask.match(/(?:الساعة|الساعه|at|@)?\s*(\d{1,2})(?::00)?\s*(?:ص|م|am|pm|الصبح|العصر|المغرب|مساء)?/i)?.[1]);
     if (wd != null && !h && words <= 4) return { day: wd } as { idx?: number; day?: number; hour?: number };
@@ -2229,6 +2247,7 @@ Who a home suits: only what its "about" says. When it says nothing about bachelo
 They ask about one property: answer about that one; do not add another listing unless they ask for more or this one does not fit them.
 They ask for photos or details of "the flat / the kitchen" and no property was named in the chat: ask which one, do not pick one.${onlyOnes ? ` But we have only one of these kinds, so "the apartment / الشقة" and the like is that one, no need to ask which: ${onlyOnes}.` : ""}
 They want the property itself held or reserved for them ("احجزها لي لين آخر الشهر", "keep it for me"): that is not a viewing, so no viewing times as the answer. You cannot hold a property: say the team decides that, ask_team, and offer a viewing in one line.
+You need to know which property they mean before the team can answer (two villas fit "the villa"): ask that alone, in one line; ask_team once they have said it, never both at once.
 Not mentioned is not "none": never "there is no deposit / no lift" when the data only does not say; say it isn't mentioned and ask_team, once, not both.
 They drop the matter ("ok forget it", "خلاص مو لازم"): accept it in one kind line; no photos, no list, no new offer.
 A price below the listed one: say you pass their number to the team; never "من راسي" or other talk about what you may promise.
@@ -2819,7 +2838,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const exact = r?.times?.find((t) => norm(t.say) === norm(line));
         if (exact) return exact;
         // "الأربعاء ٩ ص", "Wednesday 10am": weekday + hour.
-        const WDN: [RegExp, number][] = [[/(الأحد|الاحد|sunday)/i, 0], [/(الإثنين|الاثنين|monday)/i, 1], [/(الثلاثاء|tuesday)/i, 2], [/(الأربعاء|الاربعاء|wednesday)/i, 3], [/(الخميس|thursday)/i, 4], [/(الجمع[ةه]|friday)/i, 5], [/(السبت|saturday)/i, 6]];
+        const WDN: [RegExp, number][] = [[/((?:ال|لل)[أا]حد|sunday)/i, 0], [/((?:ال|لل)[إا]ثنين|monday)/i, 1], [/((?:ال|لل)ثلاثاء|tuesday)/i, 2], [/((?:ال|لل)[أا]ربعاء|wednesday)/i, 3], [/((?:ال|لل)خميس|thursday)/i, 4], [/((?:ال|لل)جمع[ةه]|friday)/i, 5], [/((?:ال|لل)سبت|saturday)/i, 6]];
         const lwd = WDN.find(([re]) => re.test(line))?.[1];
         const lpm = /(\bpm\b|(?<![\p{L}])م(?![\p{L}])|العصر|المغرب|مساء)/iu.test(line);
         const lh = Number(line.match(/(\d{1,2})(?::\d\d)?\s*(?:ص|م|am|pm|الصباح|الصبح|العصر|المغرب|مساء)/i)?.[1] ?? line.match(/(?:الساعة|الساعه|at)\s*(\d{1,2})/i)?.[1]);
@@ -2920,8 +2939,8 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const what = l ? (lang === "ar" ? `${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `${l.type}${l.area ? ` in ${l.area}` : ""}`) : code;
       let r = picksTime ? null : await runTool("viewing_times", { code }, ctx).catch(() => null) as { times?: { say: string; time?: string }[] } | null;
       // The customer named the only day that suits them and none of our free times is on it: the team gets a request.
-      const DAYS: [RegExp, string, string][] = [[/(الجمع[ةه]|friday)/i, "الجمعة", "Friday"], [/(السبت|saturday)/i, "السبت", "Saturday"], [/(الأحد|الاحد|sunday)/i, "الأحد", "Sunday"],
-        [/(الإثنين|الاثنين|monday)/i, "الاثنين", "Monday"], [/(الثلاثاء|tuesday)/i, "الثلاثاء", "Tuesday"], [/(الأربعاء|الاربعاء|wednesday)/i, "الأربعاء", "Wednesday"], [/(الخميس|thursday)/i, "الخميس", "Thursday"]];
+      const DAYS: [RegExp, string, string][] = [[/((?:ال|لل)جمع[ةه]|friday)/i, "الجمعة", "Friday"], [/((?:ال|لل)سبت|saturday)/i, "السبت", "Saturday"], [/((?:ال|لل)[أا]حد|sunday)/i, "الأحد", "Sunday"],
+        [/((?:ال|لل)[إا]ثنين|monday)/i, "الاثنين", "Monday"], [/((?:ال|لل)ثلاثاء|tuesday)/i, "الثلاثاء", "Tuesday"], [/((?:ال|لل)[أا]ربعاء|wednesday)/i, "الأربعاء", "Wednesday"], [/((?:ال|لل)خميس|thursday)/i, "الخميس", "Thursday"]];
       // "Tomorrow" / "today" name a day too (Muscat time).
       const rel = /(بكر[ةه]|باكر|tomorrow)/i.test(ctx.lastAsk ?? "") ? 1 : /(اليوم|today)/i.test(ctx.lastAsk ?? "") ? 0 : -1;
       const relName = rel >= 0 ? ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"][new Date(Date.now() + 4 * 3_600_000 + rel * 86_400_000).getUTCDay()] : "";
@@ -3014,7 +3033,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if (v2 && !ctx.handedOver && !aboutListing && /(انستقرام|إنستقرام|انستغرام|إنستغرام|انستا|instagram|insta\b|تيك ?توك|tiktok|سناب|snapchat|فيس ?بوك|فيسبوك|facebook|\bfb\b|تويتر|twitter|(?<![\p{L}])اكس(?![\p{L}])|يوتيوب|youtube|لينكد|linkedin)/iu.test(socialAsk)
     && !/instagram\.com|tiktok\.com|snapchat\.com/i.test(text)) {
     const site = await siteContact().catch(() => null);
-    if (!site?.instagram) {
+    if (!site?.instagram && !(site?.facebook && text.includes(site.facebook)) && !(site?.threads && text.includes(site.threads))) {
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), summary: "العميل يطلب رابط حساباتنا في السوشال ميديا؛ الرابط مو مضاف في إعدادات الوكيل (أُرسل تلقائيًا)." }, ctx).catch(() => null);
       // The platforms they named ("Facebook or TikTok?"), not always Instagram.
       const PLAT: [RegExp, string, string][] = [[/(انستقرام|إنستقرام|انستغرام|إنستغرام|انستا|instagram|insta\b)/i, "الانستقرام", "Instagram"], [/(فيس ?بوك|facebook|\bfb\b)/i, "الفيسبوك", "Facebook"],
@@ -3459,7 +3478,9 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const want = m ? (/^\d$/.test(m[1]) ? Number(m[1]) : WORDN[m[1].toLowerCase()]) : undefined;
     const shown = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()) && l.bedrooms != null);
     const saidBefore = !!want && (new RegExp(`(بـ ?${want} غرف|${want} bedrooms)`).test(lastOurs) || (ask !== LATIN(ctx.lastAsk ?? "") && /(غرف|bedroom)/i.test(lastOurs)));
-    if (v2 && text && !ctx.handedOver && want && !saidBefore && shown.length && shown.every((l) => Number(l.bedrooms) !== want)
+    // ("But it has 4 bedrooms, not 5": said already, in other words.)
+    const saysNot = new RegExp(`(مو|مب|مش|ليست?|ما هي|not)\\s*(?:بـ ?)?${want}(?!\\d)|(تطابق|يطابق|exact(ly)? ${want})`, "i").test(LATIN(text));
+    if (v2 && text && !ctx.handedOver && want && !saysNot && !saidBefore && shown.length && shown.every((l) => Number(l.bedrooms) !== want)
       && !/(ما عندنا|ما في|ما شي|ماشي|مافي|لا يوجد|مو متوفر|we don't have|no .{0,20}bedroom|not .{0,10}available)/i.test(text.slice(0, 160))
       // (Said further down in the reply, with the number: once is enough.)
       && !new RegExp(`(ما عندنا|ما في|ما شي|ماشي|مافي|don't have|\\bno\\b)[^.\\n]{0,40}(?<!\\d)${want}\\s*(غرف|bed)`, "i").test(LATIN(text))) {
@@ -4008,7 +4029,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   if (lang === "en" && /^\s*تم\s*[—–،,.!-]*\s*[A-Za-z]/.test(text)) text = text.replace(/^\s*تم\s*[—–،,.!-]*\s*/, "").replace(/^[a-z]/, (c) => c.toUpperCase());
   // (The mark on a shortened listing text is for the model, with the half sentence before it.)
   text = text.replace(/[^\n•.]*…?\s*\(more in property_details\)/g, "").trim();
-  text = inOneLanguage(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(text)))), lang);
+  text = inOneLanguage(fixWeekdays(greetingFirst(omaniWords(askedNotChecked(forWhatsApp(text))))), lang);
   if (v2 && lang === "ar" && text) text = salamBack(ctx.lastAsk ?? "", text);
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
