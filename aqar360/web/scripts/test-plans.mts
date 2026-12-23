@@ -242,6 +242,9 @@ try {
   check("admin chat: one price for everything is asked about, and the short answer completes the order", wasBasic !== 333.5 && nowBasic === 333.5, { said1: said1.reply, nowBasic });
   const un = await adminSays("تراجع عن آخر تغيير", { text: "ما استخدمت الأداة المناسبة. تبا أرجع شي؟" }, { tools: [{ name: "undo_plan_change", input: {} }] }, { text: "تم، رجعت السعر مثل قبل." });
   check("admin chat: 'undo' really undoes", un.done.includes("undo_plan_change") && (await priceTable()).find((r) => r.plan === "basic" && r.purpose === "sale" && r.days === 60)?.total === wasBasic && !/الأداة/.test(un.reply), un);
+  await db.insert(waMessages).values({ contactId: admin.contactId, direction: "out", phone: phones[2], body: "تم، نشرت سعر الباقة الأساسية.", status: "sent", bot: true });
+  const viewAr = await adminSays("العملاء ايش يشوفون الحين؟", { tools: [{ name: "show_plans", input: { detail: "customer_view" } }] }, { text: "" });
+  check("admin chat: 'what do customers see now?' after a package change is the public view", /الأساسية/.test(viewAr.reply) && !/ما فهمت/.test(viewAr.reply), viewAr.reply);
   const view = await adminSays("What does the customer see now for the packages?", { tools: [{ name: "show_plans", input: { detail: "customer_view" } }] }, { text: "1. الباقة..." });
   check("admin chat: 'what do customers see' is the public view, in English", /This is what customers see/.test(view.reply) && !/[\u0600-\u06FF]/.test(view.reply) && /market-my-property/.test(view.reply), view.reply);
   const enOnly = await adminSays("Hide the Snapchat platform fee please", { text: "تمام" }, { tools: [{ name: "show_plans", input: {} }] }, { text: "ما أقدر أسوي هذا من هني." }, { text: "I can't do that from here." }, { text: "I can't do that from here." });

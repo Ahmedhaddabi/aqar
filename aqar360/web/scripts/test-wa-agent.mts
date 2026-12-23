@@ -12,7 +12,7 @@ import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { omaniWords } from "@/lib/text";
 import { linkOnce } from "@/lib/wa-agent-plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { adminMessage, agentReply, relayAnswer, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns } from "@/lib/wa-agent";
+import { adminMessage, agentReply, relayAnswer, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns, viewingWish } from "@/lib/wa-agent";
 import { asActor } from "@/lib/actor";
 import { siteUrl } from "@/lib/config";
 import { runPlanTool } from "@/lib/wa-admin-plans";
@@ -1690,6 +1690,23 @@ try {
     const none = await chat([bare], "كنسل الموعد", [() => ({ text: "تمام، ألغيته." })]);
     check("'cancel the viewing' with none booked: said so, nobody is called", /ما في موعد محجوز/.test(none.t) && none.status === "sent", JSON.stringify({ t: none.t, s: none.status }));
     check("'المحل تجاري … لـمطعم' reads right", omaniWords("المحل تجاري في الخوض ما يصلح لـمطعم") === "المحل التجاري في الخوض ما يصلح لمطعم");
+    // "لا خليها عشر": the viewing they have moves; one stays, at the new time.
+    check("hours in words, as voice notes write them", viewingWish("طيب بشوفها الساعة تسع").hr === 9 && viewingWish("لا خليها عشر احسن").hr === 10 && viewingWish("make it 11").hr === 11 && viewingWish("خليها 3 غرف").hr < 0);
+    const mus = (iso: string) => new Date(new Date(iso).getTime() + 4 * 3_600_000);
+    const later = free.find((t) => mus(t.time).getUTCHours() === 10 && free.some((x) => mus(x.time).getUTCHours() === 9 && x.time.slice(0, 10) === t.time.slice(0, 10)))!;
+    const nine = free.find((x) => mus(x.time).getUTCHours() === 9 && x.time.slice(0, 10) === later.time.slice(0, 10))!;
+    const mv = await chat([`المواعيد المتاحة لمعاينة ${tag}-A2:\n1. ${nine.say}\n2. ${three[2].say}\nأي وقت يناسبك؟`], "1", [() => ({ text: "تمام" })]);
+    const mvm = await customerSays(`+9689000${String(3100 + k - 1)}`, "لا خليها عشر احسن");
+    const mvo = await agentReply(mvm.contactId, mvm.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A2`, time: later.time, customer_agreed: true } }] }), () => ({ text: "تم." })]) });
+    const mvs = await mine(mv.id);
+    check("'no, make it ten' moves the viewing: one booking, the new time, and the reply says it", mvs.length === 1 && mvs[0].dueAt?.toISOString() === later.time && (mvo.text ?? "").includes(later.say), JSON.stringify({ t: mvo.text, n: mvs.map((x) => x.dueAt), want: later, g: mvo.guard }));
+    await db.delete(activities).where(and(eq(activities.contactId, mv.id), eq(activities.type, "viewing")));
+    // A checked, correct answer stands: a keyword in the question never puts a price in its place.
+    const okFc = () => ({ text: '{"unsupported":[],"answers":true}' });
+    const land = await chat([`غرفة بـ 380 ريال بالشهر\n${url("A1")}`], "متى بتنزل عندكم اراضي؟", [() => ({ text: "ما عندي موعد لها، سألت الفريق وبرد عليك هني." }), okFc], { verify: true });
+    check("'when will you have land?' is not taken for a price offer", !/معروضة بـ|عرضك/.test(land.t) && /سألت الفريق/.test(land.t), JSON.stringify({ t: land.t, g: land.guard }));
+    const wait = await chat([`شقة بـ 380 ريال بالشهر\n${url("A1")}`], "ايش رايك اشتري الحين ولا انتظر الاسعار تنزل؟", [() => ({ text: "هذا قرارك، ما أقدر أنصحك فيه." }), okFc], { verify: true });
+    check("'buy now or wait for prices to fall?' keeps its own answer", /قرارك/.test(wait.t) && !/380/.test(wait.t), JSON.stringify({ t: wait.t, g: wait.guard }));
     const off = await chat([], "وين مكتبكم", [() => ({ text: "المكتب في الخوير." })]);
     check("'where is your office?' is not answered with office hours", /موقع المكتب/.test(off.t) && !/دوام|الخوير/.test(off.t), off.t);
     const form = `${siteUrl}/ar/market-my-property`;

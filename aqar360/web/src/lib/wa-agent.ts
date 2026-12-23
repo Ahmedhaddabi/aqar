@@ -217,7 +217,7 @@ const TOOLS: ToolDef[] = [
     input_schema: { type: "object", additionalProperties: false, properties: { area_ids: { type: "array", items: { type: "integer" } } } } },
   { name: "viewing_times", description: "Free viewing times for a listing (Muscat time), for the customer to choose from. Offer two or three, not the whole list.",
     input_schema: { type: "object", additionalProperties: false, required: ["code"], properties: { code: { type: "string" } } } },
-  { name: "book_viewing", description: "Book a viewing at one of the free times from viewing_times, only after the customer chose that exact time and agreed. Tell them it is booked and give the link where they can see or change it.",
+  { name: "book_viewing", description: "Book a viewing at one of the free times from viewing_times, only after the customer chose that exact time and agreed. Tell them it is booked and give the link where they can see or change it. Also moves a viewing they already have to another free time they ask for.",
     input_schema: { type: "object", additionalProperties: false, required: ["code", "time", "customer_agreed"], properties: {
       code: { type: "string" }, time: { type: "string", description: "the time exactly as viewing_times returned it (ISO)" }, customer_agreed: { type: "boolean" } } } },
   { name: "request_viewing", description: "Ask our team to arrange a viewing when no free time suits the customer (or booking is not available). The team confirms the time; never promise one yourself.",
@@ -254,7 +254,7 @@ type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: 
   /** The customer asked for photos in this message, or said yes to our offer of them. */
   wantsPhotos?: boolean;
   /** The customer's own upcoming viewings in the calendar. */
-  own?: { code: string; at: Date; say: string }[];
+  own?: { id?: number; code: string; at: Date; say: string }[];
   /** The one listing the chat is about now: the last one we opened or named alone. */
   focus?: string;
   /** The same, as it was before this reply's own lookups. */
@@ -345,8 +345,10 @@ export function viewingWish(ask: string) {
   const pm = night || /(العصر|عصر|المغرب|المسا|مساء|بالليل|بعد الظهر|afternoon|evening|(?<![a-z])pm\b)/i.test(ask);
   const am = !pm && /(الصبح|الصباح|صباح|morning|\d\s*am\b)/i.test(ask);
   // "الساعه ٣ مناسب" / "at 3": an hour with no day. 1–7 means the afternoon (viewings run in the day).
-  const L = LATIN(ask);
-  const hm = L.match(/(?:الساع[ةه]|\bat)\s*(\d{1,2})(?![\d.])/i) ?? L.match(/(?<![\d:.])(\d{1,2})(?::\d{2})?\s*(?:العصر|المغرب|الظهر|الصبح|صباح|مساء|بالليل|pm\b|am\b)/i);
+  // ("الساعة تسع", "خليها عشر": voice notes write the hour as a word.)
+  const HOUR: [string, number][] = [["احدعش|حدعش|احدى عشر|أحد عشر", 11], ["اثنعش|اثنا عشر|ثنعش|اثنى عشر", 12], ["وحد[ةه]|واحد[ةه]", 1], ["ثنتين|اثنين", 2], ["ثلاث[ةه]?", 3], ["[اأ]ربع[ةه]?", 4], ["خمس[ةه]?", 5], ["ست[ةه]?", 6], ["سبع[ةه]?", 7], ["ثمان[يةه]*", 8], ["تسع[ةه]?", 9], ["عشر[ةه]?", 10]];
+  const L = HOUR.reduce((t, [w, n]) => t.replace(new RegExp(`((?:الساع[ةه]|خلها|خليها|خلّيها|خله|خليه)\\s+(?:على\\s+)?)(?:ال)?(?:${w})(?![\\p{L}])`, "u"), `$1${n}`), LATIN(ask));
+  const hm = L.match(/(?:الساع[ةه]|خلها|خليها|خلّيها|خله|خليه|\bat|\bmake it)\s*(?:على\s+|at\s+)?(\d{1,2})(?![\d.])(?!\s*(?:غرف|ريال|شهر|omr|month|bed))/i) ?? L.match(/(?<![\d:.])(\d{1,2})(?::\d{2})?\s*(?:العصر|المغرب|الظهر|الصبح|صباح|مساء|بالليل|pm\b|am\b)/i);
   const hr = hm ? ((Number(hm[1]) <= 7 || pm) && !am && Number(hm[1]) < 12 ? Number(hm[1]) + 12 : Number(hm[1])) : -1;
   const day0 = new Date(Date.now() + 4 * 3_600_000 + Math.max(rel, 0) * 86_400_000).toISOString().slice(0, 10);
   const fits = (t: { time?: string }) => {
@@ -589,8 +591,19 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       ctx.used?.splice(ctx.used.lastIndexOf("book_viewing"), 1);
       return { ok: false, error: "The customer picked an option from your last list; the system books exactly that one right after your reply. Don't call book_viewing and don't say it is booked or not booked: write nothing about the booking." };
     }
+    // "لا خليها عشر", "make it Sunday at 10": another time for the viewing they have. The new time is booked, then the old one goes.
+    const slotsAll = days.flatMap((d) => d.slots);
+    const wish0 = viewingWish(ctx.theySaid?.[0] ?? "");
+    const old = ctx.v2 && mineNow.length === 1 && mineNow[0].id && wish0.hr >= 0 && !wish0.fits({ time: mineNow[0].at.toISOString() }) ? mineNow[0] : undefined;
+    let moveTo: Date | undefined;
+    if (old) {
+      const dayOf = (t: Date) => muscatDay(t);
+      const fit = slotsAll.filter((t) => wish0.fits({ time: t.toISOString() }) && (wish0.wd || wish0.rel >= 0 || dayOf(t) === dayOf(old.at)));
+      moveTo = fit[0];
+      if (!moveTo) return { ok: false, error: `Not changed: that time is not free. Their viewing stands as it is (${old.say}). Say both plainly, then offer free times from viewing_times.` };
+    }
     // "تمام احجزه" about the viewing they already have: it is booked, nothing to do twice.
-    if (ctx.v2 && mineNow.length) {
+    if (ctx.v2 && mineNow.length && !moveTo) {
       const wish = (ctx.theySaid ?? []).map(viewingWish).find((w) => w.any);
       const want = new Date(String(input.time ?? "")).getTime();
       const same = mineNow.find((v) => v.at.getTime() === want || v.at.getTime() === want - 4 * 3_600_000) ?? (wish ? mineNow.find((v) => wish.fits({ time: v.at.toISOString() })) : undefined);
@@ -607,12 +620,12 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const direct = new Date(raw);
     const wall = /^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}):(\d{2})/.exec(raw);
     const asMuscat = wall ? new Date(`${wall[1]}T${wall[2].padStart(2, "0")}:${wall[3]}:00+04:00`) : null;
-    let at = slots.find((t) => t.getTime() === direct.getTime()) ?? (asMuscat ? slots.find((t) => t.getTime() === asMuscat.getTime()) : undefined)
+    let at = moveTo ?? slots.find((t) => t.getTime() === direct.getTime()) ?? (asMuscat ? slots.find((t) => t.getTime() === asMuscat.getTime()) : undefined)
       ?? (Number.isNaN(direct.getTime()) ? undefined : direct);
     if (!at) return { ok: false, error: "Use a time exactly as viewing_times returned it." };
     // "Ok, book it" after they asked for Sunday at 5 and we listed other times is no choice of one of ours: the time booked
     // must be the one they named, or the only one we offered.
-    if (ctx.v2 && ctx.theySaid && !ctx.bookingInCode) {
+    if (ctx.v2 && ctx.theySaid && !ctx.bookingInCode && !moveTo) {
       const wish = ctx.theySaid.map(viewingWish).find((w) => w.any);
       // They named an exact day and hour and it is free: that is what "ok, book it" means.
       const exact = wish && wish.hr >= 0 && (wish.wd || wish.rel >= 0) ? slots.find((t) => wish.fits({ time: t.toISOString() })) : undefined;
@@ -623,7 +636,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         : "Not booked: the customer has not chosen one of the times yet. Ask which one they want. Never say it is booked." };
     }
     // The times we listed were for one property (or several): a booking for another one, that the customer did not name, is a mix-up.
-    if (ctx.v2 && ctx.theySaid && !ctx.bookingInCode) {
+    if (ctx.v2 && ctx.theySaid && !ctx.bookingInCode && !moveTo) {
       const up = (t: string) => new Set((t.match(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/gi) ?? []).map((x) => x.toUpperCase()));
       const mine = row.p.code.toUpperCase(), latest = ctx.theySaid.slice(0, 2).join(" ").toLowerCase();
       const about = up(ctx.weSaid ?? "");
@@ -636,17 +649,18 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       }
     }
     const booked = await bookForChat({ contactId: ctx.contactId, propertyId: row.p.id, requestId: open?.id ?? null, agentId: open?.assignedTo ?? null, at,
-      note: `Booked on WhatsApp by the agent for ${ctx.contact.name}` });
+      note: `Booked on WhatsApp by the agent for ${ctx.contact.name}`, replaces: moveTo ? old!.id : undefined });
     if (!booked.ok) return { ok: false, error: booked.reason === "taken" ? "That time was just taken; offer other times from viewing_times."
       : booked.reason === "limit" ? "The customer already has the most upcoming viewings allowed; use request_viewing." : "Online booking is switched off." };
     ctx.booked = true;
     ctx.bookedAt = at;
+    if (moveTo) ctx.own = (ctx.own ?? []).filter((v) => v !== old);
     ctx.bookedCode = row.p.code;
     ctx.bookedLink = portalLink(ctx.contactId);
     const spoken = (l: string) => new Intl.DateTimeFormat(l, { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(at);
     const when = spoken("ar-OM");
-    await tellAdmin(ctx.dryRun, `📅 حجز معاينة جديد\n${ctx.contact.name} (${ctx.contact.phone})\nالعقار: ${row.p.code}\nالموعد: ${when}`);
-    return { ok: true, booked_time: spoken(ctx.lang === "ar" ? "ar-OM" : "en-GB"), note: "Booked for exactly booked_time: tell the customer that day and hour. Our team was told.", see_or_change: portalLink(ctx.contactId) };
+    await tellAdmin(ctx.dryRun, `📅 ${moveTo ? "تغيير موعد معاينة" : "حجز معاينة جديد"}\n${ctx.contact.name} (${ctx.contact.phone})\nالعقار: ${row.p.code}\nالموعد: ${when}${moveTo ? `\nكان: ${old!.say}` : ""}`);
+    return { ok: true, booked_time: spoken(ctx.lang === "ar" ? "ar-OM" : "en-GB"), note: moveTo ? `Moved from ${old!.say} to booked_time: tell the customer the new day and hour. Our team was told.` : "Booked for exactly booked_time: tell the customer that day and hour. Our team was told.", see_or_change: portalLink(ctx.contactId) };
   }
 
   if (name === "request_viewing") {
@@ -1818,7 +1832,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   })();
   if (!turns.length || turns[turns.length - 1].role !== "user") return skip("nothing_to_answer");
   // The bookings that really exist for this customer: the only ones a reply may speak of.
-  ctx.own = (await upcomingViewings(contactId).catch(() => [])).filter((v) => v.p && v.a.dueAt).map((v) => ({ code: v.p!.code, at: v.a.dueAt!,
+  ctx.own = (await upcomingViewings(contactId).catch(() => [])).filter((v) => v.p && v.a.dueAt).map((v) => ({ id: v.a.id, code: v.p!.code, at: v.a.dueAt!,
     say: new Intl.DateTimeFormat(lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(v.a.dueAt!) }));
   // They asked for photos now, or said yes to ours ("تبا أرسل لك الصور؟" → "ايه").
   const YES_WORD = /^\s*(ايوه|إيوه|ايه|إيه|أيوه|هيه|نعم|اوكي|أوكي|اوك|تمام|زين|اكيد|أكيد|يب|اي|طيب|يلا|ياريت|يا ريت|ارسل(ها|هم)?|أرسل(ها|هم)?|طرش(ها|هم)?|yes|yeah|yep|ok|okay|sure|please|send (them|it)|go ahead)(?![\p{L}])/iu;
@@ -1852,7 +1866,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const context = `This chat: customer "${contact.name}". ${arabizi(latest) ? "Their latest message is Arabic typed in Latin letters: reply in Omani Arabic, in Arabic script, never in English, and don't mention the language." : "Reply in the language of their latest message (Arabic, English or any other language they use)."} Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
 Saved preferences: ${JSON.stringify(state.preferences)}.
 Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}.
-Their viewings in our calendar (the only bookings that exist): ${ctx.own!.length ? `${ctx.own!.map((v) => `${v.code} ${v.say}`).join("; ")}. These stand: never say such a time is not free, never offer it as a new choice.` : "none. If they speak of a viewing they already booked, say kindly that you find no booking under this number and offer to book one now; never confirm it."}${lastList.length ? `
+Their viewings in our calendar (the only bookings that exist): ${ctx.own!.length ? `${ctx.own!.map((v) => `${v.code} ${v.say}`).join("; ")}. These stand: never say such a time is not free, never offer it as a new choice. If they want another day or hour for one of them, call book_viewing with that code and the new time (customer_agreed true): it moves the viewing.` : "none. If they speak of a viewing they already booked, say kindly that you find no booking under this number and offer to book one now; never confirm it."}${lastList.length ? `
 Our last list to them, in order: ${lastList.map((c, i) => `${i + 1} = ${c}`).join(", ")}.${ordinal ? ` They now mean ${ordinal}: answer about that one.` : ""}` : ""}
 If they ask about something you do not have today, or say you told them something you can't see here, never argue or deny it: say sorry, say it isn't in our listings now, and offer what is.
 If the message asks several things, answer each one briefly.`;
@@ -2568,7 +2582,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     }
   }
   // Cancelling or changing a booking is staff work: if nothing reached them, a person takes over (staff are alerted).
-  if (v2 && text && !ctx.handedOver && /(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|أأجل|أجل|reschedule|postpone)/i.test(ctx.lastAsk ?? "")
+  if (v2 && text && !ctx.handedOver && !ctx.bookedAt && /(الغ|إلغ|ألغ|كنسل|cancel|اغير|أغير|أأجل|أجل|reschedule|postpone)/i.test(ctx.lastAsk ?? "")
     && /(موعد|معاين|زيار|حجز|viewing|visit|appointment|booking)/i.test(ctx.lastAsk ?? "") && !ctx.used?.includes("ask_team")) {
     // Nothing booked and nothing requested in this chat: there is nothing to cancel, and nobody is called for it.
     const hadOne = ctx.own!.length || turns.some((x) => x.role === "assistant" && /(حجزت|محجوز|طلب (ال)?معاين|بيأكدون|booked|viewing request|they'?ll confirm)/i.test(String(x.content ?? "")))
@@ -2585,7 +2599,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   let priceTold = false;
   const offerDone = good && ctx.used?.includes("ask_team") && /\d/.test(LATIN(text.replace(/https?:\S+/g, "")));
   const offerNum = offerAt || (/(تنزل|ينزل|نزّل|نزل|تخلي|تخليه|تخليها|خصم|discount|lower|reduce|drop)/i.test(ctx.lastAsk ?? "") ? offerTo : 0);
-  if (v2 && text && !ctx.handedOver && !offerDone && (offerNum || /(خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower the price|negotia)/i.test(ctx.lastAsk ?? ""))
+  if (v2 && text && !ctx.handedOver && !offerDone && (offerNum || !good && !/(متى|[اأ]نتظر|ال[اأ]سعار|السوق ب|prices|the market|\bwait\b)/i.test(ctx.lastAsk ?? "") && /(خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower the price|negotia)/i.test(ctx.lastAsk ?? ""))
     && /(دفعت|كاش|cash|اعطيك|أعطيك|اعطيكم|أعطيكم|بعطيك|ادفع|أدفع|بدفع|ندفع|كثير|غالي|وتم|pay|give you|too much|expensive|deal|can i|could i|would you|accept|offer|why|cheaper|ليش|ليه|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|تعطوني|تعطيني|نفس السعر|وسيط|مكتب ثاني|broker|another agent|same price|match|اقدر|أقدر|ممكن|تقبل|يقبل|خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower|negotia)/i.test(ctx.lastAsk ?? "")) {
     const recent = [...turns.slice(-4).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
     const byCode = [...recent.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1)
@@ -2806,7 +2820,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       ctx.photos = [];
       const maybe = /(يمكن|ممكن|بالإمكان|مقابل|عند الطلب|غير|بدون|لا يوجد|can be|optional|on request|not|without)/i.test(line);
       text = lang === "ar" ? `${maybe ? "" : "نعم، "}مذكور في إعلان ${what}: ${line}\n${l.link}\n\nتبا صور أو موعد معاينة؟` : `${maybe ? "The" : "Yes, the"} listing for ${what} says: ${line}\n${l.link}\n\nWould you like photos or a viewing?`;
-    } else if (l && !line && !saysMissing && (amenity[1].test(bare) || !ASKS_TEAM(bare))
+    } else if (l && !line && !saysMissing && !(good && ASKS_TEAM(bare)) && (amenity[1].test(bare) || !ASKS_TEAM(bare))
       && !/(مو مذكور|غير مذكور|ما مذكور|ما يذكر|ما عندي معلومة|not (mentioned|listed|stated|specified)|doesn'?t mention|isn'?t (mentioned|listed))/i.test(bare)) {
       // Said it has (or hasn't) a pool, garden, lift... though its listing says nothing: either way that is made up.
       // (Or left the question unanswered: the customer still gets "not mentioned, asked the team".)
@@ -2875,7 +2889,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const inAsk = catalog.list.filter((l) => [l.code, l.area, ...(l.areaNames ?? [])].some((n) => !!n && (ctx.lastAsk ?? "").toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
     const inOurs = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));
     const l = inAsk.length === 1 ? inAsk[0] : !inAsk.length && inOurs.length === 1 ? inOurs[0] : undefined;
-    if (l && !/(متاح|available)/i.test(text)) {
+    if (l && !good && !/(متاح|available)/i.test(text)) {
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
         summary: `العميل يسأل متى يقدر يسكن في ${l.code} (أُرسل تلقائيًا).` }, ctx).catch(() => null);
       const what = lang === "ar" ? `ال${KIND_AR[String(l.type ?? "").toLowerCase()] ?? l.type}${l.area ? ` في ${l.area}` : ""}` : `the ${l.type}${l.area ? ` in ${l.area}` : ""}`;
@@ -2903,7 +2917,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     [/grocery|supermarket|بقال[ةه]|سوبر ?ماركت|هايبر/i, "بقالة", "grocery"], [/pharmacy|صيدلي[ةه]/i, "صيدلية", "pharmacy"], [/bakery|مخبز/i, "مخبز", "bakery"]];
   const USE_ASK = /(can i (open|use|run|do|start|make)|could i (open|use|run)|suitable|allowed|good for|ينفع|يصلح|مناسب|اقدر افتح|أقدر أفتح|نقدر نفتح|افتح فيه|أفتح فيه|اسوي فيه|أسوي فيه|يسمح|مسموح)/i;
   const useHit = USES.find(([re]) => re.test(ctx.lastAsk ?? ""));
-  if (v2 && text && !ctx.handedOver && useHit && USE_ASK.test(ctx.lastAsk ?? "")) {
+  if (v2 && text && !good && !ctx.handedOver && useHit && USE_ASK.test(ctx.lastAsk ?? "")) {
     const ask = (ctx.lastAsk ?? "").toLowerCase();
     const kinds = Object.entries(KIND_ASK).filter(([, words]) => words.some((w) => new RegExp(`(^|[^\\p{L}])${w}`, "iu").test(ask))).map(([k]) => k);
     let cand = catalog.list.filter((l) => [l.code, l.area, ...(l.areaNames ?? [])].some((n) => !!n && ask.includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase().replace(/^(al[- ]|ال)/, ""))));
@@ -2964,7 +2978,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     }
   }
   // "What time is your office open / can I visit you?": not in our data unless the rules say it; the team answers.
-  if (v2 && text && !ctx.handedOver && /(what time do you open|opening hours|office hours|working hours|visit your office|your office|دوام|ساعات العمل|متى تفتحون|متى تسكرون|وين مكتبكم|مكتبكم|اقدر ازوركم|أقدر أزوركم|ازوركم)/i.test(ctx.lastAsk ?? "")
+  if (v2 && text && !(good && ASKS_TEAM(text)) && !ctx.handedOver && /(what time do you open|opening hours|office hours|working hours|visit your office|your office|دوام|ساعات العمل|متى تفتحون|متى تسكرون|وين مكتبكم|مكتبكم|اقدر ازوركم|أقدر أزوركم|ازوركم)/i.test(ctx.lastAsk ?? "")
     && !/(دوام|ساعات العمل|office hours|working hours)/i.test(String(messages[0]?.content ?? ""))) {
     if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500),
       summary: "العميل يسأل عن دوام المكتب / زيارة المكتب؛ مو موجود في معلوماتنا (أُرسل تلقائيًا)." }, ctx).catch(() => null);
@@ -3002,7 +3016,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   const payAsk = PAY_Q.test((ctx.lastAsk ?? "").replace(/بطاق\S*|\bcard\b/giu, (w) => (/(دفع|ادفع|أدفع|ندفع|اسدد|أسدد|تقبلون|بنك|ائتمان|\bpay|payment|credit|debit|accept)/i.test(ctx.lastAsk ?? "") && !/(هوي[ةه]|شخصي[ةه]|مقيم|\bid\b|identity)/i.test(ctx.lastAsk ?? "") ? w : " ")));
   // The reply already explains it from the policy (cheques, a full year) and answers the message: left as it is.
   const policyTold = good && /(شيك|سن[ةه]|cheque|check|year)/i.test(text);
-  if (v2 && text && !ctx.handedOver && !policyTold && !priceTold && (payAsk || termAsk) && !/(عمول|تمويل|قرض|فائدة|فايدة|commission|mortgage|\bloan|financing)/i.test(ctx.lastAsk ?? "")) {
+  if (v2 && text && !ctx.handedOver && !policyTold && !priceTold && !(good && ASKS_TEAM(text)) && (payAsk || termAsk) && !/(عمول|تمويل|قرض|فائدة|فايدة|commission|mortgage|\bloan|financing)/i.test(ctx.lastAsk ?? "")) {
     const inAsk = catalog.list.filter((l) => [l.code, l.area, ...(l.areaNames ?? [])].some((n) => !!n && (ctx.lastAsk ?? "").toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
     const inOurs = catalog.list.filter((l) => lastOurs.toUpperCase().includes(String(l.code)));
     const l = inAsk.length === 1 ? inAsk[0] : !inAsk.length && inOurs.length === 1 ? inOurs[0]
@@ -3070,7 +3084,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   }
   // Commission, fees, bank finance, interest: nothing in our data; the team answers. Never a figure from the model.
   const MONEY_Q = /(عمول|السمسر|رسوم\s*(ال)?(وكال|مكتب|سمسر|خدم|صيان|تسجيل|نقل|بلدي|إسكان|اسكان)|ضريب|service charge|maintenance fee|registration fee|transfer fee|\bfees?\b|\btax|تمويل|قرض|فائدة|فايدة|تقسيط|أقساط|اقساط|commission|agency fee|broker(age)? fee|mortgage|\bloan|interest rate|financing|installment)/i;
-  if (v2 && text && !ctx.handedOver && MONEY_Q.test(ctx.lastAsk ?? "")) {
+  if (v2 && text && !(good && ASKS_TEAM(text)) && !ctx.handedOver && MONEY_Q.test(ctx.lastAsk ?? "")) {
     const known = messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")).join(" ");
     if (!/(عمول|commission|تمويل|financing|mortgage|رسوم|fee)/i.test(known)) {
       if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500),

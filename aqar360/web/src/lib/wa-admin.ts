@@ -682,7 +682,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         continue;
       }
       // What customers see is answered with the public view itself, not a retelling of it.
-      if (PLAN_TALK.test(request) && asksCustomerView(text) && done.includes("show_plans") && !done.some((n) => WRITES.includes(n)))
+      if ((PLAN_TALK.test(request) || PLAN_TALK.test(lastBotText)) && asksCustomerView(text) && done.includes("show_plans") && !done.some((n) => WRITES.includes(n)))
         return { reply: await customerViewText(text, lang), done, calls: calls_made };
       // Anything about the packages is read from the system first: an answer or a question back ("you have two prices, which
       // one?") written without looking is the model's own idea of what exists.

@@ -166,7 +166,7 @@ export async function bookOnline(contactId: number, matchId: number, slotIso: st
  * Books a viewing the WhatsApp agent agreed with the customer: same opening hours, notice and "nobody else then" rules as
  * online booking, under the same per-property lock. The assigned agent (or admins and managers) are told.
  */
-export async function bookForChat(opts: { contactId: number; propertyId: number; requestId: number | null; agentId: number | null; at: Date; note: string }):
+export async function bookForChat(opts: { contactId: number; propertyId: number; requestId: number | null; agentId: number | null; at: Date; note: string; /** their viewing that this new time takes the place of */ replaces?: number }):
   Promise<{ ok: true; activityId: number } | { ok: false; reason: "closed" | "taken" | "limit" }> {
   const rules = await viewingRules();
   if (!rules.selfBooking) return { ok: false, reason: "closed" };
@@ -174,7 +174,7 @@ export async function bookForChat(opts: { contactId: number; propertyId: number;
     await tx.execute(sql`select pg_advisory_xact_lock(${7_302_000_000 + opts.propertyId})`);
     const [{ n }] = await tx.select({ n: count() }).from(activities).where(and(eq(activities.contactId, opts.contactId), eq(activities.type, "viewing"),
       eq(activities.done, false), gt(activities.dueAt, new Date())));
-    if (n >= rules.maxUpcoming) return { ok: false as const, reason: "limit" as const };
+    if (n - (opts.replaces ? 1 : 0) >= rules.maxUpcoming) return { ok: false as const, reason: "limit" as const };
     const free = await freeSlots({ agentId: opts.agentId, propertyId: opts.propertyId, rules, exec: tx });
     if (!free.some((d) => d.slots.some((x) => x.getTime() === opts.at.getTime()))) return { ok: false as const, reason: "taken" as const };
     const [a] = await tx.insert(activities).values({ requestId: opts.requestId, contactId: opts.contactId, userId: opts.agentId, type: "viewing", dueAt: opts.at,
@@ -184,11 +184,12 @@ export async function bookForChat(opts: { contactId: number; propertyId: number;
     return { ok: true as const, activityId: a.id };
   });
   if (!result.ok) return result;
+  if (opts.replaces) await cancelOnline(opts.contactId, opts.replaces, { quiet: true });
   const [p] = await db.select().from(properties).where(eq(properties.id, opts.propertyId));
   await notify({ userIds: [opts.agentId], app: "crm", roles: opts.agentId ? ["admin"] : ["admin", "manager"] },
-    { kind: "viewing_booked", title: `WhatsApp · ${p ? propertyText(p) : ""} · ${whenText(opts.at, "en")}`,
+    { kind: opts.replaces ? "viewing_changed" : "viewing_booked", title: `WhatsApp · ${p ? propertyText(p) : ""} · ${whenText(opts.at, "en")}`,
       href: opts.requestId ? `/admin/requests/${opts.requestId}` : `/admin/whatsapp/${opts.contactId}`, key: `viewing_booked:${result.activityId}` });
-  await audit("viewing_booked_whatsapp", "contact", opts.contactId, { activityId: result.activityId, propertyId: opts.propertyId });
+  await audit("viewing_booked_whatsapp", "contact", opts.contactId, { activityId: result.activityId, propertyId: opts.propertyId, ...(opts.replaces ? { replaces: opts.replaces } : {}) });
   return result;
 }
 
