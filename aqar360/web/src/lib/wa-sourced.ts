@@ -390,11 +390,11 @@ For each line decide "ok":
 - An advert the customer saw on another site: false when the line says it is our property, or that it is a different one. We can't see it.
 - A line of kind "talk" (greeting, thanks, a question, an offer of photos, a viewing or registering a request) is true unless it slips in a fact. A question may name what was just talked about.
 - A line of kind "team" (passed on to the team) is true; the system passes it on.
-- A line of kind "unknown" (not mentioned, the team was asked) is false when the PROPERTY'S FULL DATA or OUR RULES below do answer that very point, and when, beside saying that it isn't known, it states a rule, a condition, a purpose or a reason that neither of them says ("the card isn't a condition, we only want it to confirm the visit"). (How and when the team is asked is not your concern: the system does it.)
+- A line of kind "unknown" (we don't have it, not mentioned, I'll check with the team, they or we come back to you) is true as it stands: the system asks the team and answers later. It is false in two cases only, and then "quote" gives the proof, copied word for word: the PROPERTY'S FULL DATA or OUR RULES below answer that very point (quote: the words there that answer it), or the line itself also states a rule, condition or reason that they don't say, like "the card is no condition, we only want it to confirm the visit" (quote: those words of the line).
 Then "missed": the parts of the customer's LATEST MESSAGE that the message leaves without an answer, each in a few words. Saying it isn't mentioned and the team was asked is an answer; so is one short question that is needed first. Nothing they did not ask belongs here. An empty list when all is dealt with.
 Then "wrong_subject": true when the message talks about another property or an older question than the one the customer means now.
 Lines marked "(checked)" are only there to be read with the others: don't judge them.
-JSON only, as short as this: {"ok":[1,3],"bad":[{"n":2,"why":"<up to 12 words>"}],"missed":[],"wrong_subject":false}. Every line you judge stands in "ok" or in "bad".`;
+JSON only, as short as this: {"ok":[1,3],"bad":[{"n":2,"why":"<up to 12 words>","quote":"<only for a line of kind unknown>"}],"missed":[],"wrong_subject":false}. Every line you judge stands in "ok" or in "bad".`;
 type Verdict = { bad: Map<number, string>; missed: string[]; wrong: boolean };
 
 const parse = (raw: string) => { try { return JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)) as Record<string, unknown>; } catch { return null; } };
@@ -408,6 +408,12 @@ const quicker = <T,>(one: () => Promise<T>, after: number, two: () => Promise<T>
   one().then((x) => { clearTimeout(t); done(x); }, lost);
 });
 
+/** An honest "not mentioned" is refused only with proof: the words that do answer it, or the claim the line makes beside it. */
+export function proven(quote: string, line: string, data: string): boolean {
+  const flat = (t: string) => t.toLowerCase().replace(/[^\p{L}\d]+/gu, " ").trim(), q = flat(quote);
+  if (q.length < 6) return false;
+  return flat(data).includes(q) || (flat(line).includes(q) && !UNSURE.test(quote));
+}
 /** Reads each line next to its own sources. Null when the check could not run. */
 async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<SourcedInput, "rules" | "turns" | "latest" | "taught">, deps: Pick<SourcedDeps, "ask" | "model">, only?: Set<number>): Promise<Verdict | null> {
   const codes = [...new Set(lines.flatMap((l) => sourcesOf(l, by).map((s) => s.code)).filter((c): c is string => !!c))];
@@ -422,7 +428,7 @@ async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<Source
     const o = parse(res?.choices?.[0]?.message?.content ?? "");
     if (!Array.isArray(o?.lines) && !Array.isArray(o?.bad)) continue;
     const bad = new Map<number, string>();
-    for (const x of [...(Array.isArray(o!.lines) ? o!.lines : []), ...(Array.isArray(o!.bad) ? o!.bad.map((b) => ({ ...(typeof b === "object" ? b : { n: b }), ok: false })) : [])] as { n?: unknown; ok?: unknown; why?: unknown }[]) { const i = Number(x.n) - 1; if (x.ok === false && lines[i]?.t.trim() && (!only || only.has(i))) bad.set(i, String(x.why ?? "not in its sources").slice(0, 160)); }
+    for (const x of [...(Array.isArray(o!.lines) ? o!.lines : []), ...(Array.isArray(o!.bad) ? o!.bad.map((b) => ({ ...(typeof b === "object" ? b : { n: b }), ok: false })) : [])] as { n?: unknown; ok?: unknown; why?: unknown; quote?: unknown }[]) { const i = Number(x.n) - 1; if (x.ok === false && lines[i]?.t.trim() && (!only || only.has(i)) && (lines[i].k !== "unknown" || proven(String(x.quote ?? ""), filled(lines[i], by), data))) bad.set(i, String(x.why ?? "not in its sources").slice(0, 160)); }
     return { bad, missed: (Array.isArray(o!.missed) ? o!.missed : []).map((x) => String(x).slice(0, 120)).filter(Boolean).slice(0, 5), wrong: o!.wrong_subject === true };
   }
   return null;

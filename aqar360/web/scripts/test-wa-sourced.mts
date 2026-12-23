@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { noEcho, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { proven, noEcho, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -13,6 +13,11 @@ const by = new Map<string, Source>(src.map((s) => [s.id, s]));
 const L = (t: string, s: string[] = [], k: Line["k"] = "fact", more: Partial<Line> = {}): Line => ({ t, s, k, ...more });
 const fault = (l: Line, ok: string[] = [], customer = "") => lineFault(l, by, new Set(ok), customer);
 
+{ const data = "AQ-9: its text says: A lift can be installed for an adjusted rent\n\nOUR RULES:\nالشيكات إلزامية";
+  check("an honest 'not mentioned' is refused only with the words that prove it wrong",
+    proven("A lift can be installed", "I've asked the team about a lift", data) && proven("نطلبها لتأكيد الموعد", "ما عندي معلومة، بس نطلبها لتأكيد الموعد", data)
+    && !proven("", "I've asked the team", data) && !proven("smoking is not mentioned", "Let me check about smoking", data) && !proven("I'll come back to you", "Let me check, and I'll come back to you here", data) && !proven("بيردون عليك", "سألت الفريق وبيردون عليك", data));
+}
 { const REG = "إذا تبا، أسجل طلبك بميزانية 150 ونبلغك أول ما ينزل شي؟";
   check("the offer to register stands once in a message; a closing offer they just had is not said again word for word, a new question is",
     noEcho(["ما عندنا للبيع إلا فيلا وحدة، وإذا ما ناسبتك نقدر نسجل طلبك ونبلغك أول ما ينزل شي ثاني.", "قول لي ميزانيتك وأسجل طلبك عشان نبلغك."], []).join("|") === "ما عندنا للبيع إلا فيلا وحدة|قول لي ميزانيتك وأسجل طلبك عشان نبلغك."
