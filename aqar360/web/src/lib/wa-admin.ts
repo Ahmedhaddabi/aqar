@@ -5,7 +5,7 @@
 import { and, asc, desc, eq, gte, ilike, inArray, like, lt, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, agentQuestions, areas, contacts, images, marketListings, matches, OPEN_STATUSES, properties, requests, settings, waMessages } from "@/db/schema";
+import { activities, agentQuestions, areas, chatUsage, contacts, images, marketListings, matches, OPEN_STATUSES, properties, requests, settings, waMessages } from "@/db/schema";
 
 import { guessArea } from "./agent-web";
 import { actor, asActor } from "./actor";
@@ -107,8 +107,8 @@ const TOOLS: Tool[] = [
   { name: "send_listing", description: "Send a listing to the matching customers listed by matching_customers. ONLY after the admin replied yes to that exact list in this chat.",
     parameters: obj({ code: { type: "string" }, admin_confirmed: { type: "boolean" } }, ["code", "admin_confirmed"]) },
   { name: "our_listings", description: "AQAR's own listings with code, type, area, rent/sale price, status and link. Filters optional. The ONLY source for naming listings or prices.",
-    parameters: obj({ purpose: { type: "string", enum: ["rent", "sale", "any"] }, kind: { type: "string" }, area: { type: "string" }, include_unpublished: { type: "boolean" } }) },
-  { name: "numbers", description: "Counts for today, this week or this month: new requests (rent / buy), viewings, WhatsApp chats, waiting questions, listings available.",
+    parameters: obj({ purpose: { type: "string", enum: ["rent", "sale", "any"] }, code: { type: "string", description: "one listing, with its full text" }, kind: { type: "string" }, area: { type: "string" }, include_unpublished: { type: "boolean" } }) },
+  { name: "numbers", description: "Counts for today, this week or this month: new requests (rent / buy), viewings, WhatsApp chats, waiting questions, listings available; for today also how many replies the agent sent and has left.",
     parameters: obj({ period: { type: "string", enum: ["today", "week", "month"] } }, ["period"]) },
   { name: "customer_requests", description: "Open requests from customers looking for a property: how many, and who (request number, customer, type, area, budget, bedrooms). For 'how many are looking for a flat in Bausher?'. All filters optional.",
     parameters: obj({ purpose: { type: "string", enum: ["rent", "sale", "any"] }, kind: { type: "string" }, area: { type: "string" } }) },
@@ -476,13 +476,16 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
   }
   if (name === "our_listings") {
     const rows = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
-      .where(input.include_unpublished === true ? undefined : and(eq(properties.public, true), eq(properties.status, "available"))).orderBy(desc(properties.id)).limit(200);
+      .where(input.include_unpublished === true || String(input.code ?? "").trim() ? undefined : and(eq(properties.public, true), eq(properties.status, "available"))).orderBy(desc(properties.id)).limit(200);
     const kind = kindKey(input.kind);
     const area = input.area ? String(input.area).toLowerCase() : "";
-    const list = rows.filter(({ p, a }) => (input.purpose === "rent" ? p.purpose !== "sale" : input.purpose === "sale" ? p.purpose !== "rent" : true)
+    const code = String(input.code ?? "").trim().toUpperCase();
+    const list = rows.filter(({ p, a }) => (!code || p.code.toUpperCase() === code) && (input.purpose === "rent" ? p.purpose !== "sale" : input.purpose === "sale" ? p.purpose !== "rent" : true)
       && (!kind || kindMatches(p.kind, kind)) && (!area || `${a?.nameEn ?? ""} ${a?.nameAr ?? ""}`.toLowerCase().includes(area)));
     const pics = await db.select({ id: images.ownerId, n: sql<number>`count(*)::int` }).from(images).where(eq(images.ownerType, "property")).groupBy(images.ownerId);
-    return { count: list.length, listings: list.slice(0, 40).map(({ p, a }) => ({ photos: pics.find((x) => x.id === p.id)?.n ?? 0, code: p.code, type: p.kind, area: a?.nameAr ?? a?.nameEn ?? "", purpose: p.purpose,
+    // (A few listings: with their own text, where the rent a villa for sale brings in, the plot or the year stand.)
+    const about = (p: typeof properties.$inferSelect) => (list.length <= 3 ? { about: htmlToText(p.descriptionAr || p.descriptionEn || "").slice(0, 1500) } : {});
+    return { count: list.length, ...(list.length > 3 ? { note: "Details such as plot size, what the rent includes or the income of a rented villa are in a listing's own text: ask again with its code to read it." } : {}), listings: list.slice(0, 40).map(({ p, a }) => ({ ...about(p), photos: pics.find((x) => x.id === p.id)?.n ?? 0, code: p.code, type: p.kind, area: a?.nameAr ?? a?.nameEn ?? "", purpose: p.purpose,
       rent: p.rentPrice ? Number(p.rentPrice) : null, sale: p.salePrice ? Number(p.salePrice) : null, bedrooms: p.bedrooms, sizeSqm: p.sizeSqm, status: p.status, public: p.public,
       link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` })), ...(list.length > 40 ? { more: list.length - 40 } : {}) };
   }
@@ -501,8 +504,9 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       db.select({ n }).from(agentQuestions).where(eq(agentQuestions.status, "open")),
       db.select({ n }).from(properties).where(and(eq(properties.public, true), eq(properties.status, "available"))),
     ]);
+    const [usedToday] = await db.select().from(chatUsage).where(and(eq(chatUsage.day, muscatDay(new Date())), eq(chatUsage.key, "wa_bot")));
     return { period: input.period, since: muscatDay(from), new_requests: reqs.n, rent_requests: rentReqs.n, buy_or_other_requests: reqs.n - rentReqs.n,
-      viewings: viewings.n, whatsapp_customers: chats.n, questions_waiting: waiting.n, listings_available_now: listings.n,
+      viewings: viewings.n, ...(days ? {} : { agent_replies_today: usedToday?.count ?? 0, agent_replies_left_today: Math.max(0, s.dailyCap - (usedToday?.count ?? 0)), agent_reply_limit_a_day: s.dailyCap }), whatsapp_customers: chats.n, questions_waiting: waiting.n, listings_available_now: listings.n,
       note: "These are totals for everything together, not for one area or type. For one area or type use customer_requests (people looking) or our_listings (what we have)." };
   }
   if (name === "customer_requests") {
@@ -533,7 +537,10 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
         .where(and(eq(waMessages.direction, "in"), admins.length ? notInArray(contacts.phone, admins) : undefined, sql`${contacts.phone} not like '+96800%'`)).groupBy(contacts.id).orderBy(desc(sql`max(${waMessages.id})`)).limit(25);
       return { chats: [], latest_customers: names.map((x) => ({ customer: x.name, phone: x.phone })), note: "No customer saved under exactly that name. If one of latest_customers is the same name in other letters (احمد = Ahmed), call customer_chats again with that name as written there; otherwise say it was not found." };
     }
-    return { chats, note: chats.length ? "Say what was asked and what was answered, in a few lines, exactly as written here. 'agent' is our WhatsApp assistant and 'colleague' a person of the team: never tell the admin \"you answered\"." : who ? "No customer chat with that name or number." : "No customer has written yet." };
+    const asks = last.length ? await db.select({ c: agentQuestions.contactId, id: agentQuestions.id, question: agentQuestions.question, status: agentQuestions.status }).from(agentQuestions)
+      .where(inArray(agentQuestions.contactId, last.map((c) => c.id))).orderBy(desc(agentQuestions.id)).limit(20) : [];
+    const questions = asks.map((q) => ({ id: q.id, customer: last.find((c) => c.id === q.c)?.name, question: q.question.slice(0, 160), state: q.status === "open" ? "waiting for the admin" : "already answered" }));
+    return { customers: chats.length, chats, ...(questions.length ? { questions } : {}), note: chats.length ? `One entry per customer, ${chats.length} in all${who || chats.length >= many ? "" : " (no more customers have written): say so if they asked for more, never list the same customer twice"}. A question waits only where questions says so. Say what was asked and what was answered, in a few lines, exactly as written here. 'agent' is our WhatsApp assistant and 'colleague' a person of the team: never tell the admin "you answered".` : who ? "No customer chat with that name or number." : "No customer has written yet." };
   }
   if (name === "recent_changes") {
     const today = Date.parse(`${muscatDay(new Date())}T00:00:00Z`) - OFFSET, days = input.period === "month" ? 30 : input.period === "week" ? 7 : 0;

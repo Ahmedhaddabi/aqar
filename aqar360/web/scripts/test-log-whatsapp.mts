@@ -10,7 +10,7 @@ import { changeLog, type LogRow } from "@/lib/change-log";
 import { createOrder } from "@/lib/plan-orders";
 import { internalPlans } from "@/lib/plans";
 import { adminMessage, type ChatResponse } from "@/lib/wa-agent";
-import { WRITES, wrongViewing } from "@/lib/wa-admin";
+import { runAdminTool, WRITES, wrongViewing } from "@/lib/wa-admin";
 import { handleWebhook } from "@/lib/whatsapp";
 
 let failures = 0;
@@ -102,6 +102,14 @@ try {
   await change("خل ساعات المعاينة من 11 إلى 16", { name: "set_viewing_hours", input: { start: 11, end: 16 } }, (r) => text(r, "11") && text(r, "16"));
   const [q] = await db.insert(agentQuestions).values({ contactId: cust, propertyCode: C, question: "هل يسمح بالقطط؟" }).returning();
   await change("نعم مسموح بالقطط", { name: "answer_question", input: { question_id: q.id, answer: "نعم مسموح بالقطط" } }, (r) => text(r, "مسموح بالقطط"));
+  {
+    const actx = { contactId: cust } as never;
+    const one = await runAdminTool("our_listings", { code: C }, actx) as { count: number; listings: { about?: string; photos: number }[] };
+    const talks = await runAdminTool("customer_chats", { customer: "Salim", chats: 5 }, actx) as { customers: number; chats: unknown[]; questions?: { id: number; state: string }[] };
+    const today = await runAdminTool("numbers", { period: "today" }, actx) as { agent_replies_left_today?: number };
+    check("admin reads: a listing's own text and photos, a customer's questions with their state, replies left today", one.count === 1 && typeof one.listings[0].about === "string" && typeof one.listings[0].photos === "number"
+      && talks.customers === talks.chats.length && talks.questions?.find((x) => x.id === q.id)?.state === "already answered" && typeof today.agent_replies_left_today === "number", { one: one.count, talks: talks.questions, today });
+  }
   const kept = await says("2", null);
   check("«2» (keep that answer for all listings)", kept.rows.length === 1 && kept.rows[0].who === NAME && text(kept.rows, "مسموح بالقطط"), kept);
   await change("الماء والكهرباء على المستأجر", { name: "save_answer", input: { code: C, question: "على منو الماء والكهرباء؟", answer: "الماء والكهرباء على المستأجر" } }, (r) => text(r, "على المستأجر"));
