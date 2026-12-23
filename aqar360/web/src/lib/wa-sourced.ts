@@ -95,7 +95,7 @@ export function listingSources(l: Listing, text: string, lang: "ar" | "en"): Sou
 /** Every line of a text as a source: R1, R2, … */
 const linesOf = (prefix: string, text: string): { sources: Source[]; shown: string } => {
   const sources: Source[] = [];
-  const shown = text.split("\n").map((x) => { if (!/[\p{L}\d]/u.test(x)) return x; const id = `${prefix}${sources.length + 1}`; const urls = x.match(/https?:\/\/[^\s،,)»"]+/g); sources.push({ id, text: x.trim(), ...(urls?.length === 1 ? { value: urls[0].replace(/\.$/, "") } : {}) }); return `[${id}] ${x}`; }).join("\n");
+  const shown = text.split("\n").map((x) => { if (!/[\p{L}\d]/u.test(x)) return x; const id = `${prefix}${sources.length + 1}`; const urls = x.match(/https?:\/\/[^\s،,)»"]+/g); sources.push({ id, text: x.trim(), ...(urls?.length === 1 && !/@|(?<!\d)(?:\+?968\s?)?[279]\d{3}\s?\d{4}(?!\d)/.test(x.replace(urls[0], "")) ? { value: urls[0].replace(/\.$/, "") } : {}) }); return `[${id}] ${x}`; }).join("\n");
   return { sources, shown };
 };
 const show = (list: Source[]) => list.filter((s) => !s.quiet).map((s) => `[${s.id}] ${s.text}${s.value ? ` {value: ${s.value}}` : ""}${s.arg ? ` {to book it: time "${s.arg}"}` : ""}`).join("\n");
@@ -206,9 +206,10 @@ const DONE_WORDS = /(?<![\p{L}])(تم|حجزت|سجلت|سجّلت|غيرت|لغ
 
 const NO_WORD = /(?<![\p{L}])ما عند(?:ي|نا)\s+(?:\S+\s+)?(?:مسافة|معلوم|تفاصيل|علم|فكرة|خبر)|(?<!(?:مثل|زي|حسب|كل|على)\s)(?:ما|مو|غير|مب)\s*(?:هو\s+|هي\s+|كان\s+)?(?:مذكور[ةه]?|يذكر|تذكر|ذاكر|ذكر)(?![\p{L}])|\b(?:not mentioned|isn'?t mentioned|aren'?t mentioned|doesn'?t (?:mention|say|state)|does not (?:mention|say|state))\b/iu;
 const OFFERS_ASK = /(?<![\p{L}])(?:أقدر|اقدر|تبا(?:ني)?|تبي(?:ني)?|تحب(?:ني)?|إذا تبا|اذا تبا)[،,]?\s+(?:أ|ا)س[أا]ل(?:\s+لك)?\s+(?:ال)?فريق|\b(?:shall|should|can|could|would you like me to|want me to|I can)\s+(?:I\s+)?ask (?:the|our) team\b/iu;
+const TELLS_ASK = /(?<![\p{L}])(?:ب?[أا]?س[أا]ل|بتأكد|[أا]تأكد|س[أا]لت|بستفسر|سأستفسر|بشيك)\s+(?:لك\s+)?(?:من\s+|مع\s+)?(?:ال)?فريق|\b(?:I'?ll|I will|let me|I'?ve|we'?ll) (?:check|ask|asked|checked|confirm)(?: this| that| it)? ?(?:with )?(?:the|our) (?:AQAR )?team\b/iu;
 const MOMENT = /(?<![\p{L}])(?:[أا]عطني|عطني|انتظر(?:ني)?|ثواني|دقيق[ةه]|لحظ[ةه])\s+(?:\S+\s+)?(?:[أا]شوف|[أا]تأكد|[أا]شيك|و[أا]شوف|و[أا]رد)|\b(?:give me a (?:moment|minute|second)|one moment|let me check and)\b/iu;
 const DENIES = /(?<![\p{L}])(?:ما|لم)\s*(?:قد\s+)?(?:ذكرت|قلت|أذكر|اذكر|أقل|كتبت|ذكرنا|قلنا)\s*(?:لك|لكم)(?![\p{L}])|\b(?:I|we) (?:didn'?t|did not|never) (?:say|mention|tell|write)\b/iu;
-const VIEW_DAY = /(?:معاين|موعد|زيار|\bviewing|\bvisit)[^\n؟?]{0,40}(?<![\p{L}])(?:باكر|بكر[ةه]|بكرا|اليوم|الليل[ةه]|غد[اًا]?|today|tonight|tomorrow)(?![\p{L}])/iu;
+const VIEW_DAY = /(?:معاين|موعد|مواعيد|[أن]حجز|زيار|\bviewing|\bvisit)[^\n؟?]{0,40}(?<![\p{L}])(?:باكر|بكر[ةه]|بكرا|اليوم|الليل[ةه]|غد[اًا]?|today|tonight|tomorrow)(?![\p{L}])/iu;
 /** A source that denies that very thing ("no parking", "الماء غير مشمول"), not just any "no" in a long text. */
 const saysNone = (typed: string, own: Source[]) => {
   const at = HAS_NOT.exec(typed), what = (at ? typed.slice(at.index + at[0].length) : "").match(/[\p{L}]{3,}/gu)?.slice(0, 2).map((w) => w.replace(/^(?:وال|بال|ال)/, "").slice(0, 5)) ?? [];
@@ -255,7 +256,7 @@ const NOTHING = /(?<![\p{L}])(?:ما شي|ماشي|ما عندنا|ما في|م�
 const CHECK = `You check a WhatsApp message a real-estate company in Oman is about to send (to a customer, or to its own manager). The message is numbered line by line. Under each line stand the only sources it may rest on.
 For each line decide "ok":
 - true when everything it says about a property, price, place, person, rule, time or service is said by ITS OWN sources, in any wording or language (a translation, a synonym, a plain consequence, a sum of their numbers).
-- false when it says something its sources do not say or that they contradict; when it compares two things (cheaper per metre, bigger, closer) and a figure of either is not in its sources; when it adds a reason, a judgement ("it suits you", "a good price", "quiet") or a promise nobody gave; when it turns "not mentioned" into "no", or "for women who study or work" into "for anyone"; when it mixes up two properties; when it says there is nothing of a kind or in a place (its area OR its wilayat) while the list of all our listings has one; when it hides a condition that changes the answer.
+- false when it says something its sources do not say or that they contradict; when it compares two things (cheaper per metre, bigger, closer) and a figure of either is not in its sources; when it adds a reason, a judgement ("it suits you", "a good price", "quiet") or a promise nobody gave; when it turns "not mentioned" into "no", or "for women who study or work" into "for anyone"; when it mixes up two properties; when it says there is nothing of a kind or in a place (its area OR its wilayat) while the list of all our listings has one; when it hides a condition that changes the answer; when a word in it makes no sense there (a slip of the pen, a word of another dialect that says something else).
 - A yes or a no ("نعم", "لا", "you can", "you must") to their question needs a source that says that very yes or no. "No other flat than this one" is right when the one we have is already in the chat.
 - An advert the customer saw on another site: false when the line says it is our property, or that it is a different one. We can't see it.
 - A line of kind "talk" (greeting, thanks, a question, an offer of photos, a viewing or registering a request) is true unless it slips in a fact. A question may name what was just talked about.
@@ -306,6 +307,8 @@ export async function judge(lines: Line[], by: Map<string, Source>, okTools: Set
   lines.forEach((l, i) => { const f = lineFault(l, by, okTools, theirs); if (f) bad.set(i, f); });
   // "It isn't mentioned" as a passing remark, or "shall I ask?": the customer is told it is asked, and it really is.
   if (!lines.some((l) => l.k === "unknown" || l.k === "team")) lines.forEach((l, i) => { if (!bad.has(i) && NO_WORD.test(l.t) && !HOLE_ONE.test(l.t) && !/[؟?]/.test(l.t) && sourcesOf(l, by).some((s) => s.code)) bad.set(i, "says it isn't mentioned: that is \"unknown\" with its topic: say it isn't mentioned and that you've asked the team (it is asked for you); don't offer to ask"); });
+  // ...and "I'll check with the team" is only said when the team is really asked.
+  if (!lines.some((l) => l.k === "unknown" || l.k === "team") && ![...okTools].some((id) => /^(ask_team|handover)/.test(by.get(id)?.text ?? ""))) lines.forEach((l, i) => { if (!bad.has(i) && TELLS_ASK.test(l.t) && !/[؟?]|(?<![\p{L}])(?:إذا|اذا|لو)(?![\p{L}])|\bif\b/iu.test(l.t)) bad.set(i, "says the team is asked, but nothing goes to them: make it \"unknown\" (or \"team\") with its topic if they must be asked, else leave it out"); });
   const v = await readBy(lines, by, input, deps, only);
   if (!v) { guard.push("line check did not run"); return { bad, missed: [] as string[] }; }
   const doubt = new Set([...v.bad.keys()].filter((i) => !bad.has(i)));

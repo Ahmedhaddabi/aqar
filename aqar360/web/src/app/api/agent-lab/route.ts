@@ -113,6 +113,9 @@ export async function GET(request: NextRequest) {
   const exam = q.get("exam")?.match(/^(\d+)-(\d+)$/);
   if (group || ids.length || exam) {
     const list = exam ? EXAM.slice(Number(exam[1]) - 1, Math.min(Number(exam[2]), Number(exam[1]) + 15)) : LAB_SUITE.filter((x) => (ids.length ? ids.includes(x.id) : group === "all" || x.group === group));
+    // (The phone on our website is ours too.)
+    const site = String((await db.select().from(settings).where(eq(settings.key, "contactPhone")))[0]?.value ?? "").replace(/\D/g, "").slice(-8);
+    const ourPhones = (run: { turns: { r: string }[] }) => site.length === 8 && !everyChat({ tools: [], calls: [], turns: run.turns.map((t) => ({ c: "", s: "sent", tools: [], r: t.r.replace(/(?<=\d)\s(?=\d)/g, "").replaceAll(site, "") })) }).some((f) => /phone number that is not/.test(f));
     const results = await Promise.all(list.map(async (sc) => {
       try {
         if (sc.group === "admin" || sc.group === "admin2") {
@@ -123,7 +126,7 @@ export async function GET(request: NextRequest) {
         }
         const turns = await runConversation(sc.messages, { sourced, think, history: sc.history, model: q.get("model") || undefined, name: `Lab ${sc.id}`, v2: q.get("v2") !== "0", verify: q.get("verify") === null ? undefined : q.get("verify") !== "0" });
         const run = { turns: turns.map((t) => ({ c: t.customer, r: t.reply.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))), tools: t.tools, s: t.status, photos: t.photos })), tools: turns.flatMap((t) => t.tools), calls: [] };
-        const failed = [...(sc.expect?.(run) ?? []), ...everyChat(run), ...(await flags(turns)).filter((f) => !((sc.id === "ft-human" || sc.id === "ft-cancel" || sc.id === "hd-reschedule" || sc.id === "re-change-mind" || sc.id === "re-foreigner") && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
+        const failed = [...(sc.expect?.(run) ?? []), ...everyChat(run).filter((f) => !/phone number that is not/.test(f) || !ourPhones(run)), ...(await flags(turns)).filter((f) => !((sc.id === "ft-human" || sc.id === "ft-cancel" || sc.id === "hd-reschedule" || sc.id === "re-change-mind" || sc.id === "re-foreigner") && /handover$/.test(f)) && !(sc.id === "ft-stop" && /skipped$/.test(f)))];
         return { id: sc.id, watch: sc.watch, pass: !failed.length, failed, turns: turns.map((t) => ({ c: t.customer, r: t.reply, tools: t.tools, photos: t.photos, s: t.status, ms: t.ms, ...(t.guard?.length ? { stopped: t.guard } : {}) })) };
       } catch (error) { return { id: sc.id, error: (error as Error).message.slice(0, 300) }; }
     }));

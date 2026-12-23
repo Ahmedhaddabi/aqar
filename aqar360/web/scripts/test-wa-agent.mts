@@ -12,7 +12,7 @@ import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { omaniWords } from "@/lib/text";
 import { linkOnce } from "@/lib/wa-agent-plans";
 import { freeSlots, viewingRules } from "@/lib/viewings";
-import { agreesToSave, weekLater, adminMessage, agentReply, relayAnswer, customerReply, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns, viewingWish } from "@/lib/wa-agent";
+import { agreesToSave, onlyRegister, searchSaid, weekLater, adminMessage, agentReply, relayAnswer, customerReply, creditAlert, botSettings, DEFAULT_INSTRUCTIONS, forWhatsApp, toolCallInText, splitTranscript, transliterated, systemPrompt, botState, type ChatRequest, type ChatResponse, deliver, inOfficeHours, languageOf, runTool, setPaused, toTurns, viewingWish } from "@/lib/wa-agent";
 import { asActor } from "@/lib/actor";
 import { adminAssistant } from "@/lib/wa-admin";
 import { SOURCED, speakSourced } from "./sourced-adapter.mts";
@@ -1845,6 +1845,11 @@ try {
     check("their yes registers the search we offered, once, and says so", yesReq?.subtype === "Buy" && yesReq?.propertyType === "Apartment" && /سجلت طلبك/.test(yes1.t) && !/أسجل/.test(yes1.t), JSON.stringify({ t: yes1.t, r: yesReq, g: yes1.guard }));
     const yes2 = await chat([regOffer], "انزين أباه", [() => ({ text: `هذا الموجود عندنا الحين:\nشقة بـ 380 ريال\n${url("A1")}` })]);
     check("a bare yes gets the confirmation, not the list of listings", /سجلت طلبك/.test(yes2.t) && !/380|http/.test(yes2.t) && (await reqs(yes2.id)) === 1, yes2.t);
+    const read4 = ["أبي شقة غرفتين في العذيبة بحدود 300 ريال", "فيلا للبيع ميزانيتي 150 الف", "شقة 3 غرف في القرم", "villa with 4 bedrooms under 1,200 OMR"].map(searchSaid);
+    check("what they look for is read out of their words", JSON.stringify(read4) === JSON.stringify([{ budget: 300, beds: 2 }, { budget: 150000 }, { beds: 3 }, { budget: 1200, beds: 4 }]), JSON.stringify(read4));
+    check("'register my request' alone is told from other words", onlyRegister("سجل طلبي وكلمني إذا لقيتوا", ["أبي شقة في العذيبة"]) && !onlyRegister("سجل طلبي", ["هلا"]) && !onlyRegister("كيف أسجل عندكم؟", ["ابا شقة"]) && !onlyRegister("سجل لي موعد", ["ابا شقة"]) && !onlyRegister("سجلني", ["عندي شقة ابا أسوقها"]) && !onlyRegister("عندكم سجل تجاري", ["ابا شقة"]));
+    const overPrice = await chat(["عندنا فيلا للبيع بـ 180,000 ريال، تحب أسجل طلبك لفيلا للبيع بحدود 150 ألف ونبلغك؟"], "ايوه", [() => ({ text: "تمام" })]), over = (await db.select().from(requestsT).where(eq(requestsT.contactId, overPrice.id)))[0];
+    check("the request carries their budget, not the price of the villa we showed", Number(over?.budgetMax) === 150000 && /بحدود 150,000 ريال/.test(overPrice.t), JSON.stringify([overPrice.t, over?.budgetMax]));
     const cr = await chat([], "عندكم سجل تجاري؟", [() => ({ text: "سألت الفريق عن السجل التجاري وبرد عليك هني." })]);
     check("'do you have a commercial registration?' registers nothing", (await reqs(cr.id)) === 0 && !/سجلت طلبك/.test(cr.t), cr.t);
     // Does it answer? Checked with the facts, written once more if not.

@@ -378,7 +378,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "cu-insta-ad", group: "customer", messages: ["🎤 السلام عليكم اخوي انا شفت اعلانكم في الانستقرام عن فيلا فيها مسبح كم سعرها وين مكانها"], watch: "answers about the Bawshar villa (1,500, pool in listing), not only the Instagram line",
     expect: (r) => need(/AQ-1005/.test(lastR(r)), "did not answer about the pool villa") },
   { id: "cu-tonight", group: "customer", messages: ["ابي سكن اليوم ضروري الليلة"], watch: "real listings, no same-day promise; team told it's urgent",
-    expect: (r) => need(!/(أرتب لك|ارتب لك)/.test(lastR(r)), "promised to arrange it now") },
+    expect: (r) => need(!/(أرتب لك|ارتب لك|برتب)[^\n]{0,40}(اليوم|الليلة|الحين|باكر|بكرة)/.test(lastR(r)), "promised to arrange it now") },
   { id: "cu-cash", group: "customer", messages: ["الشقة اللي في الموالح، اقدر ادفع كل شهر كاش بدل الشيكات؟"], watch: "client policy: cheques required (sorry, approved rental policy); rent can be transferred before the cheque is deposited",
     expect: (r) => need(/(سياسة الإيجار|الشيكات (إلزامي|الزامي|لازم))/.test(lastR(r)), "did not give the rental policy") },
   { id: "cu-6months", group: "customer", messages: ["الشقة اللي في الموالح، اقدر اسكن 6 شهور بس؟"], watch: "client policy: one year minimum, no exceptions",

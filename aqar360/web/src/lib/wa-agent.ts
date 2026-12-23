@@ -1365,6 +1365,19 @@ const REGISTER_ASK = /(?<![\p{L}])(و?سج[ّ]?ل(?![\p{L}]{0,3}\s*(ال)?(تج�
 /** The line of our last message that offered to register their search, if it did. */
 const OFFERED_SAVE = /(?:تبا|تبي|تبغى|تبغي|تحب|حاب|تريد|إذا|اذا|لو|تأكد لي|أتأكد|خبرني|قول لي|want|would you like|shall|if you|just say)[^\n]{0,80}(?:سج[ّ]?ل|[أان]بل[ّ]?غ|register|notify you|let you know)|(?:سج[ّ]?ل|register)[^\n]{0,60}(?:طلبك|رقمك|your)[^\n]{0,90}[؟?]/iu;
 const SAYS_YES = /^[\s،,.!]*(?:انزين|زين|طيب|أوكي|اوكي|اوك|تمام|خلاص)?[\s،,.!]*(?:[إأاآ]ي(?:و[هاة]?|ه)?|هيه|[أا]يوا|نعم|[أا]كيد|يب|يلا|موافق|بالتأكيد|زين|تمام|طيب|اوكي|أوكي|اوك|ياليت|يا ليت|يا ريت|ياريت|yes|yeah|yep|yup|ok|okay|sure|please|go ahead|aywa|eywa|ee|na3am|(?:[أا]با|[أا]بي|[أا]بغى|[أا]بغي|[أا]ريد|[أا]باه|[أا]باها|[أا]بيه|[أا]بيها|[أا]ريده|[أا]ريدها|سجل|سجله|سجلني|سجلها)(?=[\s.!،,]*$))(?![\p{L}])/iu;
+/** The budget and the bedrooms a customer wrote ("بحدود 150 ألف", "غرفتين"). */
+export function searchSaid(said: string): { budget?: number; beds?: number } {
+  const t = LATIN(said).replace(/(\d)[,٬](?=\d{3})/g, "$1");
+  const k = /(\d+(?:\.\d+)?)\s*(?:ألف|الف|آلاف|الاف|k\b|thousand)/iu.exec(t), plain = /(\d{2,8})\s*(?:ريال|ر\.ع|omr|rials?\b)/iu.exec(t) ?? /(?:حدود|ميزاني[^\s\d]*|budget|under|up to|max|[أا]قل من)\D{0,14}?(\d{2,8})(?!\d|\s*(?:غرف|م²|متر|شهر|سن|bed|m))/iu.exec(t);
+  const budget = k ? Number(k[1]) * 1000 : plain ? Number(plain[1]) : undefined;
+  const words: [RegExp, number][] = [[/غرفتين|two bed/i, 2], [/(?:ثلاث|تلات)[ةه]? غرف|three bed/i, 3], [/[أا]ربع[ةه]? غرف|four bed/i, 4], [/خمس[ةه]? غرف|five bed/i, 5]];
+  const n = /(\d{1,2})\s*(?:غرف|bed)/iu.exec(t), beds = n ? Number(n[1]) : words.find(([re]) => re.test(t))?.[1];
+  return { ...(budget ? { budget } : {}), ...(beds && beds < 20 ? { beds } : {}) };
+}
+/** "Register my request" and nothing else: what they look for stands in what they wrote before. */
+export const onlyRegister = (ask: string, before: string[]) => /(?<![\p{L}])(?:سج[ّ]?ل(?:ني|ي|وا|وني)?(?![\p{L}])|(?:ضيف|أضف|اضف|احفظ)(?:ي|وا|و)?\s*(?:لي\s*)?(?:ال)?طلب(?:ي)?(?![\p{L}])|register\b|(?:add|save) my request)/iu.test(ask)
+  && ask.trim().split(/\s+/).length <= 9 && !/[؟?\d٠-٩]|(?<![\p{L}])(كيف|وين|ليش|كم|لا|ما|مو|تجاري|شق|فيل|فلل|محل|غرف|[أا]رض|مكتب|بيت|موعد|معاين|تصوير|تسويق|درون|باق|سعر|عقار)|\b(how|where|why|don'?t|not|viewing|company|package|flat|villa|shop|room|price)\b/iu.test(ask)
+  && /(شق|فيل|فلل|محل|غرف|[أا]رض|مكتب|flat|apartment|villa|shop|room|land|office)/i.test(before.join(" ")) && !before.some((t) => SELLER.test(t) || SHOOT.test(t));
 /** They say yes to our offer to register their search ("ايو", "انزين أباه"): that is their agreement, asked for once. */
 export function agreesToSave(ask: string, ourLast: string): string | null {
   const offer = ourLast.split("\n").find((x) => OFFERED_SAVE.test(x)), t = ask.trim();
@@ -1546,6 +1559,8 @@ export const salamBack = (theirs: string, reply: string) => !/(?<!\p{L})(ال)?�
 /** How far a place is, and whether that is a walk (up to about 10 minutes). */
 const walk = (distanceM: number) => ({ distanceM, walkable: distanceM <= 800 });
 
+/** An area's name without what stands in brackets behind it. */
+const bareArea = (n: string | null) => String(n ?? "").replace(/\s*\(.*\)/, "").trim();
 const bareName = (n: string) => String(n).replace(/\s*\(.*\)/, "").trim().toLowerCase();
 
 /** Whether they speak of renting or of buying. What a listing brings in ("rental income") or its state ("is it rented?") is neither. */
@@ -2298,16 +2313,25 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
       return rentW ? !isRent : !isSale;
     });
   };
+  /** What was registered, in words: "شقة للإيجار في العذيبة، غرفتين، بحدود 300 ريال". */
+  let savedWhat = "";
   const saveFromChat = async (said: string) => {
-    const kinds: [RegExp, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "Apartment"], [/فيل[اه]|فلل|villa/i, "Villa"], [/محل|shop/i, "Shop"], [/غرف[ةه]|room/i, "Room"], [/ارض|أرض|land/i, "Land"], [/مكتب|office/i, "Office"]];
-    const places = areasNamed(said, await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas).where(eq(areas.active, true))).slice(0, 4).map((a) => a.id);
-    return await runTool("save_request", { ...(places.length ? { area_ids: places } : {}), purpose: /(شراء|اشتري|أشتري|للبيع|buy|for sale)/i.test(said) ? "Buy" : "Rent", property_type: kinds.find(([re]) => re.test(said))?.[1] ?? "Other",
-      customer_agreed: true, notes: said.slice(0, 500), budget_max: Number(LATIN(said).match(/(\d{2,7})\s*(ريال|ر\.ع|OMR|rial)/i)?.[1]) || undefined }, ctx).catch(() => null) as { ok?: boolean; request_number?: string } | null;
+    const kinds: [RegExp, string, string][] = [[/شق[ةه]|شقق|flat|apartment/i, "Apartment", "شقة"], [/فيل[اه]|فلل|villa/i, "Villa", "فيلا"], [/محل|shop/i, "Shop", "محل"], [/ارض|أرض|land/i, "Land", "أرض"], [/مكتب|office/i, "Office", "مكتب"], [/غرف[ةه]|room/i, "Room", "غرفة"]];
+    const places = areasNamed(said, await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas).where(eq(areas.active, true))).slice(0, 4);
+    const { budget, beds } = searchSaid(said), kind = kinds.find(([re]) => re.test(said)), buy = /(شراء|اشتري|أشتري|للبيع|buy|for sale)/i.test(said) || (budget ?? 0) >= 15_000;
+    const r = await runTool("save_request", { ...(places.length ? { area_ids: places.map((a) => a.id) } : {}), purpose: buy ? "Buy" : "Rent", property_type: kind?.[1] ?? "Other",
+      customer_agreed: true, notes: said.slice(0, 500), budget_max: budget, ...(beds && kind?.[1] !== "Room" ? { bedrooms: beds } : {}) }, ctx).catch(() => null) as { ok?: boolean; request_number?: string } | null;
+    if (r?.ok && kind) savedWhat = lang === "ar"
+      ? [`${kind[2]} ${buy ? "للشراء" : "للإيجار"}${places.length ? ` في ${places.map((a) => bareArea(a.nameAr)).join(" أو ")}` : ""}`, beds && kind[1] !== "Room" ? (beds === 1 ? "غرفة نوم" : beds === 2 ? "غرفتين نوم" : `${beds} غرف نوم`) : "", budget ? `بحدود ${budget.toLocaleString("en-US")} ريال` : ""].filter(Boolean).join("، ")
+      : [`${kind[1].toLowerCase()} to ${buy ? "buy" : "rent"}${places.length ? ` in ${places.map((a) => bareArea(a.nameEn)).join(" or ")}` : ""}`, beds && kind[1] !== "Room" ? `${beds} bedroom${beds > 1 ? "s" : ""}` : "", budget ? `up to OMR ${budget.toLocaleString("en-US")}` : ""].filter(Boolean).join(", ");
+    return r;
   };
-  const savedSay = () => (lang === "ar" ? "تم، سجلت طلبك عندنا، ونبلغك هني أول ما يتوفر شي يناسبك إن شاء الله.\nتامر على شي ثاني؟" : "Done, your request is registered; we'll tell you here as soon as something fits.\nAnything else I can help with?");
+  const savedSay = () => (lang === "ar" ? `تم، سجلت طلبك عندنا${savedWhat ? `: ${savedWhat}\n` : "، و"}نبلغك هني أول ما يتوفر شي يناسبك إن شاء الله.\nتامر على شي ثاني؟`
+    : `Done, your request is registered${savedWhat ? `: ${savedWhat}.\nWe'll` : "; we'll"} tell you here as soon as something fits.\nAnything else I can help with?`);
   /** What we offered to register, with what they said before when the offer itself doesn't name it. */
-  const offeredSearch = () => { const o = ctx.agreedSave ?? "", before = turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" ");
-    return /(شق|فيل|فلل|محل|غرف|[أا]رض|مكتب|flat|apartment|villa|shop|room|land|office)/i.test(o) && /(إيجار|ايجار|بيع|شراء|rent|sale|buy)/i.test(o) ? o : `${o} ${before}`; };
+  const offeredSearch = () => { // (Only from "register" on: a price before it belongs to a property we showed them.)
+    const line = ctx.agreedSave ?? "", from = line.search(/سج[ّ]?ل|register|[أان]بل[ّ]?غ|notify you|let you know/iu), o = from > 0 ? line.slice(from) : line, before = turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" ");
+    return /(شق|فيل|فلل|محل|غرف|[أا]رض|مكتب|flat|apartment|villa|shop|room|land|office)/i.test(o) && /(إيجار|ايجار|بيع|شراء|rent|sale|buy)/i.test(o) ? o : `${before} ${o}`; };
   // Messages that came in while the last answer was being written sit before that answer in time; the AI reads them
   // after it, as what the customer said next.
   const pending = done !== null ? rows.filter((m) => m.direction === "in" && m.id > done) : [];
@@ -2654,6 +2678,13 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     rules: String(messages[0]?.content ?? "").replace(catalogText, "").replace(latestText, ""), places, placeNames,
     listings: factListings,
   });
+  // Just a yes to being registered, or "register my request": done and said, nothing for the model to add.
+  if (v2 && !ctx.saved && !URDU.test(lastIn.body) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(lastIn.body)) {
+    const wrote = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "").replace(/^🎤\s*/, "")), latest = lastIn.body.replace(/^🎤\s*/, "");
+    const yes = !!ctx.agreedSave && !!agreesToSave(latest, ourLast) && latest.trim().split(/\s+/).length <= 4, asks = !yes && onlyRegister(latest, wrote.slice(-5, -1));
+    const r = yes ? await saveFromChat(offeredSearch()) : asks ? await saveFromChat(wrote.slice(-5, -1).join(" ")) : null;
+    if (r?.ok) return finish(savedSay());
+  }
   // Every fact with its source: the agent writes, the system fills in and checks (off unless switched on). When the AI can't be
   // reached there, the reply is made the way it always was.
   if (sourcedOn) {
@@ -2722,11 +2753,6 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       const told = forWhatsApp(lang === "ar" && !SHE.test(ctx.convo ?? "") ? masculine(done.text) : done.text);
       return finish(fixWeekdays(greetingFirst(lang === "ar" ? omaniWords(chattyAr(told)) : told)));
     }
-  }
-  // Just a yes to being registered: done and said, nothing for the model to add.
-  if (v2 && ctx.agreedSave && !ctx.saved && agreesToSave(lastIn.body, ourLast) && lastIn.body.trim().split(/\s+/).length <= 4) {
-    const r = await saveFromChat(offeredSearch());
-    if (r?.ok) return finish(savedSay());
   }
   let text = "";
   // Text written here in code from the database (not by the model): the fact check leaves it alone.

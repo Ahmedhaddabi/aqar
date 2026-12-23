@@ -140,5 +140,7 @@ const J = (...lines: Partial<Line>[]) => JSON.stringify({ lines });
   check("a day for a viewing nobody looked up, a question it answers itself, one link twice", !!f("أشوف لك موعد معاينة باكر إن شاء الله") && !f("تبا أشوف لك المواعيد؟") && !f("تبا معاينة باكر؟", "talk", m) && !!f("فيها حديقة؟ لا، ما مذكورة", "fact", m, ["AQ-1.what"]) && !!f("تواصل معنا {AQ-1.link} أو زور {AQ-1.link}", "fact", m) && !f("تبا إيجار ولا شراء؟ وكم الميزانية؟")); 
   const msg = asMessage([{ t: "الفيلا هذي:", s: [], k: "talk" }, { t: "1. السبت 10:00", s: [], k: "talk" }, { t: "اختار اللي يناسبك:", s: [], k: "talk" }, { t: "1. السبت 10:00", s: [], k: "talk" }, { t: "2. الأحد 9:00", s: [], k: "talk" }], m, [], "متى");
   check("a list line standing alone before its own list goes", msg.match(/السبت/g)?.length === 1 && /^1\. السبت/m.test(msg) && /^2\. الأحد/m.test(msg), msg); }
+{ const a = await reply("can i open a restaurant?", { write: [J({ t: "What kind of restaurant? I'll check with the team about it.", k: "talk" }, { t: "بتأكد من الفريق وأرد عليك", k: "talk" }), J({ t: "بتأكد من الفريق وأرد عليك", k: "unknown", topic: "restaurant licence", s: ["AQ-1.what"] })] });
+  check("'I'll check with the team' really asks them", a.asked.length === 1 && a.told.some((t) => /nothing goes to them/.test(t)), [a.out, a.asked]); }
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);
