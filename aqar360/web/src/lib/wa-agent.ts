@@ -521,7 +521,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       project: project ? { name: ctx.lang === "ar" ? project.nameAr || project.nameEn : project.nameEn, developer: project.developer, status: project.constructionStatus } : null,
       areaMedianPricePerSqm: med?.pricePerSqm ?? null, comparablesInArea: med?.comparables ?? 0, photos: photos.length,
       nearby: (nearby ?? []).map((n) => ({ type: n.cat, name: (ctx.lang === "ar" ? n.nameAr || n.name : n.name || n.nameAr) ?? null,
-        distanceM: r0(metres(p.lat!, p.lng!, n.lat, n.lng)) })).sort((x, y) => x.distanceM - y.distanceM).slice(0, 8),
+        ...walk(r0(metres(p.lat!, p.lng!, n.lat, n.lng))) })).sort((x, y) => x.distanceM - y.distanceM).slice(0, 8),
       // The only map link the agent may give: the owner shared the exact spot. Otherwise the area only.
       location: p.lat != null && p.lng != null && p.showExactLocation
         ? { googleMaps: `https://www.google.com/maps?q=${p.lat},${p.lng}` }
@@ -1297,7 +1297,7 @@ const ACTS_OUT = /(\((جاري|بعد\s|لحظة|تم\s|searching|checking|after
 /** A day or time of day: in a chat about viewings, this picks a viewing time. */
 const TIME_WORDS = /(باكر|بكرة|بكره|اليوم|الحين|العصر|عصر|الصبح|صباح|الظهر|المغرب|الليل|مساء|الساعة|السبت|الأحد|الاحد|الاثنين|الإثنين|الثلاثاء|الاربعاء|الأربعاء|الخميس|الجمعة|tomorrow|today|morning|afternoon|evening|\b\d{1,2}\s?(am|pm)\b|\b\d{1,2}[:.]\d{2}\b|(saturday|sunday|monday|tuesday|wednesday|thursday|friday))/i;
 /** An owner who wants us to rent out / sell / market their own property. */
-const SELLER = /(عندي|لدي|عندنا)\s+(شق[ةه]|فيل[اه]|بيت|محل|ارض|أرض|عمار[ةه]|غرف[ةه])[^\n]{0,40}(ا?أجر|اأجر|أؤجر|اوجر|أوجر|اجر|أبيع|ابيع|للايجار|للإيجار|للبيع|اعرض|أعرض|أسوق|اسوق)|(ابي|أبي|ابا|أبا|ابغى|أبغى|ابغي|بغيت|اريد|أريد|ودي)\s+(أبيع|ابيع|أأجر|اأجر|اؤجر|أؤجر|اسوق|أسوق|اعرض|أعرض)\s+(شقتي|فيلتي|بيتي|محلي|ارضي|أرضي|عقاري)|\b(sell|rent out|list|market)\s+my\s+(flat|apartment|villa|house|shop|land|property)\b|i (want|would like) to (sell|rent out|list) (my|our)\b/i;
+export const SELLER = /(عندي|لدي|عندنا)\s+(?:قطع[ةه]\s+)?(شق[ةه]|فيل[اه]|بيت|محل|ارض|أرض|عمار[ةه]|غرف[ةه])[^\n]{0,40}(ا?أجر|اأجر|أؤجر|اوجر|أوجر|اجر|أبيع|ابيع|للايجار|للإيجار|للبيع|اعرض|أعرض|أسوق|اسوق)|(ابي|أبي|ابا|أبا|ابغى|أبغى|ابغي|بغيت|اريد|أريد|ودي)\s+(أبيع|ابيع|أأجر|اأجر|اؤجر|أؤجر|اسوق|أسوق|اعرض|أعرض)\s+(شقتي|فيلتي|بيتي|محلي|ارضي|أرضي|عقاري)|\b(sell|rent out|list|market)\s+my\s+(flat|apartment|villa|house|shop|land|property)\b|i (want|would like) to (sell|rent out|list) (my|our)\b/i;
 /** The customer asks to view a place. */
 /** "ما اريد المعاينة", "غيرت رايي": they no longer want the viewing (never a reason to list new times). */
 const NO_VIEWING = /((?<![\p{L}])(ما|مو|لا|مش|ماني|مب)\s*(عاد\s*)?(ا?أ?بي|ابا|أبا|ابغى|أبغى|ابغي|اريد|أريد|احتاج|أحتاج|محتاج|ودي|نبا|نبي|نبغى)[^\n؟?،,]{0,12}(معاين|زيار|موعد|الحجز)|(?<![\p{L}])(بدون|بلا)\s*(معاين|زيار)|غي[ّ]?رت\s*(راي|رأي|فكر)|(ما|مو)\s*(بقدر|أقدر|اقدر|بجي|راح اجي|راح أجي)[^\n؟?]{0,15}(أجي|اجي|الموعد|المعاين|$)|(don'?t|do not|no longer|not) (want|need|going to come|interested in)[^\n?]{0,20}(viewing|visit|appointment)|changed my mind|can'?t (come|make it))/iu;
@@ -1355,6 +1355,24 @@ export function greetingFirst(text: string): string {
 /** "السلام عليكم" is always answered with "وعليكم السلام" first. */
 export const salamBack = (theirs: string, reply: string) => !/(?<!\p{L})(ال)?سلام\s*(و\s*)?عليكم/u.test(theirs) || /عليكم\s*السلام/.test(reply) ? reply
   : `وعليكم السلام ورحمة الله${/^\s*(هلا|أهلا|اهلا|مرحبا|حيّاك|حياك)/.test(reply) ? "، " : ".\n\n"}${reply.trim()}`;
+
+/** How far a place is, and whether that is a walk (up to about 10 minutes). */
+const walk = (distanceM: number) => ({ distanceM, walkable: distanceM <= 800 });
+
+/** A paragraph about one property ("a villa for rent in Bawshar …") that carries another one's link gets its own link. */
+export function rightLinks(text: string, listings: (ListingFacts & { link?: string | null })[]): string {
+  const names = (l: ListingFacts) => [l.area, ...(l.areaNames ?? [])].filter(Boolean).map((n) => String(n).replace(/\s*\(.*\)/, "").trim().toLowerCase()).filter((n) => n.length >= 4);
+  return text.split(/(\n\s*\n)/).map((para) => {
+    const links = [...para.matchAll(/https?:\/\/\S*\/properties\/([A-Za-z0-9-]+)/g)];
+    if (links.length !== 1) return para;
+    const l = listings.find((x) => x.code.toUpperCase() === links[0][1].toUpperCase());
+    const words = para.replace(/https?:\/\/\S+/g, " ").toLowerCase();
+    if (!l || words.includes(l.code.toLowerCase()) || names(l).some((n) => hasPlace(words, n))) return para;
+    const said = listings.filter((m) => m !== l && m.link && (KIND_ASK[String(m.type ?? "").toLowerCase()] ?? []).some((k) => names(m).some((n) =>
+      new RegExp(`${k}[^.\\n]{0,40}(?:في|ب|\\bin)\\s*${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "iu").test(words))));
+    return said.length === 1 ? para.replace(links[0][0], String(said[0].link)) : para;
+  }).join("");
+}
 
 export function dropStrayLinks(text: string, listings: ListingFacts[]): string {
   const lines = text.split("\n");
@@ -2172,7 +2190,7 @@ Never guess why something went wrong (nobody answered, someone did not come): sa
 Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
 Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool or a DISTANCES line gave the distance and it is under about 5 km; else give the distance alone.
 Address the customer in the masculine/neutral form (تبا، قول لي) unless they say they are a woman; never switch to feminine forms on your own.
-Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby". Give a map link only where exactLocation is a link.${plans.length ? `
+Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby"; "walking distance" only for a place marked walkable there. Give a map link only where exactLocation is a link.${plans.length ? `
 
 MARKETING PACKAGES for owners who want AQAR to market their property (mention only if they ask; use only this; never discuss our costs or how a price is made up):
 ${plansText(plans, lang, siteUrl)}` : ""}`;
@@ -2188,7 +2206,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     const spots = told.length ? await db.select({ code: properties.code, lat: properties.lat, lng: properties.lng }).from(properties).where(and(...listed(), inArray(sql`upper(${properties.code})`, told))).catch(() => []) : [];
     const found = await Promise.all(spots.filter((p) => p.lat != null && p.lng != null).map(async (p) => {
       const near = await Promise.race([nearbyPlaces(p.lat!, p.lng!).catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), 1500))]);
-      return near?.length ? `NEARBY ${p.code}: ${JSON.stringify(near.map((n) => ({ type: n.cat, name: (lang === "ar" ? n.nameAr || n.name : n.name || n.nameAr) ?? null, distanceM: r0(metres(p.lat!, p.lng!, n.lat, n.lng)) })).sort((x, y) => x.distanceM - y.distanceM).slice(0, 8))}` : "";
+      return near?.length ? `NEARBY ${p.code}: ${JSON.stringify(near.map((n) => ({ type: n.cat, name: (lang === "ar" ? n.nameAr || n.name : n.name || n.nameAr) ?? null, ...walk(r0(metres(p.lat!, p.lng!, n.lat, n.lng))) })).sort((x, y) => x.distanceM - y.distanceM).slice(0, 8))}` : "";
     }));
     nearbyText = found.filter(Boolean).join("\n");
     // "Something near my work in Al Azaiba", "how far is it?": every listing's distance from the places they name, worked out here.
@@ -3655,7 +3673,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     }
   }
   // A listing link the reply never introduces (the Bawshar villa's link under an answer about the MSQ villa) goes.
-  if (v2 && text.trim()) text = dropStrayLinks(text, catalog.list) || text;
+  if (v2 && text.trim()) text = dropStrayLinks(rightLinks(text, catalog.list as never), catalog.list) || text;
   // A listing described (its price and area, or its code) without its page, though they never got it: the link goes under that line.
   if (v2 && text && !ctx.handedOver) {
     for (const l of catalog.list) {
