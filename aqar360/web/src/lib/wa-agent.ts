@@ -1310,7 +1310,7 @@ function crossCheck(reply: string, listings: ListingFacts[], places: string[], t
       const inOwn = new RegExp(`(^|[^\\d.])${n}\\s*(m²|m2|sqm|sq\\.?\\s*m|square|متر|م²|م2)`, "i").test(LATIN(own));
       if (l.sizeSqm != null && n !== Math.round(l.sizeSqm) && n !== l.sizeSqm && !inOwn) return `${l.code} size ${x[1]}`;
     }
-    for (const x of b.matchAll(ROOMS)) {
+    for (const x of offered.matchAll(ROOMS)) {
       const n = Number(x[1]);
       if (![l.bedrooms, l.bathrooms].includes(n) && ![...LATIN(l.about ?? "").matchAll(ROOMS)].some((y) => Number(y[1]) === n)) return `${l.code} rooms ${x[1]}`;
     }
