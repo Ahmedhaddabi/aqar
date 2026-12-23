@@ -957,7 +957,7 @@ export function answersNothingNamed(text: string, question: string, context: str
   const said = new Set(list(context)), own = new Set(list(text));
   return !list(question).some((w) => w.length > 2 && !own.has(w) && !/^(مسموح|ممكن|يوجد|عميل|عقار|allow|customer)/.test(w) && said.has(w));
 }
-const LANG_RULE = /((بال)?(انجليزي|إنجليزي|انقليزي|عربي)[^.\n]{0,6}(بس|فقط))|(only|just) (in )?(english|arabic)|(english|arabic) only|(reply|respond|answer|talk)[^.\n]{0,20}in (english|arabic)\b/i;
+const LANG_RULE = /((بس|فقط)\s+(بال)?(انجليزي|إنجليزي|انقليزي|عربي))|((بال)?(انجليزي|إنجليزي|انقليزي|عربي)[^.\n]{0,6}(بس|فقط))|(only|just) (in )?(english|arabic)|(english|arabic) only|(reply|respond|answer|talk)[^.\n]{0,20}in (english|arabic)\b/i;
 const MONTH = "(?:يناير|فبراير|مارس|[أا]بريل|مايو|يونيو|يوليو|[أا]غسطس|سبتمبر|[أا]كتوبر|نوفمبر|ديسمبر)", NEXT = "(?:الجاي|الياي|القادم|القادمة|الجاية|الجديدة?|الثاني)";
 /** "Make it 210 from 1 January": a day to come. Changes happen at once, so this one can't be done as asked. */
 export const fromLater = (t: string) => new RegExp(`(?<![\\p{L}])(?:من|بداي[ةه]|ابتداء[اً]*\\s+من|اعتبار[اً]*\\s+من)\\s+(?:يوم\\s+|بداي[ةه]\\s+)?(?:(?:[أا]ول|واحد|تاريخ|\\d{1,2})\\s*[/-]?\\s*)?(?:بكر[ةه]|باكر|${MONTH}|شهر\\s*\\d|(?:ال)?(?:شهر|[أا]سبوع|سن[ةه])\\s*${NEXT}|(?:ال)(?:[أا]حد|[إا]ثنين|ثلاثاء|[أا]ربعاء|خميس|جمع[ةه]|سبت)|\\d{1,2}\\s*[/-]\\s*\\d{1,2})`, "iu").test(latinDigits(t))
@@ -1225,8 +1225,10 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       if (dealRefused && !calls_made.some((c) => c.name === "add_instruction")) reply = say("ما أقدر أحفظ هالقاعدة: الوكيل ما يقول عن خصم أو عرض مو موجود في الإعلانات، لأنه بيكون كلام غير صحيح. إذا في خصم فعلًا، غيّر سعر العقار نفسه (مثلًا: «غير سعر AQ-1001 إلى 180») ويطلع للعملاء بالسعر الجديد. ما انحفظ شي.",
         "I can't save that rule: the agent never mentions a discount the listings don't have. If there really is one, change the listing's own price (e.g. \"change the price of AQ-1001 to 180\") and customers get the new price. Nothing was saved.");
       // One language for every customer: a fixed rule, whatever the model wrote about it.
-      else if (LANG_RULE.test(text) && !ASKS.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) reply = say("هذي ما تتغير: الوكيل يرد على كل عميل بلغته، العربي بالعربي والإنجليزي بالإنجليزي. ما تغير شي.",
+      else if (LANG_RULE.test(text) && !/([اأ]كتب|[اأ]?عطني|سو[ّ]?ي?\s+لي|[اأإ]علان|كابشن|ترجم|\bwrite\b|caption|advert|translate)/i.test(text) && !ASKS.test(text) && !calls_made.some((c) => WRITES.includes(c.name))) reply = say("هذي ما تتغير: الوكيل يرد على كل عميل بلغته، العربي بالعربي والإنجليزي بالإنجليزي. ما تغير شي.",
         "That can't be changed: the agent answers each customer in their own language, Arabic in Arabic and English in English. Nothing was changed.");
+      // "Done, but which of the six do you mean?": nothing is done yet.
+      else if (/^\s*(تم|done)\s*[،,.!]?\s*(بس|لكن|but)(?![\p{L}])/iu.test(reply) && !calls_made.some((c) => WRITES.includes(c.name) || PLAN_WRITES.includes(c.name))) reply = reply.replace(/^\s*(تم|done)\s*[،,.!]?\s*(بس|لكن|but)\s*/iu, "").replace(/^\p{Ll}/u, (c) => c.toUpperCase());
       // A bare "done" says nothing: what was done.
       else if (/^[\s\p{P}\p{Emoji}]*(تم|تمام|done|ok)[\s\p{P}\p{Emoji}]*$/iu.test(reply) && calls_made.some((c) => WRITES.includes(c.name))) reply = doneText(calls_made, lang);
       // News for everybody ("we are closed on Thursday") is no listing: what can be done with it instead.

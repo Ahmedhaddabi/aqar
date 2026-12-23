@@ -79,6 +79,7 @@ check("'the second' after speaking of number 2 is the other of two; else as numb
   globalThis.fetch = real2;
   check("such a reply is asked once more", typeof clean !== "string" && clean.choices?.[0]?.message?.content === "الموضوع انجاوب من قبل" && asked2 === 2, { clean, asked2 }); }
 check("'the same day' is not today", viewingWish("ممكن اشوف الشقة والغرفة بنفس اليوم").rel === -1 && viewingWish("can I see both on the same day").rel === -1 && viewingWish("اليوم الثاني يناسبني").rel === -1 && viewingWish("ابا اشوفها اليوم").rel === 0 && viewingWish("today please").rel === 0);
+check("وبردوا عليك is said وبيردون عليك, ردوا عليك stays", omaniWords("سألت الفريق وبردوا عليك هنا") === "سألت الفريق وبيردون عليك هنا" && omaniWords("ردوا عليك أمس") === "ردوا عليك أمس", omaniWords("سألت الفريق وبردوا عليك هنا"));
 check("نجوف is said نشوف, تجويف and الجوف stay", omaniWords("ونجوف لك حل") === "ونشوف لك حل" && omaniWords("في الجوف تجويف") === "في الجوف تجويف", omaniWords("ونجوف لك حل"));
 check("'are you a bot?' is that question; 'are you open?' and 'is this real estate?' are not", ["are you a bot?", "am I talking to a real person", "يعني أنت شخص ولا ويش وضعك ؟", "انت روبوت؟"].every(asksIfBot)
   && !["are you open on Friday", "is this apartment real", "من أنت ؟", "انت موجود؟", "كم شخص يسكن"].some(asksIfBot));

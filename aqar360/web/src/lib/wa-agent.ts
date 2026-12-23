@@ -275,7 +275,7 @@ type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; handedOver: 
   /** The whole chat so far (both sides), to check a listing was really talked about. */
   convo?: string;
   /** The customer's last messages (newest first) and our last one, to see which viewing time they really chose. */
-  theySaid?: string[]; weSaid?: string; bookingInCode?: boolean;
+  theySaid?: string[]; weSaid?: string; bookingInCode?: boolean; /** free times written from the calendar for the part of day or hour they asked: nothing replaces them */ timesInCode?: boolean;
   /** The customer asked for photos in this message, or said yes to our offer of them. */
   wantsPhotos?: boolean;
   /** The customer's own upcoming viewings in the calendar. */
@@ -2250,7 +2250,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     const ORD: [RegExp, number][] = [[/(اول|أول|الأول|الاول|first|1st|earliest|أقرب|اقرب)/i, 0], [/(ثاني|الثاني|second|2nd)/i, 1], [/(ثالث|الثالث|third|3rd)/i, 2], [/(رابع|الرابع|fourth|4th)/i, 3], [/(خامس|الخامس|fifth|5th)/i, 4], [/(سادس|السادس|sixth|6th)/i, 5]];
     const words = ask.trim().split(/\s+/).filter(Boolean).length;
     // A bare number ("3", "٣", "رقم 2", "option 1") right after our list picks that line.
-    const bare = ask.trim().match(/^(?:رقم|الخيار|خيار|الموعد|موعد|option|no\.?|#)?\s*(\d)\s*[.!]?$/i);
+    const bare0 = ask.trim().match(/^(?:رقم|الخيار|خيار|الموعد|موعد|option|no\.?|#)?\s*(\d{1,2})\s*[.!]?$/i), bare = bare0 && Number(bare0[1]) <= 12 ? bare0 : null;
     // (Three days, all at 4, and "4": the hour, not a line that isn't there. One line has it: that one; several: which day.)
     const byHour = bare ? hourPicked(ours, Number(bare[1])) : null;
     if (byHour) return (byHour.length === 1 ? { idx: byHour[0].idx } : { which: byHour.map((x) => x.say) }) as { idx?: number; day?: number; hour?: number; which?: string[] };
@@ -3033,9 +3033,10 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         }
       }
       // "4" when none of the listed times is at four: the free days at that hour, not a request with no day in it.
-      const hourSaid = ord.idx != null && /^\D*\d\s*[.!]?$/.test(LATIN((ctx.lastAsk ?? "").trim())) ? ord.idx + 1 : 0;
+      const hourSaid = ord.idx != null && /^\D*\d{1,2}(:00)?\s*[.!]?$/.test(LATIN((ctx.lastAsk ?? "").trim())) ? ord.idx + 1 : 0;
       const atHour = !pick && hourSaid ? (r?.times ?? []).filter((t) => muscat(t.time).getUTCHours() % 12 === hourSaid % 12).slice(0, 3) : [];
       if (code && !pick && atHour.length) {
+        ctx.timesInCode = true;
         (ctx.guard ??= []).push(`hour ${hourSaid} not in the list, its free days given`);
         const list = atHour.map((t, i) => `${i + 1}. ${t.say}`).join("\n");
         text = lang === "ar" ? `الساعة ${hourSaid} فاضية في هالأيام:\n${list}\n\nأي يوم يناسبك؟` : `These days are free at ${hourSaid}:\n${list}\n\nWhich day suits you?`;
@@ -3176,6 +3177,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         const part = pm ? "العصر" : am ? "الصبح" : "", told = timesIn(text);
         const samePart = part && !only && told.length && !told.some((x) => { const m = LATIN(x).match(/(\d{1,2}):\d{2}\s*(م|pm)?/i), h = m ? Number(m[1]) + (m[2] && Number(m[1]) < 12 ? 12 : 0) : 0; return pm ? h >= 12 : h < 12; }) ? r.times.filter(viewingWish(part).fits).slice(0, 3) : [];
         if (samePart.length) {
+          ctx.timesInCode = true;
           const list = samePart.map((t, i) => `${i + 1}. ${t.say}`).join("\n");
           text = lang === "ar" ? `${when} ما عندي وقت فاضي للمعاينة. أقرب الأوقات ${part}:\n${list}\n\nأي وقت يناسبك؟` : `There's no free viewing time ${when}. The nearest free ${pm ? "afternoons" : "mornings"}:\n${list}\n\nWhich one suits you?`;
         }
@@ -4204,7 +4206,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
   }
   // The rules above work on words, and words mislead: "can you arrange a visa" became the card-payment rule, "are family visits
   // allowed" a list of viewing times. When they turned a checked reply into another one, the better answer is chosen by meaning.
-  if (v2 && checked && deps.judge !== false && text && !ctx.handedOver && !ctx.booked && !ctx.bookedAt && ctx.photos.length === checked.photos && sameReply(checked.text, text) < (good ? 0.85 : 0.6)
+  if (v2 && checked && deps.judge !== false && text && !ctx.handedOver && !ctx.timesInCode && !ctx.booked && !ctx.bookedAt && ctx.photos.length === checked.photos && sameReply(checked.text, text) < (good ? 0.85 : 0.6)
     && !madeUpFact(checked.text, factSrc()) && !(CLAIMS_BOOKING.test(checked.text) && !ctx.own!.some((v) => bookedAs(checked!.text, v.at) === "ok"))
     && !(NAMES_TIMES.test(checked.text) && VIEWING_TALK.test(checked.text) && !ctx.used?.includes("viewing_times"))) {
     const t1 = Date.now();

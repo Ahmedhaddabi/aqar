@@ -36,8 +36,7 @@ try {
   check("a line added keeps the rest", /مكيفات جديدة/.test(String(e2?.about)) && /المسجد/.test(String(e2?.about)), e2);
   const wipe = await runAdminTool("edit_listing", { code, description_ar: "شقة حلوة" }, { contactId: 0, said: "اكتب في الوصف إنها حلوة ومرتبة" }) as { error?: string };
   check("a text the admin did not write never replaces it", !!wipe.error && /المسجد/.test(String((await customer())?.about)), wipe);
-  const said = (args: Record<string, unknown>[], text: string) => { let n = 0; return adminAssistant(0, text, { chat: (async () => { const a = args[n++]; return { choices: [{ message: a ? { content: null, tool_calls: [{ id: `t${n}`, type: "function", function: { name: a.tool, arguments: JSON.stringify(a.input) } }] } : { content: last } }] }; }) as never }); };
-  const last = "تم.";
+  const said = (args: Record<string, unknown>[], text: string, last = "تم.") => { let n = 0; return adminAssistant(0, text, { chat: (async () => { const a = args[n++]; return { choices: [{ message: a ? { content: null, tool_calls: [{ id: `t${n}`, type: "function", function: { name: a.tool, arguments: JSON.stringify(a.input) } }] } : { content: last } }] }; }) as never }); };
   await saveIntegration("openrouter", { apiKey: "sk-or-fake", model: "fake/default-model" }, [], true);
   const raised = await said([{ tool: "set_listing_price", input: { code, rent_price: 369 } }], `ارفع سعر ${code} 50`);
   check("'raise it by 50' sent as the worked-out 369 is done, not asked again", (await customer())?.priceOMR === 369, raised);
@@ -149,6 +148,8 @@ try {
   check("a question answered from the chats is no failed change", /Ahmed asked today/.test(String(didAny?.reply)), didAny?.reply);
   const enOnly = await said([{ tool: "show_instructions", input: {} }], "خلي الوكيل يرد بالانجليزي بس");
   check("one language for everybody: said plainly that it can't be", /بلغته/.test(String(enOnly?.reply)) && !/AQ-/.test(String(enOnly?.reply)), enOnly?.reply);
+  const arOnly = await said([{ tool: "show_instructions", input: {} }], "خلي الوكيل يرد بس بالعربي"), arAd = await said([], "اكتب لي اعلان للمحل بس بالعربي", "محل للإيجار في الخوض");
+  check("... 'only in Arabic' too, but an advert only in Arabic is written", /بلغته/.test(String(arOnly?.reply)) && !/بلغته/.test(String(arAd?.reply)), [arOnly?.reply, arAd?.reply]);
   check("our offer of two things counts as two", offersIn(OFFER.split("\n").at(-1)!) === 2 && offersIn("Shall I close Thursday and save it for the agent?") === 2 && offersIn("تبا أسكر الخميس؟") === 1, offersIn(OFFER));
   check("nothing but 'done' tells what was done", /تسكرت/.test(doneText([{ name: "close_times", input: {} }], "ar")));
   check("details we asked for belong to the order", wholeRequest("شقة في العذيبة غرفتين ايجار 350 مفروشة", [{ role: "user", content: "ابا اضيف عقار جديد" }, { role: "assistant", content: "حياك، جاهز. أرسل لي الصور مع التفاصيل: نوع العقار، السعر، المنطقة." }]).includes("اضيف عقار")

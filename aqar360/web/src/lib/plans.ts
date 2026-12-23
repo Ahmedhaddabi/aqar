@@ -456,7 +456,7 @@ function formText(lang: Lang) {
   const ar = lang === "ar", mk = getDictionary(lang).site, list = (x: string[]) => x.join(ar ? "، " : ", ");
   return [
     `${ar ? "المدة في النموذج يختارها المالك" : "In the form the owner chooses the period"}: ${list(mk.mk.durations.map((d) => d[1]))}. ${ar
-      ? "غير الشهر والشهرين والثلاثة (مثل أسبوعين أو حتى البيع) يدرسها الفريق ويرد بالعرض والسعر" : "Anything but 1, 2 or 3 months (two weeks, until done) is studied by the team, who come back with the offer and price"}`,
+      ? "وأي مدة منها يختارها، يراجع الفريق طلبه ويرد عليه بالعرض والسعر" : "Whichever of them is chosen, the team looks at the request and comes back with the offer and price"}`,
     `${ar ? "والمنصات يختارها المالك من النموذج، وحدة أو أكثر" : "In the form the owner ticks the platforms they want, one or more"}: ${list(mk.mk.platforms.map((p) => p[1]))}`,
     `${ar ? "الباقة في النموذج اختيارية" : "Choosing a package in the form is optional"}`,
     ...mk.faq.market.map((f) => `- ${f.q} ${f.a}`),
