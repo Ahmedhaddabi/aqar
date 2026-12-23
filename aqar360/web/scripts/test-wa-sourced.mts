@@ -105,5 +105,13 @@ const J = (...lines: Partial<Line>[]) => JSON.stringify({ lines });
   check("a figure of the same listing gets its source, no second round", a.told.length === 1 && !!a.out?.lines[0].s.includes("AQ-1.size"), a.out); }
 { const a = await reply("هلا", { write: [J({ t: "هلا والله، آمرني", k: "talk" })], read: [null] });
   check("a greeting back needs no reading", a.out?.text === "هلا والله، آمرني" && !a.out.guard.some((g) => /did not run/.test(g)), a.out); }
+{ const X = listingSources({ code: "AQ-8", type: "villa", purpose: "sale", priceOMR: 220000, area: "MSQ" }, "الدخل الشهري من الإيجار: 1,450 ر.ع\nيمكن تركيب مصعد", "ar"), m = new Map(X.map((x) => [x.id, x]));
+  check("a short line of the listing's text can be filled in", filled({ t: "دخلها {AQ-8.t1}", s: [], k: "fact" }, m) === "دخلها 1,450 ر.ع" && !lineFault({ t: "دخلها {AQ-8.t1}", s: [], k: "fact" }, m, new Set(), ""));
+  check("'220 thousand' is 220,000; 'has no lift' is not 'a lift can be installed'", !lineFault({ t: "سعرها 220 ألف", s: ["AQ-8.price"], k: "fact" }, m, new Set(), "") && !!lineFault({ t: "سعرها 230 ألف", s: ["AQ-8.price"], k: "fact" }, m, new Set(), "") && !!lineFault({ t: "الفيلا ما فيها مصعد", s: ["AQ-8.t2"], k: "fact" }, m, new Set(), "")); 
+  check("list numbers on every line are not figures", !lineFault({ t: "1. {AQ-8.price}\n2. {AQ-8.price}", s: ["AQ-8.price"], k: "fact" }, m, new Set(), "")); }
+{ const a = await reply("فيها مسبح؟", { write: [J({ t: "الإعلان ما يذكر مسبح، تبا أسأل الفريق؟", k: "fact", s: ["AQ-1.t1"] }, { t: "المسبح ما مذكور في الإعلان", k: "fact", s: ["AQ-1.t1"] }), J({ t: "المسبح ما مذكور في الإعلان، سألت الفريق وبرد عليك هني", k: "unknown", topic: "هل فيها مسبح؟", s: ["AQ-1.t1"] })] });
+  check("'not mentioned' as a passing remark is asked for real", a.asked.length === 1 && /سألت الفريق/.test(a.out?.text ?? ""), [a.out, a.asked]); }
+{ const a = await reply("ايش عندكم؟", { write: [{ tool: "search_properties", input: { purpose: "rent" } }, J({ t: "شقة للعوائل بـ {AQ-1.price}", k: "fact", s: ["AQ-1.price", "AQ-1.who"] })] });
+  check("all listings are known: searching again is not done", !a.ran.length && /200/.test(a.out?.text ?? ""), a.ran); }
 console.log(failed ? `\n${failed} failed` : "\nall passed");
 process.exit(failed ? 1 : 0);

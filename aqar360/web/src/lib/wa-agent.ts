@@ -1318,7 +1318,7 @@ export type AgentDeps = {
   v2?: boolean;
   /** Replies whose every fact names its source (lib/wa-sourced.ts), on or off for this call (default: setting waAgentSourced, off). */
   sourced?: boolean;
-  /** the agent lab: false = the sourced writer answers without thinking first */
+  /** the agent lab: true = the sourced writer thinks silently before it answers (slower) */
   think?: boolean;
   /** Another model for this answer only (the agent lab compares models). */
   model?: string;
@@ -2656,7 +2656,17 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
     // A page of ours (the marketing form, an agreement) that they already have and don't ask for again.
     const again = (t: string) => /(رابط|لينك|الموقع|نموذج|اطلب|أطلب|اشترك|سجل|تصوير|درون|وين|\b(link|form|page|website|order|apply|where|send)\b)/i.test(latest) ? []
       : [...new Set(t.match(/https?:\S+/g) ?? [])].filter((u) => !/\/(properties|portal)\//.test(u) && u.startsWith(siteUrl) && said.join("\n").includes(u));
-    const done = await sourcedReply({ lang, rules: sys, listings: catalog.list as unknown as Listing[], complete: !catalog.more, texts: catalog.texts, nearby: nearbyText,
+    // They want to see one listing, and it is clear which: its free times are read at once, so nobody waits a round for them.
+    const seeOne = (() => {
+      if (!VIEWING_ASK.test(latest) || mine.length || !functionsFor(s.mode)?.some((f) => f.function.name === "viewing_times")) return null;
+      const t = latest.toLowerCase(), kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])(ال)?${w}(?![\\p{L}])`, "iu").test(t))).map(([k]) => k);
+      const placed = catalog.list.filter((l) => t.includes(String(l.code).toLowerCase()) || [l.area, ...(l.areaNames ?? [])].some((n) => !!n && hasPlace(t, String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
+      const fit = (placed.length ? placed : catalog.list).filter((l) => !kinds.length || kinds.some((k) => typeIs(l.type, k)));
+      return placed.length || kinds.length ? (fit.length === 1 ? String(fit[0].code) : null) : ctx.chatFocus && catalog.list.some((l) => String(l.code).toUpperCase() === ctx.chatFocus) ? ctx.chatFocus : null;
+    })();
+    const ready = seeOne ? [{ name: "viewing_times", asked: { code: seeOne }, out: await runTool("viewing_times", { code: seeOne }, ctx).catch(() => null) }].filter((x) => Array.isArray((x.out as { times?: unknown })?.times)) : [];
+    const bookedSay = () => (ctx.bookedAt ? new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(ctx.bookedAt) : "");
+    const done = await sourcedReply({ lang, ready, rules: sys, listings: catalog.list as unknown as Listing[], complete: !catalog.more, texts: catalog.texts, nearby: nearbyText,
       guide: [context, ...catalogText.split("\n").filter((x) => !x.startsWith('{"code"')), notForText, leftOutText].filter((x) => x.trim()).join("\n"),
       viewings: ctx.own ?? [], team: history.filter((m) => isTeam(m) && m.body.trim()).map((m) => m.body.trim()), turns: safeTurns.map((x) => ({ role: x.role, content: String(x.content ?? "") })), latest: JSON.parse(theirLatest) as string }, {
       ask, model, tools: [...(functionsFor(s.mode) ?? []), ...(mine.length ? [CANCEL_VIEWING] : [])], callInText: (t) => toolCallInText(t, 0),
@@ -2668,13 +2678,14 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
         return gone.length ? { ok: true, cancelled: `${v.code}, ${v.say}`, note: "It is cancelled and the team knows. Say so in one line." } : { ok: false, error: "No such viewing: use its id (B1, B2, …), or ask which one they mean." };
       },
       think: deps.think,
-      skip: (l) => want === "en" && !otherScript && l.k === "talk" && count(l.t, /[\u0600-\u06FF]/g) > 6 && count(l.t, /[A-Za-z]/g) < 3,
+      // (An Arabic greeting on top of an English message: the greeting goes, not the message.)
+      trim: (t) => (want !== "en" || otherScript ? t : count(t, /[A-Za-z]/g) < 3 && count(t, /[\u0600-\u06FF]/g) > 6 && !/[{]/.test(t) ? "" : t.replace(/^[\u0600-\u06FF\s،,!.🌿🙏👋]*[\u0600-\u06FF][\s،,!.🌿🙏👋]*(?=[A-Za-z])/u, "")),
       extra: (t, lines) => [
         ...(ctx.wantsPhotos && !SHOOT.test(ctx.lastAsk ?? "") && !ctx.photos.length && !ctx.used?.includes("send_photos") && !/(أي|اي|ايش|which)[^\n]{0,30}(واحد|وحد[ةه]|من[هك]م|من[هك]ن|عقار|يهمك|تهمك|يناسبك|one|property|listing)/i.test(t) ? ["they asked for photos: call send_photos for the listing they mean (or ask which one)"] : []),
         ...(!ctx.photos.length && PROMISES_PHOTOS.test(t) && !/([؟?]|قول لي|خبرني|tell me|let me know)/i.test(t) && !SHOOT.test(ctx.lastAsk ?? "") ? ["it speaks of photos, but none were sent"] : []),
         // (The one they name by its place is named back, as what it is.)
         ...wrongPurpose(lines.flatMap((l) => l.s).join(" ")).filter((c) => { const l = catalog.list.find((x) => x.code === c); return ![l?.area, ...(l?.areaNames ?? [])].some((n) => !!n && latest.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())); }).slice(0, 2).map((c) => `they want ${wishes(asked.slice(-3).join(" ")).rent ? "to rent" : "to buy"}: ${c} is not for that, leave it out`),
-        ...(ctx.booked && ctx.bookedAt && !lines.some((l) => /BOOKED/.test(`${l.t} ${l.s.join(" ")}`)) ? ["the viewing was booked in this turn: tell them the day and hour with {BOOKED}"] : []),
+        ...(ctx.booked && ctx.bookedAt && !t.includes(bookedSay()) && !lines.some((l) => /BOOKED/.test(`${l.t} ${l.s.join(" ")}`)) ? ["the viewing was booked in this turn: tell them the day and hour with {BOOKED}"] : []),
         ...[wrongLanguage(t)].filter((x): x is string => !!x),
         ...again(t).slice(0, 1).map((u) => `they already have ${u} and did not ask for it again: leave it out, and don't repeat that offer`),
         ...(!ctx.booked && !ctx.photos.length && repeatsReply(t, turns.map((x) => ({ role: x.role, content: String(x.content ?? "") }))) ? ["this repeats a reply they already have: answer only what is new in their latest message, in a line or two, and take the next step instead of listing the same again"] : []),

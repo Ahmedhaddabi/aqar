@@ -19,10 +19,10 @@ export type SourcedDeps = {
   run: (name: string, input: Record<string, unknown>) => Promise<unknown>;
   /** A tool call the model wrote as text. */
   callInText: (text: string) => { id: string; type: "function"; function: { name: string; arguments: string } } | null;
-  /** false: the writer answers without a round of thinking first. */
+  /** true: the writer thinks silently before it writes (slower; off for customers: the sources and the reader do that work). */
   think?: boolean;
-  /** A line that can simply go (an Arabic greeting on top of an English reply). */
-  skip?: (l: Line) => boolean;
+  /** A line without what can simply go (an Arabic greeting on top of an English reply); an empty text: the whole line goes. */
+  trim?: (text: string) => string;
   /** Faults only the caller can see (photos asked for and not sent, rent mixed with sale…), told to the writer. */
   extra: (text: string, lines: Line[]) => string[];
 };
@@ -40,6 +40,8 @@ export type SourcedInput = {
   nearby: string;
   /** The customer's viewings in our calendar. */
   viewings: { code: string; say: string }[];
+  /** Looked up already because their message plainly asks for it (the free times of the one they want to see). */
+  ready?: { name: string; asked: Record<string, unknown>; out: unknown }[];
   /** What a colleague wrote or confirmed in this chat. */
   team: string[];
   turns: { role: "user" | "assistant"; content: string }[];
@@ -131,6 +133,7 @@ Every line of our data above has an id in [brackets]. For each line of the messa
 Prices, links, viewing times, phone numbers and request numbers are never typed: write the id in curly braces, e.g. "الإيجار {AQ-1001.price}" or "{V1.2}" or a line with only {AQ-1001.link}, and the system fills in the value. The value of a price already says "ريال بالشهر" / "per month": do not repeat it.
 Other numbers (rooms, size, cheques) you may write, exactly as the source has them. A sum of your own: add "calc":"220000/(1450*12)" with the numbers from the sources, and write its result.
 A place the customer names means the property whose own area it is. One that only lies in the same wilayat is another property somewhere else: speak of it only when they ask about the whole wilayat or nothing fits in the place itself, and say where it really is.
+They want to see one: look up its free times now and offer them, never "I'll check and come back". They offer a price: name the listed price, say you've passed their figure to the team ("team"), and don't ask for a figure they gave.
 Asked in general what we have: name every listing that fits what they said, none left out, each with its price and link.
 A property they name that is for sale only when they speak of rent (or the reverse): say which of the two it is, with its price, before offering anything else.
 A property that is only for some people (its "who" line) is named with that condition the first time you offer it.
@@ -166,9 +169,14 @@ export function sum(expr: string): number {
   return i === toks.length && Number.isFinite(v) ? v : NaN;
 }
 
+const HOLE_ONE = /\{\s*[A-Za-z][\w.-]*\s*\}/;
 const HOLE = /\{\s*([A-Za-z][\w.-]*)\s*\}/g;
+/** What {id} becomes: its value, or what stands after the colon of a short line of a listing's text ("Monthly income: 1,450"). */
+const valueOf = (s?: Source) => s?.value ?? (/\.t\d+$/.test(s?.id ?? "") ? /^its text says: [^:：]{2,60}[:：]\s*([^:：]{1,40})$/.exec(s!.text)?.[1].replace(/[.،]\s*$/, "") : undefined);
 /** The line with its values filled in. */
-export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (all, id: string) => by.get(id)?.value ?? all)
+export const filled = (l: Line, by: Map<string, Source>) => l.t.replace(HOLE, (all, id: string) => valueOf(by.get(id)) ?? all)
+  // (The same day and hour twice in a row: said once.)
+  .replace(/(\S[^\n]{11,60}?)[ ،,]+\1(?![\p{L}\d])/gu, "$1")
   // (The value of a price says its currency and month itself.)
   .replace(/\bOMR\s+(?=OMR\b)/g, "").replace(/(?<![\p{L}])((?:ال|يوم ال)?(?:السبت|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|الجمعة)|Saturday|Sunday|Monday|Tuesday|Wednesday|Thursday|Friday)[،,]?\s+\1(?![\p{L}])/gu, "$1").replace(/((?:ريال|ر\.ع\.?)(?: عماني)? (?:بالشهر|شهري[اًا]*|في الشهر))(?:\s+(?:ريال|ر\.ع\.?)(?: عماني)?)?(?:\s+(?:بالشهر|شهري[اًا]*|في الشهر))?/g, "$1").replace(/ريال ريال/g, "ريال").replace(/(per month)(\s*(per month|a month|\/ ?month|monthly))+/gi, "$1");
 /** Ids as the writer meant them: a bare listing code is that listing, a value written in braces or named as the source is the one that has it. */
@@ -186,11 +194,13 @@ const sourcesOf = (l: Line, by: Map<string, Source>) => [...new Set([...l.s, ...
 
 const DONE_WORDS = /(?<![\p{L}])(تم|حجزت|سجلت|سجّلت|غيرت|لغيت|ألغيت)(?![\p{L}])[^؟?]*$|\b(is|has been|have|i'?ve) (now )?(booked|registered|moved|cancelled|reserved)\b/iu;
 
+const NO_WORD = /(?<!(?:مثل|زي|حسب|كل|على)\s)(?:ما|مو|غير|مب)\s*(?:هو\s+|هي\s+|كان\s+)?(?:مذكور[ةه]?|يذكر|تذكر|ذاكر|ذكر)(?![\p{L}])|\b(?:not mentioned|isn'?t mentioned|aren'?t mentioned|doesn'?t (?:mention|say|state)|does not (?:mention|say|state))\b/iu;
+const HAS_NOT = /(?<![\p{L}])(?:ما فيها|ما فيه|ما بها|ما به|ما تحتوي)(?!\s*(?:شي\s+)?(?:مشكل|تلف|داعي|مانع))(?![\p{L}])|\b(?:doesn'?t|does not) have\b|\bhas no\b/iu;
 /** What code alone can see is wrong with a line; null when nothing is. */
 export function lineFault(l: Line, by: Map<string, Source>, /** tool results that succeeded in this turn */ okTools: Set<string>, customer: string): string | null {
   if (!l.t.trim()) return null;
   const holes = [...l.t.matchAll(HOLE)].map((m) => m[1]);
-  for (const id of holes) if (!by.get(id)) return `{${id}} is not an id we have`; else if (!by.get(id)!.value) return `{${id}} has no value: use its text`;
+  for (const id of holes) if (!by.get(id)) return `{${id}} is not an id we have`; else if (!valueOf(by.get(id))) return `{${id}} has no value: use its text`;
   const bad = l.s.filter((id) => !by.has(id));
   if (bad.length) return `source ${bad.join(", ")} does not exist`;
   const own = sourcesOf(l, by), typed = l.t.replace(HOLE, " ");
@@ -202,19 +212,24 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (l.k !== "done" && l.k !== "unknown" && l.k !== "team" && DONE_WORDS.test(typed) && !own.some((s) => okTools.has(s.id) || /^(B\d|T\d|R\d|YOU|TEAM|BOOKED|REQUEST|[A-Z]+-[^.]+\.(t|a)\d)/.test(s.id))) return "says something was booked, registered or changed: that is \"done\", with the tool result as its source";
   if ((l.k === "unknown" || l.k === "team") && !l.topic) return `"${l.k}" needs its topic`;
   // Numbers: only what its own sources (or the customer) wrote, or a sum of those.
+  // ("220 ألف" is 220,000, and the other way round.)
+  const thousands = (t: string) => [...LATIN_DIGITS(t).matchAll(/(\d+(?:\.\d+)?)\s*(?:ألف|الف|آلاف|k\b|thousand)/giu)].map((m) => Number(m[1]));
   const have = new Set([...own.flatMap((s) => [...numbersIn(`${s.text} ${s.value ?? ""}`), ...numbersInWords(s.text)]), ...numbersIn(customer), ...numbersInWords(customer)]);
-  const said = numbersIn(typed.replace(url ?? "\u0000", " ").replace(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/g, " ").replace(/^\s*[\d٠-٩]{1,2}\s*[.)-]\s+/, " "));
+  const said = numbersIn(typed.replace(url ?? "\u0000", " ").replace(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/g, " ").replace(/^\s*[\d٠-٩]{1,2}\s*[.)-]\s+/gm, " "));
   const worked = l.calc ? sum(l.calc) : NaN;
   if (l.calc && (Number.isNaN(worked) || numbersIn(l.calc).some((n) => !have.has(n) && ![1, 2, 12, 100].includes(n)))) return `the sum ${l.calc} uses numbers that are not in its sources`;
   const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(0.051, Math.abs(b) * 0.02);
+  for (const n of thousands(typed)) if (have.has(n * 1000)) have.add(n);
   const loose = said.filter((n) => !have.has(n) && !(!Number.isNaN(worked) && near(n, worked)) && ![...have].some((h) => !Number.isInteger(h) && near(n, h)));
+  if (l.k === "fact" && HAS_NOT.test(typed) && own.some((s) => s.code) && !own.some((s) => /(بدون|بلا|لا |لم |ليس|غير|ما |مو |ينقص|[^\p{L}](no|not|without|none)\b|n't)/iu.test(s.text))) return "says it does not have something, but no source says so: \"not mentioned\" is not \"no\"";
   return loose.length ? `the number ${loose.join(", ")} is in none of its sources` : null;
 }
 
+const NOTHING = /(?<![\p{L}])(?:ما شي|ماشي|ما عندنا|ما في|مافي|ما لقيت|لا يوجد|ما توفر|ما متوفر)(?![\p{L}])|\b(?:don'?t have|do not have|have no|there(?:'s| is| are) no|nothing)\b/iu;
 const CHECK = `You check a WhatsApp message a real-estate company in Oman is about to send (to a customer, or to its own manager). The message is numbered line by line. Under each line stand the only sources it may rest on.
 For each line decide "ok":
 - true when everything it says about a property, price, place, person, rule, time or service is said by ITS OWN sources, in any wording or language (a translation, a synonym, a plain consequence, a sum of their numbers).
-- false when it says something its sources do not say or that they contradict; when it compares two things (cheaper per metre, bigger, closer) and a figure of either is not in its sources; when it adds a reason, a judgement ("it suits you", "a good price", "quiet") or a promise nobody gave; when it turns "not mentioned" into "no", or "for women who study or work" into "for anyone"; when it mixes up two properties; when it hides a condition that changes the answer.
+- false when it says something its sources do not say or that they contradict; when it compares two things (cheaper per metre, bigger, closer) and a figure of either is not in its sources; when it adds a reason, a judgement ("it suits you", "a good price", "quiet") or a promise nobody gave; when it turns "not mentioned" into "no", or "for women who study or work" into "for anyone"; when it mixes up two properties; when it says there is nothing of a kind or in a place (its area OR its wilayat) while the list of all our listings has one; when it hides a condition that changes the answer.
 - A line of kind "talk" (greeting, thanks, a question, an offer of photos, a viewing or registering a request) is true unless it slips in a fact. A question may name what was just talked about.
 - A line of kind "team" (passed on to the team) is true; the system passes it on.
 - A line of kind "unknown" (not mentioned, the team was asked) is false only when the PROPERTY'S FULL DATA or OUR RULES below do answer that very point. (How and when the team is asked is not your concern: the system does it.)
@@ -239,7 +254,7 @@ const quicker = <T,>(one: () => Promise<T>, after: number, two: () => Promise<T>
 async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<SourcedInput, "rules" | "turns" | "latest">, deps: Pick<SourcedDeps, "ask" | "model">, only?: Set<number>): Promise<Verdict | null> {
   const codes = [...new Set(lines.flatMap((l) => sourcesOf(l, by).map((s) => s.code)).filter((c): c is string => !!c))];
   const unknown = lines.some((l) => l.k === "unknown");
-  const body = lines.map((l, i) => !l.t.trim() ? "" : only && !only.has(i) ? `[${i + 1}] (checked) ${filled(l, by)}` : `[${i + 1}] (${l.k}) ${filled(l, by)}\n${sourcesOf(l, by).map((s) => `    · ${s.code ? `${s.code}: ` : ""}${s.text}${s.value ? ` = ${s.value}` : ""}`).join("\n") || "    · (no source)"}${l.calc ? `\n    · worked out: ${l.calc} = ${sum(l.calc)}` : ""}`).filter(Boolean).join("\n");
+  const body = lines.map((l, i) => !l.t.trim() ? "" : only && !only.has(i) ? `[${i + 1}] (checked) ${filled(l, by)}` : `[${i + 1}] (${l.k}) ${filled(l, by)}\n${[...sourcesOf(l, by), ...(NOTHING.test(l.t) && !l.s.includes("ALL") && by.has("ALL") ? [by.get("ALL")!] : [])].map((s) => `    · ${s.code ? `${s.code}: ` : ""}${s.text}${s.value ? ` = ${s.value}` : ""}`).join("\n") || "    · (no source)"}${l.calc ? `\n    · worked out: ${l.calc} = ${sum(l.calc)}` : ""}`).filter(Boolean).join("\n");
   const data = unknown ? `\n\nPROPERTY'S FULL DATA:\n${[...by.values()].filter((s) => s.code && codes.includes(s.code)).map((s) => `${s.code}: ${s.text}`).join("\n").slice(0, 14_000)}\n\nOUR RULES:\n${input.rules.slice(0, 14_000)}` : "";
   const chat = input.turns.slice(-7).map((t) => `${t.role === "user" ? "Customer" : "We"}: ${t.content.slice(0, 700)}`).join("\n");
   const read = () => deps.ask({ model: deps.model, messages: [{ role: "system", content: CHECK }, { role: "user", content: `CHAT:\n${chat}\n\nLATEST MESSAGE: ${input.latest}${data}\n\nMESSAGE LINES:\n${body}` }], max_tokens: 1_200, temperature: 0,
@@ -261,6 +276,8 @@ export async function judge(lines: Line[], by: Map<string, Source>, okTools: Set
   const theirs = input.turns.filter((t) => t.role === "user").map((t) => t.content).join("\n");
   const bad = new Map<number, string>();
   lines.forEach((l, i) => { const f = lineFault(l, by, okTools, theirs); if (f) bad.set(i, f); });
+  // "It isn't mentioned" as a passing remark, or "shall I ask?": the customer is told it is asked, and it really is.
+  if (!lines.some((l) => l.k === "unknown" || l.k === "team")) lines.forEach((l, i) => { if (!bad.has(i) && NO_WORD.test(l.t) && !HOLE_ONE.test(l.t) && !/[؟?]/.test(l.t) && sourcesOf(l, by).some((s) => s.code)) bad.set(i, "says it isn't mentioned: that is \"unknown\" with its topic: say it isn't mentioned and that you've asked the team (it is asked for you); don't offer to ask"); });
   const v = await readBy(lines, by, input, deps, only);
   if (!v) { guard.push("line check did not run"); return { bad, missed: [] as string[] }; }
   const doubt = new Set([...v.bad.keys()].filter((i) => !bad.has(i)));
@@ -345,16 +362,18 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   const team = add(input.team.map((t, i) => ({ id: `TEAM${i + 1}`, text: `a colleague wrote in this chat: ${t}` })));
   const customer = input.turns.filter((t) => t.role === "user").map((t) => t.content).join("\n");
   add([{ id: "YOU", text: `the customer wrote: ${customer.slice(-3_000)}` }]);
+  let n = 0;
+  const ready = (input.ready ?? []).map((x) => show(add(toolSources(x.name, x.out, ++n, input.lang, (c) => by.has(`${c}.what`), x.asked)))).join("\n");
   // (What is the same for every customer comes first: the provider then reads it only once.)
-  const system = `${rules.shown}\n\nOUR LISTINGS (the only properties that exist)\n${listings.map(show).join("\n\n")}\n\n${RULES}\n\n${guide.shown}\n\n${show([...everything, ...mine, ...team])}${near.shown.trim() ? `\n\nPLACES AND DISTANCES\n${near.shown}` : ""}`;
+  const system = `${rules.shown}\n\nOUR LISTINGS (the only properties that exist)\n${listings.map(show).join("\n\n")}\n\n${RULES}\n\n${guide.shown}\n\n${show([...everything, ...mine, ...team])}${near.shown.trim() ? `\n\nPLACES AND DISTANCES\n${near.shown}` : ""}${ready ? `\n\nLOOKED UP JUST NOW FOR THIS MESSAGE (no need to look it up again)\n${ready}` : ""}`;
   const messages: ChatMessage[] = [{ role: "system", content: system }, ...input.turns.map((t) => (t.role === "assistant" ? { ...t, content: JSON.stringify({ sent: t.content.split("\n") }) } : t)), { role: "user", content: `(system) Answer this now, everything before it is answered already: ${JSON.stringify(input.latest)}. Use a tool if one is needed, else hand the reply over as {"lines":[{"t":"…","k":"…","s":[…]}, …]} ("sent" above is what they already got from us).` }];
   // All we have stands above: searching it again would only cost time. Asking the team and keeping their wishes go with the lines.
   const tools = deps.tools?.filter((t) => !["ask_team", "save_preferences", ...(input.complete ? ["search_properties", "recommend_properties"] : [])].includes(t.function.name));
   const t0 = Date.now(), spent: string[] = [], timed = async <T,>(what: string, p: Promise<T>) => { const a = Date.now(); try { return await p; } finally { spent.push(`${what} ${Date.now() - a}`); } };
   const okTools = new Set<string>();
-  let n = 0;
   const call = async (name: string, args: string) => {
     let out: unknown, given: Record<string, unknown> = {};
+    if (input.complete && ["search_properties", "recommend_properties"].includes(name)) return "Not needed: every listing we have stands in OUR LISTINGS above ([ALL]). Read it there (area and wilayat) and write the reply.";
     try {
       given = JSON.parse(args || "{}") as Record<string, unknown>;
       // (A time named by its id is that time.)
@@ -371,8 +390,8 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     let repaired = false;
     for (let step = 0; step < steps; step++) {
       const last = step === steps - 1;
-      const body: ChatRequest = { model: deps.model, messages: [...messages], tools, tool_choice: last ? "none" : "auto", max_tokens: 2_500, temperature: 0.4, provider: { require_parameters: true }, ...(deps.think === false ? { reasoning: { enabled: false } } : {}) };
-      const res = await timed("write", quicker(() => deps.ask(body), 6_000, () => deps.ask({ ...body, reasoning: { enabled: false } })));
+      const body: ChatRequest = { model: deps.model, messages: [...messages], tools, tool_choice: last ? "none" : "auto", max_tokens: 2_500, temperature: 0.4, provider: { require_parameters: true }, reasoning: { enabled: deps.think === true } };
+      const res = await timed("write", quicker(() => deps.ask(body), deps.think ? 6_000 : 4_000, () => deps.ask({ ...body, reasoning: { enabled: false } })));
       if (res.usage) spent[spent.length - 1] += ` (${res.usage.completion_tokens ?? "?"} tokens, ${res.usage.completion_tokens_details?.reasoning_tokens ?? 0} thinking)`;
       const m = res.choices?.[0]?.message, text = m?.content ?? "", fixed = base && !m?.tool_calls?.length ? fixLines(text, base) : null, lines = m?.tool_calls?.length ? null : fixed?.lines ?? readLines(text);
       const asText = m?.tool_calls?.length || lines ? null : deps.callInText(text), calls = asText ? [asText] : m?.tool_calls ?? [];
@@ -385,8 +404,8 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
         messages.push({ role: "assistant", content: text });
         const save = (parse(text) as { save?: unknown } | null)?.save;
         if (save && typeof save === "object" && !Array.isArray(save)) Object.assign(keep, save);
-        const kept = tidy(lines, by), out = deps.skip && !fixed ? kept.filter((l) => !deps.skip!(l)) : kept;
-        return { lines: withWhom(out.some((l) => l.t.trim()) ? out : kept), changed: fixed?.changed };
+        const kept = tidy(lines, by), out = deps.trim ? kept.map((l) => ({ ...l, t: l.k === "talk" || l.k === "fact" ? deps.trim!(l.t) : l.t })).filter((l, i) => l.t.trim() || !kept[i].t.trim()) : kept;
+        return { lines: withWhom(out.some((l) => l.t.trim()) ? out : kept), changed: out.length === kept.length ? fixed?.changed : undefined };
       }
       if (repaired) return null;
       repaired = true;
@@ -400,7 +419,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   const before = input.turns.filter((t) => t.role === "assistant").map((t) => t.content).join("\n");
   const unsaidWhom = (list: Line[]) => {
     const all = `${before}\n${list.map((l) => filled(l, by)).join("\n")}\n${customer}`;
-    return [...new Set(list.filter((l) => l.k === "fact" && !list.some((x) => sourcesOf(x, by).some((s) => s.id.endsWith(".who") && sourcesOf(l, by).some((y) => y.code === s.code)))).flatMap((l) => sourcesOf(l, by).filter((s) => /\.(price|link|rooms|size|rent)$/.test(s.id)).map((s) => s.code)))].filter((c): c is string => !!c && by.has(`${c}.who`) && !before.includes(by.get(`${c}.link`)?.value ?? "\u0000"))
+    return [...new Set(list.filter((l) => l.k === "fact" && new Set(sourcesOf(l, by).map((s) => s.code).filter(Boolean)).size === 1 && !list.some((x) => sourcesOf(x, by).some((s) => s.id.endsWith(".who") && sourcesOf(l, by).some((y) => y.code === s.code)))).flatMap((l) => sourcesOf(l, by).filter((s) => /\.(price|link|rooms|size|rent|what|t\d+)$/.test(s.id)).map((s) => s.code)))].filter((c): c is string => !!c && by.has(`${c}.who`) && !before.includes(by.get(`${c}.link`)?.value ?? "\u0000"))
       .filter((c) => { const w = by.get(`${c}.who`)!.text; return WOMEN.test(w) ? !WOMEN.test(all) && !/(طالب[ةه]|موظف[ةه]|بنات|نساء|مستأجر[ةه]|student)/i.test(all) : !/(عوائل|عائل|عوايل|عايل|famil)/i.test(all)
         // ("How much is the flat in Mawaleh?" asks about one they know: the price is the answer.)
         && !((input.listings.find((l) => l.code === c)?.areaNames as string[] | undefined) ?? []).some((a) => input.latest.toLowerCase().includes(a.toLowerCase())); })
@@ -410,7 +429,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     const out = [...list], ar = /[\u0600-\u06FF]{3}/.test(list.map((l) => l.t).join(" ")), en = !ar && /[a-z]{3}/i.test(list.map((l) => l.t.replace(HOLE, "")).join(" ")) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(list.map((l) => l.t).join(" "));
     for (const c of ar || en ? unsaidWhom(list) : []) {
       const w = by.get(`${c}.who`)!.text, women = WOMEN.test(w), phrase = ar ? /\(([^()]*فقط[^()]*)\)/.exec(w)?.[1] ?? (women ? null : "للعوائل فقط") : women ? (/طالبات/.test(w) && /موظفات/.test(w) ? "for female students and working women only" : null) : "families only";
-      const i = out.findIndex((l) => l.k === "fact" && sourcesOf(l, by).some((s) => s.code === c && /\.(price|rooms|size|rent)$/.test(s.id)) && new Set(sourcesOf(l, by).map((s) => s.code).filter(Boolean)).size === 1);
+      const i = out.findIndex((l) => l.k === "fact" && sourcesOf(l, by).some((s) => s.code === c && /\.(price|rooms|size|rent|what|t\d+)$/.test(s.id)) && l.t.replace(HOLE, "").trim().length > 3 && new Set(sourcesOf(l, by).map((s) => s.code).filter(Boolean)).size === 1);
       if (!phrase || i < 0) continue;
       out[i] = { ...out[i], t: out[i].t.replace(/\s*([.،,:：👇]*)\s*$/u, (_m, end: string) => ` (${phrase})${end}`), s: [...new Set([...out[i].s, `${c}.who`])] };
     }

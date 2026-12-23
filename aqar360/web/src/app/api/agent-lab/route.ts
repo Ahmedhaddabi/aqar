@@ -59,7 +59,7 @@ export async function GET(request: NextRequest) {
   const q = request.nextUrl.searchParams;
   if (!(await allowed(q.get("key"), request.headers.get("host")))) return new NextResponse("Not found", { status: 404 });
   // sourced=1: the way of answering where every fact names its source; without it, the way customers are answered today.
-  const sourced = q.get("sourced") === null ? undefined : q.get("sourced") === "1", think = q.get("think") !== "0";
+  const sourced = q.get("sourced") === null ? undefined : q.get("sourced") === "1", think = q.get("think") === "1";
   // ?models=1: OpenRouter models that accept tools and a forced tool choice.
   if (q.get("models")) {
     const ai = await integrationConfig("openrouter");
