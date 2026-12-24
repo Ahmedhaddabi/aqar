@@ -1,10 +1,13 @@
 // Interface text. Marketing copy is a starting draft for the customer to edit (customer_inputs.md).
 import type { Locale } from "@/lib/config";
 
+import { accountAr, accountEn } from "./account";
+
 /** Plural forms keyed by Intl.PluralRules category ("other" is required). */
 export type Plural = Partial<Record<Intl.LDMLPluralRule, string>> & { other: string };
 
 const en = {
+  account: accountEn,
   meta: {
     description: "Tell us what you need: find a property, market your property or project, order property photos and video, or book a consultation in Oman.",
   },
@@ -405,6 +408,7 @@ const en = {
 export type Dictionary = typeof en;
 
 const ar: Dictionary = {
+  account: accountAr,
   meta: {
     description: "أخبرنا بما تحتاجه: ابحث عن عقار، سوّق عقارك أو مشروعك، اطلب تصوير وفيديو للعقار، أو احجز استشارة في سلطنة عُمان",
   },

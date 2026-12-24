@@ -1,7 +1,5 @@
-import type { Locale } from "@/lib/config";
-
 /** Texts for the customer account pages (log in, create account, forgot password, My account). */
-const en = {
+export const accountEn = {
   loginTitle: "Welcome back",
   loginLead: "Log in to follow your requests, saved properties and viewings.",
   signupTitle: "Create your account",
@@ -64,7 +62,7 @@ const en = {
   } as Record<string, string>,
 };
 
-const ar: typeof en = {
+export const accountAr: typeof accountEn = {
   loginTitle: "أهلا بعودتك",
   loginLead: "سجّل الدخول لمتابعة طلباتك والعقارات المحفوظة والمعاينات.",
   signupTitle: "أنشئ حسابك",
@@ -126,5 +124,3 @@ const ar: typeof en = {
     reset: "تم تغيير كلمة المرور.",
   },
 };
-
-export const accountText = (lang: Locale) => (lang === "ar" ? ar : en);

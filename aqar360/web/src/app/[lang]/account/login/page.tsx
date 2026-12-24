@@ -3,16 +3,16 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { isLocale, type Locale } from "@/lib/config";
+import { siteDictionary } from "@/lib/content";
 import { currentCustomer } from "@/lib/customer-auth";
 
 import { loginAction, signupAction } from "../actions";
-import { accountText } from "../text";
 
 type Props = { params: Promise<{ lang: string }>; searchParams: Promise<{ mode?: string; error?: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { lang } = await params;
-  return { title: accountText(isLocale(lang) ? lang : "ar").tabLogin, robots: { index: false, follow: false } };
+  return { title: (await siteDictionary(isLocale(lang) ? lang : "ar")).account.tabLogin, robots: { index: false, follow: false } };
 }
 
 /** Log in / create account on the blue band (design: glass card, two tabs, keep me logged in, continue as guest). */
@@ -21,7 +21,7 @@ export default async function LoginPage({ params, searchParams }: Props) {
   const lang: Locale = isLocale(raw) ? raw : "ar";
   const q = await searchParams;
   if (await currentCustomer()) redirect(`/${lang}/account`);
-  const t = accountText(lang);
+  const t = (await siteDictionary(lang)).account;
   const signup = q.mode === "signup";
   const error = q.error ? t.errors[q.error] ?? t.errors.wrong : null;
   return (

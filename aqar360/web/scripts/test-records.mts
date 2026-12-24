@@ -11,7 +11,7 @@ import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { changeLog } from "@/lib/change-log";
 import { getTemplate } from "@/lib/messages";
 import { getPage, getProperty, listServices } from "@/lib/public-data";
-import { KINDS, RECORD_KINDS } from "@/lib/records";
+import { hideIds, KINDS, RECORD_KINDS, sound } from "@/lib/records";
 import { allTexts, dictionaryNow, SITE_TEXT_KEY, textAt, withTexts } from "@/lib/site-texts";
 import { adminAssistant, runAdminTool, writeAsked } from "@/lib/wa-admin";
 import { catalogFor } from "@/lib/wa-agent";
@@ -155,6 +155,13 @@ try {
     return step === 1 ? { choices: [{ message: { content: "ما أقدر أغيره من هنا، تقدر تغيره من لوحة التحكم. تبا شي ثاني؟" } }] } : step === 2 ? call("find_record", { kind: "service", search: "تصوير اختبار" }) : step === 3 ? call("change_record", { kind: "service", id: String(sv.id), changes: [{ field: "nameAr", value: "تصوير النخيل" }] }) : { choices: [{ message: { content: "تم، صار اسم الخدمة تصوير النخيل" } }] };
   }) as never });
   check("\"I can't from here\" is not sent: it is asked to use the tools, and it does", /تم/.test(reply?.reply ?? "") && asked.some((a) => /find_record/.test(a)) && (await db.select().from(services).where(eq(services.id, sv.id)))[0].nameAr === "تصوير النخيل", [reply, asked.map((a) => a.slice(0, 120))]);
+  // A name kept in the other script is found by how it sounds; our own numbers and paths stay out of the reply.
+  for (const [a, b] of [["سلطان", "Sultan"], ["خالد", "Khalid"], ["الخوض", "Al Khoudh"], ["فاطمة", "Fatimah"], ["شهاب", "Shihab"], ["قاسم", "Qasim"]]) check(`"${a}" and "${b}" sound the same`, sound(a) === sound(b), [sound(a), sound(b)]);
+  check("different names do not", sound("سالم") !== sound("Sultan") && sound("أحمد") !== sound("Khalid"));
+  const [latin] = await db.insert(contacts).values({ name: "Marzouq Testani", phone: `+9680071${String(Date.now()).slice(-6)}` }).returning(); made.push({ table: "customer", id: latin.id });
+  check("a customer saved in English is found in Arabic", JSON.stringify((await say("غير اسم مرزوق", "find_record", { kind: "customer", search: "مرزوق" })).records ?? "").includes(`${latin.id}`));
+  check("ids and paths are taken out of a reply, the rest stays", hideIds('تم، غيرتها في رابط القائمة (nav.about) وعنوان الصفحة (pages.about.title) (صفحة رقم 1)، (AQ-1005) (رقمه +96890000123، رقم العميل 4080) (45 ريال) https://a.om/x(nav.about)')
+    === 'تم، غيرتها في رابط القائمة وعنوان الصفحة، (AQ-1005) (رقمه +96890000123) (45 ريال) https://a.om/x(nav.about)', hideIds("(nav.about) (صفحة رقم 1) (رقمه +96890000123، رقم العميل 4080)"));
 } finally {
   await removeIntegration("openrouter").catch(() => null);
   for (const row of had) await db.update(settings).set({ value: row.value }).where(eq(settings.key, row.key));

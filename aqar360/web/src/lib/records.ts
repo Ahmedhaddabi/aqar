@@ -226,6 +226,15 @@ const theirs = (list: { x: Field; value: unknown }[], said?: string) => {
   return bad.length ? { error: `${NOT_FOUND} ${bad.map((b) => `${b.o.x.key}: ${b.why}`).join("; ")}. Use only what the admin wrote. For a text you wrote yourself: show it to them word for word and ask if you should save it; after a yes call this again with the same text.` } : null;
 };
 
+/** How a name sounds in either script ("سلطان" and "Sultan" are both "sltn"): letters written the same way, vowels left out. */
+const LATIN_OF: Record<string, string> = { ب: "b", ت: "t", ث: "t", ج: "j", ح: "h", خ: "k", د: "d", ذ: "d", ر: "r", ز: "z", س: "s", ش: "s", ص: "s", ض: "d", ط: "t", ظ: "d", غ: "g", ف: "f", ق: "k", ك: "k", ل: "l", م: "m", ن: "n", ه: "h" };
+export const sound = (w: string) => (/[\u0600-\u06FF]/.test(w) ? [...norm(w).replace(/^ال/, "").replace(/ه$/, "")].map((c) => LATIN_OF[c] ?? "").join("")
+  : norm(w).replace(/^al\s?/, "").replace(/ph|v/g, "f").replace(/sh/g, "s").replace(/th/g, "t").replace(/dh/g, "d").replace(/kh/g, "k").replace(/gh/g, "g").replace(/[qc]/g, "k").replace(/p/g, "b").replace(/h$/, "").replace(/[^bcdfghjklmnrstz]/g, "")).replace(/(.)\1+/g, "$1");
+/** Our own numbers and paths for a record ("nav.about", "customer no. 4080") mean nothing to the admin. */
+export const hideIds = (reply: string) => reply.split(/(https?:\S+)/).map((part, i) => (i % 2 ? part : part
+  .replace(/\s*[(（]\s*(?:[a-z][\w-]*(?:\.[\w-]+)+|(?:رقم\s+)?(?:ال)?(?:صفح[ةه]|عميل|منطق[ةه]|خدم[ةه]|مشروع|سجل)?\s*(?:رقم\s+(?:ال)?(?:عميل|سجل|صفح[ةه])?\s*|id\s*:?\s*|#)\d{1,6}|(?:page|customer|area|service|project|record)\s+(?:no\.?|number|id)?\s*#?\d{1,6})\s*[)）]/giu, "")
+  .replace(/[،,]\s*(?:رقم\s+العميل|customer\s+(?:no\.?|number|id))\s*:?\s*\d{1,6}(?!\d)/giu, ""))).join("");
+
 export async function findRecords(input: Record<string, unknown>) {
   const kind = kindOf(input.kind);
   if (!kind) return { error: `Kinds: ${RECORD_KINDS.map((x) => `${x} (${KINDS[x].names.split("|")[0]})`).join(", ")}. Listings: our_listings and edit_listing. Packages: show_plans.` };
@@ -236,7 +245,12 @@ export async function findRecords(input: Record<string, unknown>) {
   const words = q.split(" ").filter((w) => w.length > 1);
   // A phrase first; else every word; else the most words.
   const hits = !q ? rows : ((a) => (a.length ? a : ((b) => (b.length ? b : rows.map((r) => ({ r, n: words.filter((w) => text(r).includes(w)).length })).filter((x) => x.n >= Math.max(1, words.length / 2)).sort((x, y) => y.n - x.n).map((x) => x.r)))(rows.filter((r) => words.every((w) => text(r).includes(w))))))(rows.filter((r) => text(r).includes(q)));
-  return { kind, count: hits.length, records: await Promise.all(hits.slice(0, 12).map(async (r) => ({ id: r.id, name: k.title(r), ...(hits.length <= 3 || kind === "website_text" ? await named(k, r) : {}) }))), ...can, ...(hits.length > 12 ? { more: `${hits.length - 12} more: search with a word of its name` } : {}), ...(hits.length ? {} : { note: `Nothing found for that; ${rows.length} exist. Try another word.` }) };
+  // A name in the other script ("سلطان" kept as "Sultan"): by how it sounds.
+  if (!hits.length && kind !== "website_text") {
+    const want = words.map(sound).filter((w) => w.length > 1);
+    if (want.length) hits.push(...rows.filter((r) => { const has = `${k.title(r)} ${String(r.name ?? "")}`.split(/[\s\-/|·]+/).map(sound); return want.every((w) => has.includes(w)); }));
+  }
+  return { kind, count: hits.length, records: await Promise.all(hits.slice(0, 12).map(async (r) => ({ id: r.id, name: k.title(r), ...(hits.length <= 3 || kind === "website_text" ? await named(k, r) : {}) }))), ...can, ...(hits.length > 12 ? { more: `${hits.length - 12} more: search with a word of its name` } : {}), ...(hits.length ? {} : { note: `Nothing found for that; ${rows.length} exist${kind === "website_text" ? "" : `, the newest: ${rows.slice(-10).reverse().map((r) => `${k.title(r)} (id ${r.id})`).join("; ")}`}. Try another word, or ask the admin which one.` }) };
 }
 
 export async function changeRecord(input: Record<string, unknown>, ctx: RecordCtx = {}) {

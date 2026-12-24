@@ -2,15 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { isLocale, type Locale } from "@/lib/config";
+import { siteDictionary } from "@/lib/content";
 
 import { forgotAction, resetAction } from "../actions";
-import { accountText } from "../text";
 
 type Props = { params: Promise<{ lang: string }>; searchParams: Promise<{ step?: string; error?: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { lang } = await params;
-  return { title: accountText(isLocale(lang) ? lang : "ar").forgotTitle, robots: { index: false, follow: false } };
+  return { title: (await siteDictionary(isLocale(lang) ? lang : "ar")).account.forgotTitle, robots: { index: false, follow: false } };
 }
 
 /** Forgot password: email → 6-digit code → new password. The same answer whether or not the account exists. */
@@ -18,7 +18,7 @@ export default async function ForgotPage({ params, searchParams }: Props) {
   const { lang: raw } = await params;
   const lang: Locale = isLocale(raw) ? raw : "ar";
   const q = await searchParams;
-  const t = accountText(lang);
+  const t = (await siteDictionary(lang)).account;
   const codeStep = q.step === "code";
   return (
     <div className="acct-band">

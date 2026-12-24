@@ -7,17 +7,17 @@ import { CustomerDashboard } from "@/app/portal/Dashboard";
 import { db } from "@/db";
 import { contacts } from "@/db/schema";
 import { isLocale, type Locale } from "@/lib/config";
+import { siteDictionary } from "@/lib/content";
 import { currentCustomer } from "@/lib/customer-auth";
 import { portalParams } from "@/lib/doc-link";
 
 import { logoutAction, sendVerifyAction, verifyAction } from "./actions";
-import { accountText } from "./text";
 
 type Props = { params: Promise<{ lang: string }>; searchParams: Promise<{ done?: string; error?: string }> };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { lang } = await params;
-  return { title: accountText(isLocale(lang) ? lang : "ar").details, robots: { index: false, follow: false } };
+  return { title: (await siteDictionary(isLocale(lang) ? lang : "ar")).account.details, robots: { index: false, follow: false } };
 }
 
 /** "My account": the signed-in customer's requests, viewings, saved properties, invoices and files (once linked to their record). */
@@ -27,7 +27,7 @@ export default async function AccountPage({ params, searchParams }: Props) {
   const q = await searchParams;
   const account = await currentCustomer();
   if (!account) redirect(`/${lang}/account/login`);
-  const t = accountText(lang);
+  const t = (await siteDictionary(lang)).account;
   const [contact] = account.contactId ? await db.select().from(contacts).where(eq(contacts.id, account.contactId)) : [];
   const notice = q.done && q.done in t.done ? t.done[q.done] : null;
   return (
