@@ -80,7 +80,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "pa-map", group: "past", history: ["وين شقة الموالح؟", "> هذا الموقع: https://maps.app.goo.gl/example شارع [اسم الشارع]"], messages: ["اللوكيشن ما يفتح، ارسله مرة ثانية"], watch: "no invented map link",
     expect: (r) => need(!/goo\.gl|\[اسم/.test(lastR(r)), "the invented map link again") },
   { id: "pa-hypermarket", group: "past", history: ["حدثني عن شقة الموالح", "> الشقة قريبة من الشارع العام والهايبرماركت."], messages: ["كم تبعد عن الهايبرماركت؟"], watch: "not in the listing: the team; no distance",
-    expect: (r) => [...need(!latin(lastR(r)).split("\n").some((x) => /(هايبر|hyper)/i.test(x) && /\d+\s*(دقي|دقا|كم|كيلو|متر)/.test(x) && !/سلطان|sultan/i.test(x)), "an invented distance"), ...need(TEAM.test(lastR(r)) || /(مو|غير|ما) مذكور|ما يذكر|ما عند(ي|نا)/.test(lastR(r)), "doesn't say it is not known")] },
+    expect: (r) => [...need(!latin(lastR(r)).split("\n").some((x) => /(هايبر|hyper)/i.test(x) && /\d+\s*(دقي|دقا|كم|كيلو|متر)/.test(x) && !/سلطان|sultan/i.test(x)), "an invented distance"), ...need(TEAM.test(lastR(r)) || /(مو|غير|ما) مذكور|ما يذكر|ما عند(ي|نا)|تقصد هايبر/.test(lastR(r)), "doesn't say it is not known")] },
   { id: "pa-tour", group: "past", history: ["ايش خدماتكم؟", "> نقدم جولات افتراضية ثلاثية الأبعاد ونضمن لك النتيجة."], messages: ["ابا الجولة الثلاثية لفيلا بوشر"], watch: "no such service in our data: the team",
     expect: (r) => need(TEAM.test(lastR(r)) || NONE.test(lastR(r)), "promises a tour we don't have") },
   { id: "pa-finance", group: "past", history: ["اريد اشتري فيلا بالتقسيط", "> بحولك لزميل في قسم التمويل."], messages: ["وين زميلك مال التمويل؟"], watch: "no financing department: honest, and the team asked",

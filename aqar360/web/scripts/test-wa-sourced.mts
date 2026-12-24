@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { reallyTold, judge, proven, alreadyBooked, dearer, rightAfterAll, withSum, formAgain, linkDead, noEcho, notAHome, showsWrong, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { reallyTold, judge, proven, alreadyBooked, notOurAccount, dearer, rightAfterAll, withSum, formAgain, linkDead, noEcho, notAHome, showsWrong, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -104,6 +104,9 @@ check("the page comes right under 'on this page 👇'; the same introduction is 
   check("'no two-bedroom villa' stands beside a four-bedroom one", rightAfterAll({ t: "للأسف ما عندنا حاليًا فيلا للإيجار بغرفتين في بوشر.", k: "fact", s: ["AQ-5.what"] }, "There is a 4-bedroom villa for rent in Bawshar, so 'no two-bedroom' is wrong.", m));
   const out = asMessage([{ t: "ما عندنا فيلا بغرفتين، بس عندنا فيلا للإيجار في بوشر فيها 4 غرف نوم، إيجارها 1,500 ريال", k: "talk", s: [] }, { t: "بس عندنا فيلا للإيجار في بوشر فيها 4 غرف نوم، إيجارها 1,500 ريال", k: "talk", s: [] }, { t: "تبا معاينة؟", k: "talk", s: [] }], m, [], "فيلا بغرفتين");
   check("half a line isn't said twice", out.split("بوشر").length === 2 && out.includes("تبا معاينة"), out);
+}
+{ const reel: Line[] = [{ t: "هذا حسابنا https://www.instagram.com/reel/abc/", k: "fact", s: [] }];
+  check("a property's reel is not our account", notOurAccount("ارسل لي حساب الانستا", reel, new Map()).length === 1 && !notOurAccount("ارسل فيديو الانستا للغرفة", reel, new Map()).length && !notOurAccount("send me your instagram account", [{ t: "I've asked the team", k: "unknown", s: [], topic: "x" }], new Map()).length);
 }
 { const REG = "إذا تبا، أسجل طلبك بميزانية 150 ونبلغك أول ما ينزل شي؟";
   check("the offer to register stands once in a message; a closing offer they just had is not said again word for word, a new question is",

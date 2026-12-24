@@ -509,6 +509,11 @@ export function formAgain(latest: string, lines: Line[], by: Map<string, Source>
   const form = /\/market-my-property(?!\/agreement)/;
   return before.some((t) => form.test(t)) && lines.some((l) => form.test(filled(l, by))) && !/رابط|لينك|الموقع|نموذج|استمار|طلب|شترك|سج[ّ]?ل|تصوير|درون|سو[ّ]?ق|باق|بيع|[أا][أؤاو]?جر|عقاري|\b(?:link|form|page|website|order|apply|shoot|drone|market|package|sell|list)\b/iu.test(latest) ? ["the form's link is with them already and they don't ask about it: leave it out, answer just what they say now"] : [];
 }
+/** Our own account is asked for: a property's reel or post is not it. */
+export function notOurAccount(latest: string, lines: Line[], by: Map<string, Source>): string[] {
+  if (!/(?:حساب|صفح[ةه]|\b(?:account|profile|page|handle)\b)/iu.test(latest) || !/[إا]نست|instagram|\binsta\b|تيك|tiktok|فيس|facebook|سناب|snap/iu.test(latest)) return [];
+  return lines.some((l) => /instagram\.com\/(?:p|reel|tv)\/|youtu/iu.test(filled(l, by))) ? ["they ask for our own account: posts and videos of properties are not it, leave them out; if our rules give no account, that is \"unknown\" with the topic \"our Instagram account\""] : [];
+}
 /** They named what they can pay, and a dearer property is offered without a word on it. */
 export function dearer(latest: string, lines: Line[], by: Map<string, Source>): string[] {
   const m = /(?:ميزاني[\p{L}]*|حدود|[أا]قصى|لين|لحد|[أا]قل من|عندي|budget|under|up to|around|about|max(?:imum)?|below)[^\d\n؟?.]{0,18}(\d[\d,]*(?:\.\d+)?)\s*(ألف|الف|آلاف|k\b|thousand)?/iu.exec(LATIN_DIGITS(latest));
@@ -609,7 +614,7 @@ export async function judge(lines: Line[], by: Map<string, Source>, okTools: Set
   // ...nor "let me look, I'll come back to you": nothing runs after this message.
   if (by.has("ALL") && !lines.some((l) => l.k === "unknown" || l.k === "team")) lines.forEach((l, i) => { if (!bad.has(i) && LATER.test(l.t)) bad.set(i, "promises to look and come back, but nothing runs after this message: look it up now with the tool (viewing_times for a viewing) and write what you found, ask which property if it isn't clear, or make it \"unknown\" with its topic"); });
   // ...nor is it said that somebody will write or call when nobody was told.
-  if (by.has("ALL") && !lines.some((l) => l.k === "unknown" || l.k === "team") && !okTools.size) lines.forEach((l, i) => { if (!bad.has(i) && WILL_CONTACT.test(l.t.replace(/(?:[يت]ر(?:جع|د)(?:ون|وا)?|[يت]عيد(?:ون|وا)?)\s+(?:لكم?|عليك)\s+(?:ال)?(?:شيك|مبلغ|فلوس)[\p{L}]*/gu, " ")) && !/[؟?]|(?<![\p{L}])(?:إذا|اذا|لو|لما)(?![\p{L}])|\b(?:if|when|once)\b/iu.test(l.t) && !sourcesOf(l, by).some((s) => WILL_CONTACT.test(s.text))) bad.set(i, "says somebody will write to them, but nobody was told: make it \"team\" with what the team should know (it is passed on for you)"); });
+  if (by.has("ALL") && !lines.some((l) => l.k === "unknown" || l.k === "team") && ![...okTools].some((id) => /^(?:ask_team|handover|book_viewing|request_viewing|cancel_viewing|move_viewing|save_request)/.test(by.get(id)?.text ?? ""))) lines.forEach((l, i) => { if (!bad.has(i) && WILL_CONTACT.test(l.t.replace(/(?:[يت]ر(?:جع|د)(?:ون|وا)?|[يت]عيد(?:ون|وا)?)\s+(?:لكم?|عليك)\s+(?:ال)?(?:شيك|مبلغ|فلوس)[\p{L}]*/gu, " ")) && !/[؟?]|(?<![\p{L}])(?:إذا|اذا|لو|لما)(?![\p{L}])|\b(?:if|when|once)\b/iu.test(l.t) && !sourcesOf(l, by).some((s) => WILL_CONTACT.test(s.text))) bad.set(i, "says somebody will write to them, but nobody was told: make it \"team\" with what the team should know (it is passed on for you)"); });
   const [v, rules] = await Promise.all([readBy(lines, by, input, deps, only), rulesBroken(lines, by, input, deps)]), which = whichVisit(lines, by, input.turns);
   if (!v) { guard.push("line check did not run"); return { bad, missed: [...which, ...rules] }; }
   const doubt = new Set([...v.bad.keys()].filter((i) => !bad.has(i)));
@@ -842,7 +847,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     const out = [...list], ar = /[\u0600-\u06FF]{3}/.test(list.map((l) => l.t).join(" ")), en = !ar && /[a-z]{3}/i.test(list.map((l) => l.t.replace(HOLE, "")).join(" ")) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(list.map((l) => l.t).join(" "));
     for (const c of ar || en ? unsaidWhom(list) : []) {
       const w = by.get(`${c}.who`)!.text, women = WOMEN.test(w), phrase = ar ? /\(([^()]*فقط[^()]*)\)/.exec(w)?.[1] ?? (women ? null : "للعوائل فقط") : women ? (/طالبات/.test(w) && /موظفات/.test(w) ? "for female students and working women only" : null) : "families only";
-      const i = out.findIndex((l) => l.k === "fact" && sourcesOf(l, by).some((s) => s.code === c && /\.(price|rooms|size|rent|what|t\d+)$/.test(s.id)) && l.t.replace(HOLE, "").trim().length > 3 && new Set(sourcesOf(l, by).map((s) => s.code).filter(Boolean)).size === 1);
+      const i = out.findIndex((l) => l.k === "fact" && sourcesOf(l, by).some((s) => s.code === c && /\.(price|rooms|size|rent|what|t\d+)$/.test(s.id)) && l.t.replace(HOLE, "").replace(/https?:\S+/g, "").trim().length > 3 && new Set(sourcesOf(l, by).map((s) => s.code).filter(Boolean)).size === 1);
       if (!phrase) continue;
       // (Told together with others in one line: named in a line under it.)
       const many = i < 0 ? out.findLastIndex((l) => l.k === "fact" && new Set(sourcesOf(l, by).map((s) => s.code).filter(Boolean)).size > 1 && sourcesOf(l, by).some((s) => s.code === c)) : -1;
@@ -872,7 +877,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     lines = reallyTold(lines, by, okTools, input.latest, input.turns.filter((t) => t.role === "assistant").map((t) => t.content));
     lines = alreadyBooked(lines, by, okTools).map((l) => withSum(l, by));
     const hint = round === 0 && input.complete ? [...overlooked(lines, by), ...linkDead(input.latest, lines, by)] : [];
-    const { bad, missed: left } = idle ? { bad: new Map<number, string>(), missed: [] as string[] } : await timed("read", judge(lines, by, okTools, input, deps, guard, only)), missed = [...left, ...hint, ...extra, ...notAHome(input.latest, lines, by), ...dearer(input.latest, lines, by), ...formAgain(input.latest, lines, by, input.turns.filter((t) => t.role === "assistant").slice(-6).map((t) => t.content)), ...[notForThem(input.turns.filter((t) => t.role === "user").slice(-4).map((t) => t.content).join("\n"), lines, by)].filter(Boolean).map((c) => `${c} is for women only and they are not: leave it out`), ...unsaidWhom(lines).map((c) => `${c} is not for everyone: say who it is for {source ${c}.who: ${by.get(`${c}.who`)!.text.slice(0, 120)}}`)];
+    const { bad, missed: left } = idle ? { bad: new Map<number, string>(), missed: [] as string[] } : await timed("read", judge(lines, by, okTools, input, deps, guard, only)), missed = [...left, ...hint, ...extra, ...notAHome(input.latest, lines, by), ...dearer(input.latest, lines, by), ...notOurAccount(input.latest, lines, by), ...formAgain(input.latest, lines, by, input.turns.filter((t) => t.role === "assistant").slice(-6).map((t) => t.content)), ...[notForThem(input.turns.filter((t) => t.role === "user").slice(-4).map((t) => t.content).join("\n"), lines, by)].filter(Boolean).map((c) => `${c} is for women only and they are not: leave it out`), ...unsaidWhom(lines).map((c) => `${c} is not for everyone: say who it is for {source ${c}.who: ${by.get(`${c}.who`)!.text.slice(0, 120)}}`)];
     if (!best || bad.size * 2 + missed.length < best.bad.size * 2 + best.missed.length) best = { lines, bad, missed };
     if (!bad.size && !missed.length) break;
     // (After a quarter of a minute the customer has waited enough: what is right goes, what is not stays out.)
