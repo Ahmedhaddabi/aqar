@@ -41,6 +41,8 @@ export type SourcedInput = {
   /** Each listing's own text, one line per source. */
   texts: Record<string, string>;
   nearby: string;
+  /** The second time this reply is written. */
+  again?: boolean;
   /** The customer's viewings in our calendar. */
   viewings: { code: string; say: string }[];
   /** Looked up already because their message plainly asks for it (the free times of the one they want to see). */
@@ -349,7 +351,7 @@ const MAYBE = /(?<![\p{L}])(?:يمكن|ربما|لعل[\p{L}]*|[أا]حتمال|
 const OUR_WAY = /(?<![\p{L}])(?:ما|لا)\s+(?:ن|ت|ي|ب|أ|ا)[\p{L}]*\s+(?:لك\s+)?(?:ال)?(?:صور[\p{L}]*\s+|فيديو[\p{L}]*\s+)?ك\s?(?:صور|صورة|ملفات?)(?![\p{L}])|\b(?:can'?t|cannot|don'?t|do not|aren'?t|not)\s+(?:be\s+)?(?:send|sent)\b[^.\n]{0,25}\bas (?:images?|pictures?|photos?|files?)\b/iu;
 const DENIED = /(?<![\p{L}])(?:ما|مو|مب|غير|بدون|لا|ليس|بلا)(?![\p{L}])|\b(?:not?|without|none)\b|n't/iu;
 /** "Yes, it can be fitted": there is none now, so it is no yes. */
-const YES_LATER = /^\s*(?:[^\n،,]{0,40}[،,]\s*(?:and\s+)?)?(?:نعم|[أا]يو[اه]|إيوا|[أا]كيد|yes)(?![\p{L}])[^\n]*(?:يمكن\s+(?:تركيب|إضافة|اضافة)|(?:can|could) be (?:added|installed|fitted))/iu;
+const YES_LATER = /^\s*(?:[^\n،,]{0,40}[،,]\s*(?:and\s+)?)?(?:نعم|[أا]يو[اه]|إيوا|[أا]كيد|yes)(?![\p{L}])[^\n]*(?:يمكن\s+(?:تركيب|إضافة|اضافة)|(?:can|could) (?:be|have (?:an? |the )?\w+) (?:added|installed|fitted|put in))/iu;
 /** What code alone can see is wrong with a line; null when nothing is. */
 export function lineFault(l: Line, by: Map<string, Source>, /** tool results that succeeded in this turn */ okTools: Set<string>, customer: string): string | null {
   if (!l.t.trim()) return null;
@@ -459,8 +461,14 @@ const noneOnly = (l: Line) => l.k === "fact" && NOTHING.test(l.t) && l.s.include
 const DENIED_KINDS: [RegExp, RegExp][] = [[/شق[ةه]|شقق|\b(?:flat|apartment)s?\b/iu, /apartment|flat/i], [/فيل[اه]|فلل|فيلات|\bvillas?\b/iu, /villa/i], [/محل|\bshops?\b/iu, /shop|commercial|showroom/i], [/مكتب|مكاتب|\boffices?\b/iu, /office/i], [/(?<![\p{L}])(?:ال)?(?:[أا]رض|[أا]راضي)(?![\p{L}])|\b(?:land|plot)s?\b/iu, /land|plot/i],
   [/مزرع[ةه]|مزارع|\bfarms?\b/iu, /farm/i], [/بناي[ةه]|بنايات|عمار[ةه]|\bbuildings?\b/iu, /building/i], [/مخزن|مخازن|مستودع|\bwarehouses?\b/iu, /warehouse/i], [/بيت|بيوت|منزل|منازل|\bhouses?\b/iu, /house|villa/i], [/تجاري|\bcommercial\b/iu, /shop|commercial|showroom|office/i], [/(?<![\p{L}])(?:ال)?غرف[ةه]?(?![\p{L}])|\brooms?\b/iu, /room/i]];
 const WILAYAT: [RegExp, RegExp][] = [[/بوشر/u, /baw?shar|bausher|bousher/i], [/سيب/u, /seeb/i], [/مطرح/u, /mu?ttrah|mutrah/i], [/عامرات/u, /am[ei]rat/i], [/قريات/u, /quri?y+at/i]];
+/** "بثلاث غرف", "3 bedrooms", "غرفتين": how many bedrooms are spoken of. */
+function bedsIn(t: string): { n: number; more: boolean } | null {
+  const m = /([\p{L}\d]+)[\s-]*(?:غرف[ةه]?|bed ?rooms?|br\b|beds?\b)/iu.exec(LATIN_DIGITS(t)), word = m?.[1].replace(/^(?:ب|ال)(?=[\p{L}]{3})/u, "") ?? "";
+  const n = /غرفتين|غرفتان/u.test(t) ? 2 : /^\d+$/.test(word) ? Number(word) : word ? numbersInWords(word)[0] : undefined;
+  return n ? { n, more: /أو أكثر|او اكثر|وأكثر|وفوق|or more|\+/iu.test(t) } : null;
+}
 /** Does this listing of ours show "we have no land for sale in Barka" wrong? A villa in Bawshar doesn't: kind, sale or rent, and place all have to fit. */
-export function showsWrong(line: string, what: string): boolean {
+export function showsWrong(line: string, what: string, /** its "bedrooms: 2; …" */ rooms = ""): boolean {
   const flat = (t: string) => t.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/[^\p{L}\d]+/gu, " ");
   const at = NOTHING.exec(line); if (!at) return true;
   const after = line.slice(at.index), end = after.search(/[،,.؛;\n]|\s(?:بس|لكن|but)\s/u), denied = end < 0 ? after : after.slice(0, end), rest = `${line.slice(0, at.index)} ${end < 0 ? "" : after.slice(end)}`.replace(/(?<![\p{L}])بس(?=\s+(?:عندنا|في(?:ه|ها)?|متوفر|موجود|أقدر|اقدر))|(?<![\p{L}])لل[\p{L}]+(?:\s+(?:و|أو\s+)(?:ال|لل)?[\p{L}]+)?\s+(?:فقط|بس)|\b(?:women|men|famil(?:y|ies)|students?)(?: \w+){0,3} only\b|\bonly for (?:\w+ ){0,4}(?:women|famil(?:y|ies)|students?)\b/giu, " ").replace(/(?<![\p{L}])ولا(?![\p{L}])[^،,.\n]*|\bnor\b[^,.\n]*/giu, " ").replace(/كل\s+(?:ال)?(?:شقق|فلل|غرف|محلات|مكاتب|[أا]راضي)|\ball (?:the|our) (?:flats|apartments|villas|rooms|shops|offices)\b/giu, " ");
@@ -469,6 +477,9 @@ export function showsWrong(line: string, what: string): boolean {
   // ("...all we have are flats": wrong when this one is no flat.)
   const others = named(rest), wrongRest = /كل(?:ها|هم)?(?![\p{L}])|(?<![\p{L}])(?:فقط|بس)(?![\p{L}])|\b(?:all|only)\b/iu.test(rest) && others.length > 0 && !others.some(([, en]) => en.test(kind));
   if (kinds.length && !kinds.some(([, en]) => en.test(kind))) return wrongRest;
+  // ("No flat with three bedrooms": one with two doesn't show it wrong.)
+  const beds = bedsIn(denied), has = Number(/bedrooms: (\d+)/.exec(rooms)?.[1] ?? NaN);
+  if (beds && !Number.isNaN(has) && (beds.more ? has < beds.n : has !== beds.n)) return wrongRest;
   if (sale !== rent && !new RegExp(sale ? "for sale" : "for rent", "i").test(what)) return wrongRest;
   const place = /(?:(?<![\p{L}])في\s+|\bin\s+)(?!(?:أي|اي|ال?قائم|موقع|الوقت|هذا|ميزاني|حدود|any\b|our\b|the list|stock)|(?:محافظة\s+)?(?:مسقط|عمان)|muscat|oman)([^\n]+)/iu.exec(denied)?.[1];
   if (!place) return true;
@@ -480,11 +491,12 @@ export function rightAfterAll(l: Line, why: string, by: Map<string, Source>): bo
   if (l.k !== "fact" || !l.s.length || l.s.some((id) => !by.has(id))) return false;
   const whats = [...by.values()].filter((s) => /^[A-Z]{2,6}-\d+\.what$/.test(s.id)), who = l.s.filter((id) => id.endsWith(".who")).map((id) => by.get(id)!.text).join(" ");
   const about = why.replace(/\b(?:line|says?|said|adds?|also|but|while|the|that|a|an|and|in|is|are|not|there|has|have|which|source|sources|its|for|to|of|stated|given|supported|mentioned|customer|claims?|all|we|our)\b/giu, " ").split(/[,;.،؛]|\bbut\b|\bwhile\b|\bwhich\b/iu).map((c) => c.trim()).filter((c) => /\p{L}{3}/u.test(c));
-  const none = NOTHING.test(l.t) && whats.length > 0 && !whats.some((s) => showsWrong(l.t, s.text)), audience = !!who && /(?:طالبات|موظفات|عوائل|عوايل|بنات|نساء)/u.test(l.t) && [...l.t.matchAll(/(?:طالبات|موظفات|عوائل|بنات|نساء|طلاب|عزاب)/gu)].every((m) => who.includes(m[0]));
+  const at = NOTHING.exec(l.t), denied = at ? /^[^،,.؛;\n]*/.exec(l.t.slice(at.index))![0] : "", none = !!at && whats.length > 0 && !/ميزاني|بحدود|[أا]قل|تحت|\b(?:under|below|budget)\b/iu.test(denied) && !whats.some((s) => showsWrong(l.t, s.text, by.get(s.id.replace(/what$/, "rooms"))?.text));
+  const audience = !!who && /(?:طالبات|موظفات|عوائل|عوايل|بنات|نساء)/u.test(l.t) && [...l.t.matchAll(/(?:طالبات|موظفات|عوائل|بنات|نساء|طلاب|عزاب)/gu)].every((m) => who.includes(m[0]));
   // (A sum the system itself worked out, called "not in its sources".)
   const total = l.calc ? sum(l.calc) : NaN, summed = !Number.isNaN(total) && numbersIn(l.calc!).every((n) => [1, 2, 12, 100].includes(n) || l.s.some((id) => numbersIn(`${by.get(id)!.text} ${by.get(id)!.value ?? ""}`).includes(n)));
   if (summed && /\b(?:not|no|un\w+)\b[^.]{0,30}\b(?:sources?|stated|supported|given|listed)\b|\bunsupported\b|calculat|arithmetic/iu.test(why) && numbersIn(why).some((n) => Math.abs(n - total) <= Math.max(0.51, total * 0.02)) && !/wrong|incorrect|should be/iu.test(why)) return true;
-  return about.length > 0 && (none || audience) && about.every((c) => (audience && /only|condition|restrict|women|female|student|employee|famil|audience|فقط|طالب|موظف|عوائل/iu.test(c)) || (none && /\b(?:no|none|nothing|without)\b|ما عندنا|ما شي|لا يوجد|\blist\b/iu.test(c) && !/\d/.test(c)));
+  return about.length > 0 && (none || audience) && about.every((c) => (audience && /only|condition|restrict|women|female|student|employee|famil|audience|فقط|طالب|موظف|عوائل/iu.test(c)) || (none && /\b(?:no|none|nothing|without|list(?:ing)?|only)\b|ما عندنا|ما شي|لا يوجد/iu.test(c) && !/\d{2}|price|omr|cost|furnish|distance|\bkm\b|size|link|floor|pool|parking|wom[ae]n|female|student|employee|famil|سعر|مؤثث|مساف|طالب|موظف|عوائل/iu.test(c.replace(/\b[A-Z]{2,6}-\d+\b/g, ""))));
 }
 /** "تم حجز موعدك" about a viewing that stands in the calendar already: that is a fact of the calendar, not work of this turn. */
 export function alreadyBooked(lines: Line[], by: Map<string, Source>, okTools: Set<string>): Line[] {
@@ -564,7 +576,7 @@ const TELLS_WHAT = /تفاصيل|فيديو[^\n]*(?:مع|أيض|ايض)|رواب
 /** Two properties are being talked about and the message gives viewing times without a word on which one they are for. */
 export function whichVisit(lines: Line[], by: Map<string, Source>, turns: { content: string }[]) {
   const text = lines.map((l) => filled(l, by)).join("\n"), talked = new Set(turns.slice(-5).flatMap((t) => [...t.content.matchAll(/\/properties\/([A-Za-z0-9-]+)/g)].map((m) => m[1].toUpperCase())));
-  if (talked.size < 2 || !/(?<!\d)\d{1,2}:\d{2}|(?<![\p{L}])(?:ال)?ساع[ةه]\s*\d|(?<!\d)\d{1,2}\s?(?:am|pm)\b/iu.test(LATIN_DIGITS(text)) || !lines.some((l) => sourcesOf(l, by).some((s) => /^(V\d|D\d|X\d|BOOKED)/.test(s.id)))) return [];
+  if (talked.size < 2 || !/(?<!\d)\d{1,2}:\d{2}|(?<!\d)\d{1,2}\s*(?:ال)?(?:ظهر|عصر|صبح|صباح|مسا|مغرب|عشا|ليل)|(?<![\p{L}])(?:ال)?ساع[ةه]\s*\d|(?<!\d)\d{1,2}\s?(?:am|pm)\b/iu.test(LATIN_DIGITS(text)) || !lines.some((l) => sourcesOf(l, by).some((s) => /^(V\d|D\d|X\d|BOOKED)/.test(s.id)))) return [];
   if (/[A-Z]{2,6}-\d{3,}/.test(text) || /(?<![\p{L}])(?:و|ل|ب|ال|لل|بال)*(?:شق[ةه]|فيلا|محل|غرف[ةه]|أرض|ارض|مكتب|مساح[ةه]|عمار[ةه]|بناي[ةه])(?![\p{L}])|\b(?:flat|apartment|villa|shop|room|land|office|space|building)\b/iu.test(text)) return [];
   return ["which property the viewing times are for: two are being talked about, so name it"];
 }
@@ -678,7 +690,7 @@ export function asMessage(given: Line[], by: Map<string, Source>, before: string
   const out: string[] = [], sent = before.join("\n"), last = before.at(-1) ?? "", wantsLink = /(رابط|لينك|الموقع|تفاصيل|link|url|website|details)/i.test(ask);
   const linkOf = (c: string) => by.get(`${c}.link`)?.value;
   // (Named by its code is spoken of too, whatever the line rests on: its viewing times, our rule on offers.)
-  const codes = lines.map((l) => (l.k === "unknown" || l.k === "team") ? [] : [...new Set([...(l.s.some((x) => /^R\d/.test(x)) ? [] : sourcesOf(l, by).filter((s) => /\.(what|who|price|rent|rooms|size|link|t\d+)$/.test(s.id)).map((s) => s.code!)), ...[...filled(l, by).matchAll(/\b[A-Z]{2,6}-\d+\b/g)].map((m) => m[0]).filter((c) => by.has(`${c}.link`))])]);
+  const codes = lines.map((l) => (l.k === "unknown" || l.k === "team") ? [...new Set([...filled(l, by).matchAll(/\b[A-Z]{2,6}-\d+\b/g)].map((m) => m[0]).filter((c) => by.has(`${c}.link`)))] : [...new Set([...(l.s.some((x) => /^R\d/.test(x)) ? [] : sourcesOf(l, by).filter((s) => /\.(what|who|price|rent|rooms|size|link|t\d+)$/.test(s.id)).map((s) => s.code!)), ...[...filled(l, by).matchAll(/\b[A-Z]{2,6}-\d+\b/g)].map((m) => m[0]).filter((c) => by.has(`${c}.link`))])]);
   const all = lines.map((l) => filled(l, by)).join("\n"), many = new Set(codes.flat()).size > 1;
   const added = new Set<string>();
   // A page's link that comes before anything was said of the property: it goes under the line that speaks of it.
@@ -694,7 +706,7 @@ export function asMessage(given: Line[], by: Map<string, Source>, before: string
     if (t || !l.t.trim()) out.push(t);
     for (const c of codes[i]) {
       const u = linkOf(c), later = codes.slice(i + 1).some((x) => x.includes(c));
-      if (u && !added.has(c) && !later && codes[i].length === 1 && !all.includes(u) && !sent.includes(u) && l.k !== "unknown" && l.k !== "team") { out.push(u); added.add(c); }
+      if (u && !added.has(c) && !later && codes[i].length === 1 && !all.includes(u) && !sent.includes(u) && ((l.k !== "unknown" && l.k !== "team") || filled(l, by).includes(c))) { out.push(u); added.add(c); }
     }
     // "This is its place on the map" goes with the map link, also when the writer forgot it.
     for (const s of sourcesOf(l, by)) if (/\.map$/.test(s.id) && s.value && !all.includes(s.value) && !out.includes(s.value) && (!sent.includes(s.value) || /موقع|مكان|وين|خريط|لوكيشن|\b(?:map|location|where)\b/iu.test(ask))) out.push(s.value);
@@ -902,6 +914,11 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   // (We ask back which property they mean: that is the open point, nothing for the team yet.)
   if (dropped.length && !unknown.length && out.some((l) => /(?:قول|خبر)(?:ي|ني)?\s*(?:لي\s+)?(?:أي|اي)\s+(?:عقار|وحد|شق|فيل|محل|غرف)|\bwhich (?:property|one|listing|flat|villa)\b/iu.test(l.t))) dropped.length = 0;
   const code = [...unknown, ...dropped.map(([i]) => best!.lines[i]), ...out].flatMap((l) => sourcesOf(l, by).map((s) => s.code)).find(Boolean);
+  // (Nothing of the answer is left and nothing was done yet: "I'll ask the team" to a plain question is a poor reply, so it is written once more from the start.)
+  if (dropped.length && !unknown.length && !input.again && Date.now() - t0 < 14_000 && !out.some((l) => l.k !== "talk" && l.t.replace(HOLE, "").trim().length > 3) && ![...okTools].some((id) => /^(?:book|move|cancel|request)_viewing|^(?:save_request|ask_team|handover)/.test(by.get(id)?.text ?? ""))) {
+    const again = await sourcedReply({ ...input, again: true }, deps).catch(() => null);
+    if (again?.text) return { ...again, guard: [...guard, "written once more", ...again.guard] };
+  }
   if (unknown.length || dropped.length) {
     const topics = [...new Set([...unknown.map((l) => l.topic!), ...dropped.map(([i]) => best!.lines[i].topic ?? "").filter(Boolean)])];
     if (dropped.length && !unknown.length) out.splice(out.length && /[؟?]\s*$/.test(out.at(-1)!.t) ? out.length - 1 : out.length, 0, { t: ASKED[input.lang](topics[0] ?? ""), s: [], k: "unknown", topic: topics[0] ?? "" });
