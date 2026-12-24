@@ -447,7 +447,7 @@ const WILAYAT: [RegExp, RegExp][] = [[/بوشر/u, /baw?shar|bausher|bousher/i],
 export function showsWrong(line: string, what: string): boolean {
   const flat = (t: string) => t.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/[^\p{L}\d]+/gu, " ");
   const at = NOTHING.exec(line); if (!at) return true;
-  const after = line.slice(at.index), end = after.search(/[،,.؛;\n]|\s(?:بس|لكن|but)\s/u), denied = end < 0 ? after : after.slice(0, end), rest = `${line.slice(0, at.index)} ${end < 0 ? "" : after.slice(end)}`.replace(/(?<![\p{L}])ولا(?![\p{L}])[^،,.\n]*|\bnor\b[^,.\n]*/giu, " ").replace(/كل\s+(?:ال)?(?:شقق|فلل|غرف|محلات|مكاتب|[أا]راضي)|\ball (?:the|our) (?:flats|apartments|villas|rooms|shops|offices)\b/giu, " ");
+  const after = line.slice(at.index), end = after.search(/[،,.؛;\n]|\s(?:بس|لكن|but)\s/u), denied = end < 0 ? after : after.slice(0, end), rest = `${line.slice(0, at.index)} ${end < 0 ? "" : after.slice(end)}`.replace(/(?<![\p{L}])بس(?=\s+(?:عندنا|في(?:ه|ها)?|متوفر|موجود|أقدر|اقدر))|(?<![\p{L}])لل[\p{L}]+(?:\s+(?:و|أو\s+)(?:ال|لل)?[\p{L}]+)?\s+(?:فقط|بس)|\b(?:women|men|famil(?:y|ies)|students?)(?: \w+){0,3} only\b|\bonly for (?:\w+ ){0,4}(?:women|famil(?:y|ies)|students?)\b/giu, " ").replace(/(?<![\p{L}])ولا(?![\p{L}])[^،,.\n]*|\bnor\b[^,.\n]*/giu, " ").replace(/كل\s+(?:ال)?(?:شقق|فلل|غرف|محلات|مكاتب|[أا]راضي)|\ball (?:the|our) (?:flats|apartments|villas|rooms|shops|offices)\b/giu, " ");
   const kind = /^[^,(]*/.exec(what)![0].replace(/\bfor (?:sale|rent).*/i, ""), named = (t: string) => { const k = DENIED_KINDS.filter(([re]) => re.test(t)); return k.length > 1 ? k.filter(([, en]) => !en.test("room")) : k; };
   const kinds = /(?<![\p{L}])غير(?:ها|هم|ه)?(?![\p{L}])|\b(?:other|else)\b/iu.test(denied) && !named(denied).length ? named(line) : named(denied), sale = /للبيع|شراء|\b(?:for sale|to buy)\b/iu.test(denied), rent = /لل?[إا]يجار|\b(?:for rent|to rent)\b/iu.test(denied);
   // ("...all we have are flats": wrong when this one is no flat.)
@@ -458,6 +458,14 @@ export function showsWrong(line: string, what: string): boolean {
   if (!place) return true;
   const here = flat(place), names = flat(/area: ([^]*?)(?:\. |$)/.exec(what)?.[1] ?? "").split(" ").map((w) => w.replace(/^ال/, "")).filter((w) => w.length >= 3 && !/^(?:مدينه|city|area|wilayat|not|stated|the)$/.test(w));
   return names.some((w) => here.includes(/[a-z]/.test(w) ? w.slice(0, 5) : w)) || WILAYAT.some(([ar, en]) => (ar.test(place) || en.test(place)) && (ar.test(what) || en.test(what))) || wrongRest;
+}
+/** The reader refuses "none in Ghubra, but there is a room in Khoudh, for women only" for what the list and the listing do say: it is right, so it stays. */
+export function rightAfterAll(l: Line, why: string, by: Map<string, Source>): boolean {
+  if (l.k !== "fact" || !l.s.length || l.s.some((id) => !by.has(id))) return false;
+  const whats = [...by.values()].filter((s) => /^[A-Z]{2,6}-\d+\.what$/.test(s.id)), who = l.s.filter((id) => id.endsWith(".who")).map((id) => by.get(id)!.text).join(" ");
+  const about = why.replace(/\b(?:line|says?|said|adds?|also|but|while|the|that|a|an|and|in|is|are|not|there|has|have|which|source|sources|its|for|to|of|stated|given|supported|mentioned|customer|claims?|all|we|our)\b/giu, " ").split(/[,;.،؛]|\bbut\b|\bwhile\b|\bwhich\b/iu).map((c) => c.trim()).filter((c) => /\p{L}{3}/u.test(c));
+  const none = NOTHING.test(l.t) && whats.length > 0 && !whats.some((s) => showsWrong(l.t, s.text)), audience = !!who && /(?:طالبات|موظفات|عوائل|عوايل|بنات|نساء)/u.test(l.t) && [...l.t.matchAll(/(?:طالبات|موظفات|عوائل|بنات|نساء|طلاب|عزاب)/gu)].every((m) => who.includes(m[0]));
+  return about.length > 0 && (none || audience) && about.every((c) => (audience && /only|condition|restrict|women|female|student|employee|famil|audience|فقط|طالب|موظف|عوائل/iu.test(c)) || (none && /\b(?:no|none|nothing|without)\b|ما عندنا|ما شي|لا يوجد|\blist\b/iu.test(c) && !/\d/.test(c)));
 }
 /** "تم حجز موعدك" about a viewing that stands in the calendar already: that is a fact of the calendar, not work of this turn. */
 export function alreadyBooked(lines: Line[], by: Map<string, Source>, okTools: Set<string>): Line[] {
@@ -495,7 +503,7 @@ async function readBy(lines: Line[], by: Map<string, Source>, input: Pick<Source
     const o = parse(res?.choices?.[0]?.message?.content ?? "");
     if (!Array.isArray(o?.lines) && !Array.isArray(o?.bad)) continue;
     const bad = new Map<number, string>();
-    for (const x of [...(Array.isArray(o!.lines) ? o!.lines : []), ...(Array.isArray(o!.bad) ? o!.bad.map((b) => ({ ...(typeof b === "object" ? b : { n: b }), ok: false })) : [])] as { n?: unknown; ok?: unknown; why?: unknown; quote?: unknown }[]) { const i = Number(x.n) - 1; if (x.ok === false && lines[i]?.t.trim() && (!only || only.has(i)) && ((lines[i].k !== "unknown" && lines[i].k !== "team") || proven(String(x.quote ?? ""), filled(lines[i], by), data)) && !(noneOnly(lines[i]) && !(`${x.quote ?? ""} ${x.why ?? ""}`.match(/[A-Z]{2,6}-\d+/g) ?? []).some((c) => by.has(`${c}.what`) && showsWrong(lines[i].t, by.get(`${c}.what`)!.text)))) bad.set(i, String(x.why ?? "not in its sources").slice(0, 160)); }
+    for (const x of [...(Array.isArray(o!.lines) ? o!.lines : []), ...(Array.isArray(o!.bad) ? o!.bad.map((b) => ({ ...(typeof b === "object" ? b : { n: b }), ok: false })) : [])] as { n?: unknown; ok?: unknown; why?: unknown; quote?: unknown }[]) { const i = Number(x.n) - 1; if (x.ok === false && lines[i]?.t.trim() && (!only || only.has(i)) && ((lines[i].k !== "unknown" && lines[i].k !== "team") || proven(String(x.quote ?? ""), filled(lines[i], by), data)) && !(noneOnly(lines[i]) && !(`${x.quote ?? ""} ${x.why ?? ""}`.match(/[A-Z]{2,6}-\d+/g) ?? []).some((c) => by.has(`${c}.what`) && showsWrong(lines[i].t, by.get(`${c}.what`)!.text))) && !rightAfterAll(lines[i], String(x.why ?? ""), by)) bad.set(i, String(x.why ?? "not in its sources").slice(0, 160)); }
     return { bad, missed: (Array.isArray(o!.missed) ? o!.missed : []).map((x) => String(x).slice(0, 120)).filter(Boolean).slice(0, 5), wrong: o!.wrong_subject === true };
   }
   return null;
@@ -876,6 +884,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
   let text = asMessage(out, by, ours, input.latest);
   // ("OK, book it", and it stands in the calendar already: not the whole confirmation once more.)
   const theirs = by.get("B1")?.value;
-  if (theirs && text && ours.length && /احجز|حجز|تمام|زين|طيب|[أا]وكي|\b(?:ok(?:ay)?|book|yes)\b/iu.test(input.latest) && bare2(ours.at(-1)!).includes(bare2(text))) text = input.lang === "ar" ? `موعدك محجوز عندنا خلاص، ${theirs} 👍\nنشوفك على خير إن شاء الله` : `It's already booked for you: ${theirs} 👍\nSee you then!`;
+  if (theirs && text && ours.length && /احجز|حجز|تمام|زين|طيب|[أا]وكي|\b(?:ok(?:ay)?|book|yes)\b/iu.test(input.latest) && (bare2(ours.at(-1)!).includes(bare2(text)) || (input.latest.trim().length < 40 && !/[؟?]/.test(input.latest) && ours.at(-1)!.includes(theirs) && !by.has("B2") && !okTools.size && !/[؟?]/.test(text)
+    && out.some((l) => l.s.includes("B1")) && out.every((l) => l.k === "talk" || (l.k === "fact" && l.s.every((id) => /^(?:B1|R\d)/.test(id))))))) text = input.lang === "ar" ? `موعدك محجوز عندنا خلاص، ${theirs} 👍\nنشوفك على خير إن شاء الله` : `It's already booked for you: ${theirs} 👍\nSee you then!`;
   return text ? { text, lines: out, guard } : null;
 }

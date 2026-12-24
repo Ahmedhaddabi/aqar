@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { reallyTold, judge, proven, alreadyBooked, formAgain, linkDead, noEcho, notAHome, showsWrong, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { reallyTold, judge, proven, alreadyBooked, rightAfterAll, formAgain, linkDead, noEcho, notAHome, showsWrong, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -76,6 +76,11 @@ check("the page comes right under 'on this page 👇'; the same introduction is 
 { const form: Line[] = [{ t: "عبّي الطلب: https://aqar.test/ar/market-my-property", k: "fact", s: [] }], had = ["https://aqar.test/ar/market-my-property"];
   check("the owners' form is not sent again to who only asks 'where are you?'", formAgain("وينك؟", form, new Map(), had).length === 1 && !formAgain("وينك؟", form, new Map(), []).length && !formAgain("ارسل الرابط", form, new Map(), had).length && !formAgain("ابا ابيع بيتي", form, new Map(), had).length && !formAgain("كيف اسوق عقاري", form, new Map(), had).length);
   check("...nor a shop named in passing to who looks for a home", notAHome("ادور سكن قريب من الجامعة", [{ t: "وعندنا بعد محل تجاري إذا يهمك", k: "talk", s: [] }], new Map()).length === 1);
+}
+{ const src = (id: string, text: string): [string, Source] => [id, { id, text, code: id.split(".")[0] } as Source], by = new Map([src("AQ-3.what", "Room (غرفة) for rent, area: Al Khoudh / الخوض"), src("AQ-3.who", "للطالبات والموظفات فقط"), src("AQ-1.what", "Apartment (شقة) for rent, area: Al Mawaleh / الموالح"), src("AQ-3.price", "rent")]);
+  const l: Line = { t: "ما عندنا غرفة في الغبرة حاليًا، بس عندنا غرفة مؤثثة في الخوض، وهي للطالبات والموظفات فقط", k: "fact", s: ["AQ-3.what", "AQ-3.who"] };
+  check("a right 'none there, but one in Khoudh for women only' is not refused by mistake", rightAfterAll(l, "Says no room in Al Ghubra, but list has none there; also adds 'only for students and employees' not in sources.", by) && rightAfterAll(l, "says no room in Al Ghubrah while list has none, but adds only-for condition not in sources", by));
+  check("...but stays refused for a price, a kind or an audience the sources don't have", !rightAfterAll(l, "price 175 not in sources", by) && !rightAfterAll(l, "says no room, but adds furnished", by) && !rightAfterAll({ ...l, t: "ما عندنا غرف في الخوض، للطالبات فقط" }, "says no room but list has one", by) && !rightAfterAll({ ...l, s: ["AQ-1.what"] }, "adds only for women", by));
 }
 { const REG = "إذا تبا، أسجل طلبك بميزانية 150 ونبلغك أول ما ينزل شي؟";
   check("the offer to register stands once in a message; a closing offer they just had is not said again word for word, a new question is",

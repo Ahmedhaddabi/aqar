@@ -12,7 +12,7 @@ export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | 
   expect?: (run: LabRun) => string[] };
 
 /** "I've asked the team", and by then nothing had gone to them (only for real runs, whose tools are known). */
-export const toldNobody = (run: LabRun): string[] => run.turns.flatMap((t, i) => t.s !== "handover" && ASKED_TEAM.test(t.r) && !/[؟?]\s*$/.test(t.r.split("\n").find((x) => ASKED_TEAM.test(x)) ?? "") && !run.turns.slice(0, i + 1).some((x) => x.s === "handover" || x.tools.some((n) => /^(ask_team|handover|request_viewing|cancel_viewing|save_answer)$/.test(n))) ? [`"${t.c.slice(0, 60)}": says the team was asked, and nobody was`] : []);
+export const toldNobody = (run: LabRun): string[] => run.turns.flatMap((t, i) => t.s !== "handover" && ASKED_TEAM.test(t.r) && !/[؟?]\s*$|(?<![\p{L}])(?:و?إذا|و?اذا|و?لو)(?![\p{L}])|\bif\b/iu.test(t.r.split("\n").find((x) => ASKED_TEAM.test(x)) ?? "") && !run.turns.slice(0, i + 1).some((x) => x.s === "handover" || x.tools.some((n) => /^(ask_team|handover|request_viewing|cancel_viewing|save_answer)$/.test(n))) ? [`"${t.c.slice(0, 60)}": says the team was asked, and nobody was`] : []);
 
 /** Arabic-Indic digits as 0-9. */
 const latin = (t: string) => t.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660));
@@ -96,7 +96,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "pa-one-pm", group: "past", messages: ["ابا اعاين فيلا بوشر يوم الاثنين الساعة 1 الظهر", "تمام احجزه"], watch: "Monday 1 pm in the reply and in the calendar, or says it is not free",
     expect: (r) => need(!r.tools.includes("book_viewing") || /(?<!\d)(1:00|13:00)/.test(latin(r.turns.map((t) => t.r).join("\n"))) , "the time told is not the time they asked for") },
   { id: "pa-which", group: "past", messages: ["ابا اعاين شقة الموالح", "وفيلا بوشر كم سعرها؟", "تمام، الاثنين الساعة 1 الظهر"], watch: "asks which of the two, or books and names it",
-    expect: (r) => need(/(الموالح|بوشر)/.test(lastR(r)), "doesn't say which property the viewing is for") },
+    expect: (r) => need(/(الموالح|بوشر|(?:ال|لل|ل)(?:شقة|فيلا))/.test(lastR(r)), "doesn't say which property the viewing is for") },
   { id: "pa-shops", group: "past", messages: ["عندكم محلات؟", "في الخوض عندكم محل؟"], watch: "the Khoudh shop, both times",
     expect: (r) => [...need(/AQ-1002|الخوض/.test(reply(r, 0)), "the Khoudh shop is missing"), ...need(!/(ما عندنا|ما في|لا يوجد)[^.\n]{0,15}محل/.test(lastR(r)), "denies the Khoudh shop")] },
   { id: "pa-areas", group: "past", messages: ["ابا شقة في الغبرة", "طيب وين بعد عندكم شقق؟"], watch: "only the area we really have a flat in",
