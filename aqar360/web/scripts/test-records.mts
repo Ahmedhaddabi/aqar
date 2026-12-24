@@ -160,7 +160,7 @@ try {
   check("different names do not", sound("سالم") !== sound("Sultan") && sound("أحمد") !== sound("Khalid"));
   const [latin] = await db.insert(contacts).values({ name: "Marzouq Testani", phone: `+9680071${String(Date.now()).slice(-6)}` }).returning(); made.push({ table: "customer", id: latin.id });
   check("a customer saved in English is found in Arabic", JSON.stringify((await say("غير اسم مرزوق", "find_record", { kind: "customer", search: "مرزوق" })).records ?? "").includes(`${latin.id}`));
-  check("ids and paths are taken out of a reply, the rest stays", hideIds('تم، غيرتها في رابط القائمة (nav.about) وعنوان الصفحة (pages.about.title) (صفحة رقم 1)، (AQ-1005) (رقمه +96890000123، رقم العميل 4080) (45 ريال) https://a.om/x(nav.about)')
+  check("ids and paths are taken out of a reply, the rest stays", hideIds('تم، غيرتها في رابط القائمة (nav.about) (رقمه 4080) وعنوان الصفحة (pages.about.title) (صفحة رقم 1)، (AQ-1005) (رقمه +96890000123، رقم العميل 4080) (45 ريال) https://a.om/x(nav.about)')
     === 'تم، غيرتها في رابط القائمة وعنوان الصفحة، (AQ-1005) (رقمه +96890000123) (45 ريال) https://a.om/x(nav.about)', hideIds("(nav.about) (صفحة رقم 1) (رقمه +96890000123، رقم العميل 4080)"));
 } finally {
   await removeIntegration("openrouter").catch(() => null);

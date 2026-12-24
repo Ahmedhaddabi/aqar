@@ -232,7 +232,7 @@ export const sound = (w: string) => (/[\u0600-\u06FF]/.test(w) ? [...norm(w).rep
   : norm(w).replace(/^al\s?/, "").replace(/ph|v/g, "f").replace(/sh/g, "s").replace(/th/g, "t").replace(/dh/g, "d").replace(/kh/g, "k").replace(/gh/g, "g").replace(/[qc]/g, "k").replace(/p/g, "b").replace(/h$/, "").replace(/[^bcdfghjklmnrstz]/g, "")).replace(/(.)\1+/g, "$1");
 /** Our own numbers and paths for a record ("nav.about", "customer no. 4080") mean nothing to the admin. */
 export const hideIds = (reply: string) => reply.split(/(https?:\S+)/).map((part, i) => (i % 2 ? part : part
-  .replace(/\s*[(（]\s*(?:[a-z][\w-]*(?:\.[\w-]+)+|(?:رقم\s+)?(?:ال)?(?:صفح[ةه]|عميل|منطق[ةه]|خدم[ةه]|مشروع|سجل)?\s*(?:رقم\s+(?:ال)?(?:عميل|سجل|صفح[ةه])?\s*|id\s*:?\s*|#)\d{1,6}|(?:page|customer|area|service|project|record)\s+(?:no\.?|number|id)?\s*#?\d{1,6})\s*[)）]/giu, "")
+  .replace(/\s*[(（]\s*(?:[a-z][\w-]*(?:\.[\w-]+)+|(?:رقم\s+)?(?:ال)?(?:صفح[ةه]|عميل|منطق[ةه]|خدم[ةه]|مشروع|سجل)?\s*(?:رقم(?:ه|ها)?\s+(?:ال)?(?:عميل|سجل|صفح[ةه])?\s*|id\s*:?\s*|#)\d{1,6}|(?:page|customer|area|service|project|record)\s+(?:no\.?|number|id)?\s*#?\d{1,6})\s*[)）]/giu, "")
   .replace(/[،,]\s*(?:رقم\s+العميل|customer\s+(?:no\.?|number|id))\s*:?\s*\d{1,6}(?!\d)/giu, ""))).join("");
 
 export async function findRecords(input: Record<string, unknown>) {
