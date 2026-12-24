@@ -13,7 +13,7 @@ import { getTemplate } from "@/lib/messages";
 import { getPage, getProperty, listServices } from "@/lib/public-data";
 import { hideIds, KINDS, RECORD_KINDS, sound } from "@/lib/records";
 import { allTexts, dictionaryNow, SITE_TEXT_KEY, textAt, withTexts } from "@/lib/site-texts";
-import { adminAssistant, runAdminTool, writeAsked } from "@/lib/wa-admin";
+import { adminAssistant, goesOn, runAdminTool, writeAsked } from "@/lib/wa-admin";
 import { catalogFor } from "@/lib/wa-agent";
 import { fieldLabel } from "@/admin/log-labels";
 
@@ -155,6 +155,9 @@ try {
     return step === 1 ? { choices: [{ message: { content: "ما أقدر أغيره من هنا، تقدر تغيره من لوحة التحكم. تبا شي ثاني؟" } }] } : step === 2 ? call("find_record", { kind: "service", search: "تصوير اختبار" }) : step === 3 ? call("change_record", { kind: "service", id: String(sv.id), changes: [{ field: "nameAr", value: "تصوير النخيل" }] }) : { choices: [{ message: { content: "تم، صار اسم الخدمة تصوير النخيل" } }] };
   }) as never });
   check("\"I can't from here\" is not sent: it is asked to use the tools, and it does", /تم/.test(reply?.reply ?? "") && asked.some((a) => /find_record/.test(a)) && (await db.select().from(services).where(eq(services.id, sv.id)))[0].nameAr === "تصوير النخيل", [reply, asked.map((a) => a.slice(0, 120))]);
+  const DONE = "تم، خليت الصورة الثالثة هي الغلاف في فيلا مدينة السلطان قابوس AQ-1006.", LABEL = 'تم، كتبت "المطبخ" على الصورة الثانية في AQ-1005.';
+  check("an order that goes on from our last message counts for the same thing", goesOn("edit_photos", "واكتب عليها المسبح", DONE) && goesOn("edit_photos", "لا خليها الصالة", LABEL) && goesOn("edit_photos", "والثالثة غرفة النوم", LABEL) && goesOn("edit_listing", "والانجليزي Jasmine Villa", "تم، غيرت اسم AQ-1005 إلى فيلا الياسمين"));
+  check("a question, thanks, a refusal, or an order about something else does not", !["كم صورة فيها؟", "شكرا", "لا، خلاص", "نعم", "وين مكانها"].some((t) => goesOn("edit_photos", t, LABEL)) && !goesOn("edit_photos", "خليها 9 الصبح", "تم، نقلت المعاينة إلى الخميس") && !goesOn("cancel_viewing", "شيلها", LABEL));
   // A name kept in the other script is found by how it sounds; our own numbers and paths stay out of the reply.
   for (const [a, b] of [["سلطان", "Sultan"], ["خالد", "Khalid"], ["الخوض", "Al Khoudh"], ["فاطمة", "Fatimah"], ["شهاب", "Shihab"], ["قاسم", "Qasim"]]) check(`"${a}" and "${b}" sound the same`, sound(a) === sound(b), [sound(a), sound(b)]);
   check("different names do not", sound("سالم") !== sound("Sultan") && sound("أحمد") !== sound("Khalid"));

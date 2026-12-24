@@ -1027,6 +1027,14 @@ export const ONE_LISTING = (t: string) => /(\bAQ-\d|(?<!\p{L})(ال|لل|بال)
 /** "Don't answer anyone after 10 at night": a rule can't switch the agent off by the clock. */
 export const CLOCK_RULE = (t: string) => /((لا|ما)\s*[تي]رد|وقف (الرد|الوكيل)|\b(don'?t|do not|never|stop) (reply|answer|respond)\w*|stop (replying|answering|responding))/iu.test(t)
   && /(الساع[ةه]\s*\d|(بعد|قبل|من)\s*(ال)?(ساع[ةه]\s*)?[\d٠-٩]{1,2}(?!\s*(ر|عق|سؤ|رس))|بالليل|الليل|منتصف الليل|\b(after|before|from)\s+\d{1,2}\b|\d\s*(am|pm)\b|at night|midnight)/iu.test(t);
+/**
+ * Changes to what we show, each kept in the admin's own words and undone with one message. An order that goes on from our last
+ * message seldom names the thing again ("واكتب عليها المسبح", "لا خليها الصالة", "والثانية المطبخ"): any order to change something,
+ * or a short line about what we just spoke of, is enough. A question, a refusal, a yes or thanks is none.
+ */
+const CONTENT_EDITS = new Set(["edit_listing", "edit_photos", "set_listing_location", "set_listing_price", "change_record", "add_record"]);
+export const goesOn = (tool: string, request: string, lastOurs: string) => CONTENT_EDITS.has(tool) && !ASKS.test(request) && !REFUSES.test(request) && !YES.test(request) && !THANKS.test(request)
+  && WRITE_INTENT[tool].test(lastOurs) && (ANY_CHANGE.test(request) || (request.trim().split(/\s+/).length <= 8 && /^\s*(تم|done|خليت|غي[ّ]?رت|كتبت|حطيت)|صار/iu.test(lastOurs)));
 export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || (tool === "add_instruction" && (teaches(request) || dislikes(request) || wantsLook(request))) || WRITE_INTENT[tool].test(request)
   || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
 export const WRITES = ["message_customer", "pause_customer", "book_viewing", "add_photos", "edit_photos", "set_website_contact", "set_listing_price", "set_listing_status", "set_listing_location", "edit_listing", ...RECORD_WRITES, "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
@@ -1510,7 +1518,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // A write the admin's message didn't ask for ("ايه ارسل" → also created a listing, removed a rule…) is refused.
       const asked = WRITE_INTENT[call.function.name];
       const planWrite = PLAN_WRITES.includes(call.function.name);
-      const unasked = planWrite ? !planWriteAsked(call.function.name, request, lastBotText) : !writeAsked(call.function.name, request) && !(call.function.name === "send_listing" && YES.test(text))
+      const unasked = planWrite ? !planWriteAsked(call.function.name, request, lastBotText) : !writeAsked(call.function.name, request) && !goesOn(call.function.name, request, lastBotText) && !(call.function.name === "send_listing" && YES.test(text))
         && !(taken && WRITE_INTENT[call.function.name]?.test(taken))
         && !(call.function.name === "add_instruction" && !calls_made.some((c) => WRITES.includes(c.name)) && ownWords(String(input.text ?? ""), text));
       const tooMany = planWrite ? calls_made.filter((c) => PLAN_WRITES.includes(c.name)).length >= 12 : !!asked && !unasked && calls_made.filter((c) => WRITE_INTENT[c.name]).length >= (EVERY_LISTING.test(request) && /^(set_listing_(price|status)|edit_listing)$/.test(call.function.name) ? 40 : RECORD_WRITES.includes(call.function.name) || call.function.name === "edit_photos" ? 12 : 3);
