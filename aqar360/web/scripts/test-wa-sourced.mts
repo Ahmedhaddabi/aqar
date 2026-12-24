@@ -100,6 +100,11 @@ check("the page comes right under 'on this page 👇'; the same introduction is 
   const u = new Map<string, Source>([...m, ["AQ-1.link", { id: "AQ-1.link", code: "AQ-1", text: "link", value: "https://aqar.test/ar/properties/AQ-1" }]]), ask: Line = { t: "بخصوص AQ-1 ما مذكور تكييف مركزي، سألت الفريق وبرد عليك", k: "unknown", s: [], topic: "تكييف" };
   check("a property named by its code comes with its page, also when we must ask", asMessage([ask], u, [], "فيه تكييف؟").includes("/properties/AQ-1") && !asMessage([ask], u, ["https://aqar.test/ar/properties/AQ-1"], "فيه تكييف؟").includes("/properties/") && !asMessage([{ ...ask, t: "ما مذكور تكييف مركزي، سألت الفريق" }], u, [], "؟").includes("/properties/"));
 }
+{ const m = new Map<string, Source>([["AQ-5.what", { id: "AQ-5.what", code: "AQ-5", text: "Villa (فيلا) for rent, area: Bawshar / بوشر" }], ["AQ-5.rooms", { id: "AQ-5.rooms", code: "AQ-5", text: "bedrooms: 4; bathrooms: 6" }]] as [string, Source][]);
+  check("'no two-bedroom villa' stands beside a four-bedroom one", rightAfterAll({ t: "للأسف ما عندنا حاليًا فيلا للإيجار بغرفتين في بوشر.", k: "fact", s: ["AQ-5.what"] }, "There is a 4-bedroom villa for rent in Bawshar, so 'no two-bedroom' is wrong.", m));
+  const out = asMessage([{ t: "ما عندنا فيلا بغرفتين، بس عندنا فيلا للإيجار في بوشر فيها 4 غرف نوم، إيجارها 1,500 ريال", k: "talk", s: [] }, { t: "بس عندنا فيلا للإيجار في بوشر فيها 4 غرف نوم، إيجارها 1,500 ريال", k: "talk", s: [] }, { t: "تبا معاينة؟", k: "talk", s: [] }], m, [], "فيلا بغرفتين");
+  check("half a line isn't said twice", out.split("بوشر").length === 2 && out.includes("تبا معاينة"), out);
+}
 { const REG = "إذا تبا، أسجل طلبك بميزانية 150 ونبلغك أول ما ينزل شي؟";
   check("the offer to register stands once in a message; a closing offer they just had is not said again word for word, a new question is",
     noEcho(["ما عندنا للبيع إلا فيلا وحدة، وإذا ما ناسبتك نقدر نسجل طلبك ونبلغك أول ما ينزل شي ثاني.", "قول لي ميزانيتك وأسجل طلبك عشان نبلغك."], []).join("|") === "ما عندنا للبيع إلا فيلا وحدة|قول لي ميزانيتك وأسجل طلبك عشان نبلغك."

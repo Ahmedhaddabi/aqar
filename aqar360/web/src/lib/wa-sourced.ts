@@ -496,7 +496,7 @@ export function rightAfterAll(l: Line, why: string, by: Map<string, Source>): bo
   // (A sum the system itself worked out, called "not in its sources".)
   const total = l.calc ? sum(l.calc) : NaN, summed = !Number.isNaN(total) && numbersIn(l.calc!).every((n) => [1, 2, 12, 100].includes(n) || l.s.some((id) => numbersIn(`${by.get(id)!.text} ${by.get(id)!.value ?? ""}`).includes(n)));
   if (summed && /\b(?:not|no|un\w+)\b[^.]{0,30}\b(?:sources?|stated|supported|given|listed)\b|\bunsupported\b|calculat|arithmetic/iu.test(why) && numbersIn(why).some((n) => Math.abs(n - total) <= Math.max(0.51, total * 0.02)) && !/wrong|incorrect|should be/iu.test(why)) return true;
-  return about.length > 0 && (none || audience) && about.every((c) => (audience && /only|condition|restrict|women|female|student|employee|famil|audience|فقط|طالب|موظف|عوائل/iu.test(c)) || (none && /\b(?:no|none|nothing|without|list(?:ing)?|only)\b|ما عندنا|ما شي|لا يوجد/iu.test(c) && !/\d{2}|price|omr|cost|furnish|distance|\bkm\b|size|link|floor|pool|parking|wom[ae]n|female|student|employee|famil|سعر|مؤثث|مساف|طالب|موظف|عوائل/iu.test(c.replace(/\b[A-Z]{2,6}-\d+\b/g, ""))));
+  return about.length > 0 && (none || audience) && about.every((c) => (audience && /only|condition|restrict|women|female|student|employee|famil|audience|فقط|طالب|موظف|عوائل/iu.test(c)) || (none && /\b(?:no|none|nothing|without)\b|ما عندنا|ما شي|لا يوجد/iu.test(why) && !/\d{2}|price|omr|cost|furnish|distance|\bkm\b|size|link|floor|pool|parking|wom[ae]n|female|student|employee|famil|سعر|مؤثث|مساف|طالب|موظف|عوائل/iu.test(c.replace(/\b[A-Z]{2,6}-\d+\b/g, ""))));
 }
 /** "تم حجز موعدك" about a viewing that stands in the calendar already: that is a fact of the calendar, not work of this turn. */
 export function alreadyBooked(lines: Line[], by: Map<string, Source>, okTools: Set<string>): Line[] {
@@ -722,6 +722,9 @@ export function asMessage(given: Line[], by: Map<string, Source>, before: string
   if ([...by.values()].some((s) => TWELFTH_DAMAGE.test(s.text)) && !/تلف|damage/iu.test(out.join("\n"))) out.forEach((t, i) => { out[i] = t.replace(/(شيك (?:إضافي )?رقم (?:12|١٢))(?=\s*(?:[.،]|$))/gmu, "$1 للتلف عند الخروج").replace(/(\bcheque (?:no\.?|number|#)? ?12)(?=\s*(?:[.,]|$))/gimu, "$1 against damage"); });
   const kept = out.filter((t, i) => !(/(?:موقع|خريط|لوكيشن|رابط|\bmap\b|\blink\b|location)[^\n]*[:：👇]\s*$/iu.test(t) && !/https?:/.test(t) && !/https?:/.test(out.slice(i + 1).find((x) => x.trim()) ?? "")));
   // A line of a list standing alone that comes again in the list itself; a greeting they already had.
+  // (After a correction half of a line can come twice: what the line above says word for word is not said again.)
+  const words = (t: string) => t.replace(/https?:\S+/g, "").replace(/[^\p{L}\d]+/gu, " ").trim();
+  for (let i = kept.length - 1; i > 0; i--) if (words(kept[i]).length >= 25 && !/https?:/.test(kept[i]) && kept.slice(0, i).some((t) => words(t).includes(words(kept[i])))) kept.splice(i, 1);
   const item = (t?: string) => /^\s*\d{1,2}[.)]\s/.test(t ?? "");
   for (let i = kept.length - 1; i >= 0; i--) if (item(kept[i]) && !item(kept[i - 1]) && !item(kept[i + 1]) && kept.filter((t) => t.trim() === kept[i].trim()).length > 1) kept.splice(i, 1);
   if (before.length && kept.length && !HELLO_THEIRS.test(ask)) {
