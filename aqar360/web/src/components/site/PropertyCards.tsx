@@ -30,9 +30,9 @@ export function PriceView({ lang, t, p, only }: { lang: Locale; t: Card; p: Pick
   return <>{parts.map((x, k) => <span key={k}>{k > 0 && " · "}{x}</span>)}</>;
 }
 
-/** "Apartment in Al Mouj": the website never shows the internal title or the owner. */
-export const propertyTitle = (dict: Dictionary, p: Pick<PropertyCard, "kind" | "area">) =>
-  [optionLabel(dict, p.kind), p.area && `${dict.site.card.in} ${p.area}`].filter(Boolean).join(" ");
+/** The listing's own name, else "Apartment in Al Mouj": the website never shows the internal title or the owner. */
+export const propertyTitle = (dict: Dictionary, p: Pick<PropertyCard, "kind" | "area" | "name">) =>
+  p.name || [optionLabel(dict, p.kind), p.area && `${dict.site.card.in} ${p.area}`].filter(Boolean).join(" ");
 
 export const governorateName = (lang: Locale, slug: string | null) => GOVERNORATES.find((g) => g.slug === slug)?.[lang] ?? null;
 

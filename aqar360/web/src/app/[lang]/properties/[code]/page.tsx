@@ -9,9 +9,9 @@ import { CountView } from "@/components/site/CountView";
 import { PropertyLocation } from "@/components/site/PropertyLocation";
 import { PropertyPhotos } from "@/components/site/PropertyPhotos";
 import { governorateName, PriceView, propertyTitle } from "@/components/site/PropertyCards";
-import { getDictionary, optionLabel } from "@/i18n/dictionaries";
+import { optionLabel } from "@/i18n/dictionaries";
 import { isLocale, type Locale } from "@/lib/config";
-import { getContact, getProperty } from "@/lib/content";
+import { getContact, getProperty, siteDictionary } from "@/lib/content";
 import { fill, formatters, showPhone } from "@/lib/format";
 import { splitListingText } from "@/lib/listing-text";
 import { breadcrumbLd, pageMetadata, placeLd } from "@/lib/seo";
@@ -28,7 +28,7 @@ async function load(params: Props["params"]) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { lang, property: p } = await load(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const text = p.description.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 160);
   return pageMetadata(lang, `/properties/${encodeURIComponent(p.code)}`, propertyTitle(dict, p), text || dict.meta.description);
 }
@@ -37,7 +37,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
  *  features; then the map and the things to know (contract, viewing). Feature lists come from the "•" lines of the description. */
 export default async function PropertyPage({ params }: Props) {
   const { lang, property: p } = await load(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const t = dict.site.property;
   const t2 = dict.site.prop2;
   const c = dict.site.card;
@@ -81,7 +81,7 @@ export default async function PropertyPage({ params }: Props) {
       </div>
 
       <div className="ab2">
-        <PropertyPhotos images={p.gallery} fallback={houseArt(p.kind, rent, p.code)} title={title} illustration={u.illustration}
+        <PropertyPhotos images={p.gallery} captions={p.captions} fallback={houseArt(p.kind, rent, p.code)} title={title} illustration={u.illustration}
           instagram={instagram} t={{ prev: c.prev, next: c.next, close: t2.close, swipe: t2.swipe, instagram: t2.instagram }} />
         <div className="abside">
           <div className="abprice"><PriceView lang={lang} t={c} p={p} only={only} /></div>

@@ -8,6 +8,9 @@ import { z } from "zod";
 import { db } from "@/db";
 import { areas, pages } from "@/db/schema";
 import { audit, auditChange, requireUser } from "@/lib/auth";
+import { changeRecord } from "@/lib/records";
+import { asActor } from "@/lib/actor";
+import { allTexts, textAt } from "@/lib/site-texts";
 import { slugify, textToHtml } from "@/lib/text";
 
 const STAFF = ["admin", "manager"] as const;
@@ -43,6 +46,25 @@ export async function saveArea(form: FormData) {
   else await auditChange("area_updated", "area", areaId, had, values, user.id);
   revalidateTag("aqar-content");
   redirect(`/admin/site/areas/${areaId}?saved=1`);
+}
+
+/** One text of the website, in both languages, by the same rules as from the admin's WhatsApp ({parts} stay, the log keeps old and new). */
+export async function saveText(form: FormData) {
+  const user = await requireUser([...STAFF]);
+  const parsed = z.object({ path: z.string().max(200), ar: z.string().trim().max(1500), en: z.string().trim().max(1500), q: z.string().max(200).default(""), original: z.string().optional() }).safeParse(Object.fromEntries(form));
+  if (!parsed.success) redirect("/admin/site?tab=texts&error=invalid");
+  const { path, q, original } = parsed.data, had = (await allTexts()).find((x) => x.path === path), back = `/admin/site?tab=texts&q=${encodeURIComponent(q)}`;
+  if (!had) redirect(`${back}&error=invalid`);
+  const want = original ? { ar: textAt("ar", path), en: textAt("en", path) } : { ar: parsed.data.ar || textAt("ar", path), en: parsed.data.en || textAt("en", path) };
+  const changes = (["ar", "en"] as const).filter((l) => want[l] !== had[l]).map((l) => ({ field: l, value: want[l] === textAt(l, path) ? "original" : want[l] }));
+  // (The words put back to the original and new ones are saved apart: one call takes one kind.)
+  for (const part of [changes.filter((c) => c.value === "original"), changes.filter((c) => c.value !== "original")]) {
+    if (!part.length) continue;
+    const r = await asActor({ via: "admin", name: user.name, said: "", userId: user.id }, () => changeRecord({ kind: "website_text", id: path, changes: part })) as { error?: string };
+    if (r.error) redirect(`${back}&error=parts`);
+  }
+  revalidateTag("aqar-content");
+  redirect(`${back}&saved=1`);
 }
 
 const faq = z.object({ questionEn: z.string().max(300), answerEn: z.string().max(3000), questionAr: z.string().max(300), answerAr: z.string().max(3000) });

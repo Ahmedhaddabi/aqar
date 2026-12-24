@@ -8,8 +8,8 @@ const CHEV = <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWi
 
 /** Swipeable photos (final design 2026-12-12): swipe or use the arrows; dots show where you are. Without photos, a drawing.
  *  Works inside a card link: the arrows don't open the listing. */
-export function PhotoStrip({ images, fallback, alt = "", prevLabel, nextLabel, onOpen }: {
-  images: string[]; fallback: string; alt?: string; prevLabel: string; nextLabel: string; onOpen?: (i: number) => void;
+export function PhotoStrip({ images, captions, fallback, alt = "", prevLabel, nextLabel, onOpen }: {
+  images: string[]; /** what a photo shows ("المطبخ"), by its address */ captions?: Record<string, string>; fallback: string; alt?: string; prevLabel: string; nextLabel: string; onOpen?: (i: number) => void;
 }) {
   const strip = useRef<HTMLDivElement>(null);
   const [i, setI] = useState(0);
@@ -27,7 +27,7 @@ export function PhotoStrip({ images, fallback, alt = "", prevLabel, nextLabel, o
       <div className="swt" ref={strip} onClick={onOpen ? () => onOpen(i) : undefined}
         onScroll={(e) => setI(Math.min(n - 1, Math.round(Math.abs(e.currentTarget.scrollLeft) / (e.currentTarget.clientWidth || 1))))}>
         {images.length ? images.map((src, k) => (
-          <div className="swi" key={src}><img src={src} alt={k === 0 ? alt : ""} loading={k ? "lazy" : undefined} draggable={false} /></div>
+          <div className="swi" key={src}><img src={src} alt={captions?.[src] || (k === 0 ? alt : "")} loading={k ? "lazy" : undefined} draggable={false} />{captions?.[src] && <span className="swcap">{captions[src]}</span>}</div>
         )) : <div className="swi"><Art svg={fallback} /></div>}
       </div>
       {n > 1 && (

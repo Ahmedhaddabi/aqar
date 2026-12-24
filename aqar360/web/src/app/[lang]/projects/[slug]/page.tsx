@@ -8,9 +8,8 @@ import { UnitList } from "@/components/projects/UnitList";
 import { skyArt } from "@/components/site/art";
 import { Gallery } from "@/components/site/Gallery";
 import { InterestButton, InterestDialog } from "@/components/site/Interest";
-import { getDictionary } from "@/i18n/dictionaries";
 import { isLocale, type Locale } from "@/lib/config";
-import { getProject } from "@/lib/content";
+import { getProject, siteDictionary } from "@/lib/content";
 import { fill, formatters, unitTypeLabel } from "@/lib/format";
 import { breadcrumbLd, pageMetadata, placeLd } from "@/lib/seo";
 
@@ -26,7 +25,7 @@ async function load(params: Props["params"]) {
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { lang, slug, project } = await load(params);
-  const t = getDictionary(lang).pages.projects;
+  const t = (await siteDictionary(lang)).pages.projects;
   return pageMetadata(lang, `/projects/${slug}`, project.title || t.title, project.summary || t.description);
 }
 
@@ -43,7 +42,7 @@ function planSteps(plan: string | null | undefined) {
  *  and "Register interest" (a short dialog that becomes a request linked to the project). */
 export default async function ProjectPage({ params }: Props) {
   const { lang, slug, project: p } = await load(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const t = dict.pages.projects;
   const m = dict.pages.map;
   const u = dict.ui;

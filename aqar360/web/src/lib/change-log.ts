@@ -45,6 +45,7 @@ export async function changeLog(filter: LogFilter, lang: AdminLang): Promise<{ r
   const ar = lang === "ar";
   // Fields that hold an id are shown by name.
   const [staff, areaRows] = await Promise.all([db.select({ id: users.id, name: users.name }).from(users), db.select({ id: areas.id, ar: areas.nameAr, en: areas.nameEn }).from(areas)]);
+  const projectNames = (await db.select({ id: projects.id, ar: projects.nameAr, en: projects.nameEn }).from(projects)).map((x) => ({ id: x.id, name: (ar && x.ar) || x.en }));
   const person = (v: unknown) => staff.find((s) => s.id === Number(v))?.name ?? (v == null ? "" : `#${v}`);
   const area = (v: unknown) => { const a = areaRows.find((x) => x.id === Number(v)); return a ? (ar ? a.ar : a.en) : v == null ? "" : `#${v}`; };
   const empty = ar ? "فارغ" : "empty";
@@ -52,6 +53,7 @@ export async function changeLog(filter: LogFilter, lang: AdminLang): Promise<{ r
     if (v == null || v === "") return empty;
     if (key === "assignedTo") return person(v);
     if (key === "areaId") return area(v);
+    if (key === "projectId") return projectNames.find((x) => x.id === Number(v))?.name ?? `#${v}`;
     if (key === "areaIds" && Array.isArray(v)) return v.map(area).join(ar ? "، " : ", ") || empty;
     if (key === "stage") return STAGE_NAMES[v as keyof typeof STAGE_NAMES]?.[lang] ?? String(v);
     if (typeof v === "boolean") return v ? (ar ? "نعم" : "Yes") : (ar ? "لا" : "No");

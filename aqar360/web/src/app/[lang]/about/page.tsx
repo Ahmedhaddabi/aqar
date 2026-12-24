@@ -1,21 +1,21 @@
 import type { Metadata } from "next";
 
 import { home, PageHead } from "@/components/PageHead";
-import { getDictionary } from "@/i18n/dictionaries";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
+import { siteDictionary } from "@/lib/content";
 
 const PATH = "/about";
 
 export async function generateMetadata({ params }: LangParams): Promise<Metadata> {
   const lang = await langOf(params);
-  const t = getDictionary(lang).pages.about;
+  const t = (await siteDictionary(lang)).pages.about;
   return pageMetadata(lang, PATH, t.title, t.description);
 }
 
 export default async function AboutPage({ params }: LangParams) {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const t = dict.pages.about;
   const [first, ...rest] = t.paragraphs;
   return (

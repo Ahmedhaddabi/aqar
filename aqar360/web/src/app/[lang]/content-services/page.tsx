@@ -2,8 +2,7 @@ import type { Metadata } from "next";
 
 import { home, PageHead } from "@/components/PageHead";
 import { TrackedLink } from "@/components/TrackedLink";
-import { getDictionary } from "@/i18n/dictionaries";
-import { getServices } from "@/lib/content";
+import { getServices, siteDictionary } from "@/lib/content";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
 
@@ -11,13 +10,13 @@ const PATH = "/content-services";
 
 export async function generateMetadata({ params }: LangParams): Promise<Metadata> {
   const lang = await langOf(params);
-  const t = getDictionary(lang).pages.contentServices;
+  const t = (await siteDictionary(lang)).pages.contentServices;
   return pageMetadata(lang, PATH, t.title, t.description);
 }
 
 export default async function ContentServicesPage({ params }: LangParams) {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const t = dict.pages.contentServices;
   const services = await getServices(lang);
   const order = `/${lang}/market-my-property?request_type=Content%20Only`;

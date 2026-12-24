@@ -191,6 +191,11 @@ h3 { color: var(--navy); font-size: 1rem; margin: 14px 0 6px; }
 .a-photos { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
 .a-photos li { border: 2px solid var(--line); border-radius: 10px; padding: 6px; display: grid; gap: 6px; }
 .a-photos li.cover { border-color: var(--teal); }
+.a-photo-label { display: grid; gap: 4px; }
+.a-photo-label input { min-width: 0; width: 100%; font-size: 13px; }
+.a-text-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; align-items: start; padding: 10px 0; border-top: 1px solid var(--line); }
+.a-text-row textarea { width: 100%; resize: vertical; }
+@media (max-width: 760px) { .a-text-row { grid-template-columns: 1fr; } }
 .a-photos img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; }
 .a-add-unit { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--line); }
 .a-field.invalid input, .a-field.invalid select, .a-field.invalid textarea { border-color: var(--danger); background: var(--danger-soft); }

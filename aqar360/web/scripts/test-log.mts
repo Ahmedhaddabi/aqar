@@ -34,7 +34,7 @@ const silent = all.filter(([, s]) => /["']use server["']/.test(s)).flatMap(([f, 
 }));
 check("every action that changes something writes to the log", silent.length === 0, silent);
 // An admin action with no log call of its own must be on this list: what it calls writes the line, or it changes nothing. (Found job notes and campaign reports missing.)
-const REVIEWED = new Set([...EXEMPT, "changeViewing", "markAll", "login", "createAgreementForm", "resendAgreement", "aiExtractRequest", "aiDescribeProperty", "aiAsk", "aiDraftReply", "aiCustomerSummary",
+const REVIEWED = new Set([...EXEMPT, "saveText" /* (changeRecord writes the line) */, "changeViewing", "markAll", "login", "createAgreementForm", "resendAgreement", "aiExtractRequest", "aiDescribeProperty", "aiAsk", "aiDraftReply", "aiCustomerSummary",
   "aiReadId", "aiSocial", "approveRefund", "rejectRefund", "uploadClaimReceipt", "approveClaim", "rejectClaim", "rematch", "listingLabel", "saveIntegrationForm", "saveAndTestIntegrationForm", "restoreTemplate",
   "uploadReceipt", "savePlan", "savePrices", "saveMoney", "saveChannel", "saveTerms", "putTermsInForce", "undoPlanChange", "moveOrderAction", "closeOrderAction", "filesAction", "costAction", "orderPriceAction",
   "taskAction", "adviceAction", "reportAction", "newReportAction", "sendReportAction", "proposalAction", "sendProposalAction", "intakePrices"]);

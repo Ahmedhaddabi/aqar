@@ -2,22 +2,22 @@ import type { Metadata } from "next";
 
 import { Calculators } from "@/components/Calculators";
 import { home, PageHead } from "@/components/PageHead";
-import { getDictionary } from "@/i18n/dictionaries";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
+import { siteDictionary } from "@/lib/content";
 
 const PATH = "/calculators";
 
 export async function generateMetadata({ params }: LangParams): Promise<Metadata> {
   const lang = await langOf(params);
-  const t = getDictionary(lang).pages.calculators;
+  const t = (await siteDictionary(lang)).pages.calculators;
   return pageMetadata(lang, PATH, t.title, t.description);
 }
 
 /** Affordability, mortgage and rental-yield calculators; everything is worked out in the browser, nothing is sent. */
 export default async function CalculatorsPage({ params }: LangParams) {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const t = dict.pages.calculators;
   return (
     <>

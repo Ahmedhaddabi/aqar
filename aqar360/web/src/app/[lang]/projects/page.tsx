@@ -6,8 +6,7 @@ import { Art, skyArt } from "@/components/site/art";
 import { ProjectsMap } from "@/components/site/ProjectsMap";
 import { Faq } from "@/components/site/PropertyCards";
 import { ScrollButton } from "@/components/site/ScrollButton";
-import { getDictionary } from "@/i18n/dictionaries";
-import { getProjects, getProperties } from "@/lib/content";
+import { getProjects, getProperties, siteDictionary } from "@/lib/content";
 import { fill, formatters } from "@/lib/format";
 import { mapItems } from "@/lib/map-items";
 import { type LangParams, langOf } from "@/lib/params";
@@ -17,7 +16,7 @@ const PATH = "/projects";
 
 export async function generateMetadata({ params }: LangParams): Promise<Metadata> {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   return pageMetadata(lang, PATH, dict.site.projects.title, dict.pages.projects.description);
 }
 
@@ -25,7 +24,7 @@ export async function generateMetadata({ params }: LangParams): Promise<Metadata
  *  properties ("Where they are", which replaced the separate map page), then questions. */
 export default async function ProjectsPage({ params }: LangParams) {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const u = dict.ui;
   const c = dict.site.card;
   const fmt = formatters(lang);

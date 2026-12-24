@@ -420,6 +420,7 @@ body,[dir=rtl] body{font-family:var(--font-inter),Inter,var(--font-arabic),"IBM 
 .swt{display:flex;height:100%;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;scrollbar-width:none;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
 .swt::-webkit-scrollbar{display:none}
 .swi{flex:0 0 100%;height:100%;scroll-snap-align:start;scroll-snap-stop:always;overflow:hidden}
+.swi{position:relative}.swcap{position:absolute;inset-inline-start:12px;bottom:34px;max-width:calc(100% - 24px);padding:4px 10px;border-radius:999px;background:rgba(0,0,0,.55);color:#fff;font-size:13px;line-height:1.5}
 .sw .swi>svg,.sw .swi>img,.sw .swi svg{width:100%;height:100%;display:block;object-fit:cover;user-select:none}
 .swb{position:absolute;top:50%;z-index:3;width:32px;height:32px;margin-top:-16px;border-radius:50%;border:0;background:rgba(255,255,255,.92);color:var(--ink);display:grid;place-items:center;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.18);opacity:0;transition:opacity .2s,transform .2s}
 .sw .swb svg{width:16px;height:16px}

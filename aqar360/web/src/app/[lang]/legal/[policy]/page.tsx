@@ -3,9 +3,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { home, PageHead } from "@/components/PageHead";
-import { getDictionary } from "@/i18n/dictionaries";
 import { isLocale, type Locale } from "@/lib/config";
-import { getAgreement, getPolicy } from "@/lib/content";
+import { getAgreement, getPolicy, siteDictionary } from "@/lib/content";
 import { pageMetadata } from "@/lib/seo";
 
 type Props = { params: Promise<{ lang: string; policy: string }> };
@@ -13,7 +12,7 @@ type Props = { params: Promise<{ lang: string; policy: string }> };
 async function load(params: Props["params"]) {
   const { lang, policy } = await params;
   if (!isLocale(lang)) notFound();
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const name = dict.legalNames[policy];
   if (!name) notFound();
   // Terms and Privacy in the footer both list the marketing agreements in force, for sale and for rent.

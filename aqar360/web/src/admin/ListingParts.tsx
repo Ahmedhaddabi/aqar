@@ -1,7 +1,7 @@
 // Server-rendered building blocks shared by the project and property editors.
 import type { ReactNode } from "react";
 
-import { makeCover, removePhoto } from "@/app/admin/listing-actions";
+import { labelPhoto, makeCover, movePhoto, removePhoto } from "@/app/admin/listing-actions";
 import type { images } from "@/db/schema";
 
 import type { AdminDict } from "./i18n";
@@ -47,10 +47,18 @@ export function Photos({ ownerType, ownerId, photos, cover, t, photoError }: {
       {photoError && <p className="a-alert">{photoError === "storage" ? t.storageMissing : t.photoError}</p>}
       <PhotoUploader ownerType={ownerType} ownerId={ownerId} t={t} />
       <ul className="a-photos">
-        {photos.map((p) => (
+        {[...photos].sort((a, b) => Number(b.url === cover) - Number(a.url === cover)).map((p, i) => (
           <li key={p.id} className={p.url === cover ? "cover" : ""}>
             <img src={p.url} alt="" loading="lazy" />
+            <form action={labelPhoto} className="a-photo-label">
+              <input type="hidden" name="id" value={p.id} />
+              <input name="captionAr" maxLength={80} defaultValue={p.captionAr ?? ""} placeholder={t.photoLabel} aria-label={t.photoLabel} dir="rtl" />
+              <input name="captionEn" maxLength={80} defaultValue={p.captionEn ?? ""} placeholder={t.photoLabelEn} aria-label={t.photoLabelEn} dir="ltr" />
+              <button className="a-btn small">{t.save}</button>
+            </form>
             <div className="a-inline">
+              {([["-1", t.earlier, i > 0], ["1", t.later, i < photos.length - 1]] as const).map(([step, label, can]) => can && (
+                <form key={step} action={movePhoto}><input type="hidden" name="id" value={p.id} /><input type="hidden" name="step" value={step} /><button className="a-btn small">{label}</button></form>))}
               {p.url !== cover && (
                 <form action={makeCover}><input type="hidden" name="id" value={p.id} /><button className="a-btn small">{t.makeCover}</button></form>
               )}

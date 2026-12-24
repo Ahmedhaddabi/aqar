@@ -2,8 +2,7 @@ import type { Metadata } from "next";
 
 import { home, PageHead } from "@/components/PageHead";
 import { ProjectsMap } from "@/components/site/ProjectsMap";
-import { getDictionary } from "@/i18n/dictionaries";
-import { getProjects, getProperties } from "@/lib/content";
+import { getProjects, getProperties, siteDictionary } from "@/lib/content";
 import { mapItems } from "@/lib/map-items";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
@@ -12,14 +11,14 @@ const PATH = "/map";
 
 export async function generateMetadata({ params }: LangParams): Promise<Metadata> {
   const lang = await langOf(params);
-  const t = getDictionary(lang).pages.map;
+  const t = (await siteDictionary(lang)).pages.map;
   return pageMetadata(lang, PATH, t.title, t.description);
 }
 
 /** The property map (approved design): a filter, the pins, and the list below. */
 export default async function MapPage({ params }: LangParams) {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const t = dict.pages.map;
   const [projects, properties] = await Promise.all([getProjects(lang), getProperties(lang)]);
   return (

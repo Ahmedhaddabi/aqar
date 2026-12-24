@@ -5,7 +5,7 @@ import "./test-guard.mts";
 import { and, desc, eq, gt, inArray, like, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, agentKnowledge, agentQuestions, auditLog, consents, contacts, marketingPlans, marketProjects, matches, outbox, planChanges, planChannels, planOrderEvents, planOrders, planOrderTasks, planPrices, properties, requests, settings, waBot, waMessages } from "@/db/schema";
+import { activities, agentKnowledge, agentQuestions, auditLog, consents, contacts, kbArticles, marketingPlans, marketProjects, matches, outbox, planChanges, planChannels, planOrderEvents, planOrders, planOrderTasks, planPrices, properties, requests, settings, waBot, waMessages } from "@/db/schema";
 import { changeLog, type LogRow } from "@/lib/change-log";
 import { createOrder } from "@/lib/plan-orders";
 import { internalPlans } from "@/lib/plans";
@@ -184,7 +184,7 @@ try {
     const a = await set("phone", "٩٠٠٠ ٠٠٠١"), shown = await siteContact();
     const off = await set("phone", ""), hidden = await siteContact(), log = (await db.select().from(auditLog).orderBy(desc(auditLog.id)).limit(1))[0];
     const bad = [await set("phone", "2400"), await set("whatsapp", ""), await set("instagram", "javascript:alert(1)"), await set("instagram", "https://evil.com/instagram.com/x")];
-    check("contact details: changed and taken off the website, in the log; half a number or a wrong link is refused", !!a.ok && shown.phone === "90000001" && !!off.ok && hidden.phone === "" && log.action === "settings_saved" && bad.every((x) => !!x.error), { a, shown, off, hidden, bad });
+    check("contact details: changed and taken off the website, in the log; half a number or a wrong link is refused", !!a.ok && shown.phone === "90000001" && !!off.ok && hidden.phone === "" && log.action === "wa_admin_contact_changed" && bad.every((x) => !!x.error), { a, shown, off, hidden, bad });
     await db.delete(settings).where(inArray(settings.key, keys)); if (was.length) await db.insert(settings).values(was);
     await db.delete(auditLog).where(gt(auditLog.id, mark));   // (called without an admin: not a line of theirs)
     check("contact details: only what the admin wrote, never an admin's own number", !contactNotSaid({ field: "phone", value: "90000001" }, "غير رقم الموقع ٩٠٠٠٠٠٠١", "غير رقم الموقع ٩٠٠٠٠٠٠١") && !contactNotSaid({ field: "phone", value: "" }, "", "شيل رقم الهاتف من الموقع")
@@ -248,6 +248,12 @@ try {
     { type: "document", document: { id: "d1", filename: `${tag}.pdf`, mime_type: "application/pdf" } });
   check("a brochure sent on WhatsApp", pdf.rows.some((r) => r.who === NAME && r.note.includes(`${tag}.pdf`)), pdf);
   for (const r of pdf.rows) console.log(`        ${line(r)}`);
+
+  // Anything else of the company: found, changed, added, taken off, and each in the log under the admin's name.
+  await change(`أضف مقال جديد اسمه نصائح ${tag} ونصه: رد على العميل بسرعة`, { name: "add_record", input: { kind: "guide_article", fields: [{ field: "title", value: `نصائح ${tag}` }, { field: "body", value: "رد على العميل بسرعة" }] } }, (r) => r.length === 1 && text(r, `نصائح ${tag}`));
+  const [art] = await db.select().from(kbArticles).orderBy(desc(kbArticles.id)).limit(1);
+  await change(`غير عنوان المقال إلى دليل ${tag}`, { name: "change_record", input: { kind: "guide_article", id: String(art.id), changes: [{ field: "title", value: `دليل ${tag}` }] } }, (r) => r.length === 1 && text(r, `دليل ${tag}`));
+  await change(`احذف مقال دليل ${tag}`, { name: "remove_record", input: { kind: "guide_article", id: String(art.id), admin_confirmed: true } }, (r) => r.length === 1);
 
   // Refused or unanswered: nothing changed, nothing in the log.
   const no = await says("كم سعر الباقة الأساسية؟", { name: "set_plan_price", input: { plan: "basic", purpose: "sale", days: "30", total: 1 } });

@@ -2,8 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { home, PageHead } from "@/components/PageHead";
-import { getDictionary } from "@/i18n/dictionaries";
-import { getPages } from "@/lib/content";
+import { getPages, siteDictionary } from "@/lib/content";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
 
@@ -11,13 +10,13 @@ const PATH = "/insights";
 
 export async function generateMetadata({ params }: LangParams): Promise<Metadata> {
   const lang = await langOf(params);
-  const t = getDictionary(lang).pages.insights;
+  const t = (await siteDictionary(lang)).pages.insights;
   return pageMetadata(lang, PATH, t.title, t.description);
 }
 
 export default async function InsightsPage({ params }: LangParams) {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const t = dict.pages.insights;
   const pages = await getPages(lang);
   return (

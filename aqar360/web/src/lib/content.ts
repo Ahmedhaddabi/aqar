@@ -5,6 +5,7 @@ import { contact, type Locale } from "./config";
 import { formConfig } from "./intake";
 import { approvedTerms, publicPlans } from "./plans";
 import * as data from "./public-data";
+import { savedTexts, withTexts } from "./site-texts";
 
 export type PageCard = { slug: string; page_type: string; title: string; summary: string; area: string | null; last_reviewed: string | null };
 export type ContentPage = Omit<PageCard, "area"> & {
@@ -47,6 +48,10 @@ async function safe<T>(promise: Promise<T>, fallback: T): Promise<T> {
     return fallback;
   }
 }
+
+const textsCached = cached("site-texts", async (lang: Locale) => (await savedTexts())[lang] ?? {});
+/** The website's own words as the admin wants them (their changes over the built-in ones). */
+export const siteDictionary = async (lang: Locale) => withTexts(lang, await safe(textsCached(lang), {}));
 
 const pagesCached = cached("pages", data.listPages);
 const pageCached = cached("page", data.getPage);

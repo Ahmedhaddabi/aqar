@@ -151,7 +151,9 @@ export const propertyCodes = pgSequence("property_code_seq", { startWith: 1 });
 export const properties = pgTable("properties", {
   id: serial("id").primaryKey(),
   code: text("code").notNull().unique(),
-  title: text("title").notNull().default(""), // internal; the website composes "type in area"
+  title: text("title").notNull().default(""), // internal; customers see title_ar / title_en, or "type in area" when those are empty
+  titleAr: text("title_ar").notNull().default(""),
+  titleEn: text("title_en").notNull().default(""),
   kind: text("kind").notNull(), // Apartment, Villa, Land, Office, ...
   purpose: text("purpose").$type<"sale" | "rent" | "sale_or_rent">().notNull().default("sale"),
   salePrice: money("sale_price"),

@@ -190,7 +190,7 @@ export async function getMapData(lang: Locale): Promise<MapData> {
     ...props.map((p): MapListing => {
       const pl = plotOf(p.id);
       return {
-        id: p.code, type: "property", kind: p.kind, title: null, area: p.areaId ? String(p.areaId) : null,
+        id: p.code, type: "property", kind: p.kind, title: pick(lang, p.titleAr, p.titleEn) || null, area: p.areaId ? String(p.areaId) : null,
         purpose: p.purpose === "rent" ? "Rent" : p.purpose === "sale" ? "Sale" : "Sale or Rent",
         sale_price: p.salePrice, rent_price: p.rentPrice, bedrooms: p.bedrooms, bathrooms: p.bathrooms, size_sqm: p.sizeSqm,
         furnished: p.furnished, image: p.coverImage, exact: !!pl || (p.showExactLocation && !!point(p.lat, p.lng)),
@@ -204,7 +204,7 @@ export async function getMapData(lang: Locale): Promise<MapData> {
 
 // ---- Properties (stand-alone listings) ---------------------------------------------------------------------------
 export type PropertyCard = {
-  code: string; kind: string; purpose: "sale" | "rent" | "sale_or_rent"; sale_price: number | null; rent_price: number | null;
+  code: string; kind: string; /** its own name, when the admin gave it one */ name: string | null; purpose: "sale" | "rent" | "sale_or_rent"; sale_price: number | null; rent_price: number | null;
   bedrooms: number | null; bathrooms: number | null; size_sqm: number | null; furnished: string | null; image: string | null;
   /** Up to 6 photos for the card's swipe strip (cover first); empty until photos are added. */
   images: string[];
@@ -212,7 +212,7 @@ export type PropertyCard = {
   /** Exact only with the owner's permission (exact = true); otherwise the area's centre. */
   point: Point | null; exact: boolean;
 };
-export type PropertyPage = PropertyCard & { description: string; gallery: string[]; media: MediaEmbed[] };
+export type PropertyPage = PropertyCard & { description: string; gallery: string[]; /** what a photo shows, by its address */ captions: Record<string, string>; media: MediaEmbed[] };
 
 /** Public, verified, available stand-alone properties (project units are shown on their project), newest first. */
 async function propertyRows(code?: string) {
@@ -226,7 +226,7 @@ async function propertyRows(code?: string) {
 function propertyCard(lang: Locale, { p, area, wilayat }: Awaited<ReturnType<typeof propertyRows>>[number]): PropertyCard {
   const exact = p.showExactLocation && !!point(p.lat, p.lng);
   return {
-    code: p.code, kind: p.kind, purpose: p.purpose, sale_price: p.salePrice, rent_price: p.rentPrice, bedrooms: p.bedrooms,
+    code: p.code, kind: p.kind, name: pick(lang, p.titleAr, p.titleEn) || null, purpose: p.purpose, sale_price: p.salePrice, rent_price: p.rentPrice, bedrooms: p.bedrooms,
     bathrooms: p.bathrooms, size_sqm: p.sizeSqm, furnished: p.furnished, image: p.coverImage, images: p.coverImage ? [p.coverImage] : [],
     area: area ? pick(lang, area.nameAr, area.nameEn) : null, wilayat: wilayat ? pick(lang, wilayat.nameAr, wilayat.nameEn) : null,
     wilayat_en: wilayat?.nameEn ?? null, governorate: governorateOf(wilayat?.governorateEn)?.slug ?? null, updated: p.updatedAt.toISOString(),
@@ -250,11 +250,12 @@ export async function getProperty(lang: Locale, code: string): Promise<PropertyP
   const [row] = await propertyRows(code);
   if (!row) return null;
   const { p } = row;
-  const photos = await db.select({ url: images.url }).from(images)
-    .where(and(eq(images.ownerType, "property"), eq(images.ownerId, p.id))).orderBy(asc(images.sort));
+  const photos = await db.select({ url: images.url, ar: images.captionAr, en: images.captionEn }).from(images)
+    .where(and(eq(images.ownerType, "property"), eq(images.ownerId, p.id))).orderBy(asc(images.sort), asc(images.id));
   const urls = [...new Set([p.coverImage, ...photos.map((i) => i.url)].filter((u): u is string => !!u))];
   // Descriptions saved in the admin are stored as safe HTML paragraphs; the page renders plain text.
   return { ...propertyCard(lang, row), description: htmlToText(pick(lang, p.descriptionAr, p.descriptionEn)), gallery: urls, images: urls,
+    captions: Object.fromEntries(photos.map((i) => [i.url, pick(lang, i.ar, i.en)]).filter(([, c]) => c)),
     media: mediaEmbeds(p.mediaLinks) };
 }
 

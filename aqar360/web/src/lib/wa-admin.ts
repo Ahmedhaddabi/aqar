@@ -25,6 +25,8 @@ import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, for
 import { forgetAnswer, fullAnswer, keepAnswer, savedAnswers } from "./wa-agent-memory";
 import { refreshSite } from "./plans";
 import { changeLog } from "./change-log";
+import { LISTING_FIELDS, listingDetails, listingType, photosNow, type PhotoUndo, savePhotos, undoPhotos } from "./wa-admin-listing";
+import { notTheirs, RECORD_TOOLS, RECORD_WRITES, runRecordTool, undoRecord } from "./records";
 import { mapLinksIn, pointFromMapLink } from "./map-link";
 import { fixWeekdays, htmlToText, omaniWords, textToHtml } from "./text";
 import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, lastOther, numbersNotSaid, orderGiven, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool, undoAsked, saidNumbers } from "./wa-admin-plans";
@@ -148,19 +150,20 @@ const TOOLS: Tool[] = [
     parameters: obj({ code: { type: "string" }, rent_price: { type: "number" }, sale_price: { type: "number" }, change_by: { type: "number" }, change_pct: { type: "number" }, admin_confirmed: { type: "boolean", description: "true only after the admin confirmed an unusually big change" } }, ["code"]) },
   { name: "set_listing_location", description: "Put one of our listings at the right place on the map: its page's map, the map link customers get and the places nearby follow. The admin sends a Google Maps link (short ones from the phone are fine) or a location pin, in this message or one just before; the system reads the point from it itself. For a building (\"موقع بناية العلا\"), call it once for each of our listings in that building.",
     parameters: obj({ code: { type: "string" }, admin_confirmed: { type: "boolean", description: "true only after the admin confirmed a move of several kilometres" } }, ["code"]) },
-  { name: "edit_listing", description: "Change what the website shows about one of our listings: put a draft on the website or take it off (publish), its description, bedrooms, bathrooms, size, floor or furnishing. Give only what the admin asked to change, with their own words and numbers. Not for price or sold/rented.",
-    parameters: obj({ code: { type: "string" }, publish: { type: "boolean" }, bedrooms: { type: "integer" }, bathrooms: { type: "integer" }, floor: { type: "integer" }, size_sqm: { type: "number" }, furnished: { type: "string" },
+  { name: "edit_listing", description: "Change anything about one of our listings: its name on the website, type (villa, flat…), rent or sale, area, project and unit, bedrooms, bathrooms, size, floor, furnishing, description, video links, owner, exact place shown or not, and whether it is on the website (publish). Give only what the admin asked to change, with their own words and numbers. Not for price or sold/rented.",
+    parameters: obj({ code: { type: "string" }, publish: { type: "boolean" }, bedrooms: { type: "integer" }, bathrooms: { type: "integer" }, floor: { type: "integer" }, size_sqm: { type: "number" }, furnished: { type: "string" }, ...LISTING_FIELDS,
       add_ar: { type: "string", description: "a line to ADD to the Arabic description, the rest stays ('write in the description that…', 'اكتب في الوصف إن…', 'ضيف')" }, add_en: { type: "string", description: "the same added line in English" },
       remove_line: { type: "string", description: "words of the line to take out of the description" },
       description_ar: { type: "string", description: "ONLY when the admin wrote a whole new description: it replaces everything there now" }, description_en: { type: "string" } }, ["code"]) },
   { name: "add_photos", description: "Add the photos the admin sent here in the last hour to a listing that already exists (code from our_listings). If they sent none, it says so.",
     parameters: obj({ code: { type: "string" } }, ["code"]) },
-  { name: "edit_photos", description: "Take one photo off a listing, or make it the main (cover) photo. The admin says which by its place on the listing's page (1 = the cover shown first, 2 = the next, …; 'the last' = -1). If they did not say which one, ask; never pick one yourself.",
-    parameters: obj({ code: { type: "string" }, action: { type: "string", enum: ["remove", "cover"] }, number: { type: "integer", description: "the photo's place on the page as the admin said it; -1 for the last" } }, ["code", "action", "number"]) },
+  { name: "edit_photos", description: "Change the photos of a listing: take some off (remove), choose the main one (cover), put one in another place (move), swap one for a photo the admin just sent here (replace), or write what a photo shows (label: 'المطبخ'). Photos are named by their place on the listing's page (1 = the cover shown first, 2 = the next, …; 'the last' = -1). If they did not say which one, ask; never pick one yourself. New photos beside the old ones: add_photos.",
+    parameters: obj({ code: { type: "string" }, action: { type: "string", enum: ["remove", "cover", "move", "replace", "label"] }, number: { type: "integer", description: "the photo's place on the page as the admin said it; -1 for the last" }, numbers: { type: "array", items: { type: "integer" }, description: "remove: several at once" }, all: { type: "boolean", description: "remove or replace: every photo, only when the admin said all" }, to: { type: "integer", description: "move: its new place" },
+      label_ar: { type: "string", description: "label: the admin's words; \"-\" takes the label off" }, label_en: { type: "string" } }, ["code", "action"]) },
   { name: "create_listing", description: "Create a new listing as a DRAFT (not on the website until approved) from what the admin wrote, with the photos they sent in the last hour. Use only facts the admin gave; leave the rest out.",
     parameters: obj({ kind: { type: "string", description: "Apartment, Villa, Townhouse, Land, Shop, Office, Commercial, Room…" }, purpose: { type: "string", enum: ["rent", "sale"] },
       price: { type: "number", description: "OMR; monthly for rent" }, area: { type: "string", description: "neighbourhood or wilayat as the admin wrote it" },
-      bedrooms: { type: "integer" }, bathrooms: { type: "integer" }, size_sqm: { type: "number" }, furnished: { type: "string" },
+      bedrooms: { type: "integer" }, bathrooms: { type: "integer" }, size_sqm: { type: "number" }, furnished: { type: "string" }, name_ar: LISTING_FIELDS.name_ar, name_en: LISTING_FIELDS.name_en,
       description_ar: { type: "string" }, description_en: { type: "string" } }, ["kind", "purpose", "price"]) },
   { name: "matching_customers", description: "Customers with open requests that fit one of our listings (by code). Use before send_listing.",
     parameters: obj({ code: { type: "string" } }, ["code"]) },
@@ -190,6 +193,7 @@ const TOOLS: Tool[] = [
   { name: "forget_answer", description: "Stop using a kept answer (id from saved_answers).", parameters: obj({ answer_id: { type: "integer" } }, ["answer_id"]) },
   { name: "answer_question", description: "Send the admin's answer to a customer's waiting question (ids in the context).",
     parameters: obj({ question_id: { type: "integer" }, answer: { type: "string" } }, ["question_id", "answer"]) },
+  ...RECORD_TOOLS,
   ...PLAN_TOOLS,
 ];
 const FUNCTIONS = TOOLS.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.parameters } }));
@@ -248,7 +252,7 @@ function kindKey(v: unknown) {
 const kindMatches = (text: string, kind: string) => text.toLowerCase().includes(kind) || kindKey(text) === kind;
 
 /** Tools that only read. Every other tool is a change and always ends in the change log. */
-export const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "company_money", "market_prices", "customer_requests", "recent_changes", "saved_answers", "customer_chats", "website_contact"]);
+export const ADMIN_READS = new Set(["show_plans", "plan_orders", "show_instructions", "list_viewings", "list_closed_times", "matching_customers", "our_listings", "numbers", "company_money", "market_prices", "customer_requests", "recent_changes", "saved_answers", "customer_chats", "website_contact", "find_record"]);
 
 /** The new price of a listing from the admin's order: a full price, or raised/lowered by an amount or percent. A price far from the old one is asked about first. */
 export function listingPrice(p: { rentPrice: number | null; salePrice: number | null; purpose: string }, input: Record<string, unknown>): { rentPrice?: number; salePrice?: number } | { error: string } {
@@ -383,16 +387,19 @@ export async function runAdminTool(name: string, input: Record<string, unknown>,
   return out;
 }
 
-/** What an undo can put back on a listing. Texts are not here: the log keeps them shortened. */
+/** What an undo can put back on a listing from the values in the log (its other changes keep their own undo beside them). */
 const UNDOABLE = ["rentPrice", "salePrice", "status", "public", "verified", "bedrooms", "bathrooms", "floor", "sizeSqm", "furnished", "lat", "lng", "showExactLocation"] as const;
 /** "Undo it" / "رجعه مثل ما كان" when this admin's last change was to a listing: the old values, from the log. null = not such a change. */
-async function undoListingChange() {
+async function undoLastChange() {
   if (PLAN_TALK.test(actor()?.said ?? "")) return null;
   const last = await lastOther();
+  const kept = last?.undo as ({ kind?: string; photos?: number; listing?: number; was?: Record<string, unknown>; now?: Record<string, unknown> } & Partial<PhotoUndo>) | null | undefined;
+  if (kept?.photos) return undoPhotos(kept as PhotoUndo);
+  if (kept?.kind) return undoRecord(kept as Parameters<typeof undoRecord>[0]);
   if (!last || !/^wa_admin_listing_(price|status|edited|location)$/.test(last.action) || !last.id) return null;
-  const was = last.was as Record<string, unknown> | null, became = last.became as Record<string, unknown> | null;
+  const was = kept?.was ?? last.was as Record<string, unknown> | null, became = kept?.now ?? last.became as Record<string, unknown> | null;
   const keys = Object.keys(became ?? {});
-  if (!was || !keys.length || !keys.every((k) => (UNDOABLE as readonly string[]).includes(k))) return null;
+  if (!was || !keys.length || (!kept && !keys.every((k) => (UNDOABLE as readonly string[]).includes(k)))) return null;
   const [p] = await db.select().from(properties).where(eq(properties.id, last.id));
   if (!p) return null;
   if (!keys.every((k) => String(p[k as keyof typeof p] ?? "") === String(became![k] ?? ""))) return { error: `Nothing was undone: ${p.code} was changed again since then. Tell the admin what it has now and ask what they want.`, now: Object.fromEntries(keys.map((k) => [k, p[k as keyof typeof p]])) };
@@ -400,12 +407,14 @@ async function undoListingChange() {
   await db.update(properties).set({ ...set, updatedAt: new Date() }).where(eq(properties.id, p.id));
   await matchSupply({ propertyIds: [p.id] });
   await refreshSite();
-  await auditChange(last.action, "property", p.id, p, set);
-  return { ok: true, undone: last.what, code: p.code, was: became, now: was };
+  await auditChange(last.action, "property", p.id, p, set, null, { undo: { listing: p.id, was: became, now: was } });
+  const said = (v: Record<string, unknown> | null) => Object.fromEntries(Object.entries(v ?? {}).map(([k, x]) => [k, typeof x === "string" ? htmlToText(x).slice(0, 300) : x]));
+  return { ok: true, undone: last.what, code: p.code, was: said(became), now: said(was) };
 }
 
 async function adminTool(name: string, input: Record<string, unknown>, ctx: AdminCtx): Promise<unknown> {
-  if (name === "undo_plan_change") { const back = await undoListingChange(); if (back) return back; }
+  if (name === "undo_plan_change") { const back = await undoLastChange(); if (back) return back; }
+  if (RECORD_TOOLS.some((t) => t.name === name)) return runRecordTool(name, input, { said: ctx.said });
   if (isPlanTool(name)) return runPlanTool(name, input, { via: "whatsapp", name: `${actor()?.name || "Admin"} (WhatsApp)`, batch: ctx.batch });
   const s = await botSettings();
   if (name === "show_instructions") {
@@ -644,22 +653,27 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       const int = (v: unknown) => (Number.isInteger(v) && Number(v) >= 0 && Number(v) < 200 ? Number(v) : undefined);
       const text = listingDescription(p, input, ctx.said);
       if ("error" in text) return text;
+      const details = await listingDetails(p, input, ctx.said);
+      if ("error" in details) return details;
       const all = { public: typeof input.publish === "boolean" ? input.publish : undefined,
         verified: input.publish === true ? true : undefined, // the website shows only checked listings: the admin telling us to publish is that check
         bedrooms: int(input.bedrooms), bathrooms: int(input.bathrooms), floor: int(input.floor),
         sizeSqm: typeof input.size_sqm === "number" && input.size_sqm > 0 && input.size_sqm < 10_000_000 ? input.size_sqm : undefined,
-        furnished: typeof input.furnished === "string" && input.furnished.trim() ? input.furnished.trim().slice(0, 40) : undefined, ...text };
+        furnished: typeof input.furnished === "string" && input.furnished.trim() ? input.furnished.trim().slice(0, 40) : undefined, ...text, ...details.set };
       const set = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined)) as Partial<typeof p>;
       if (!Object.keys(set).length && (input.add_ar || input.add_en)) return { ok: true, already_there: true, code, note: "That line is already in the description, so nothing changed now. Don't report it as a new change." };
-      if (!Object.keys(set).length) return { error: "say what to change: on the website or not, description, bedrooms, bathrooms, floor, size or furnishing" };
+      if (!Object.keys(set).length) return { error: `say what to change: ${Object.keys(LISTING_FIELDS).join(", ")}, publish, description, bedrooms, bathrooms, floor, size_sqm or furnished` };
+      if (Object.entries(set).every(([k, v]) => (p[k as keyof typeof p] ?? "") === (v ?? ""))) return { ok: true, already_there: true, code, note: "It is like that already, so nothing was changed." };
       if (set.public && !(p.purpose === "sale" ? p.salePrice : p.rentPrice ?? p.salePrice)) return { error: "it has no price yet: set the price first, then publish it" };
       await db.update(properties).set({ ...set, updatedAt: new Date() }).where(eq(properties.id, p.id));
       await matchSupply({ propertyIds: [p.id] });
       await refreshSite();
       const before = Object.fromEntries(Object.keys(set).map((k) => [k, p[k as keyof typeof p]]));
-      await auditChange("wa_admin_listing_edited", "property", p.id, p, set);
+      const named = async (id: unknown) => (id ? (await db.select().from(areas).where(eq(areas.id, Number(id))))[0]?.nameAr : null) ?? "none";
+      if ("areaId" in set) before.areaId = await named(p.areaId);
+      await auditChange("wa_admin_listing_edited", "property", p.id, p, set, null, { undo: { listing: p.id, was: Object.fromEntries(Object.keys(set).map((k) => [k, p[k as keyof typeof p]])), now: set } });
       const shown = (set.public ?? p.public) && (set.verified ?? p.verified);
-      return { ok: true, code, changed: Object.keys(set), was: before, ...(set.descriptionAr || set.descriptionEn ? { description_now: htmlToText(set.descriptionAr ?? set.descriptionEn ?? "").slice(0, 1500) } : {}), on_the_website: shown && p.status === "available", ...(shown ? { link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` } : { note: "customers do not see this listing" }) };
+      return { ok: true, code, changed: Object.keys(set), was: Object.fromEntries(Object.entries(before).filter(([k]) => !/^description/.test(k))), now: { ...Object.fromEntries(Object.entries(set).filter(([k]) => !/^description/.test(k))), ...("areaId" in set ? { areaId: await named(set.areaId) } : {}) }, ...(details.notes.length ? { tell_the_admin: details.notes } : {}), ...(set.descriptionAr || set.descriptionEn ? { description_now: htmlToText(set.descriptionAr ?? set.descriptionEn ?? "").slice(0, 1500) } : {}), on_the_website: shown && p.status === "available", ...(shown ? { link: `${siteUrl}/ar/properties/${encodeURIComponent(p.code)}` } : { note: "customers do not see this listing" }) };
     }
     const fits = await fitting(p.id);
     if (name === "matching_customers") {
@@ -681,14 +695,16 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     return { ok: true, code, sent_to: sent, of: fits.length, note: "customers who did not agree to property alerts are skipped by the system" };
   }
   if (name === "create_listing") {
-    const kind = String(input.kind ?? "").trim().slice(0, 40);
+    const kind = listingType(String(input.kind ?? "")) ?? String(input.kind ?? "").trim().slice(0, 40);
     const purpose = input.purpose === "sale" ? "sale" : "rent";
+    const names = await listingDetails({} as typeof properties.$inferSelect, { name_ar: input.name_ar, name_en: input.name_en }, ctx.said);
+    if ("error" in names) return names;
     const price = typeof input.price === "number" && input.price > 0 && input.price < 100_000_000 ? Math.round(input.price * 1000) / 1000 : null;
     if (!kind || !price) return { error: "kind and price are needed" };
     const areaRows = await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr }).from(areas);
     const areaId = input.area ? await areaForText(String(input.area), areaRows, guessArea) : null;
     const int = (v: unknown) => (Number.isInteger(v) && Number(v) >= 0 && Number(v) < 100 ? Number(v) : null);
-    const [created] = await db.insert(properties).values({ code: sql`'AQ-' || lpad(nextval('property_code_seq')::text, 5, '0')`, kind, purpose,
+    const [created] = await db.insert(properties).values({ code: sql`'AQ-' || lpad(nextval('property_code_seq')::text, 5, '0')`, kind, purpose, ...names.set,
       ...(purpose === "rent" ? { rentPrice: price } : { salePrice: price }), areaId, bedrooms: int(input.bedrooms), bathrooms: int(input.bathrooms),
       sizeSqm: typeof input.size_sqm === "number" && input.size_sqm > 0 ? input.size_sqm : null, furnished: input.furnished ? String(input.furnished).slice(0, 40) : null,
       descriptionAr: textToHtml(String(input.description_ar ?? "").slice(0, 4000)), descriptionEn: textToHtml(String(input.description_en ?? "").slice(0, 4000)),
@@ -701,33 +717,55 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
   if (name === "add_photos") {
     const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = upper(${String(input.code ?? "").trim()})`);
     if (!p) return { error: "no listing with this code; use our_listings to find it" };
-    const { photos, storage, had } = await attachPhotos(ctx, p.id);
+    const old = (await photosNow(p)).rows, { photos, storage, had } = await attachPhotos(ctx, p.id);
     if (!photos) return { error: storage ? "No new photos from this admin in the last hour, so nothing was added. Ask them to send the photos here first, then say which listing they are for." : "photo storage is not set up, so no photos were saved" };
-    await audit("wa_admin_photos_added", "property", p.id, { photos, before: { photos: had }, after: { photos: had + photos } });
+    await refreshSite();
+    await audit("wa_admin_photos_added", "property", p.id, { photos, before: { photos: had }, after: { photos: had + photos }, undo: { photos: p.id, cover: p.coverImage, rows: old, now: (await photosNow({ id: p.id, coverImage: p.coverImage ?? (await photosNow(p)).urls[0] ?? null })).urls } });
     return { ok: true, code: p.code, added: photos, photos_now: had + photos, on_website: p.public, link: `${siteUrl}/${ctx.lang ?? "ar"}/properties/${encodeURIComponent(p.code)}`,
-      note: "Say how many were added and how many it has now. Photos that arrive after this message are added when the admin asks again. One photo can be removed or made the cover with edit_photos." };
+      note: "Say how many were added and how many it has now. Photos that arrive after this message are added when the admin asks again. Photos can be moved, replaced, labelled or removed with edit_photos." };
   }
   if (name === "edit_photos") {
     const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = upper(${String(input.code ?? "").trim()})`);
     if (!p) return { error: "no listing with this code; use our_listings to find it" };
-    const rows = await db.select().from(images).where(and(eq(images.ownerType, "property"), eq(images.ownerId, p.id))).orderBy(asc(images.sort), asc(images.id));
-    // The order of the listing's page: the cover, then the rest.
-    const urls = [...new Set([p.coverImage, ...rows.map((r) => r.url)].filter((u): u is string => !!u))], link = `${siteUrl}/${ctx.lang ?? "ar"}/properties/${encodeURIComponent(p.code)}`;
-    if (!urls.length) return { error: `${p.code} has no photos, so nothing was changed.` };
-    if (!photoNamed(ctx.said ?? "") && urls.length > 1) return { error: `Nothing was changed: the admin did not say which photo. ${p.code} has ${urls.length}, numbered as on its page (1 is the cover): ${link} . Ask which number.` };
-    const n = Number(input.number), url = n === -1 ? urls.at(-1) : urls[n - 1];
-    if (!url) return { error: `Nothing was changed: ${p.code} has ${urls.length} photos, there is no number ${n}.` };
-    if (input.action === "cover") {
-      if (url === p.coverImage) return { already_there: true, note: "This is the cover already; nothing was changed." };
-      await db.update(properties).set({ coverImage: url }).where(eq(properties.id, p.id));
-      await audit("wa_admin_photo_cover", "property", p.id, { before: { coverImage: p.coverImage }, after: { coverImage: url } });
-      return { ok: true, code: p.code, cover_is_now: `the photo that was number ${n === -1 ? urls.length : n}`, link };
+    const { urls } = await photosNow(p), link = `${siteUrl}/${ctx.lang ?? "ar"}/properties/${encodeURIComponent(p.code)}`, action = String(input.action ?? "");
+    if (!urls.length) return { error: `${p.code} has no photos, so nothing was changed. New ones: the admin sends them here, then add_photos.` };
+    const everyOne = input.all === true && /(?<![\p{L}])(كل|جميع|كلها|كلهم)(?![\p{L}])|\b(all|every)\b/iu.test(ctx.said ?? "all"), many = Array.isArray(input.numbers) ? input.numbers.map(Number) : [];
+    if (!everyOne && !photoNamed(ctx.said ?? "") && urls.length > 1) return { error: `Nothing was changed: the admin did not say which photo. ${p.code} has ${urls.length}, numbered as on its page (1 is the cover): ${link} . Ask which number.` };
+    const at = (n: number) => (n === -1 ? urls.length : n), wanted = everyOne ? urls.map((_, i) => i + 1) : (many.length ? many : [Number(input.number ?? (urls.length === 1 ? 1 : NaN))]).map(at);
+    const wrong = wanted.find((n) => !urls[n - 1]);
+    if (wrong !== undefined) return { error: `Nothing was changed: ${p.code} has ${urls.length} photos, there is no number ${wrong}.` };
+    const n = wanted[0], url = urls[n - 1];
+    if (action === "cover" || action === "move") {
+      const to = action === "cover" ? 1 : at(Number(input.to));
+      if (!(to >= 1 && to <= urls.length)) return { error: `Nothing was changed: say its new place, from 1 (the cover) to ${urls.length}.` };
+      if (to === n) return { already_there: true, note: `This photo is ${to === 1 ? "the cover" : `number ${to}`} already; nothing was changed.` };
+      const next = urls.filter((u) => u !== url);
+      next.splice(to - 1, 0, url);
+      await savePhotos(p, next, action === "cover" ? "wa_admin_photo_cover" : "wa_admin_photos_edited", { before: { place: n }, after: { place: to } });
+      return { ok: true, code: p.code, ...(to === 1 ? { cover_is_now: `the photo that was number ${n}` } : { moved: `number ${n} is now number ${to}` }), link };
     }
-    // (The file itself stays in the storage, and its address in the log, so a photo removed by mistake can be put back.)
-    await db.delete(images).where(and(eq(images.ownerType, "property"), eq(images.ownerId, p.id), eq(images.url, url)));
-    if (url === p.coverImage) await db.update(properties).set({ coverImage: urls.find((u) => u !== url) ?? null }).where(eq(properties.id, p.id));
-    await audit("wa_admin_photo_removed", "property", p.id, { url, before: { photos: urls.length }, after: { photos: urls.length - 1 } });
-    return { ok: true, code: p.code, removed_number: n === -1 ? urls.length : n, photos_now: urls.length - 1, link, note: "Say which one was removed and how many are left; the others moved up by one." };
+    if (action === "label") {
+      const c: { ar?: string; en?: string } = {};
+      for (const l of ["ar", "en"] as const) if (typeof input[`label_${l}`] === "string" && String(input[`label_${l}`]).trim()) c[l] = String(input[`label_${l}`]).trim().replace(/^-$/, "").slice(0, 80);
+      if (!Object.keys(c).length) return { error: "Nothing was changed: ask what should be written on it." };
+      if (c.ar && notTheirs({ key: "label", type: "text", names: "" }, c.ar, ctx.said)) return { error: "Nothing was changed: use the admin's own words for the label (the English one may be a translation)." };
+      await savePhotos(p, urls, "wa_admin_photos_edited", { before: {}, after: { label: `${n}: ${c.ar ?? c.en ?? ""}` } }, { [url]: c });
+      return { ok: true, code: p.code, number: n, label_now: c.ar ?? c.en, link };
+    }
+    if (action === "replace") {
+      // The new photos come from this chat; they take the places of the old ones.
+      const got = await attachPhotos(ctx, p.id);
+      if (!got.photos) return { error: got.storage ? "Nothing was changed: no new photo from this admin in the last hour. Ask them to send it here, then say which one it takes the place of." : "photo storage is not set up, so nothing was changed" };
+      const [again] = await db.select().from(properties).where(eq(properties.id, p.id)), fresh = (await photosNow(again)).urls.filter((u) => !urls.includes(u));
+      const next = everyOne ? fresh : urls.flatMap((u, i) => (i === n - 1 ? fresh : wanted.includes(i + 1) ? [] : [u]));
+      await savePhotos(p, next, "wa_admin_photos_edited", { before: { photos: urls.length }, after: { photos: next.length } });
+      return { ok: true, code: p.code, replaced: everyOne ? "all photos" : `number ${wanted.join(", ")}`, new_photos: fresh.length, photos_now: next.length, link };
+    }
+    if (action !== "remove") return { error: "Nothing was changed: say remove, cover, move, replace or label." };
+    // (The files themselves stay in the storage, and their addresses in the log, so a photo removed by mistake can be put back.)
+    const left = urls.filter((_, i) => !wanted.includes(i + 1));
+    await savePhotos(p, left, "wa_admin_photo_removed", { before: { photos: urls.length }, after: { photos: left.length } });
+    return { ok: true, code: p.code, removed_number: wanted.join(", "), photos_now: left.length, link, note: "Say which one was removed and how many are left; the others moved up." };
   }
   if (name === "our_listings") {
     const rows = await db.select({ p: properties, a: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
@@ -736,14 +774,14 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const area = input.area ? String(input.area).toLowerCase() : "";
     const code = String(input.code ?? "").trim().toUpperCase();
     const list = rows.filter(({ p, a }) => (!code || p.code.toUpperCase() === code) && (input.purpose === "rent" ? p.purpose !== "sale" : input.purpose === "sale" ? p.purpose !== "rent" : true)
-      && (!kind || kindMatches(p.kind, kind)) && (!area || `${a?.nameEn ?? ""} ${a?.nameAr ?? ""}`.toLowerCase().includes(area)));
+      && (!kind || kindMatches(p.kind, kind)) && (!area || `${a?.nameEn ?? ""} ${a?.nameAr ?? ""} ${p.titleAr} ${p.titleEn} ${p.title}`.toLowerCase().includes(area)));
     const views = await db.select({ id: propertyViews.propertyId, all: sql<number>`sum(${propertyViews.count})::int`, month: sql<number>`coalesce(sum(${propertyViews.count}) filter (where ${propertyViews.day} >= ${muscatDay(new Date(Date.now() - 30 * 86_400_000))}), 0)::int` }).from(propertyViews).groupBy(propertyViews.propertyId);
     const seen = (id: number) => { const v = views.find((x) => x.id === id); return { website_views: v?.all ?? 0, views_last_30_days: v?.month ?? 0 }; };
     const pics = await db.select({ id: images.ownerId, n: sql<number>`count(*)::int` }).from(images).where(eq(images.ownerType, "property")).groupBy(images.ownerId);
     // (A few listings: with their own text, where the rent a villa for sale brings in, the plot or the year stand.)
-    const about = (p: typeof properties.$inferSelect) => (list.length <= 3 ? { about: htmlToText(p.descriptionAr || p.descriptionEn || "").slice(0, 1500) } : {});
+    const about = (p: typeof properties.$inferSelect) => (list.length <= 3 ? { about: htmlToText(p.descriptionAr || p.descriptionEn || "").slice(0, 1500), internal_title: p.title, bathrooms: p.bathrooms, floor: p.floor, furnished: p.furnished, videos: p.mediaLinks.split(/\s+/).filter(Boolean), exact_place_shown: p.showExactLocation, unit_number: p.unitNumber } : {});
     const sum = (k: "rentPrice" | "salePrice") => Math.round(list.reduce((t, { p }) => t + (Number(p[k]) || 0), 0) * 1000) / 1000;
-    return { count: list.length, ...(list.length > 1 ? { all_rents_together_a_month: sum("rentPrice"), all_sale_prices_together: sum("salePrice") } : {}), ...(list.length > 3 ? { note: "Details such as plot size, what the rent includes or the income of a rented villa are in a listing's own text: ask again with its code to read it." } : {}), listings: list.slice(0, 40).map(({ p, a }) => ({ ...about(p), photos: pics.find((x) => x.id === p.id)?.n ?? 0, ...seen(p.id), code: p.code, type: p.kind, area: (ctx.lang === "en" ? a?.nameEn ?? a?.nameAr : a?.nameAr ?? a?.nameEn) ?? "", purpose: p.purpose,
+    return { count: list.length, ...(list.length > 1 ? { all_rents_together_a_month: sum("rentPrice"), all_sale_prices_together: sum("salePrice") } : {}), ...(list.length > 3 ? { note: "Details such as plot size, what the rent includes or the income of a rented villa are in a listing's own text: ask again with its code to read it." } : {}), listings: list.slice(0, 40).map(({ p, a }) => ({ ...about(p), photos: pics.find((x) => x.id === p.id)?.n ?? 0, ...seen(p.id), code: p.code, ...(p.titleAr || p.titleEn ? { name: (ctx.lang === "en" ? p.titleEn || p.titleAr : p.titleAr || p.titleEn) } : {}), type: p.kind, area: (ctx.lang === "en" ? a?.nameEn ?? a?.nameAr : a?.nameAr ?? a?.nameEn) ?? "", purpose: p.purpose,
       rent: p.rentPrice ? Number(p.rentPrice) : null, sale: p.salePrice ? Number(p.salePrice) : null, bedrooms: p.bedrooms, sizeSqm: p.sizeSqm, status: p.status, public: p.public,
       link: `${siteUrl}/${ctx.lang ?? "ar"}/properties/${encodeURIComponent(p.code)}` })), ...(list.length > 40 ? { more: list.length - 40 } : {}) };
   }
@@ -886,7 +924,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     if (value === null || value === undefined) return { error: raw ? `Not changed: that is not a complete ${field}. Ask the admin to write it in full (a phone with its 8 digits, a link starting with https://).` : "Not changed: the WhatsApp number can't be taken off, the site's main button needs one. It can be changed to another number." };
     const rows = [{ key, value }], had = await settingsNow(rows);
     await db.insert(settings).values(rows).onConflictDoUpdate({ target: settings.key, set: { value: sql`excluded.value` } });
-    await auditChange("settings_saved", "settings", null, had.before, had.after);
+    await auditChange("wa_admin_contact_changed", "settings", null, had.before, had.after, null, { undo: { kind: "settings", id: "settings", was: { [key]: had.before[key] ?? null }, now: { [key]: value } } });
     await refreshSite();
     return { ok: true, field, now: value === "-" ? "not shown on the website" : value, was: had.before[key] || "not set" };
   }
@@ -928,11 +966,14 @@ export function plainWords(reply: string): string {
 /** What the admin's own message must say before each write tool may run (Arabic/Gulf and English). */
 /** One order for every listing ("زيد سعر كل العقارات 5%"): each of them is changed, not only the first three. */
 const EVERY_LISTING = /(?<![\p{L}])(كل|جميع|كافة)\s+(ال)?(عقار|[اأإ]علان|عروض|قوائم|[اأ]سعار|[اإ]يجار|شقق|فلل|محلات)|\b(all|every|each)\s+(of\s+)?(the\s+|our\s+|my\s+)?(listing|propert|price|rent|flat|apartment|villa|shop)|\bevery ?thing\b/iu;
+/** The words of an order to change something, whatever it is about. */
+const ANY_CHANGE = /(غي[ّ]?ر|عد[ّ]?ل|حد[ّ]?ث|خل|حط|اكتب|ضيف|أضف|اضف|شيل|احذف|حذف|امسح|انشر|نشر|اعرض|أظهر|اظهر|اخف|أخف|نز[ّ]?ل|ارفع|زيد|نق[ّ]?ص|صار|سم[ّ]?[يه]|بد[ّ]?ل|سج[ّ]?ل|سو[ّ]?|فع[ّ]?ل|شغ[ّ]?ل|وق[ّ]?ف|اقفل|افتح|انقل|نقل|رج[ّ]?ع|صح[ّ]?ح|صل[ّ]?ح|جديد|\b(change|edit|update|set|make|add|remove|delete|write|publish|show|hide|unpublish|rename|replace|turn|enable|disable|switch|move|fix|correct|new|create|put|mark|close|open)\b)/iu;
 const WRITE_INTENT: Record<string, RegExp> = {
   set_listing_price: /(سعر|ايجار|إيجار|بيع|ريال|خصم|نزل|ارفع|price|rent|\d)/i,
   set_listing_status: /(محجوز|حجز|عربون|reserv|مؤجر|مأجر|تأجر|انأجر|استأجر|انباع|مباع|بيع|تباع|متاح|متوفر|رجع|اخف|أخف|وقف الإعلان|نشر|انشر|rented|sold|available|publish|hide|status)/i,
   set_listing_location: /(موقع|لوكيش|خريط|خارط|مكان|رابط|عنوان|location|\bmap\b|\bpin\b|place|address|link|goo\.gl|google\.[a-z.]+\/maps)/i,
-  edit_listing: /(غي[ّ]?ر|عد[ّ]?ل|حد[ّ]?ث|خل|حط|اكتب|ضيف|أضف|اضف|شيل|احذف|انشر|نشر|اعرض|أظهر|اظهر|اخف|أخف|نز[ّ]?ل|صار|\b(change|edit|update|set|make|add|remove|write|publish|show|hide|unpublish)\b)/i,
+  change_record: ANY_CHANGE, add_record: ANY_CHANGE, remove_record: /(احذف|حذف|شيل|[اأ]زل|امسح|الغ|ألغ|remove|delete)/i,
+  edit_listing: /(غي[ّ]?ر|سم[ّ]?[يه]|اسم|نوع|بد[ّ]?ل|انقل|نقل|rename|name|type|عد[ّ]?ل|حد[ّ]?ث|خل|حط|اكتب|ضيف|أضف|اضف|شيل|احذف|انشر|نشر|اعرض|أظهر|اظهر|اخف|أخف|نز[ّ]?ل|صار|\b(change|edit|update|set|make|add|remove|write|publish|show|hide|unpublish)\b)/i,
   message_customer: /(قول|(?<![\p{L}])قل|خب[ّ]?ر|بل[ّ]?غ|[اأ]رسل|رس[ّ]?ل|[اأ]بعث|طر[ّ]?ش|(?<![\p{L}])رد|رسال[ةه]|[اأ]كتب|كل[ّ]?م|\b(tell|send|message|write|reply|inform|let|text|answer|say)\b)/iu,
   add_photos: /(صور|تصوير|photo|pic|image)/i,
   edit_photos: /(صور|غلاف|photo|pic|image|cover)/i,
@@ -959,7 +1000,7 @@ const WRITE_INTENT: Record<string, RegExp> = {
 const PLACE_TALK = /(\bAQ-\d|شق[ةه]|فيل[اه]|فل[ةه]|غرف[ةه]|محل|عقار|[أا]رض|مكتب|بيت|\b(flat|apartment|villa|room|shop|house|office|land|listing|property)\b)/iu;
 const CALENDAR_TALK = /(معاين|زيار|حجز|حجوز|موعد|مواعيد|[إا]جاز[ةه]|عطل[ةه]|مشغول|مسافر|(السبت|الأحد|الاحد|الاثنين|الإثنين|الثلاثاء|الأربعاء|الاربعاء|الخميس|الجمعة|الجمعه)|\b(viewings?|visits?|bookings?|appointments?|slots?|calendar|holiday|busy|away|(sun|mon|tues|wednes|thurs|fri|satur)day)\b)/iu;
 const WRITE_ABOUT: Record<string, RegExp> = {
-  set_listing_status: PLACE_TALK, close_times: CALENDAR_TALK, reopen_times: CALENDAR_TALK, set_viewing_hours: CALENDAR_TALK, move_viewing: CALENDAR_TALK,
+  set_listing_status: PLACE_TALK, edit_listing: PLACE_TALK, close_times: CALENDAR_TALK, reopen_times: CALENDAR_TALK, set_viewing_hours: CALENDAR_TALK, move_viewing: CALENDAR_TALK,
   remove_instruction: /(قاعد[ةه]|قواعد|تعليم|ممنوع|\brules?\b|\binstructions?\b)/iu,
 };
 /** "No, leave it" takes an order back; "no viewings on Friday" / "لا معاينات الخميس" gives one. */
@@ -988,7 +1029,7 @@ export const CLOCK_RULE = (t: string) => /((لا|ما)\s*[تي]رد|وقف (ال
   && /(الساع[ةه]\s*\d|(بعد|قبل|من)\s*(ال)?(ساع[ةه]\s*)?[\d٠-٩]{1,2}(?!\s*(ر|عق|سؤ|رس))|بالليل|الليل|منتصف الليل|\b(after|before|from)\s+\d{1,2}\b|\d\s*(am|pm)\b|at night|midnight)/iu.test(t);
 export const writeAsked = (tool: string, request: string) => !WRITE_INTENT[tool] || (tool === "add_instruction" && (teaches(request) || dislikes(request) || wantsLook(request))) || WRITE_INTENT[tool].test(request)
   || (!ASKS.test(request) && !REFUSES.test(request) && !!WRITE_ABOUT[tool]?.test(request));
-export const WRITES = ["message_customer", "pause_customer", "book_viewing", "add_photos", "edit_photos", "set_website_contact", "set_listing_price", "set_listing_status", "set_listing_location", "edit_listing", "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
+export const WRITES = ["message_customer", "pause_customer", "book_viewing", "add_photos", "edit_photos", "set_website_contact", "set_listing_price", "set_listing_status", "set_listing_location", "edit_listing", ...RECORD_WRITES, "close_times", "reopen_times", "set_agent", "set_viewing_hours", "add_instruction", "remove_instruction", "move_viewing", "cancel_viewing", "create_listing", "send_listing", "answer_question", "save_answer", "forget_answer", ...PLAN_WRITES];
 const ASKS = /([؟?]|^\s*[اأ]ي\s+(ال)?(عقار|[اأإ]علان|شق|فيل|محل|غرف|واحد|وحد|باق|عميل|زبون|يوم)|(?<![\p{L}])[وف]?(كم|بكم|ايش|شو|ويش|هل|متى|وين|ليش|منو)(?![\p{L}])|\b(what|how|which|when|why|who|where)\b)/iu;
 const NO = /^\s*(لا|لأ|خلاص|مو الحين|no|nope|never mind|leave it)(?![\p{L}])/iu;
 const NEW_ASK = /^\s*(ابا|أبا|ابي|أبي|ابغى|أبغى|اريد|أريد|اعرض|وريني|ارسل|أرسل|عطني|أعطني|اعطني|i want|i need|show|send|give|list)(?![\p{L}])/iu;
@@ -1056,6 +1097,7 @@ export function doneText(calls: { name: string; input: Record<string, unknown> }
     if (name === "set_listing_price") return price != null ? (ar ? `سعر ${code} صار ${price} ريال` : `${code} is now ${price} OMR`) : ar ? `تغير سعر ${code}` : `the price of ${code} changed`;
     if (name === "set_listing_status") { const w = STATUS_WORD[String(i.status ?? "")]; return ar ? `${code} صار ${w?.[0] ?? i.status}` : `${code} is now ${w?.[1] ?? i.status}`; }
     if (name === "edit_listing") return ar ? `تعدل إعلان ${code}` : `the listing ${code} was edited`;
+    if (RECORD_WRITES.includes(name)) return name === "add_record" ? (ar ? "انضاف" : "it was added") : name === "remove_record" ? (ar ? "انحذف" : "it was deleted") : ar ? "تغير" : "it was changed";
     if (name === "message_customer") return ar ? "انرسلت الرسالة للعميل" : "the message went to the customer";
     if (name === "pause_customer") return ar ? "تغير رد الوكيل في محادثة العميل" : "the agent was changed in that customer's chat";
     if (name === "set_listing_location") return ar ? `تغير موقع ${code} على الخريطة` : `${code} was moved on the map`;
@@ -1097,7 +1139,8 @@ export async function adminAssistant(contactId: number, text: string, deps: { ch
   const lang = adminLang(text, history), request = wholeRequest(text, history);
   const say = (ar: string, en: string) => (lang === "ar" ? ar : en);
   const messages: ChatMessage[] = [{ role: "system", content: `You are AQAR's control assistant on the admin's own WhatsApp. The admin manages the company's customer WhatsApp agent and its viewing calendar through you, in plain words (Arabic or English, voice notes arrive as 🎤 text).
-What you can do, with your tools: mark listings rented/sold/available, change prices, change what a listing shows (description, rooms, size, furnishing), put it at the right place on the map (set_listing_location, from the Google Maps link or pin they send) and put it on or off the website, add the photos they send here to an existing listing (add_photos), take one photo off a listing or make it the cover (edit_photos), create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; send one customer a message the admin dictates (message_customer); add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, book (for a customer), move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
+What you can do, with your tools: mark listings rented/sold/available, change prices, change anything a listing shows (its name, type, area, rooms, size, furnishing, description, videos: edit_listing), put it at the right place on the map (set_listing_location, from the Google Maps link or pin they send) and put it on or off the website, add the photos they send here to an existing listing (add_photos), remove, move, replace or label its photos and choose the cover (edit_photos), create draft listings from the admin's photos and description, find and (after the admin says yes) send a listing to matching customers, give numbers (requests, viewings, chats) and market prices; send one customer a message the admin dictates (message_customer); add or remove small rules for the customer agent and its never-say list (show, add, remove lines; the agent's main instructions and fixed safety rules stay locked); list, book (for a customer), move and cancel viewings; close or reopen times for booking; change normal viewing hours; switch the agent on or off; send the admin's answer to a customer's waiting question; see and change everything about the marketing packages owners buy (names, what each includes, platforms, prices, internal costs), undo it, and follow the package orders.
+- The admin may change anything. What is not a listing, a package, a viewing or a rule for the agent (areas, projects, website pages, services, customers and their requests, reviews, vacancies, automatic messages, expenses, company and invoice details, booking and report settings, any heading or sentence on the website) is changed with find_record, then change_record, add_record or remove_record. Never say something can't be changed before those tools refused it. Changed only in the CRM, for safety: staff accounts and their passwords, admin numbers, connections and keys, bank details, salaries, ID papers, bills already sent and payments received; a listing's code never changes, because its links depend on it.
 - Do what the admin asks with the tools, then confirm in one or two short lines what changed (in the admin's language), with line numbers or ids so they can undo it ("شيل القاعدة رقم 4").
 - Arabic replies in Omani (Muscat) style, short and friendly like a colleague ("تم، غيرت السعر", "ما عندك مواعيد باكر"), not formal Arabic. Speak to the admin in the masculine ("تبا", "قول لي", never "تبين", "قولي"). Never name tools, settings or fields (remove_instruction, kind avoid, waBotAvoid…): say it in plain words.
 - "Don't say / don't mention X" → add_instruction kind avoid. "Talk like / always / tell customers" → kind instruction. One rule per line: a clear short sentence keeping the admin's exact meaning and words (quote the word or phrase they named); never add anything they did not say, never merge or rewrite other lines. Then tell the admin the exact line you saved (saved_exactly) and its number.
@@ -1114,8 +1157,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
 - What they ask for is already so ("الشقة رجعت فاضية" and it already shows as available): say that in one line, name the listing, change nothing. When only one of our listings is of the kind they name, it is that one: never ask which.
 - Before you say a policy, answer or refund rule is not written or not kept, look in saved_answers.
 - Several people can be admin, each from their own number. Admin numbers are added or removed only in the CRM by a signed-in manager: WhatsApp page, Agent settings, Admin WhatsApp numbers. If asked to add or remove one here, say that.
-- The agent answers every customer in the customer's own language: a fixed rule with no switch for it here or in the CRM. The company name on the website is part of its design: say first that it can't be changed from here or the CRM; only the name on invoices can be, in the CRM, Settings. Never send the admin to a page or a setting you were not told about here.
-- The daily report: ${s.reportTime ? `sent by itself every day at ${s.reportTime} Muscat time to every admin number` : "switched off now"}. WhatsApp delivers it only to an admin who wrote to this number in the last 24 hours, so one that did not come usually means that: any message here ("هلا") each day keeps it coming. Its hour is changed in the CRM: WhatsApp page, Agent settings, Daily report time. If one did not come, say this, then offer the numbers now.
+- The agent answers every customer in the customer's own language: a fixed rule with no switch for it here or in the CRM. The logo on the website is part of its design; the company name on invoices and messages is in settings (change_record). Never send the admin to a page or a setting you were not told about here.
+- The daily report: ${s.reportTime ? `sent by itself every day at ${s.reportTime} Muscat time to every admin number` : "switched off now"}. WhatsApp delivers it only to an admin who wrote to this number in the last 24 hours, so one that did not come usually means that: any message here ("هلا") each day keeps it coming. Its hour is a setting (change_record, settings, waReportTime). If one did not come, say this, then offer the numbers now.
 - The agent's fixed safety rules (no invented listings or prices, privacy, language) cannot be changed from here; say so if asked.
 - If a tool doesn't give exactly what was asked (e.g. how many customers asked about one listing), say first that you don't have that figure, then give what you do have, labelled as what it is.
 - Sending a listing to customers: if the admin names it by type or area, find its code yourself with our_listings (never ask the admin for the code), then call matching_customers straight away in the same turn (never ask whether to look for them), show the names, and only call send_listing with admin_confirmed true after the admin answers yes. Never send without that yes. The listing code is in your earlier messages: a "yes" refers to it (call matching_customers again if needed). If nobody fits, say plainly that no waiting customer matches, so nothing is sent.
@@ -1238,7 +1281,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       if (!done.length && !looked && !SMALL_TALK.test(text)) {
         looked = mustUse = true;
         messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: `(system) That reply was not sent: you used no tool, so nothing in it is from the system and nothing was done. ${orderGiven(request)
-          ? `The admin gave an order: "${request}". Do it now with the right tool. If they named a listing by its type or area ("the shop", "شقة الموالح"), find it with our_listings first and then make the change; never ask for its code when only one fits.`
+          ? `The admin gave an order: "${request}". Do it now with the right tool. If they named a listing by its type or area ("the shop", "شقة الموالح"), find it with our_listings first and then make the change; never ask for its code when only one fits. Anything that is not a listing, a package, a viewing or a rule: find_record, then change_record, add_record or remove_record. Never say it can't be done from here before those tools refused it.`
           : toldUs ? "The admin states something. If it answers a waiting customer question, answer_question; if it is a fact or policy for customers, save_answer; if it is news about a listing, a viewing or the agent, make that change; otherwise ask in one line what to do with it."
           : "Read the answer with the right tool now (numbers for counts and how business is going, our_listings for listings, list_viewings for viewings, customer_requests for who is looking for what, recent_changes for what was changed, show_instructions for the rules, show_plans for packages), then answer from its result only."}` });
         continue;
@@ -1284,9 +1327,11 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       // Any other order ("غير وصف AQ-1001…", "غير نسبة الإدارة…") that ended without its tool, a question back or a refusal.
       // ("Give me the listing's code" is no fair question: the system can find it.)
       const asksCode = /(كود|رمز|\bcode\b)/i.test(reply) && !/AQ-\d/i.test(reply);
-      if (!answered && orderGiven(request) && !done.some((n) => WRITES.includes(n)) && !told && (asksCode || !/[؟?]/.test(reply))) {
+      // "ما أقدر من هنا", "only in the CRM": nearly everything can be changed from here, so that is never said before looking.
+      const givesUp = !done.some((n) => ["find_record", ...RECORD_WRITES].includes(n)) && /(?<![\p{L}])(ما\s+[أا]?قدر|ما\s+نقدر|ما\s+ينفع|ما\s+يمكن|لا\s+يمكن|ما\s+عندي\s+(صلاحي|[أا]دا|طريق)|من\s+لوح[ةه]\s+التحكم|من\s+الموقع\s+نفسه)|\b(can'?t|cannot|unable|not possible|only (in|from|on) the (crm|website|admin))\b/iu.test(reply);
+      if (!answered && orderGiven(request) && !done.some((n) => WRITES.includes(n)) && !told && (asksCode || givesUp || !/[؟?]/.test(reply))) {
         told = mustUse = true;
-        messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: `(system) That reply was not sent: the admin gave an order and nothing has been changed yet. The order: "${request}". Call the tool that does it now (find a listing's code with our_listings first if needed), using only the admin's words and numbers. If it cannot be done from this chat, say so plainly in one line.` });
+        messages.push({ role: "assistant", content: reply || "-" }, { role: "user", content: `(system) That reply was not sent: the admin gave an order and nothing has been changed yet. The order: "${request}". Call the tool that does it now (find a listing's code with our_listings first if needed), using only the admin's words and numbers. A listing: edit_listing, edit_photos, set_listing_price, set_listing_status, set_listing_location. Anything else (areas, projects, pages, services, customers, requests, messages, settings, a heading or sentence on the website): find_record, then change_record, add_record or remove_record. Only if these tools themselves refuse it, say so plainly in one line with the reason they gave.` });
         continue;
       }
       // Two orders in one message and only one done: the rest is asked for once, so nothing the admin wrote is dropped quietly.
@@ -1467,7 +1512,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
       const unasked = planWrite ? !planWriteAsked(call.function.name, request, lastBotText) : !writeAsked(call.function.name, request) && !(call.function.name === "send_listing" && YES.test(text))
         && !(taken && WRITE_INTENT[call.function.name]?.test(taken))
         && !(call.function.name === "add_instruction" && !calls_made.some((c) => WRITES.includes(c.name)) && ownWords(String(input.text ?? ""), text));
-      const tooMany = planWrite ? calls_made.filter((c) => PLAN_WRITES.includes(c.name)).length >= 12 : !!asked && !unasked && calls_made.filter((c) => WRITE_INTENT[c.name]).length >= (EVERY_LISTING.test(request) && /^set_listing_(price|status)$/.test(call.function.name) ? 40 : 3);
+      const tooMany = planWrite ? calls_made.filter((c) => PLAN_WRITES.includes(c.name)).length >= 12 : !!asked && !unasked && calls_made.filter((c) => WRITE_INTENT[c.name]).length >= (EVERY_LISTING.test(request) && /^(set_listing_(price|status)|edit_listing)$/.test(call.function.name) ? 40 : RECORD_WRITES.includes(call.function.name) || call.function.name === "edit_photos" ? 12 : 3);
       // "Change the Basic package price": never a listing's price; and package numbers are the admin's own, never worked out by the model.
       const wrongKind = call.function.name === "set_listing_price" && PLAN_TALK.test(request) && !/AQ-\d/i.test(request);
       const notSaid = planWrite || call.function.name === "edit_listing" ? numbersNotSaid(input, [text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? ""))].join(" ")) : [];
@@ -1483,6 +1528,8 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
           if (n > 0 && n <= 90 && Math.abs(Math.abs(v - old) - old * n / 100) < 0.0005) { input = { code: input.code, change_pct: v > old ? n : -n }; break; }
         }
       }
+      // A text we showed them and they said yes to is theirs too.
+      const agreed = YES.test(text) && !NO.test(text) ? `${said}\n${lastBotText}` : said;
       // A listing's new price is the admin's own number (or worked out by the system from it), never the model's.
       const mine = saidNumbers([text, ...history.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).slice(-3)].join(" ")
         .replace(/(?<![A-Za-z\d])[A-Za-z][A-Za-z\d]*-[A-Za-z]*\d+/g, " ")); // (the digits of a listing's code are not a price)
@@ -1526,7 +1573,7 @@ What you can do, with your tools: mark listings rented/sold/available, change pr
         ? { error: `Not sent: that question is not waiting any more, and the admin did not say which one they mean. Ask them in one line${open.length ? `, and show the waiting ones: ${open.map((q) => `#${q.id}: ${q.question.slice(0, 120)}`).join(" | ")}` : ""}.` }
         : call.function.name === "answer_question" && fromAdmin < 0.3
         ? { error: "Not sent: the admin did not write this answer. Never answer a customer by yourself; only pass on the admin's own words when the admin is answering that question." }
-        : await (deps.tool ? deps.tool(call.function.name, input, said, lang) : runAdminTool(call.function.name, input, { contactId, lang, download: deps.download, batch, said })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
+        : await (deps.tool ? deps.tool(call.function.name, input, call.function.name === "set_listing_location" ? said : agreed, lang) : runAdminTool(call.function.name, input, { contactId, lang, download: deps.download, batch, said: call.function.name === "set_listing_location" ? said : agreed })).catch((error) => ({ error: (error as Error).message.slice(0, 120) }));
       done.push(call.function.name);
       if (call.function.name === "list_viewings") viewingsSeen = ((out as { viewings?: { id: number; time: string; customer: string; property: string }[] })?.viewings ?? []).slice(0, 8).map((v) => `#${v.id} ${v.time} ${v.customer} ${v.property}`).join("; ");
       if (/^(move|cancel)_viewing$/.test(call.function.name)) viewingsSeen = "";

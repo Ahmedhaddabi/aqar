@@ -31,7 +31,7 @@ export const PLAN_TOOLS = [
   { name: "set_plan_costs", description: "Internal numbers behind the calculated prices: USD rate, percent added to USD costs, our management percent, and the card payment fee (percent, fixed OMR, VAT percent on that fee).",
     parameters: obj({ usd_rate: { type: "number" }, usd_markup_pct: { type: "number" }, management_pct: { type: "number" },
       card_fee_pct: { type: "number" }, card_fee_fixed: { type: "number" }, card_fee_vat_pct: { type: "number" } }) },
-  { name: "undo_plan_change", description: "Undo this admin's last change: to the packages (everything from that one message), or to a listing's price, status, rooms, size, furnishing or being on the website. Never put an old value back by hand.", parameters: obj({}) },
+  { name: "undo_plan_change", description: "Undo this admin's last change: to the packages (everything from that one message), or to a listing (price, status, name, type, description, photos, place…), a project, page, customer, setting or text of the website. Never put an old value back by hand.", parameters: obj({}) },
   { name: "plan_orders", description: "Owners' package orders: open ones, one stage, or one order by its number (AQ-O-0001).",
     parameters: obj({ number: { type: "string" }, stage: { type: "string", enum: Object.keys(STAGE_NAMES) } }) },
   { name: "update_plan_order", description: "Set the agreed price of one new order, or move an order to its next stage (review, matching, production, live, paused, done, cancelled). When the property was sold or rented give outcome: it closes the order, takes the listing off, cancels its viewings and lists the ads to stop.",
@@ -137,7 +137,7 @@ export async function lastOther() {
   if (change && change.at >= row.at) return null;
   const id = Number(row.entityId);
   const [p] = row.entity === "property" && id ? await db.select({ code: properties.code }).from(properties).where(inArray(properties.id, [id])) : [];
-  return { id, action: row.action, what: row.action.replace(/^wa_admin_/, "").replace(/_/g, " "), listing: p?.code, asked_with: row.said, was: row.data.before ?? null, became: row.data.after ?? null, text: row.data.text ?? null };
+  return { id, action: row.action, what: row.action.replace(/^wa_admin_/, "").replace(/_/g, " "), listing: p?.code, asked_with: row.said, was: row.data.before ?? null, became: row.data.after ?? null, text: row.data.text ?? null, undo: row.data.undo ?? null };
 }
 
 const out = (r: ChangeResult) => (r.ok ? { ok: true, changed: r.summary } : { error: `Nothing was changed: ${r.error}` });

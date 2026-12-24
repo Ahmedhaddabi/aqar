@@ -3,9 +3,8 @@ import type { Metadata } from "next";
 import { ApplyForm } from "@/components/forms/ApplyForm";
 import { JsonLd } from "@/components/JsonLd";
 import { home, PageHead } from "@/components/PageHead";
-import { getDictionary } from "@/i18n/dictionaries";
 import { companyName, siteUrl } from "@/lib/config";
-import { getContact, getJobs } from "@/lib/content";
+import { getContact, getJobs, siteDictionary } from "@/lib/content";
 import { captchaRequired } from "@/lib/intake";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
@@ -14,13 +13,13 @@ const PATH = "/careers";
 
 export async function generateMetadata({ params }: LangParams): Promise<Metadata> {
   const lang = await langOf(params);
-  const t = getDictionary(lang).pages.careers;
+  const t = (await siteDictionary(lang)).pages.careers;
   return pageMetadata(lang, PATH, t.title, t.description);
 }
 
 export default async function CareersPage({ params }: LangParams) {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const t = dict.pages.careers;
   const [jobs, contact] = await Promise.all([getJobs(lang), getContact()]);
   // JobPosting only for real open vacancies with a closing date (§10.1, §15.3).

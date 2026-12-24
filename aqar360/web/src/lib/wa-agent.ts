@@ -8,7 +8,6 @@
 // A question it cannot answer goes to the admin (ask_team): in the admin page and on the admin's own WhatsApp. The admin's
 // answer is rewritten in the customer's language and sent to them, and kept for that property so the next customer who asks
 // gets it at once (lib/wa-agent-memory.ts). The admin may then say 2 (true for all properties) or 3 (do not keep it).
-import { getDictionary } from "@/i18n/dictionaries";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
@@ -20,6 +19,7 @@ import {
 import { asActor } from "./actor";
 import { audit } from "./auth";
 import { siteUrl } from "./config";
+import { dictionaryNow } from "./site-texts";
 import { fullAnswer, findAnswer, forCode, keepAnswer, type Learned, learnFrom, savedAnswers, waitingLike, type SavedAnswer } from "./wa-agent-memory";
 import { brochureReply, dailyReport, readBrochure, reportDue, saveProjects } from "./radar";
 import { integrationConfig, openRouterAudioModels } from "./integrations";
@@ -155,7 +155,8 @@ async function photosOf(p: typeof properties.$inferSelect) {
 
 function summary(p: typeof properties.$inferSelect, a: typeof areas.$inferSelect | null, lang: "ar" | "en", purpose: "buy" | "rent") {
   const price = priceOf(p, purpose);
-  return { code: p.code, type: p.kind, purpose: purpose === "rent" ? "rent (OMR per month)" : "sale (OMR)", priceOMR: price,
+  const name = (lang === "ar" ? p.titleAr || p.titleEn : p.titleEn || p.titleAr) || null;
+  return { code: p.code, ...(name ? { name } : {}), type: p.kind, purpose: purpose === "rent" ? "rent (OMR per month)" : "sale (OMR)", priceOMR: price,
     bedrooms: p.bedrooms, bathrooms: p.bathrooms, sizeSqm: p.sizeSqm, furnished: p.furnished,
     pricePerSqm: price && p.sizeSqm ? ppsmRound(price / p.sizeSqm) : null, area: a ? (lang === "ar" ? a.nameAr : a.nameEn) : null, areaId: p.areaId,
     link: link(p.code, lang) };
@@ -197,7 +198,7 @@ export async function catalogFor(lang: "ar" | "en", cap = 30, saved: SavedAnswer
       ...(forCode(saved, p.code).length ? { teamAnswers: forCode(saved, p.code).slice(0, 20).map((k) => ({ question: k.question, answer: k.answer })) } : {}) };
   });
   // Each listing's whole text in both languages, for the checks: what it says itself is never "made up".
-  const texts: Record<string, string> = Object.fromEntries(rows.slice(0, cap).map(({ p }) => [p.code, [htmlToText(p.descriptionAr ?? ""), htmlToText(p.descriptionEn ?? ""),
+  const texts: Record<string, string> = Object.fromEntries(rows.slice(0, cap).map(({ p }) => [p.code, [...[p.titleAr, p.titleEn].filter(Boolean), htmlToText(p.descriptionAr ?? ""), htmlToText(p.descriptionEn ?? ""),
     ...forCode(saved, p.code).map((k) => `${k.question} ${k.answer}`)].join("\n")]));
   return { list, texts, more: rows.length > cap };
 }
@@ -2507,7 +2508,7 @@ If the message asks several things, answer each one briefly.`;
     .filter((n) => n.length && !n.some((x) => COMMON_WORD_PLACES.has(x)));
   const onlyOnes = [...new Set(catalog.list.map((l) => String(l.type ?? "").toLowerCase()))].filter((t) => t && !catalog.more && catalog.list.filter((l) => String(l.type ?? "").toLowerCase() === t).length === 1)
     .map((t) => `${t} (${KIND_AR[t] ?? t}) = ${catalog.list.find((l) => String(l.type ?? "").toLowerCase() === t)!.code}`).join(", ");
-  const places = placeNames.flat(), siteFaq = getDictionary(lang).site.faq;
+  const places = placeNames.flat(), siteWords = await dictionaryNow(lang), siteFaq = siteWords.site.faq;
   // Who the customer said they are (a man, a single man, a family): listings that exclude them are known up front.
   {
     const who = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" ");
@@ -2539,10 +2540,10 @@ Location: say only the area shown. Describe streets, landmarks, shops or distanc
 
 WHAT OUR WEBSITE ANSWERS (the same for you, in your own words, when they ask):
 ${[...siteFaq.find.slice(0, 2), ...siteFaq.projects].map((f) => `- ${f.q} ${f.a}`).join("\n")}
-- ${lang === "ar" ? "خطوات الشراء (كما في صفحة العقار المعروض للبيع):" : "Steps to buy (as on the page of a property for sale):"} ${getDictionary(lang).site.prop2.buyTerms.join("، ")}${plans.length ? `
+- ${lang === "ar" ? "خطوات الشراء (كما في صفحة العقار المعروض للبيع):" : "Steps to buy (as on the page of a property for sale):"} ${siteWords.site.prop2.buyTerms.join("، ")}${plans.length ? `
 
 MARKETING PACKAGES for owners who want AQAR to market their property (mention only if they ask; use only this; never discuss our costs or how a price is made up):
-${plansText(plans, lang, siteUrl)}` : ""}`;
+${plansText(plans, lang, siteUrl, siteWords)}` : ""}`;
   // Our own earlier replies are no proof of anything: only what today's data still backs, or what a person of the team wrote
   // or confirmed, stays in the chat the model reads and in what the checks below accept. (A villa invented once used to
   // "prove" itself in every later reply.)
@@ -2602,7 +2603,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       ...[...new Set(real)].flatMap((c) => ["ar", "en"].map((l) => `${siteUrl}/${l}/properties/${c}`))].join("\n");
     const portal = `${siteUrl}/portal/`;
     const cleaned = cleanHistory(rows, (t) => madeUpFact(t.split(/(?=https?:)/).map((x) => (x.startsWith(portal) ? x.replace(/^\S+/, "") : x)).join(""),
-      { tools: backing, said: "", customer: customerWords, rules: `${sys.replace(MANNER_RULES, "")} ${plansText(plans, lang, siteUrl)}`, places, placeNames, listings: catalog.more ? undefined : factListings }),
+      { tools: backing, said: "", customer: customerWords, rules: `${sys.replace(MANNER_RULES, "")} ${plansText(plans, lang, siteUrl, siteWords)}`, places, placeNames, listings: catalog.more ? undefined : factListings }),
       (body) => confirmed.includes(body.trim()));
     history = cleaned.rows;
     leftOut = [...new Set(cleaned.dropped.flatMap((d) => d.codes))].filter((c) => !catalog.list.some((l) => String(l.code).toUpperCase() === c)).slice(0, 10);

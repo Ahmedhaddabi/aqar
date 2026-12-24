@@ -12,6 +12,7 @@ import { planLink } from "./doc-link";
 import { MARKET_PLATFORMS } from "./market-options";
 import { confirmAvailable, STAGE_NAMES } from "./plan-orders";
 import { approvedTerms, PLANS_PATH, plansText, publicPlans, type PublicPlan } from "./plans";
+import { dictionaryNow } from "./site-texts";
 import { NEW_CHAT, spokenRule } from "./wa-agent-truth";
 
 type Lang = "ar" | "en";
@@ -302,7 +303,7 @@ export async function planAnswer(input: { ask: string; turns: Turn[]; lang: Lang
   const clauses = (body: string) => body.split(/\n{2,}/).filter((x) => { const k = x.replace(/^\s*\d+\.\s*/, "").trim(); if (!k || read.has(k)) return false; read.add(k); return true; }).join("\n\n");
   const agreement = (fits.length ? fits : terms).map((t) => `${t.title} (${t.purpose === "sale" ? "owners selling" : "owners renting out"}): ${form}/agreement/${t.purpose}${wholeText ? `\n${clauses(t.body.slice(0, 24_000))}` : ""}`).join("\n\n");
   const own = orders.map((o) => `${o.number}: package ${plans.find((p) => p.key === o.planKey)?.name ?? o.planKey}, ${o.purpose}, ${o.days} days, stage "${STAGE_NAMES[o.stage][lang]}"${o.total != null ? `, agreed total ${o.total} OMR` : ", price not set yet"}, their order page: ${o.link}`).join("\n");
-  const data = `MARKETING PACKAGES FOR PROPERTY OWNERS (all that customers may know):\n${plansText(plans, lang, siteUrl) || "(no package is open right now)"}
+  const data = `MARKETING PACKAGES FOR PROPERTY OWNERS (all that customers may know):\n${plansText(plans, lang, siteUrl, await dictionaryNow(lang)) || "(no package is open right now)"}
 ${planDiff(ask, plans, lang)}${agreement ? `\nAGREEMENT IN FORCE:\n${agreement}\n` : ""}${own ? `\nTHIS CUSTOMER'S OWN ORDERS:\n${own}\n` : ""}`;
   const rules = `You are the WhatsApp assistant of AQAR, a real estate marketing company in Oman. The customer is asking about AQAR's marketing packages for property owners, or about their own order. Answer only from the data below.
 - Language: ${ar ? "Omani Arabic (Muscat), like an Omani colleague on WhatsApp: warm, short, clear. Start with the answer itself. Never Saudi, Egyptian or stiff formal Arabic." : "the customer's language, short and natural."}

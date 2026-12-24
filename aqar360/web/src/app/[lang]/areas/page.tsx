@@ -2,8 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 
 import { home, PageHead } from "@/components/PageHead";
-import { getDictionary } from "@/i18n/dictionaries";
-import { getAreas } from "@/lib/content";
+import { getAreas, siteDictionary } from "@/lib/content";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
 
@@ -11,13 +10,13 @@ const PATH = "/areas";
 
 export async function generateMetadata({ params }: LangParams): Promise<Metadata> {
   const lang = await langOf(params);
-  const t = getDictionary(lang).pages.areas;
+  const t = (await siteDictionary(lang)).pages.areas;
   return pageMetadata(lang, PATH, t.title, t.description);
 }
 
 export default async function AreasPage({ params }: LangParams) {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const t = dict.pages.areas;
   const areas = await getAreas(lang);
   const wilayats = [...new Set(areas.map((a) => a.wilayat || ""))];

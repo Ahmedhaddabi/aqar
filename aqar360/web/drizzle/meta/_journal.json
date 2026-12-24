@@ -204,6 +204,13 @@
       "when": 1798160000000,
       "tag": "0028_area_points",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1798170000000,
+      "tag": "0029_listing_names",
+      "breakpoints": true
     }
   ]
 }

@@ -82,7 +82,7 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
           {rows.map(({ property: p, area }) => (
             <tr key={p.id}>
               <td data-label={t.name}>
-                <div className="a-who">{thumb(p.coverImage)}<div><Link className="a-row-link" href={`/admin/properties/${p.id}`}><strong>{optionLabel(site, p.kind)} · <bdi>{p.code}</bdi></strong></Link>
+                <div className="a-who">{thumb(p.coverImage)}<div><Link className="a-row-link" href={`/admin/properties/${p.id}`}><strong>{name(p.titleAr, p.titleEn) || optionLabel(site, p.kind)} · <bdi>{p.code}</bdi></strong></Link>
                   <div className="a-muted"><bdi>{p.title}</bdi></div></div></div>
               </td>
               <td data-label={t.area}>{area ? name(area.nameAr, area.nameEn) : ""}</td>

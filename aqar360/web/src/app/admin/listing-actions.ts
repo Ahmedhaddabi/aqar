@@ -13,6 +13,7 @@ import { matchSupply } from "@/lib/matching";
 import { refreshWebsite } from "@/lib/refresh";
 import { uploadImage } from "@/lib/storage";
 import { slugify, textToHtml } from "@/lib/text";
+import { LISTING_TYPES } from "@/lib/wa-admin-listing";
 
 import type { FormState } from "./actions";
 
@@ -79,8 +80,8 @@ export async function saveProject(_prev: FormState, form: FormData): Promise<For
 }
 
 const propertySchema = z.object({
-  id: z.coerce.number().int().positive().optional(), title: optText(120),
-  kind: z.enum(["Apartment", "Villa", "Land", "Building", "Shop", "Office", "Warehouse", "Showroom", "Room", "Commercial", "Other"]),
+  id: z.coerce.number().int().positive().optional(), title: optText(120), titleAr: optText(120), titleEn: optText(120), floor: optInt,
+  kind: z.string().trim().min(2).max(40),
   purpose: z.enum(["sale", "rent", "sale_or_rent"]), salePrice: optNum, rentPrice: optNum, bedrooms: optInt, bathrooms: optInt,
   sizeSqm: optNum, furnished: z.preprocess((v) => (v ? v : null), z.enum(["Furnished", "Unfurnished"]).nullable()),
   areaId: z.preprocess((v) => (v ? v : null), z.coerce.number().int().positive().nullable()), lat: coord(90), lng: coord(180),
@@ -93,6 +94,7 @@ export async function saveProperty(_prev: FormState, form: FormData): Promise<Fo
   const parsed = propertySchema.safeParse(Object.fromEntries(form));
   if (!parsed.success) return { error: "invalid", fields: Object.fromEntries(parsed.error.issues.map((i) => [String(i.path[0]), "invalid"])) };
   const { id, descriptionEn, descriptionAr, ...p } = parsed.data;
+  if (!(LISTING_TYPES as readonly string[]).includes(p.kind) && !(id && (await db.select({ kind: properties.kind }).from(properties).where(eq(properties.id, id)))[0]?.kind === p.kind)) return { error: "invalid", fields: { kind: "invalid" } };
   const values = { ...p, descriptionEn: textToHtml(descriptionEn), descriptionAr: textToHtml(descriptionAr), updatedAt: new Date() };
   let propertyId = id;
   const [had] = id ? await db.select().from(properties).where(eq(properties.id, id)) : [];
@@ -187,6 +189,40 @@ export async function makeCover(form: FormData) {
   await audit("cover_changed", image.ownerType, image.ownerId, {}, user.id);
   refreshWebsite();
   revalidatePath(editPath(image.ownerType, image.ownerId));
+}
+
+/** One step earlier or later among the photos; the first one is the cover. */
+export async function movePhoto(form: FormData) {
+  const user = await requireUser([...EDITORS]);
+  const parsed = z.object({ id: z.coerce.number().int().positive(), step: z.enum(["-1", "1"]) }).safeParse(Object.fromEntries(form));
+  if (!parsed.success) return;
+  const [image] = await db.select().from(images).where(eq(images.id, parsed.data.id));
+  if (!image) return;
+  const { ownerType, ownerId } = image, table = ownerType === "project" ? projects : properties;
+  const [{ cover }] = await db.select({ cover: table.coverImage }).from(table).where(eq(table.id, ownerId));
+  const all = (await db.select().from(images).where(and(eq(images.ownerType, ownerType), eq(images.ownerId, ownerId))).orderBy(asc(images.sort), asc(images.id)))
+    .sort((a, b) => Number(b.url === cover) - Number(a.url === cover));
+  const at = all.findIndex((x) => x.id === image.id), to = at + Number(parsed.data.step);
+  if (to < 0 || to >= all.length) return;
+  [all[at], all[to]] = [all[to], all[at]];
+  await db.transaction(async (tx) => { for (const [i, x] of all.entries()) await tx.update(images).set({ sort: i }).where(eq(images.id, x.id)); });
+  if (all[0].url !== cover) await setCoverFor(ownerType, ownerId, all[0].url);
+  await audit("photos_ordered", ownerType, ownerId, { before: { place: at + 1 }, after: { place: to + 1 } }, user.id);
+  refreshWebsite();
+  revalidatePath(editPath(ownerType, ownerId));
+}
+
+/** What a photo shows ("المطبخ"), written on it on the listing's page. Empty takes it off. */
+export async function labelPhoto(form: FormData) {
+  const user = await requireUser([...EDITORS]);
+  const parsed = z.object({ id: z.coerce.number().int().positive(), captionAr: optText(80), captionEn: optText(80) }).safeParse(Object.fromEntries(form));
+  if (!parsed.success) return;
+  const { id, captionAr, captionEn } = parsed.data, [had] = await db.select().from(images).where(eq(images.id, id));
+  if (!had) return;
+  await db.update(images).set({ captionAr: captionAr || null, captionEn: captionEn || null }).where(eq(images.id, id));
+  await auditChange("photo_labelled", had.ownerType, had.ownerId, { ar: had.captionAr, en: had.captionEn }, { ar: captionAr, en: captionEn }, user.id);
+  refreshWebsite();
+  revalidatePath(editPath(had.ownerType, had.ownerId));
 }
 
 export async function removePhoto(form: FormData) {

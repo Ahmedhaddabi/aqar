@@ -7,6 +7,8 @@ import { db } from "@/db";
 import { activities, agentQuestions, auditLog, contacts, notifications, properties, requests as crmRequests, settings, waBot, waMessages } from "@/db/schema";
 
 import { fullAnswer, type SavedAnswer } from "@/lib/wa-agent-memory";
+import { RECORD_TOOLS, runRecordTool } from "./records";
+import { listingDetails } from "./wa-admin-listing";
 import { siteUrl } from "./config";
 import { siteContact } from "./public-data";
 import { htmlToText } from "./text";
@@ -145,8 +147,8 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
   };
   const tryText = async (input: Record<string, unknown>, said?: string) => {
     const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = upper(${String(input.code)})`);
-    const next = listingDescription(p, input, said);
-    return "error" in next ? next : { ok: true, simulated: true, ...input, ...(Object.keys(next).length ? { description_now: htmlToText(next.descriptionAr ?? next.descriptionEn ?? "").slice(0, 1500) } : {}) };
+    const next = listingDescription(p, input, said), details = await listingDetails(p, input, said);
+    return "error" in next ? next : "error" in details ? details : { ok: true, simulated: true, ...input, ...(details.notes.length ? { tell_the_admin: details.notes } : {}), ...(Object.keys(next).length ? { description_now: htmlToText(next.descriptionAr ?? next.descriptionEn ?? "").slice(0, 1500) } : {}) };
   };
   const noPrice = async (input: Record<string, unknown>) => typeof input.change_pct === "number" && !(await priceTable()).some((r) => r.total != null && (input.plan === "all" || r.plan === input.plan)
     && (input.purpose === "both" || r.purpose === input.purpose) && (input.days === "all" || r.days === Number(input.days)));
@@ -188,6 +190,7 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
     return { saved_exactly: text, line: same + 1, replaced, note: "It took the place of the old line; nothing else needs removing." };
   };
   const tool = async (name: string, input: Record<string, unknown>, said?: string, lang?: "ar" | "en") => /^(set_)?website_contact$/.test(name) ? contact(name, input)
+    : RECORD_TOOLS.some((t) => t.name === name) ? runRecordTool(name, input, { said, dry: true })
     : name === "saved_answers" ? answers(input)
     : name === "forget_answer" ? forget(input)
     : ADMIN_READS.has(name)

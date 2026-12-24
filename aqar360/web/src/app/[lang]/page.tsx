@@ -5,22 +5,21 @@ import { JsonLd } from "@/components/JsonLd";
 import { Carousel } from "@/components/site/Carousel";
 import { PropertyCardLink } from "@/components/site/PropertyCards";
 import { SearchCard } from "@/components/site/Search";
-import { getDictionary } from "@/i18n/dictionaries";
 import { companyName } from "@/lib/config";
-import { getFormConfig, getProperties } from "@/lib/content";
+import { getFormConfig, getProperties, siteDictionary } from "@/lib/content";
 import { type LangParams, langOf } from "@/lib/params";
 import { organizationLd, pageMetadata } from "@/lib/seo";
 
 export async function generateMetadata({ params }: LangParams): Promise<Metadata> {
   const lang = await langOf(params);
-  return pageMetadata(lang, "", companyName[lang], getDictionary(lang).meta.description);
+  return pageMetadata(lang, "", companyName[lang], (await siteDictionary(lang)).meta.description);
 }
 
 /** Home (approved design): the slogan, the villa and the search card; what is available now for rent, then for sale;
  *  nothing else (final design 2026-12-12 dropped the map band). */
 export default async function HomePage({ params }: LangParams) {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const t = dict.site;
   const base = `/${lang}`;
   const [all, config] = await Promise.all([getProperties(lang), getFormConfig(lang)]);

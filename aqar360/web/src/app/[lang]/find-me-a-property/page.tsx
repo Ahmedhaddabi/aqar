@@ -5,8 +5,7 @@ import { SearchRequestForm } from "@/components/forms/SearchRequestForm";
 import { home, PageHead } from "@/components/PageHead";
 import { FindListings, type FindFilters } from "@/components/site/FindListings";
 import { Faq } from "@/components/site/PropertyCards";
-import { getDictionary } from "@/i18n/dictionaries";
-import { getFormConfig, getProperties } from "@/lib/content";
+import { getFormConfig, getProperties, siteDictionary } from "@/lib/content";
 import { GOVERNORATES } from "@/lib/governorates";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
@@ -15,8 +14,8 @@ const PATH = "/find-me-a-property";
 
 export async function generateMetadata({ params }: LangParams): Promise<Metadata> {
   const lang = await langOf(params);
-  const t = getDictionary(lang).pages.find;
-  return pageMetadata(lang, PATH, getDictionary(lang).site.results.title, t.description);
+  const t = (await siteDictionary(lang)).pages.find;
+  return pageMetadata(lang, PATH, (await siteDictionary(lang)).site.results.title, t.description);
 }
 
 type Search = { searchParams: Promise<Record<string, string | string[] | undefined>> };
@@ -25,7 +24,7 @@ type Search = { searchParams: Promise<Record<string, string | string[] | undefin
  *  we have not listed, then questions. Each property shows its exact area on its own page. */
 export default async function FindPropertyPage({ params, searchParams }: LangParams & Search) {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const u = dict.ui;
   const q = await searchParams;
   const one = (k: string) => (Array.isArray(q[k]) ? q[k][0] : q[k]) || "";

@@ -4,8 +4,7 @@ import { FormsClosed } from "@/components/forms/FormStates";
 import { MarketForm } from "@/components/forms/MarketForm";
 import { home, PageHead } from "@/components/PageHead";
 import { Faq } from "@/components/site/PropertyCards";
-import { getDictionary } from "@/i18n/dictionaries";
-import { getFormConfig, getPlans } from "@/lib/content";
+import { getFormConfig, getPlans, siteDictionary } from "@/lib/content";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
 
@@ -13,7 +12,7 @@ const PATH = "/market-my-property";
 
 export async function generateMetadata({ params }: LangParams): Promise<Metadata> {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   return pageMetadata(lang, PATH, dict.site.nav.market, dict.pages.marketProperty.description);
 }
 
@@ -21,7 +20,7 @@ export async function generateMetadata({ params }: LangParams): Promise<Metadata
  *  Admin → Marketing packages; until one is public the design's own three cards show, without a price. */
 export default async function MarketPropertyPage({ params }: LangParams) {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const [config, plans] = await Promise.all([getFormConfig(lang), getPlans(lang)]);
   const packages = plans.length ? plans.map((p) => ({ key: p.key, name: p.name, features: p.features, prices: p.prices.map((x) => ({ purpose: x.purpose, total: x.total })) }))
     : dict.site.market.packages.map((p) => ({ key: p.id, name: p.name, features: p.features, prices: [] }));

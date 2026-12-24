@@ -3,9 +3,8 @@ import { notFound } from "next/navigation";
 
 import { ContentArticle } from "@/components/ContentArticle";
 import { home, PageHead } from "@/components/PageHead";
-import { getDictionary } from "@/i18n/dictionaries";
 import { isLocale, type Locale } from "@/lib/config";
-import { getPage } from "@/lib/content";
+import { getPage, siteDictionary } from "@/lib/content";
 import { pageMetadata } from "@/lib/seo";
 
 type Props = { params: Promise<{ lang: string; slug: string }> };
@@ -25,7 +24,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function InsightPage({ params }: Props) {
   const { lang, slug, page } = await load(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const path = `/${lang}/insights/${slug}`;
   return (
     <>

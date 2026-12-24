@@ -9,9 +9,8 @@ import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
 import { WaLogo } from "@/components/site/art";
 import { WaDesktop } from "@/components/site/WaDesktop";
-import { getDictionary } from "@/i18n/dictionaries";
 import { chatAvailable } from "@/lib/chat";
-import { getContact } from "@/lib/content";
+import { getContact, siteDictionary } from "@/lib/content";
 import { companyName, dir, gtmId, isLocale, locales, siteUrl } from "@/lib/config";
 
 import "../globals.css";
@@ -34,7 +33,7 @@ export async function generateMetadata({ params }: { params: Promise<{ lang: str
   return {
     metadataBase: new URL(siteUrl),
     title: { default: companyName[lang], template: `%s | ${companyName[lang]}` },
-    description: getDictionary(lang).meta.description,
+    description: (await siteDictionary(lang)).meta.description,
   };
 }
 
@@ -43,7 +42,7 @@ export const viewport: Viewport = { width: "device-width", initialScale: 1, them
 export default async function LangLayout({ children, params }: { children: ReactNode; params: Promise<{ lang: string }> }) {
   const { lang } = await params;
   if (!isLocale(lang)) notFound();
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const [chat, contact] = await Promise.all([chatAvailable().catch(() => false), getContact()]);
   return (
     <html lang={lang} dir={dir(lang)}>

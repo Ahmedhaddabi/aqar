@@ -2,24 +2,24 @@ import type { Metadata } from "next";
 
 import { ApplyForm } from "@/components/forms/ApplyForm";
 import { home, PageHead } from "@/components/PageHead";
-import { getDictionary } from "@/i18n/dictionaries";
 import { formatters } from "@/lib/format";
 import { captchaRequired } from "@/lib/intake";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
+import { siteDictionary } from "@/lib/content";
 
 const PATH = "/partners-suppliers";
 
 export async function generateMetadata({ params }: LangParams): Promise<Metadata> {
   const lang = await langOf(params);
-  const t = getDictionary(lang).pages.partners;
+  const t = (await siteDictionary(lang)).pages.partners;
   return pageMetadata(lang, PATH, t.title, t.description);
 }
 
 /** Suppliers and technicians (approved design): what we need, four steps, the registration form. */
 export default async function PartnersPage({ params }: LangParams) {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const t = dict.pages.partners;
   const fmt = formatters(lang);
   return (

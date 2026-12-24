@@ -5,8 +5,7 @@ import { Icon } from "@/components/Icon";
 import { home, PageHead } from "@/components/PageHead";
 import { WaLogo } from "@/components/site/art";
 import { TrackedLink } from "@/components/TrackedLink";
-import { getDictionary } from "@/i18n/dictionaries";
-import { getContact, getJobs } from "@/lib/content";
+import { getContact, getJobs, siteDictionary } from "@/lib/content";
 import { formatters, showPhone } from "@/lib/format";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
@@ -15,14 +14,14 @@ const PATH = "/contact";
 
 export async function generateMetadata({ params }: LangParams): Promise<Metadata> {
   const lang = await langOf(params);
-  const t = getDictionary(lang).pages.contact;
+  const t = (await siteDictionary(lang)).pages.contact;
   return pageMetadata(lang, PATH, t.title, t.description);
 }
 
 /** Contact (approved design): WhatsApp, call and email tiles (from Admin → Settings), then careers. */
 export default async function ContactPage({ params }: LangParams) {
   const lang = await langOf(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const t = dict.pages.contact;
   const u = dict.ui;
   const [contact, jobs] = await Promise.all([getContact(), getJobs(lang)]);

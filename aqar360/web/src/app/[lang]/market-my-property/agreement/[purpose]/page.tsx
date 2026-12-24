@@ -4,9 +4,8 @@ import { notFound } from "next/navigation";
 
 import { PrintPage } from "@/components/PrintPage";
 import { home, PageHead } from "@/components/PageHead";
-import { getDictionary } from "@/i18n/dictionaries";
 import { isLocale } from "@/lib/config";
-import { getAgreement } from "@/lib/content";
+import { getAgreement, siteDictionary } from "@/lib/content";
 
 export const metadata: Metadata = { robots: { index: false } };
 
@@ -16,7 +15,7 @@ export default async function AgreementPage({ params }: { params: Promise<{ lang
   if (!isLocale(lang) || (purpose !== "sale" && purpose !== "rent")) notFound();
   const terms = await getAgreement(purpose);
   if (!terms) notFound();
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   return (
     <>
       <PageHead lang={lang} title={terms.title} summary={`${lang === "ar" ? "نسخة" : "Version"} ${terms.version}`}

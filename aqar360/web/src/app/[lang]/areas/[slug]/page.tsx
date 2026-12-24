@@ -4,9 +4,8 @@ import { notFound } from "next/navigation";
 
 import { ContentArticle } from "@/components/ContentArticle";
 import { home, PageHead } from "@/components/PageHead";
-import { getDictionary } from "@/i18n/dictionaries";
 import { isLocale, type Locale } from "@/lib/config";
-import { getAreas, getPage } from "@/lib/content";
+import { getAreas, getPage, siteDictionary } from "@/lib/content";
 import { pageMetadata } from "@/lib/seo";
 
 type Props = { params: Promise<{ lang: string; slug: string }> };
@@ -26,7 +25,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function AreaGuidePage({ params }: Props) {
   const { lang, slug, page } = await load(params);
-  const dict = getDictionary(lang);
+  const dict = await siteDictionary(lang);
   const path = `/${lang}/areas/${slug}`;
   const area = (await getAreas(lang)).find((a) => a.guide_slug === slug);
   return (

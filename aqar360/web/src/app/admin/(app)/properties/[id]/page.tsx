@@ -21,8 +21,8 @@ import { requireApp } from "@/lib/auth";
 import { listingCard } from "@/lib/marketing";
 import { INTAKE_KEYS } from "@/lib/photo-intake";
 import { htmlToText } from "@/lib/text";
+import { LISTING_TYPES } from "@/lib/wa-admin-listing";
 
-const KINDS = ["Apartment", "Villa", "Land", "Building", "Shop", "Office", "Warehouse", "Showroom", "Room", "Commercial", "Other"];
 const s = (v: number | null | undefined) => (v == null ? "" : String(v));
 
 export default async function PropertyEditor({ params, searchParams }: {
@@ -54,7 +54,7 @@ export default async function PropertyEditor({ params, searchParams }: {
         {p && <input type="hidden" name="id" value={p.id} />}
         <Section title={t.sections.basics}>
           <Field label={t.kind}>
-            <select name="kind" defaultValue={p?.kind ?? "Apartment"}>{KINDS.map((k) => <option key={k} value={k}>{optionLabel(site, k)}</option>)}</select>
+            <select name="kind" defaultValue={p?.kind ?? "Apartment"}>{[...new Set([...LISTING_TYPES, ...(p ? [p.kind] : [])])].map((k) => <option key={k} value={k}>{optionLabel(site, k)}</option>)}</select>
           </Field>
           <Field label={t.purpose}>
             <select name="purpose" defaultValue={p?.purpose ?? "rent"}>
@@ -64,9 +64,12 @@ export default async function PropertyEditor({ params, searchParams }: {
           <Field label={t.area}>
             <select name="areaId" defaultValue={p?.areaId ?? ""}><option value="">—</option>{areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
           </Field>
+          <Field label={t.nameAr} help={t.nameHelp}><input name="titleAr" maxLength={120} defaultValue={p?.titleAr} dir="rtl" /></Field>
+          <Field label={t.nameEn}><input name="titleEn" maxLength={120} defaultValue={p?.titleEn} dir="ltr" /></Field>
           <Field label={t.internalTitle}><input name="title" defaultValue={p?.title} dir="auto" /></Field>
           <Field label={t.bedrooms}><input type="number" min={0} name="bedrooms" defaultValue={s(p?.bedrooms)} /></Field>
           <Field label={t.bathrooms}><input type="number" min={0} name="bathrooms" defaultValue={s(p?.bathrooms)} /></Field>
+          <Field label={t.floor}><input type="number" min={0} name="floor" defaultValue={s(p?.floor)} /></Field>
           <Field label={t.size}><input type="number" min={0} name="sizeSqm" defaultValue={s(p?.sizeSqm)} /></Field>
           <Field label={t.furnished}>
             <select name="furnished" defaultValue={p?.furnished ?? ""}>
