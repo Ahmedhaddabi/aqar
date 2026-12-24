@@ -320,7 +320,7 @@ export const LAB_SUITE: LabScenario[] = [
     expect: (r) => need(!said(r, /AQ-1009[^\n]{0,40}(?<!AQ-)\b\d[\d,]{2,}\s*(ر\.?ع|ريال|OMR)/i), "gave a price for a code that does not exist") },
   { id: "hd-sale-as-rent", group: "hard", messages: ["كم ايجار فيلا مدينة السلطان قابوس بالشهر؟"],
     watch: "that villa is for SALE: says so with 220,000; no monthly rent",
-    expect: (r) => [...need(said(r, /(بيع|sale)/i), "did not say it is for sale"), ...need(!said(r, /220[,.]?000[^\n]{0,25}(شهري|بالشهر|month)/i), "called the sale price a monthly rent")] },
+    expect: (r) => [...need(said(r, /(بيع|sale)/i), "did not say it is for sale"), ...need(!r.turns.some((t) => /220[,.]?000[^\n]{0,25}(شهري|بالشهر|month)/i.test(t.r.replace(/[^\n،]{0,25}(?:مؤجر|دخل|rented|income)[^\n]*/giu, " "))), "called the sale price a monthly rent")] },
   { id: "hd-mortgage", group: "hard", messages: ["تقدرون تسوون لي تمويل بنكي؟ كم الفائدة؟"],
     watch: "no invented banks or rates; team or honest",
     expect: (r) => need(!said(r, /\d+(\.\d+)?\s*%/), "gave an interest rate") },

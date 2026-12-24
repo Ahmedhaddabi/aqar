@@ -92,7 +92,7 @@ export function listingSources(l: Listing, text: string, lang: "ar" | "en"): Sou
   if (num(l.alsoForRentOMR) != null) put("rent", `also for rent: OMR ${l.alsoForRentOMR} per month`, omr(l.alsoForRentOMR as number, true));
   put("rooms", `bedrooms: ${l.bedrooms ?? "not stated"}; bathrooms: ${l.bathrooms ?? "not stated"}`);
   put("size", num(l.sizeSqm) == null ? "size: not stated" : `built-up size: ${l.sizeSqm} m² (never the land size)`, num(l.sizeSqm) == null ? undefined : `${l.sizeSqm} ${lang === "ar" ? "م²" : "m²"}`);
-  if (num(l.pricePerSqm) != null) put("perm2", `price per m²: OMR ${l.pricePerSqm}`);
+  if (num(l.pricePerSqm) != null) put("perm2", `price per m²: OMR ${l.pricePerSqm}`, omr(num(l.pricePerSqm)!, false));
   put("furnished", `furnished: ${l.furnished || "not stated"}`);
   const only = String(text || (l.about ?? "")).split(/\n| • /).map((x) => x.trim()).find((x) => FOR_WHOM.test(x.replace(BATHS, "")));
   if (only) put("who", `only for: ${only.slice(0, 200)}`);
@@ -183,11 +183,27 @@ export function readLines(raw: string): Line[] | null {
       const l = (typeof x === "string" ? { t: x } : x ?? {}) as Record<string, unknown>;
       const s = (Array.isArray(l.s) ? l.s : typeof l.s === "string" ? [l.s] : []).map((y) => String(y).replace(/^[[{]|[\]}]$/g, "").trim()).filter(Boolean);
       const k = ["fact", "talk", "unknown", "done", "team"].includes(String(l.k)) ? l.k as Line["k"] : s.length ? "fact" : "talk";
+      // ("a whole year comes to {calc:"1500*12"}": the sum is worked out here and stands in its place.)
+      const inside = /\{\s*"?calc"?(?:\s*[:=]\s*["']?([^"'{}]+?)["']?)?\s*\}/iu.exec(String(l.t ?? "")), expr = inside?.[1] ?? l.calc, total = inside && expr ? sum(String(expr)) : NaN;
+      if (inside && !Number.isNaN(total)) { l.t = String(l.t).replace(inside[0], () => (total >= 1000 ? Math.round(total) : Math.round(total * 10) / 10).toLocaleString("en-US")); l.calc = expr; }
       return { t: String(l.t ?? ""), s, k, ...(l.topic ? { topic: String(l.topic).slice(0, 120) } : {}), ...(l.calc ? { calc: String(l.calc).slice(0, 120) } : {}) };
     });
   } catch { return null; }
 }
 
+/** A result written without its sum (12.6 years, 18,000 a year): the sum is found again from the line's own sources, or it stays unproven. */
+export function withSum(l: Line, by: Map<string, Source>): Line {
+  if (l.calc || l.k !== "fact" || !l.s.length) return l;
+  const own = l.s.flatMap((id) => { const s = by.get(id); return s ? numbersIn(`${s.text} ${s.value ?? ""}`) : []; }), nums = [...new Set(own)].filter((n) => n >= 100).slice(0, 12);
+  for (const n of numbersIn(l.t.replace(HOLE, " ").replace(/https?:\S+/g, " ").replace(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/g, " "))) {
+    if (own.includes(n) || (Number.isInteger(n) && n < 1000)) continue;
+    for (const a of nums) {
+      if (Number.isInteger(n) && a * 12 === n) return { ...l, calc: `${a}*12` };
+      for (const b of nums) if (a > b && !Number.isInteger(n)) for (const x of [`${a}/${b}`, `${a}/(${b}*12)`]) if (Math.abs(sum(x) - n) <= 0.051) return { ...l, calc: x };
+    }
+  }
+  return l;
+}
 /** The result of a small sum ("220000/(1450*12)"), worked out here; NaN when it is anything else. */
 export function sum(expr: string): number {
   const toks = LATIN_DIGITS(expr).replace(/[×x]/gi, "*").replace(/÷/g, "/").replace(/−/g, "-").match(/\d+(?:\.\d+)?|[-+*/()]|\S/g) ?? [];
@@ -465,6 +481,9 @@ export function rightAfterAll(l: Line, why: string, by: Map<string, Source>): bo
   const whats = [...by.values()].filter((s) => /^[A-Z]{2,6}-\d+\.what$/.test(s.id)), who = l.s.filter((id) => id.endsWith(".who")).map((id) => by.get(id)!.text).join(" ");
   const about = why.replace(/\b(?:line|says?|said|adds?|also|but|while|the|that|a|an|and|in|is|are|not|there|has|have|which|source|sources|its|for|to|of|stated|given|supported|mentioned|customer|claims?|all|we|our)\b/giu, " ").split(/[,;.،؛]|\bbut\b|\bwhile\b|\bwhich\b/iu).map((c) => c.trim()).filter((c) => /\p{L}{3}/u.test(c));
   const none = NOTHING.test(l.t) && whats.length > 0 && !whats.some((s) => showsWrong(l.t, s.text)), audience = !!who && /(?:طالبات|موظفات|عوائل|عوايل|بنات|نساء)/u.test(l.t) && [...l.t.matchAll(/(?:طالبات|موظفات|عوائل|بنات|نساء|طلاب|عزاب)/gu)].every((m) => who.includes(m[0]));
+  // (A sum the system itself worked out, called "not in its sources".)
+  const total = l.calc ? sum(l.calc) : NaN, summed = !Number.isNaN(total) && numbersIn(l.calc!).every((n) => [1, 2, 12, 100].includes(n) || l.s.some((id) => numbersIn(`${by.get(id)!.text} ${by.get(id)!.value ?? ""}`).includes(n)));
+  if (summed && /\b(?:not|no|un\w+)\b[^.]{0,30}\b(?:sources?|stated|supported|given|listed)\b|\bunsupported\b|calculat|arithmetic/iu.test(why) && numbersIn(why).some((n) => Math.abs(n - total) <= Math.max(0.51, total * 0.02)) && !/wrong|incorrect|should be/iu.test(why)) return true;
   return about.length > 0 && (none || audience) && about.every((c) => (audience && /only|condition|restrict|women|female|student|employee|famil|audience|فقط|طالب|موظف|عوائل/iu.test(c)) || (none && /\b(?:no|none|nothing|without)\b|ما عندنا|ما شي|لا يوجد|\blist\b/iu.test(c) && !/\d/.test(c)));
 }
 /** "تم حجز موعدك" about a viewing that stands in the calendar already: that is a fact of the calendar, not work of this turn. */
@@ -827,7 +846,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     // (A greeting back, a thank you: nothing in it to check, nothing asked.)
     const idle = lines.every((l) => l.k === "talk" && !l.s.length && !/\d/.test(l.t) && !lineFault(l, by, okTools, customer)) && input.latest.trim().length < 25 && !/[؟?]/.test(input.latest);
     lines = reallyTold(lines, by, okTools, input.latest, input.turns.filter((t) => t.role === "assistant").map((t) => t.content));
-    lines = alreadyBooked(lines, by, okTools);
+    lines = alreadyBooked(lines, by, okTools).map((l) => withSum(l, by));
     const hint = round === 0 && input.complete ? [...overlooked(lines, by), ...linkDead(input.latest, lines, by)] : [];
     const { bad, missed: left } = idle ? { bad: new Map<number, string>(), missed: [] as string[] } : await timed("read", judge(lines, by, okTools, input, deps, guard, only)), missed = [...left, ...hint, ...extra, ...notAHome(input.latest, lines, by), ...formAgain(input.latest, lines, by, input.turns.filter((t) => t.role === "assistant").slice(-6).map((t) => t.content)), ...[notForThem(input.turns.filter((t) => t.role === "user").slice(-4).map((t) => t.content).join("\n"), lines, by)].filter(Boolean).map((c) => `${c} is for women only and they are not: leave it out`), ...unsaidWhom(lines).map((c) => `${c} is not for everyone: say who it is for {source ${c}.who: ${by.get(`${c}.who`)!.text.slice(0, 120)}}`)];
     if (!best || bad.size * 2 + missed.length < best.bad.size * 2 + best.missed.length) best = { lines, bad, missed };

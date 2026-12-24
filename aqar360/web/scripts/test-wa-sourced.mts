@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { reallyTold, judge, proven, alreadyBooked, rightAfterAll, formAgain, linkDead, noEcho, notAHome, showsWrong, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { reallyTold, judge, proven, alreadyBooked, rightAfterAll, withSum, formAgain, linkDead, noEcho, notAHome, showsWrong, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -81,6 +81,13 @@ check("the page comes right under 'on this page 👇'; the same introduction is 
   const l: Line = { t: "ما عندنا غرفة في الغبرة حاليًا، بس عندنا غرفة مؤثثة في الخوض، وهي للطالبات والموظفات فقط", k: "fact", s: ["AQ-3.what", "AQ-3.who"] };
   check("a right 'none there, but one in Khoudh for women only' is not refused by mistake", rightAfterAll(l, "Says no room in Al Ghubra, but list has none there; also adds 'only for students and employees' not in sources.", by) && rightAfterAll(l, "says no room in Al Ghubrah while list has none, but adds only-for condition not in sources", by));
   check("...but stays refused for a price, a kind or an audience the sources don't have", !rightAfterAll(l, "price 175 not in sources", by) && !rightAfterAll(l, "says no room, but adds furnished", by) && !rightAfterAll({ ...l, t: "ما عندنا غرف في الخوض، للطالبات فقط" }, "says no room but list has one", by) && !rightAfterAll({ ...l, s: ["AQ-1.what"] }, "adds only for women", by));
+}
+{ const a = readLines('{"lines":[{"t":"سنة كاملة المجموع {calc:\\"1500*12\\"} ريال","k":"fact","s":["AQ-1.price"]},{"t":"ترجع في {calc} سنة","k":"fact","s":["AQ-1.price"],"calc":"220000/17400"}]}')!;
+  check("a sum written into the line is worked out by the system", a[0].t === "سنة كاملة المجموع 18,000 ريال" && a[0].calc === "1500*12" && a[1].t === "ترجع في 12.6 سنة");
+  const m = new Map<string, Source>([["AQ-6.price", { id: "AQ-6.price", code: "AQ-6", text: "price", value: "220,000 OMR" }], ["AQ-6.t5", { id: "AQ-6.t5", code: "AQ-6", text: "its text says: income a year 17,400" }]] as [string, Source][]), w = (t: string) => withSum({ t, k: "fact", s: ["AQ-6.price", "AQ-6.t5"] }, m).calc;
+  check("a right result without its sum gets it back, a wrong one doesn't", w("ترجع في حوالي 12.6 سنة") === "220000/17400" && !w("ترجع في حوالي 11.4 سنة") && !w("فيها 5 غرف") && !w("سعرها 210,000"));
+  const l: Line = { t: "ترجع في حوالي 12.6 سنة", k: "fact", s: ["AQ-6.price", "AQ-6.t5"], calc: "220000/17400" };
+  check("...and the reader's 'not in its sources' about it doesn't count, 'wrong' does", rightAfterAll(l, "12.6 years is not in its sources", m) && !rightAfterAll(l, "12.6 is wrong, should be 10", m) && !rightAfterAll(l, "before costs not stated in sources", m));
 }
 { const REG = "إذا تبا، أسجل طلبك بميزانية 150 ونبلغك أول ما ينزل شي؟";
   check("the offer to register stands once in a message; a closing offer they just had is not said again word for word, a new question is",
