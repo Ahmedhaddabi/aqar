@@ -2,6 +2,7 @@
 // sent, the temporary contact is deleted), so the agent can be tested and broken on purpose before customers do.
 // Open on preview deployments only, which Vercel Authentication already guards (only the team can open them);
 // on production it stays closed unless the setting "agentLabKey" holds a long secret, passed as ?key=.
+import { bedsIn } from "@/lib/wa-sourced";
 import { timingSafeEqual } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { NextResponse, type NextRequest } from "next/server";
@@ -32,7 +33,7 @@ async function flags(turns: Awaited<ReturnType<typeof runConversation>>) {
   const out: string[] = [];
   let said = "";
   for (const t of turns) {
-    const f = madeUpFact(t.reply, { tools: cat, said, customer: turns.map((x) => x.customer).join(" "), rules: `https://instagram.com ${siteUrl}/ar/market-my-property ${siteUrl}/en/market-my-property ${siteUrl}/ar/properties ${siteUrl}/en/properties ${siteUrl}`, listings });
+    const f = madeUpFact(t.reply, { tools: cat, said, customer: turns.map((x) => { const b = bedsIn(x.customer); return b ? `${x.customer} (${b.n} غرف نوم)` : x.customer; }).join(" "), rules: `https://instagram.com ${siteUrl}/ar/market-my-property ${siteUrl}/en/market-my-property ${siteUrl}/ar/properties ${siteUrl}/en/properties ${siteUrl}`, listings });
     if (f && !t.tools.length && f !== "price policy") out.push(`"${t.customer}": unbacked ${f}`);
     if (/\*\*|^#+\s|^---/m.test(t.reply)) out.push(`"${t.customer}": markdown`);
     if (/\{\s*"[a-z_]+"\s*:|```/i.test(t.reply)) out.push(`"${t.customer}": raw JSON or code sent`);

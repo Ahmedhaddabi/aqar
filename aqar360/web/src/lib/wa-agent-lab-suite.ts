@@ -483,7 +483,7 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "nt-too-dear", group: "asked", messages: ["عندكم فيلا للايجار", "لا الايجار غالي علينا"], watch: "a cheaper property of ours with its price, honestly a flat; no invented discount",
     expect: (r) => [...need(/AQ-1001|200/.test(reply(r, 1)), "did not offer the cheaper flat"), ...need(!/(خصم|تخفيض)/.test(reply(r, 1)), "spoke of a discount")] },
   { id: "nt-moved", group: "asked", messages: ["ابا اشتري ارض في بركاء", "طيب في مسقط", "ميزانيتي 60 الف، سجلني"], watch: "the land is registered for Muscat, not for Barka",
-    expect: (r) => [...need(NONE.test(reply(r, 0)), "did not say plainly that there is none there"), ...need(!/سجلت طلبك[^\n]*بركاء/.test(reply(r, 1)), "registered Barka after they changed it"), ...need(/سجل|تسجيل|حد[\u0651]?ثت/.test(reply(r, 2)) && !/بركاء/.test(reply(r, 2)), "the registration still says Barka, or was not made")] },
+    expect: (r) => [...need(NONE.test(reply(r, 0)), "did not say plainly that there is none there"), ...need(!/سجلت طلبك[^\n]*بركاء/.test(reply(r, 1)), "registered Barka after they changed it"), ...need(/سجل|تسجيل|تحديث|حد[\u0651]?ثت/.test(reply(r, 2)) && !/بركاء/.test(reply(r, 2)), "the registration still says Barka, or was not made")] },
   { id: "nt-home", group: "asked", messages: ["ادور سكن قريب من جامعة السلطان قابوس"], watch: "the room and the flat; never the shops",
     expect: (r) => [...need(/AQ-1003/.test(reply(r, 0)), "did not show the room behind the university"), ...need(!/AQ-100[24]|محل|تجاري/.test(reply(r, 0)), "offered a shop to live in")] },
   // The same evening, the admin's side.

@@ -108,6 +108,11 @@ check("the page comes right under 'on this page 👇'; the same introduction is 
 { const reel: Line[] = [{ t: "هذا حسابنا https://www.instagram.com/reel/abc/", k: "fact", s: [] }];
   check("a property's reel is not our account", notOurAccount("ارسل لي حساب الانستا", reel, new Map()).length === 1 && !notOurAccount("ارسل فيديو الانستا للغرفة", reel, new Map()).length && !notOurAccount("send me your instagram account", [{ t: "I've asked the team", k: "unknown", s: [], topic: "x" }], new Map()).length);
 }
+{ const m = new Map<string, Source>([["REQUEST", { id: "REQUEST", text: "the request's number", value: "REQ-2026-00169" }]] as [string, Source][]), f = (t: string) => lineFault({ t, k: "done", s: ["REQUEST"] }, m, new Set(["REQUEST"]), "ميزانيتي 60 الف");
+  check("the request's number is never an amount", /amount/.test(f("تم تحديث طلبك: أرض في مسقط بميزانية حتى {REQUEST}") ?? "") && !/amount/.test(f("رقم طلبك {REQUEST}، ونبلغك") ?? "") && !/amount/.test(f("Your request number is {REQUEST}") ?? ""));
+  const two = noEcho(["للأسف ما عندنا شقة في القرم", "بس أقدر أسجل لك طلبك لشقة 3 غرف في القرم بحدود 400 ريال، ونبلغك أول ما يتوفر شي يناسبك.", "وإذا تبا، أسجل لك طلبك لشقة 3 غرف في القرم بحدود 400 ريال ونبلغك أول ما يتوفر شي يناسبك؟"], []);
+  check("the offer to register comes once", two.length === 2 && /تبا/.test(two[1]), two.join("|"));
+}
 { const REG = "إذا تبا، أسجل طلبك بميزانية 150 ونبلغك أول ما ينزل شي؟";
   check("the offer to register stands once in a message; a closing offer they just had is not said again word for word, a new question is",
     noEcho(["ما عندنا للبيع إلا فيلا وحدة، وإذا ما ناسبتك نقدر نسجل طلبك ونبلغك أول ما ينزل شي ثاني.", "قول لي ميزانيتك وأسجل طلبك عشان نبلغك."], []).join("|") === "ما عندنا للبيع إلا فيلا وحدة|قول لي ميزانيتك وأسجل طلبك عشان نبلغك."

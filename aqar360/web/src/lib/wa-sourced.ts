@@ -363,6 +363,8 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   const url = typed.match(/(https?:|www\.)\S+/)?.[0];
   if (url && !own.some((s) => `${s.text} ${s.value ?? ""}`.includes(url.replace(/[.,،)]+$/, "")))) return "a link is typed by hand: use {id}";
   if (/[{}]/.test(typed)) return "a { } that names no id";
+  // ("with a budget up to REQ-2026-00169": the request's number is no amount.)
+  if (/(?:ميزاني[\p{L}]*|حتى|بحدود|حدود|بسعر|سعر[\p{L}]*|[إا]يجار[\p{L}]*|مبلغ|budget|up to|price|rent)\s*(?:of|is|هو|هي|:)?\s*(?:\{\s*REQUEST\s*\}|REQ-)/iu.test(l.t)) return "the request's number stands where an amount belongs: write the amount they said, and the number only after \"رقم الطلب\"";
   if (own.some((s) => /\.map$/.test(s.id) && s.value) && /تقريب|\bapproximate/iu.test(typed)) return "calls it approximate, but the exact spot is shared: say this is its place";
   if (l.k === "fact" && !own.length) return "states something but names no source";
   if (l.k === "done" && !own.some((s) => okTools.has(s.id))) return "says something was done, but no tool did it in this turn: call the tool, or don't say it";
@@ -462,7 +464,7 @@ const DENIED_KINDS: [RegExp, RegExp][] = [[/شق[ةه]|شقق|\b(?:flat|apartmen
   [/مزرع[ةه]|مزارع|\bfarms?\b/iu, /farm/i], [/بناي[ةه]|بنايات|عمار[ةه]|\bbuildings?\b/iu, /building/i], [/مخزن|مخازن|مستودع|\bwarehouses?\b/iu, /warehouse/i], [/بيت|بيوت|منزل|منازل|\bhouses?\b/iu, /house|villa/i], [/تجاري|\bcommercial\b/iu, /shop|commercial|showroom|office/i], [/(?<![\p{L}])(?:ال)?غرف[ةه]?(?![\p{L}])|\brooms?\b/iu, /room/i]];
 const WILAYAT: [RegExp, RegExp][] = [[/بوشر/u, /baw?shar|bausher|bousher/i], [/سيب/u, /seeb/i], [/مطرح/u, /mu?ttrah|mutrah/i], [/عامرات/u, /am[ei]rat/i], [/قريات/u, /quri?y+at/i]];
 /** "بثلاث غرف", "3 bedrooms", "غرفتين": how many bedrooms are spoken of. */
-function bedsIn(t: string): { n: number; more: boolean } | null {
+export function bedsIn(t: string): { n: number; more: boolean } | null {
   const m = /([\p{L}\d]+)[\s-]*(?:غرف[ةه]?|bed ?rooms?|br\b|beds?\b)/iu.exec(LATIN_DIGITS(t)), word = m?.[1].replace(/^(?:ب|ال)(?=[\p{L}]{3})/u, "") ?? "";
   const n = /غرفتين|غرفتان/u.test(t) ? 2 : /^\d+$/.test(word) ? Number(word) : word ? numbersInWords(word)[0] : undefined;
   return n ? { n, more: /أو أكثر|او اكثر|وأكثر|وفوق|or more|\+/iu.test(t) } : null;
@@ -751,6 +753,8 @@ export function noEcho(list: string[], before: string[]): string[] {
   const plain = (t: string) => t.replace(/[^\p{L}\d]+/gu, " ").trim(), had = new Set(before.slice(-2).flatMap((t) => t.split("\n")).map(plain)), out = [...list];
   const offers = out.map((t, i) => (REGISTERS.test(t) && !/https?:/.test(t) ? i : -1)).filter((i) => i >= 0);
   if (offers.length > 1) for (const i of offers.slice(0, -1)) out[i] = out[i].replace(/(?:^|[،,.]\s*)(?:و|بس\s+)?(?:[إا]ذا|لو|if)(?![\p{L}])(?:(?!(?:^|[،,.]\s*)(?:و|بس\s+)?(?:[إا]ذا|لو|if)(?![\p{L}]))[^\n])*$/iu, (x) => (REGISTERS.test(x) ? "" : x)).trim();
+  // (The same offer twice in nearly the same words: the one that asks stays.)
+  if (offers.length > 1) { const w = (t: string) => new Set(plain(t).split(" ").filter((x) => x.length > 2)), z = w(out[offers.at(-1)!]); for (const i of offers.slice(0, -1)) { const a = w(out[i]); if (a.size > 3 && [...a].filter((x) => z.has(x)).length >= a.size * 0.75) out[i] = ""; } }
   const said = out.filter((t, i) => t || !list[i].trim());
   for (let i = said.length - 1; i > 0; i--) if (/[؟?]\s*$|^\s*(?:قول لي|خبرني|tell me)(?![\p{L}])/iu.test(said[i]) && /^\s*(?:و?[إا]ذا\s+)?(?:تبا|تبغى|تحب|تريد|حاب|would you like|shall i|do you want|want me)|^\s*(?:قول لي|خبرني|tell me)(?![\p{L}])/iu.test(said[i]) && had.has(plain(said[i])) && said.some((t, j) => j !== i && t.trim())) said.splice(i, 1);
   return said;
