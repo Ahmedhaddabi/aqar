@@ -497,6 +497,15 @@ export function formAgain(latest: string, lines: Line[], by: Map<string, Source>
   const form = /\/market-my-property(?!\/agreement)/;
   return before.some((t) => form.test(t)) && lines.some((l) => form.test(filled(l, by))) && !/رابط|لينك|الموقع|نموذج|استمار|طلب|شترك|سج[ّ]?ل|تصوير|درون|سو[ّ]?ق|باق|بيع|[أا][أؤاو]?جر|عقاري|\b(?:link|form|page|website|order|apply|shoot|drone|market|package|sell|list)\b/iu.test(latest) ? ["the form's link is with them already and they don't ask about it: leave it out, answer just what they say now"] : [];
 }
+/** They named what they can pay, and a dearer property is offered without a word on it. */
+export function dearer(latest: string, lines: Line[], by: Map<string, Source>): string[] {
+  const m = /(?:ميزاني[\p{L}]*|حدود|[أا]قصى|لين|لحد|[أا]قل من|عندي|budget|under|up to|around|about|max(?:imum)?|below)[^\d\n؟?.]{0,18}(\d[\d,]*(?:\.\d+)?)\s*(ألف|الف|آلاف|k\b|thousand)?/iu.exec(LATIN_DIGITS(latest));
+  const pay = m ? Number(m[1].replace(/,/g, "")) * (m[2] ? 1000 : 1) : 0;
+  if (pay < 50) return [];
+  const text = lines.map((l) => filled(l, by)).join("\n");
+  if (/[أا]على|[أا]غلى|فوق|[أا]كثر من|[أا]زيد|يزيد|زياد[ةه]|يتجاوز|ما عندنا|ما شي|مافي|ما في|\b(?:above|over|more than|higher|exceeds?|beyond|don'?t have|nothing|no)\b/iu.test(text)) return [];
+  return [...new Set(lines.filter((l) => l.k === "fact").flatMap((l) => sourcesOf(l, by).filter((s) => /\.(?:price|link)$/.test(s.id)).map((s) => s.code!)))].filter((c) => Number(/OMR (\d+(?:\.\d+)?)/.exec(by.get(`${c}.price`)?.text ?? "")?.[1] ?? 0) > pay * 1.02 && !by.has(`${c}.rent`)).map((c) => `${c} costs more than the ${pay} they named: say plainly that it is above their budget and that nothing is within it, if that is so`).slice(0, 1);
+}
 /** They look for somewhere to live: a shop is nothing for them. */
 export function notAHome(latest: string, lines: Line[], by: Map<string, Source>): string[] {
   if (!/(?<![\p{L}])(?:ال|لل|ل)?(?:سكن|[أا]سكن|نسكن|يسكن|[أا]عيش|نعيش)(?![\p{L}])|\b(?:to live|living in|accommodation|a home|place to stay)\b/iu.test(latest) || /محل|مكتب|تجاري|مشروع|مستودع|\b(?:shop|office|commercial|business)\b/iu.test(latest)) return [];
@@ -848,7 +857,7 @@ export async function sourcedReply(input: SourcedInput, deps: SourcedDeps): Prom
     lines = reallyTold(lines, by, okTools, input.latest, input.turns.filter((t) => t.role === "assistant").map((t) => t.content));
     lines = alreadyBooked(lines, by, okTools).map((l) => withSum(l, by));
     const hint = round === 0 && input.complete ? [...overlooked(lines, by), ...linkDead(input.latest, lines, by)] : [];
-    const { bad, missed: left } = idle ? { bad: new Map<number, string>(), missed: [] as string[] } : await timed("read", judge(lines, by, okTools, input, deps, guard, only)), missed = [...left, ...hint, ...extra, ...notAHome(input.latest, lines, by), ...formAgain(input.latest, lines, by, input.turns.filter((t) => t.role === "assistant").slice(-6).map((t) => t.content)), ...[notForThem(input.turns.filter((t) => t.role === "user").slice(-4).map((t) => t.content).join("\n"), lines, by)].filter(Boolean).map((c) => `${c} is for women only and they are not: leave it out`), ...unsaidWhom(lines).map((c) => `${c} is not for everyone: say who it is for {source ${c}.who: ${by.get(`${c}.who`)!.text.slice(0, 120)}}`)];
+    const { bad, missed: left } = idle ? { bad: new Map<number, string>(), missed: [] as string[] } : await timed("read", judge(lines, by, okTools, input, deps, guard, only)), missed = [...left, ...hint, ...extra, ...notAHome(input.latest, lines, by), ...dearer(input.latest, lines, by), ...formAgain(input.latest, lines, by, input.turns.filter((t) => t.role === "assistant").slice(-6).map((t) => t.content)), ...[notForThem(input.turns.filter((t) => t.role === "user").slice(-4).map((t) => t.content).join("\n"), lines, by)].filter(Boolean).map((c) => `${c} is for women only and they are not: leave it out`), ...unsaidWhom(lines).map((c) => `${c} is not for everyone: say who it is for {source ${c}.who: ${by.get(`${c}.who`)!.text.slice(0, 120)}}`)];
     if (!best || bad.size * 2 + missed.length < best.bad.size * 2 + best.missed.length) best = { lines, bad, missed };
     if (!bad.size && !missed.length) break;
     // (After a quarter of a minute the customer has waited enough: what is right goes, what is not stays out.)

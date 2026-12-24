@@ -1,6 +1,6 @@
 // Replies whose every fact has a source (lib/wa-sourced.ts), with a pretend AI and no database:
 // npx tsx scripts/test-wa-sourced.mts
-import { reallyTold, judge, proven, alreadyBooked, rightAfterAll, withSum, formAgain, linkDead, noEcho, notAHome, showsWrong, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
+import { reallyTold, judge, proven, alreadyBooked, dearer, rightAfterAll, withSum, formAgain, linkDead, noEcho, notAHome, showsWrong, overlooked, notForThem, COUNTS, whichVisit, sameAgain, asMessage, askedBefore, tidy, lineFault, type Line, listingSources, numbersIn, readLines, type Source, sourcedReply, sum, toolSources, fixLines, filled } from "@/lib/wa-sourced";
 import type { ChatRequest, ChatResponse } from "@/lib/wa-agent";
 
 let failed = 0;
@@ -88,6 +88,9 @@ check("the page comes right under 'on this page 👇'; the same introduction is 
   check("a right result without its sum gets it back, a wrong one doesn't", w("ترجع في حوالي 12.6 سنة") === "220000/17400" && !w("ترجع في حوالي 11.4 سنة") && !w("فيها 5 غرف") && !w("سعرها 210,000"));
   const l: Line = { t: "ترجع في حوالي 12.6 سنة", k: "fact", s: ["AQ-6.price", "AQ-6.t5"], calc: "220000/17400" };
   check("...and the reader's 'not in its sources' about it doesn't count, 'wrong' does", rightAfterAll(l, "12.6 years is not in its sources", m) && !rightAfterAll(l, "12.6 is wrong, should be 10", m) && !rightAfterAll(l, "before costs not stated in sources", m));
+}
+{ const m = new Map<string, Source>([["AQ-6.price", { id: "AQ-6.price", code: "AQ-6", text: "price: OMR 220000 (sale)", value: "220,000 ريال" }]]), l = (t: string): Line[] => [{ t, k: "fact", s: ["AQ-6.price"] }];
+  check("a price above what they can pay is said to be above it", dearer("ابا فيلا بحدود 200 الف", l("عندنا فيلا بـ {AQ-6.price}"), m).length === 1 && !dearer("ابا فيلا بحدود 200 الف", l("عندنا فيلا بـ {AQ-6.price}، أعلى شوي من ميزانيتك"), m).length && !dearer("ميزانيتي ٢٥٠ ألف", l("عندنا فيلا بـ {AQ-6.price}"), m).length && !dearer("كم سعر الفيلا", l("بـ {AQ-6.price}"), m).length && dearer("villa, budget 150k", l("We have one for {AQ-6.price}"), m).length === 1);
 }
 { const REG = "إذا تبا، أسجل طلبك بميزانية 150 ونبلغك أول ما ينزل شي؟";
   check("the offer to register stands once in a message; a closing offer they just had is not said again word for word, a new question is",

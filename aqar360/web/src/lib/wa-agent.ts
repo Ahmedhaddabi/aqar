@@ -3231,7 +3231,7 @@ ${plansText(plans, lang, siteUrl)}` : ""}`;
       (ctx.guard ??= []).push(`not our service: ${cut.topics.join(", ")} ← ${text.slice(0, 160)}`);
       text = cut.text;
       // They asked about it (or nothing else is left): the team is asked, and the customer is told so.
-      if (text.replace(/https?:\S+/g, "").trim().length < 12 || dropServices(ctx.lastAsk ?? "", "", lang).topics.length || /(تمويل|قرض|افتراضي|3d|virtual|بطاق|خصم|تخفيض|تفاوض|financ|mortgage|discount|negotiat|guarantee|مضمون|تضمن)/i.test(ctx.lastAsk ?? "")) {
+      if (text.replace(/https?:\S+/g, "").trim().length < 12 || dropServices(ctx.lastAsk ?? "", "", lang).topics.length || /(تمويل|قرض|افتراضي|\b3d\b|virtual|بطاق|خصم|تخفيض|تفاوض|financ|mortgage|discount|negotiat|guarantee|مضمون|تضمن)/i.test(ctx.lastAsk ?? "")) {
         if (!ctx.used?.includes("ask_team")) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), summary: `${lang === "ar" ? "مو مذكور عندنا" : "Not in our data"}: ${cut.topics.join(", ")}` }, ctx).catch(() => null);
         if (!ASKS_TEAM(text)) text = `${text}\n\n${lang === "ar" ? `${cut.topics.join(" و")}: مو مذكور عندي، فسألت الفريق وبرد عليك هني إن شاء الله.` : `I don't have anything on ${cut.topics.join(" or ")}, so I've asked the team and will reply here.`}`.trim();
       }
