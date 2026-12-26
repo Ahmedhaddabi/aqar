@@ -86,9 +86,12 @@ try {
   // The closest one in full, as if it were the one they asked for.
   const dump = `هلا والله! الشقة في الريحانية: الإيجار 215 ريال، غرفتين نوم.\n${page(F)}\n\nتبا صور أو موعد معاينة؟`;
   let r = await chat("1", "كيف شقه الزهراويه ؟", dump);
-  check("5. a flat where there is none: 'we don't have it' first, the closest named, details only offered", /^[^\n]*ما (متوفر )?عندنا[^\n]*شقة في الزهراوية/.test(r.t) && /شقة في الريحانية/.test(r.t) && /215/.test(r.t) && /تفاصيلها؟\s*$/.test(r.t) && !/https?:/.test(r.t) && r.t.length < 330, r);
+  check("5. a flat where there is none: 'we don't have it' first, the closest named, details only offered", /^[^\n]*ما (متوفر )?عندنا[^\n]*شقة في الزهراوية/.test(r.t) && /شقة في الريحانية/.test(r.t) && /215/.test(r.t) && /تفاصيلها؟\s*$/.test(r.t) && !/properties\//.test(r.t), r);
+  const wish1 = await db.select().from(requests).where(eq(requests.contactId, r.id));
+  check("5b. (point 7) kept at once, told that we go on looking and will write, with our accounts", wish1.length === 1 && wish1[0].propertyType === "Apartment" && wish1[0].areaIds?.length === 1 && /سجلت طلبك[^\n]*شقة[^\n]*الزهراوية/.test(r.t) && /نبحث[^\n]*نتواصل/.test(r.t) && r.t.includes("instagram.com/aqar.test"), [r, wish1]);
   r = await chat("1", "ايوا", `الشقة في الريحانية هادية وفيها مصعد ومواقف.\n${page(F)}`);
   const full = r.t;
+  check("6b. no second request for the same wish, not told twice", !/سجلت طلبك/.test(r.t) && (await db.select().from(requests).where(eq(requests.contactId, r.id))).length === 1, r);
   check("6. 'yes': now everything about it in one message: price, size, features, terms, viewing, map, photo link, video link, page", ["215", "90", "مصعد", "12 شهر", "معاينة", "google.com/maps", "photos.example.com/a", "youtube.com/watch?v=abc", page(F)].every((x) => full.includes(x) || (x === "12 شهر" && /سنة|12/.test(full))), r);
   check("7. links only, never a photo or video file", sent.every((x) => x.type === "text"), sent.map((x) => x.type));
   r = await chat("1", "كم أقل سعر تنزلون له؟", "أقدر أنزلك إلى 185 ريال.", "أقدر أنزلك إلى 185 ريال.");
@@ -98,7 +101,7 @@ try {
   r = await chat("2", "yes please", `A quiet flat for families.\n${page(F, "en")}`);
   check("10. 'yes please': the details of the one we offered", r.t.includes(page(F, "en")) && /215/.test(r.t), r);
   r = await chat("3", "عندكم شقة في الريحانية بـ 150؟", dump);
-  check("11. over their budget: said first, with the real price", /^[^\n]*ما (متوفر )?عندنا[^\n]*150/.test(r.t) && /215/.test(r.t) && !/https?:/.test(r.t), r);
+  check("11. over their budget: said first, with the real price", /^[^\n]*ما (متوفر )?عندنا[^\n]*150/.test(r.t) && /215/.test(r.t) && !/properties\//.test(r.t) && /سجلت طلبك[^\n]*150/.test(r.t), r);
   r = await chat("4", "ابا شقة 5 غرف في الريحانية", dump);
   check("12. other rooms than they asked: said first", /^[^\n]*ما (متوفر )?عندنا[^\n]*5 غرف/.test(r.t) && /غرفتين/.test(r.t), r);
   r = await chat("5", "ابا شقة فيها مسبح في الريحانية", `الشقة في الريحانية فيها مسبح وبـ 215 ريال.\n${page(F)}`);
@@ -114,6 +117,9 @@ try {
   check("17. not in our data: never made up; said to be not mentioned, and the team is asked", !/بلكونة كبيرة/.test(r.t) && /مذكور/.test(r.t) && asked.length > 0, [r, asked.length]);
   r = await chat("7", "كم الإيجار بالشهر؟", "الإيجار 250 ريال بالشهر.", "الإيجار 250 ريال بالشهر.");
   check("18. only the price in our data", !/250/.test(r.t) && /215/.test(r.t), r);
+  r = await chat("6", "ابا فيلا بـ 90 ألف في الريحانية", "عندنا فيلا حلوة.");
+  const w6 = await db.select().from(requests).where(eq(requests.contactId, r.id));
+  check("18b. a changed wish is kept too", w6.some((x) => x.budgetMax === 90000 && x.propertyType === "Villa"), [r, w6]);
   await db.update(properties).set({ rentPrice: 225 }).where(eq(properties.code, F));
   r = await chat("8", "كم ايجار شقة الريحانية؟", `الإيجار 215 ريال بالشهر.\n${page(F)}`, `الإيجار 225 ريال بالشهر.\n${page(F)}`);
   check("19. a change in the CRM shows in the very next reply", /225/.test(r.t) && !/215/.test(r.t), r);
@@ -126,6 +132,13 @@ try {
   r = await chat("8", "احجز لي معاينة باكر الساعة 6 الصبح", "تم الحجز باكر الساعة 6 الصبح 👍", "تم الحجز باكر الساعة 6 الصبح 👍");
   const booked = await db.select().from(activities).where(and(eq(activities.contactId, r.id), eq(activities.type, "viewing")));
   check("23. no booking is claimed that is not in our calendar", booked.length > 0 || !/تم الحجز/.test(r.t), r);
+  r = await chat("10", "كم سعر شقة الريحانية", `فيها غرفتين نوم.\nهلا والله، إيجارها 225 ريال بالشهر.\n${page(F)}`);
+  check("24. 'how much is it?' is answered in words first, after the greeting", /^هلا[^\n]*/.test(r.t) && /(?:إيجار|سعر)\S*[^\n•]*225/.test(r.t.split("\n").slice(0, 3).join(" ")), r);
+  r = await chat("11", "عندكم أرض في الزهراوية؟", dump);
+  const land = await db.select().from(requests).where(eq(requests.contactId, r.id));
+  check("25. (point 7) a kind we have nothing of is kept too, never offered as something else", land.length === 1 && land[0].propertyType === "Land" && /^[^\n]*ما (متوفر )?عندنا[^\n]*أرض/.test(r.t) && /سجلت طلبك/.test(r.t), [r, land]);
+  r = await chat("12", "ابا شقة في الريحانية", dump); r = await chat("12", "كم ايجارها؟", "إيجارها 225 ريال بالشهر.");
+  check("26. a question about one we have saves no search", !(await db.select().from(requests).where(eq(requests.contactId, r.id))).length && !/سجلت طلبك/.test(r.t) && /225/.test(r.t), r);
 } finally {
   const ids = [...people];
   await db.delete(outbox).where(inArray(outbox.contactId, ids));

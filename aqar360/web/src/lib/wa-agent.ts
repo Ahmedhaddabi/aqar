@@ -2493,6 +2493,20 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
    * customer told that we go on looking and will write, and shown our accounts. Read from their words and our listings in code.
    */
   const keepSearch = async (): Promise<{ what: string } | null> => {
+    // Not among ours, read by the comparison: always kept, whatever they left out (the client's point 7).
+    if (gap) {
+      if (cancelsViewing(asksNow, ourLast, ctx.own ?? [])) return null;
+      const a = gap.asked, TYPE: Record<string, string> = { apartment: "Apartment", villa: "Villa", house: "Villa", shop: "Shop", land: "Land", office: "Office", room: "Room", commercial: "Commercial", building: "Building", warehouse: "Warehouse", showroom: "Showroom" };
+      const type = TYPE[a.kinds[0] ?? ""] ?? "Other", known = FORM_OPTIONS["Aqar Search Request"].property_type as readonly string[], buy = a.sale || (!a.rent && !!gap.near && !gap.near.purpose.startsWith("rent") && !gap.misses.includes("purpose"));
+      const ids = (await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn }).from(areas)).filter((x) => a.places.some((p) => p.nameEn === x.nameEn || (!!p.nameAr && p.nameAr === x.nameAr))).map((x) => x.id);
+      ctx.keepSearch = true;
+      const r = await runTool("save_request", { ...(ids.length ? { area_ids: ids.slice(0, 4) } : {}), purpose: buy ? "Buy" : "Rent", property_type: known.includes(type) ? type : "Other", customer_agreed: true, notes: asksNow.slice(0, 500),
+        ...(a.budget ? { budget_max: a.budget } : {}), ...(a.beds ? { bedrooms: a.beds } : {}) }, ctx).catch(() => null) as { ok?: boolean } | null;
+      ctx.saved = false;
+      return r?.ok ? { what: askedAs({ ...gap, near: null, misses: ["rooms", "price", ...(a.wishes.length ? ["wish" as const] : [])] }, lang, true) } : null;
+    }
+    // (They answer our "want its details?": that is about the one we offered, no new search.)
+    if (offered) return null;
     const latest = asksNow, all = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "").replace(/^🎤\s*/, "")), mine = all.slice(-4);
     if (catalog.more || SELLER.test(latest) || SHOOT.test(latest) || cancelsViewing(latest, ourLast, ctx.own ?? []) || /(?<![\p{L}])(?:[يت]بعد|المساف[ةه]|كم تبعد|معاين[ةه]|موعد|[أا]حجز)(?![\p{L}])|\b(?:how far|distance|viewing|book)\b/iu.test(latest)) return null;
     const answers = /[؟?]\s*$/.test(ourLast.trim()) && latest.trim().split(/\s+/).length <= 8 && mine.some((t) => LOOKS_FOR.test(t));
@@ -2656,6 +2670,9 @@ If the message asks several things, answer each one briefly.`;
     saidYes = !!offered && !okThenAsks && !onlyThanks && !yesToOther && (YES_WORD.test(newest) || asksAll(newest) || /^[^\n؟?]{0,24}(?:تفاصيل|معلومات|details|more info)[^\n]{0,14}$/iu.test(newest));
     if (!saidYes && !SELLER.test(newest) && !SHOOT.test(newest) && !URDU.test(newest) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(newest) && !(plans.length && declinesMarketing(newest))) {
       const rowsOf = await db.select({ nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas);
+      // (From the property itself where its exact place is shared: the distance the map gives.)
+      const spots = await db.select({ code: properties.code, lat: properties.lat, lng: properties.lng, exact: properties.showExactLocation }).from(properties).where(inArray(properties.code, list.map((l) => l.code)));
+      for (const l of list) { const s = spots.find((x) => x.code === l.code); if (s?.exact && s.lat != null && s.lng != null) l.at = { lat: s.lat, lng: s.lng }; }
       const asked = readAsk([...mine.slice(0, -1).filter((x) => x !== newest), newest], rowsOf, { money: searchSaid, bareMoney: bareBudget, purpose: wishes }, { focus: !!ctx.chatFocus && !offered, code: /\b[A-Z]{2,}-[A-Z]?\d+\b/i.test(newest) || !!ordinal });
       gap = asked ? fitOf(asked, list.filter((l) => !ctx.notFor?.[l.code]), rowsOf, catalog.texts).gap : null;
       // (There is one, only not for them: the reason is said by the check on who a listing is for.)
@@ -2928,8 +2945,9 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
   const toolSays = () => [...new Set([...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")), ...(ctx.results ?? []).filter((x) => /"times"|"nearby"|"listings"|"times_free"/.test(x)).map((x) => x.slice(0, 8_000))])];
   /** Everything a reply may be based on, at this moment. */
   const factSrc = () => ({
-    tools: [catalogText, nearbyText, ...toolSays()].join(" "),
-    said: saidBefore, customer: customerWords,
+    tools: [catalogText, nearbyText, gapText, ...toolSays()].join(" "),
+    // (A misspelt place counts as the one they meant.)
+    said: saidBefore, customer: gap ? `${customerWords} ${gap.asked.places.flatMap((p) => [p.nameAr, p.nameEn]).filter(Boolean).join(" ")}` : customerWords,
     rules: String(messages[0]?.content ?? "").replace(MANNER_RULES, "").replace(catalogText, "").replace(cardText, "").replace(latestText, ""), places, placeNames,
     listings: factListings,
   });
@@ -3033,12 +3051,13 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
       // prices, availability or a viewing, the first step must use a tool.
       // Not every provider takes "required": then the same step runs again with "auto" (the checks below still apply).
       // ...and after it was caught answering without checking, the next step must call a tool too.
-      const mustCheck = (step === 0 && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || forceTool;
+      // (All a reply needs is in the comparison above: no look-ups, so it goes out at once.)
+      const mustCheck = !gap && (step === 0 && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || forceTool;
       forceTool = false;
       // A draft sent back for correction never reached the customer: "a bit more on the two…" would answer nothing they saw.
       const seen = messages.map((m, i) => (m.role === "user" && String(m.content ?? "").startsWith("(system) ") && messages[i - 1]?.role === "assistant" && !messages[i - 1].tool_calls?.length
         ? { ...m, content: `${m.content} (The customer has not seen that draft: write the whole reply to their message, not a follow-up to the draft, and never mention a correction.)` } : m));
-      const body = (choice: "auto" | "required" | "none"): ChatRequest => ({ model, messages: seen, tools: functionsFor(s.mode), tool_choice: choice, max_tokens: 2500, temperature: 0.5, provider: { require_parameters: true } });
+      const body = (choice: "auto" | "required" | "none"): ChatRequest => ({ model, messages: seen, tools: functionsFor(s.mode), tool_choice: gap ? "none" : choice, max_tokens: 2500, temperature: 0.5, provider: { require_parameters: true } });
       const res = mustCheck ? await ask(body("required")).catch((error) => { console.error("tool_choice required refused:", (error as Error).message); return ask(body("auto")); })
         // The last step always answers in words (a tool refused again and again must not leave the customer without a reply).
         : step === 6 ? await ask(body("none")).catch(() => ask(body("auto"))) : await ask(body("auto"));
@@ -4075,7 +4094,7 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
     }
   }
   // The customer named a place where we have nothing ("فيلا القرم"): say so plainly, never let another listing stand in for it.
-  if (v2 && text && !ctx.handedOver && !SELLER.test(ctx.lastAsk ?? "")) {
+  if (v2 && text && !gap && !ctx.handedOver && !SELLER.test(ctx.lastAsk ?? "")) {
     const ask = (ctx.lastAsk ?? "").toLowerCase();
     const ours = (n: string) => catalog.list.some((l) => [l.area, ...(l.areaNames ?? []), ...(l.wilayatNames ?? [])].some((x) => !!x && String(x).replace(/\s*\(.*\)/, "").toLowerCase().includes(n.toLowerCase())));
     const empty = placeNames.map((g) => g.find((n) => n.length >= 3 && hasPlace(ask, n.toLowerCase()))).filter((n): n is string => !!n && !ours(n) && !/^(مسقط|muscat|عمان|oman|السلطنة)$/i.test(n.trim()));
@@ -4411,7 +4430,7 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
     if (rest2 !== text && rest2.replace(/https?:\S+/g, "").trim().length > 20) text = rest2.replace(/[ \t]+\n/g, "\n").trim();
   }
   // The customer gave a top budget and everything we offer costs more: say so plainly first, never imply it fits.
-  if (v2 && text.trim()) {
+  if (v2 && !gap && text.trim()) {
     const asked = LATIN(turns.filter((x) => x.role === "user").slice(-3).map((x) => String(x.content ?? "")).join(" ") + " " + (ctx.lastAsk ?? ""));
     const m = [...asked.matchAll(/(أقل من|اقل من|تحت|ما يتعدى|ما يزيد عن|لين|ميزانيتي|ميزانيتنا|ميزانية|under|below|less than|max(?:imum)?|budget(?: is)?|بحدود|في حدود|حوالي|around|about|approx(?:imately)?)\s*(\d{2,7})\s*(الف|ألف|آلاف|الاف|k\b|thousand)?/gi)].at(-1);
     const cap = m ? Number(m[2]) * (m[3] ? 1000 : 1) : 0;

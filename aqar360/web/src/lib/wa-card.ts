@@ -91,10 +91,12 @@ const ONLY_FOR = /^(?:ال|the\b)[^\n.،,]{3,70}(?:للعوائل|للطالبا
 const saysWho = (card: string, x: string) => (/عوائل|famil/iu.test(x) ? /(?:للعوائل|للعائلات|families)\s*(?:فقط|بس|only)/iu : /(?:للطالبات|للموظفات|للنساء|women|female)[^\n)]{0,40}(?:فقط|بس|only)/iu).test(card);
 /** "متوفرة؟", "is it available?" (not on a certain day or hour): only what is available has a message here, so the answer is yes. */
 const STILL_THERE = /(?<![\p{L}])(?:متوفر|متاح|موجود)[ةه]?(?![\p{L}])|\b(?:still )?available\b/iu, AT_A_TIME = /\d|day\b|tomorrow|tonight|week|month|(?<![\p{L}])(?:اليوم|باكر|بكر[ةه]|ساع[ةه]|الساع[ةه]|موعد|معاين[ةه]|شهر|[اأ]سبوع|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|الجمع[ةه]|السبت)(?![\p{L}])/iu;
+/** "How much is it?" gets its price in words, also when the message below has it. */
+const HOW_MUCH = /(?<![\p{L}])(?:كم|بكم|سعر\S*|[إا]يجار\S*)(?![\p{L}])|\b(?:how much|price|rent is|cost)\b/iu;
 const MEASURE = /ر\.?\s?ع|ريال|م²|متر|شيك|OMR|sqm|m²|rial|cheque/iu;
 /** The reply with the complete message in it: our warm line and direct answer above, one question below. */
 export function withCard(reply: string, card: string, asks: string, lang: Lang): string {
-  const ar = lang === "ar", plain = !/[؟?]/.test(asks) || (DETAIL.test(asks) && asks.trim().split(/\s+/).length <= 6);
+  const ar = lang === "ar", plain = !HOW_MUCH.test(asks) && (!/[؟?]/.test(asks) || (DETAIL.test(asks) && asks.trim().split(/\s+/).length <= 6));
   // (Not the same words under every message: chosen by what they wrote and which one it is.)
   const seed = [...`${asks}${/\(([A-Z][\w-]*\d)\)/.exec(card)?.[1] ?? ""}`].reduce((n, c) => (n * 31 + c.codePointAt(0)!) % 9973, 7), pick = (xs: string[]) => xs[seed % xs.length];
   const sentences = withoutNotes(reply).split("\n").flatMap((line) => {
@@ -111,7 +113,11 @@ export function withCard(reply: string, card: string, asks: string, lang: Lang):
   const closing = asked.filter((x) => x.length < 140 && !OFFERS_CARD.test(x)).at(-1) ?? pick(ar ? ["تحب نرتب لك موعد معاينة؟", "متى يناسبك تجي تشوف المكان على الطبيعة؟", "ايش أكثر شي يهمك في المكان؟"] : ["Would you like us to arrange a viewing for you?", "When would suit you to come and see it?", "What matters most to you in a place?"]);
   // (Their hello is answered, also where the sentence it stood in was left out.)
   const hello = said.map((x) => HELLO.exec(x)?.[0]).find(Boolean);
-  if (hello && !lead.some((x) => HELLO.test(x))) lead.unshift(hello.replace(/[\s،,!.]+$/, "") + (ar ? "،" : "!"));
+  // (And stands first, not after the first facts.)
+  const late = lead.findIndex((x, i) => i > 0 && HELLO.test(x));
+  if (hello && late > 0) lead[late] = lead[late].replace(HELLO, "").trim();
+  lead = lead.filter(Boolean);
+  if (hello && !(lead[0] && HELLO.test(lead[0]))) lead.unshift(hello.replace(/[\s،,!.]+$/, "") + (ar ? "،" : "!"));
   if (STILL_THERE.test(asks) && !AT_A_TIME.test(asks) && !lead.some((x) => STILL_THERE.test(x) || DIFFERS.test(x))) lead.splice(lead.findIndex((x) => HELLO.test(x)) + 1, 0, ar ? "إي نعم، متوفر عندنا حالياً." : "Yes, it's available.");
   const top = lead.join(" ").trim(), here = pick(ar ? ["تفضل، هذي كل التفاصيل 👇", "وهنا كل اللي تحتاج تعرفه 👇", "وجمعت لك كل شي في رسالة وحدة 👇"] : ["Here is everything about it 👇", "I've put it all in one message for you 👇", "All the details are right here 👇"]);
   return [!top ? (ar ? `حيّاك الله، ${here}` : `With pleasure! ${here}`) : POINTS_DOWN.test(top) || /👇/u.test(top) ? top : `${top}${/^\S+(?: \S+){0,2}[،!]$/u.test(top) ? " " : "\n"}${here}`, card, closing].join("\n\n");
