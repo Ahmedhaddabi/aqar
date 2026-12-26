@@ -18,7 +18,7 @@ import { adminAssistant, asksWaiting, lowestTalk, runAdminTool } from "@/lib/wa-
 import { adminMessage, agentReply, catalogFor, KEPT_ASK, RATES_US, sameQuestion } from "@/lib/wa-agent";
 import { otherPrice, savedAnswers } from "@/lib/wa-agent-memory";
 import { teaches } from "@/lib/wa-agent-truth";
-import { asksAll, cardFor, cardsSent, polished, withCard } from "@/lib/wa-card";
+import { asksAll, cardFor, cardsSent, oneQuestion, polished, withCard } from "@/lib/wa-card";
 import { handleWebhook } from "@/lib/whatsapp";
 
 let failures = 0;
@@ -184,6 +184,10 @@ try {
   check("... but never with a number nobody said", !(await db.select().from(agentKnowledge).where(and(eq(agentKnowledge.propertyCode, code), eq(agentKnowledge.active, true)))).some((x) => x.answer.includes("170")));
 
   // Only the listing's own price (user, 26 December): another one said to one customer is never told to the next.
+  const Q1 = [oneQuestion("حيّاك الله\n\nخبرني، تدور سكن أو محل تجاري؟ ولمن البيت؟"), oneQuestion("كم غرفة تبا بالضبط، ولكم شخص البيت؟"), oneQuestion("Rent or buy? And what is your budget? 🌷"), oneQuestion("أي وقت يناسبك؟ وإذا ما ناسبك شي خبرني."), oneQuestion("كم المبلغ اللي يريحك بالشهر؟ وأنا أرفعه للفريق.")];
+  check("one question in a message", Q1[0].endsWith("تدور سكن أو محل تجاري؟") && Q1[1] === "كم غرفة تبا بالضبط؟" && Q1[2] === "Rent or buy?" && Q1[3].endsWith("خبرني.") && Q1[4].endsWith("للفريق."), Q1);
+  const dear = (asks: string) => cardFor({ asks, reply: `x http://a/en/properties/${code}`, ours: [code], sent: new Set() });
+  check("'a bit expensive' is not answered with the whole message", !dear("That's a bit expensive") && !dear("غالية علي شوي") && !!dear("كم سعرها يا غالي؟"), [dear("غالية علي شوي"), dear("كم سعرها يا غالي؟")]);
   check("another price is seen", [["نعم ممكن ننزل سعرها إلى 900 للجادين", 900], ["حاليًا نقدر نوفر لك الفيلا بسعر ٩٠٠ ريال شهريًا بدل السعر السابق 1,500 ريال.", 900], ["We can do 900 OMR a month", 900], ["السعر 1,500 ريال وغير قابل للتفاوض", null], ["مبلغ التأمين 300 ريال", null], ["المقدم شهرين يعني 3,000 ريال", null], ["المساحة 550 م² والإيجار 1500", null], ["العمولة 750 ريال", null], ["تواصل على 99535764", null]].every(([t, n]) => otherPrice(String(t), ["1500.000", null]) === n) && otherPrice("السعر 900 ريال", [null, null]) === null,
     [["نعم ممكن ننزل سعرها إلى 900 للجادين"], ["بسعر ٩٠٠ ريال"], ["المقدم شهرين يعني 3,000 ريال"]].map(([t]) => otherPrice(t, [1000])));
   const [k9] = await db.insert(agentKnowledge).values({ question: "هل السعر قابل للتفاوض؟", answer: "نعم ممكن ننزل سعرها إلى 180 للجادين", scope: "property", propertyCode: code, active: true } as never).returning();

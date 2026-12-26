@@ -21,6 +21,26 @@ const NOT_OURS = new RegExp(`${w("شقتي|فيلتي|بيتي|[أا]رضي|مح
 const NOT_THAT = /(?<![\p{L}])(?:ما طلبت|ما س[أا]لت|[اأ]سولف|سوالف|[أا]دردش|دردش[ةه]|(?:ت|ن)?نصح(?:ني|وني|ك)?|(?:(?:ال)?[أا]سعار|السوق)[^\n]{0,25}(?:تنزل|ينزل|ترتفع|يرتفع|تزيد|تطيح|تهبط))(?![\p{L}])|\b(?:just chatting|didn'?t ask|prices? (?:to )?(?:fall|drop|rise|go (?:up|down))|do you (?:recommend|advise))\b/iu;
 const TURNED_DOWN = /(?<![\p{L}])(?:ما|مب|مو|مش)\s+(?:[أا]ب(?:ا|ي|غى|غا)|[أا]ريد|عجب|ناسب|يناسب|مناسب|مهتم)|(?<![\p{L}])(?:خلاص|غيره[ام]?|غيرهم)(?![\p{L}])|\b(?:not interested|don'?t (?:want|like)|no thanks|another one|something else|others?)\b/iu;
 
+/** "غالية علي", "that's a bit expensive": they want to be understood, not every detail of it again. */
+const TOO_DEAR = /(?<!(?<![\p{L}])يا )(?<![\p{L}])(?:غالي[ةه]?|غالين|غاليات|مرتفع[ةه]?|فوق (?:ميزانيتي|قدرتي))(?![\p{L}])|\b(?:expensive|pricey|too much|over (?:my|our) budget|can'?t afford)\b/iu;
+
+/** Asking after them is a greeting, no question. */
+const HOW_ARE_YOU = /شحال|علوم(?:ك|كم)|[أا]خبار(?:ك|كم)|كيف(?:ك| حال)|\bhow are you\b/iu;
+/** Management's rule: never several questions in one message. The first one at the end stays, the ones after it go. */
+export function oneQuestion(text: string): string {
+  const paras = text.split(/\n\s*\n/), last = paras.at(-1) ?? "";
+  if (/https?:|^\s*(?:[-•]|\d+[.)])/mu.test(last)) return text;
+  const parts = last.split(/(?<=[؟?][\p{Extended_Pictographic}\uFE0F\s]*)\s+(?=[\p{L}«"])/u), first = parts.findIndex((x) => /[؟?]/.test(x) && !HOW_ARE_YOU.test(x));
+  if (first < 0) return text;
+  // ("تبا إيجار ولا شراء؟ وكم الميزانية؟")
+  const kept = parts.filter((x, i) => i <= first || !/[؟?]/.test(x));
+  // ("كم غرفة تبا، ولكم شخص البيت؟")
+  const Q = "(?:كم|لكم|لمن|متى|وين|ايش|إيش|أي|اي|هل|وش)(?![\\p{L}])";
+  const two = new RegExp(`(^|[.!؟?\\n]\\s*)(${Q}[^\\n،؟?]{3,80})[،,]\\s*و(?=${Q})[^\\n؟?]{3,80}[؟?]`, "u");
+  kept[first] = kept[first].replace(two, "$1$2؟");
+  paras[paras.length - 1] = kept.join(" ");
+  return paras.join("\n\n");
+}
 export const asksAll = (t: string) => ALL_OF_IT.test(t);
 const codesIn = (t: string) => [...new Set([...t.matchAll(/\/properties\/([\w-]+)/g), ...t.matchAll(/\b(AQ-[A-Z]?\d+)\b/gi)].map((m) => m[1].toUpperCase()))];
 /** The listings whose complete message this customer already has. */
@@ -35,7 +55,7 @@ export type CardAsk = {
 export function cardFor(o: CardAsk): string | null {
   const ours = new Set(o.ours.map((c) => c.toUpperCase())), again = asksAll(o.asks), detail = again || DETAIL.test(o.asks);
   const ok = (c?: string | null) => { const u = c?.toUpperCase(); return u && ours.has(u) && (again || !o.sent.has(u)) ? u : null; };
-  if (NOT_OURS.test(o.asks) || NOT_THAT.test(o.asks) || (VISIT.test(o.asks) && !detail)) return null;
+  if (NOT_OURS.test(o.asks) || NOT_THAT.test(o.asks) || (!again && TOO_DEAR.test(o.asks)) || (VISIT.test(o.asks) && !detail)) return null;
   const said = o.reply === null ? [] : codesIn(o.reply).filter((c) => ours.has(c));
   // (Two or more listings are named: that is a list to choose from. The one chosen next gets its message.)
   if (said.length > 1 && !(again && o.named)) return null;

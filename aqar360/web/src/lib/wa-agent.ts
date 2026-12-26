@@ -38,7 +38,7 @@ import { plansText, publicPlans } from "./plans";
 import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords, chattyAr } from "./text";
 import { fullMessage, hasTerms, linkList, mapLink, rulesFor, shortCards, termsShown, viewingSay } from "./listing-message";
 import { feedbackLines, openFeedback, readFeedback, saveFeedback } from "./viewing-feedback";
-import { asksAll, cardFor, cardsSent, polished, withCard, withoutNotes } from "./wa-card";
+import { asksAll, cardFor, cardsSent, oneQuestion, polished, withCard, withoutNotes } from "./wa-card";
 import { bookForChat, cancelOnline, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
 import { adminPhones, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, type WaAdmin, parseAdmins, waReady, windowOpen } from "./whatsapp";
 
@@ -2371,6 +2371,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const phone = contact.phone;
   const finish = async (written: string, /** Is this the AI's answer about properties? Then the complete message about the one it is about goes in it. */ about = false): Promise<AgentResult> => {
     written = polished(withoutNotes(written), lang);
+    if (about) written = oneQuestion(written);
     const asks = since.map((m) => m.body.replace(/^🎤\s*/, "")).join("\n") || (ctx.lastAsk ?? "");
     const code = about && !ctx.handedOver && !ctx.booked && !ctx.saved && !ctx.timesInCode && !URDU.test(asks) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(asks) && (written.match(/(?<!\d)\d{1,2}:\d{2}/g) ?? []).length < 2
       ? cardFor({ asks, reply: written, ours: catalog.list.map((l) => String(l.code)).filter((c) => !ctx.notFor?.[c]), sent: haveCards, named: namedOne(asks), focus: ctx.chatFocus }) : null; // (Not the one they just told us about.)
@@ -2630,7 +2631,7 @@ If the message asks several things, answer each one briefly.`;
   }
   const catalogText = !v2 ? "" : `OUR LISTINGS RIGHT NOW (the only properties that exist; use only these facts, word for word${catalog.more ? "; there are more: use search_properties to find others" : ""}):
 ${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available right now)"}
-When the customer asks what we have ("ويش عندكم", "الموجود", "what do you have"), welcome them in a few words, list the matching listings with their links straight away (one short line each with what stands out in it), and close with the one question that helps you choose for them, such as who it is for. Shops and commercial spaces are no homes: call a list with both "عقارات" / "properties", never "بيوت" / "homes". When they ask about one listing, answer about that one only; do not repeat the whole list. Each listing's type, area, price, rooms and size belong to that listing only: never move a fact from one listing to another.
+When the customer asks what we have ("ويش عندكم", "الموجود", "what do you have"), welcome them in a few words, list the matching listings with their links straight away (one short line each with what stands out in it), and close with the one question that helps you choose for them, such as who it is for. Shops and commercial spaces are no homes: call a list with both "عقارات" / "properties", never "بيوت" / "homes". The same when they name a kind or a place we have ("ابا محل في الخوض"): show ours with their links in this very message, and the question after them. When they ask about one listing, answer about that one only; do not repeat the whole list. Each listing's type, area, price, rooms and size belong to that listing only: never move a fact from one listing to another.
 "sizeSqm" is the listed (built-up) size, never the land or plot size. Land or plot size, year built, floors and any detail not in a listing's row: call property_details and answer only from its description; if it is not there, say the listing does not mention it and ask_team.
 Conditions in a listing's "about" (who it is for, e.g. women only; what the rent includes; contract terms) are facts: mention the ones that matter to the customer's question (e.g. a women-only room for someone asking for bachelors). It is about who will live there, not who writes: a man asking for a room for his working wife, his sister or his daughter alone → the women-only room suits her; say it is for women only, so he cannot live there with her.
 A listing's "teamAnswers" are what AQAR's team already answered about it: facts like the rest, for that listing only. When the customer asks the same thing in any words, answer from them straight away; never say it is not mentioned and never ask_team again for it. Say only what the answer says: nothing that seems to follow from it ("no filming at night" does not say when we film).
@@ -3003,7 +3004,7 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
       // A draft sent back for correction never reached the customer: "a bit more on the two…" would answer nothing they saw.
       const seen = messages.map((m, i) => (m.role === "user" && String(m.content ?? "").startsWith("(system) ") && messages[i - 1]?.role === "assistant" && !messages[i - 1].tool_calls?.length
         ? { ...m, content: `${m.content} (The customer has not seen that draft: write the whole reply to their message, not a follow-up to the draft, and never mention a correction.)` } : m));
-      const body = (choice: "auto" | "required" | "none"): ChatRequest => ({ model, messages: seen, tools: functionsFor(s.mode), tool_choice: choice, max_tokens: 2500, temperature: 0.6, provider: { require_parameters: true } });
+      const body = (choice: "auto" | "required" | "none"): ChatRequest => ({ model, messages: seen, tools: functionsFor(s.mode), tool_choice: choice, max_tokens: 2500, temperature: 0.5, provider: { require_parameters: true } });
       const res = mustCheck ? await ask(body("required")).catch((error) => { console.error("tool_choice required refused:", (error as Error).message); return ask(body("auto")); })
         // The last step always answers in words (a tool refused again and again must not leave the customer without a reply).
         : step === 6 ? await ask(body("none")).catch(() => ask(body("auto"))) : await ask(body("auto"));
