@@ -7,7 +7,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import {
   activities, areas, consents, contacts, expenses, invoices, marketListings, matches, OPEN_STATUSES, ORDER_STAGES, type OrderStage, PLAN_KEYS, PLAN_PURPOSES,
-  planChannels, type PlanKey, planOrderEvents, planOrders, planOrderTasks, type PlanPurpose, planReports, planTerms, properties, requests,
+  planChannels, type PlanKey, planOrderEvents, planOrders, planOrderTasks, type PlanPurpose, planReports, planTerms, properties, requests, viewingFeedback,
 } from "@/db/schema";
 
 import { guessArea } from "./agent-web";
@@ -21,6 +21,7 @@ import { notify } from "./notify";
 import { areaForText } from "./oman-places";
 import { locationName, PLAN_LOCATIONS } from "./plan-locations";
 import { approvedTerms, calcPrice, internalPlans, publicPlans, publishedPrice, refreshSite } from "./plans";
+import { feedbackLines } from "./viewing-feedback";
 import { recordOut, sendText, waReady, windowOpen } from "./whatsapp";
 
 export type Order = typeof planOrders.$inferSelect;
@@ -543,15 +544,16 @@ async function unhide(order: Order) {
 
 /** Enquiries and viewings for the order's property in a period, counted from our own records. */
 export async function countsFor(order: Order, from: Date, to: Date) {
-  if (!order.propertyId) return { enquiries: 0, qualified: 0, viewings: 0 };
+  if (!order.propertyId) return { enquiries: 0, qualified: 0, viewings: 0, said: [] as { ar: string; en: string }[] };
   const mine = and(eq(requests.interestPropertyId, order.propertyId), gte(requests.createdAt, from), lt(requests.createdAt, to));
-  const [[asked], [good], [seen]] = await Promise.all([
+  const [[asked], [good], [seen], said] = await Promise.all([
     db.select({ n: count() }).from(requests).where(mine),
     db.select({ n: count() }).from(requests).where(and(mine, inArray(requests.status, ["working", "viewing", "offer", "won"]))), // our team talked to them and it is a real need
     db.select({ n: count() }).from(activities).where(and(eq(activities.propertyId, order.propertyId), eq(activities.type, "viewing"), eq(activities.done, true),
       sql`coalesce(${activities.result}, '') not in ('cancelled', 'no_show')`, gte(activities.dueAt, from), lt(activities.dueAt, to))),
+    db.select().from(viewingFeedback).where(and(eq(viewingFeedback.propertyId, order.propertyId), gte(viewingFeedback.answeredAt, from), lt(viewingFeedback.answeredAt, to))).orderBy(viewingFeedback.answeredAt), // what visitors said, without who they are
   ]);
-  return { enquiries: asked.n, qualified: good.n, viewings: seen.n };
+  return { enquiries: asked.n, qualified: good.n, viewings: seen.n, said: said.map((f) => ({ ar: feedbackLines(f, "ar").join("، "), en: feedbackLines(f, "en").join(", ") })).filter((x) => x.ar) };
 }
 
 /** A renewal is a new order for marketing only, on the same property. Its price is set by staff; nothing renews by itself. */

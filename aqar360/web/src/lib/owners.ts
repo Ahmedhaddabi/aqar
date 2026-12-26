@@ -3,8 +3,9 @@
 import { and, count, desc, eq, gte, inArray, isNotNull, ne, or, sum } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, areas, contacts, matches, OPEN_STATUSES, offers, properties, propertyViews, requests, savedProperties } from "@/db/schema";
+import { activities, areas, contacts, matches, OPEN_STATUSES, offers, properties, propertyViews, requests, savedProperties, viewingFeedback } from "@/db/schema";
 
+import { feedbackLines } from "./viewing-feedback";
 import { muscatDay } from "./viewings";
 
 const median = (values: number[]) => {
@@ -30,7 +31,7 @@ export async function ownerDashboard(contactId: number) {
   if (!owned.length) return [];
   const ids = owned.map((o) => o.p.id);
   const since30 = muscatDay(new Date(Date.now() - 29 * 86_400_000));
-  const [views, views30, asked, suggested, saved, viewingRows, offerRows, market, buyers] = await Promise.all([
+  const [views, views30, asked, suggested, saved, viewingRows, offerRows, market, buyers, said] = await Promise.all([
     db.select({ id: propertyViews.propertyId, n: sum(propertyViews.count) }).from(propertyViews).where(inArray(propertyViews.propertyId, ids)).groupBy(propertyViews.propertyId),
     db.select({ id: propertyViews.propertyId, n: sum(propertyViews.count) }).from(propertyViews)
       .where(and(inArray(propertyViews.propertyId, ids), gte(propertyViews.day, since30))).groupBy(propertyViews.propertyId),
@@ -45,6 +46,7 @@ export async function ownerDashboard(contactId: number) {
       .from(properties).where(and(eq(properties.status, "available"), isNotNull(properties.areaId))),
     db.select({ areaIds: requests.areaIds, subtype: requests.subtype, budgetMax: requests.budgetMax, propertyType: requests.propertyType }).from(requests)
       .where(and(eq(requests.kind, "search"), inArray(requests.status, [...OPEN_STATUSES]))),
+    db.select().from(viewingFeedback).where(and(inArray(viewingFeedback.propertyId, ids), isNotNull(viewingFeedback.answeredAt))).orderBy(desc(viewingFeedback.answeredAt)),
   ]);
   const n = (rows: { id: number | null; n: unknown }[], id: number) => Number(rows.find((r) => r.id === id)?.n ?? 0);
   return owned.map(({ p, area }) => {
@@ -61,6 +63,7 @@ export async function ownerDashboard(contactId: number) {
       enquiries: n(asked, p.id), suggested: n(suggested, p.id), saved: n(saved, p.id),
       viewings: { done: v.filter((x) => x.done && x.result && x.result !== "cancelled").length, upcoming: v.filter((x) => !x.done && x.at && x.at > new Date()).length,
         results: v.filter((x) => x.result && x.result !== "cancelled").slice(0, 6).map((x) => ({ at: x.at, result: x.result! })) },
+      said: said.filter((x) => x.propertyId === p.id).slice(0, 10).map((x) => ({ at: x.answeredAt, ar: feedbackLines(x, "ar").join("، ") })).filter((x) => x.ar),
       offers: { count: offerRows.filter((o) => o.id === p.id).length, best: offerRows.find((o) => o.id === p.id && o.status !== "rejected")?.amount ?? null },
       // Only with at least three comparable listings, so no single competitor's price is revealed.
       market: similar.length >= 3 ? { median: median(similar), count: similar.length } : null,

@@ -38,9 +38,12 @@ try {
   check("Google's consent page in between", (await place(SHORT, { [SHORT]: "https://consent.google.com/m?continue=https%3A%2F%2Fwww.google.com%2Fmaps%2Fplace%2FX%2F%4023.5750%2C58.1800%2C17z&gl=NL" })).already_there === true);
   const far = await place(SHORT, { [SHORT]: "https://www.google.com/maps?q=23.60,58.50" });
   check("many kilometres away: asked first, then done after the yes", /km away/.test(far.error ?? "") && JSON.stringify(await at()) === "[23.575,58.18,true]" && (await place(SHORT, { [SHORT]: "https://www.google.com/maps?q=23.60,58.50" }, { admin_confirmed: true })).ok === true, far);
-  check("no link, another site, abroad, no point: nothing changed and it says why", (await Promise.all([place("صلح الموقع"), place("https://example.com/maps?q=23.6,58.5"), place(SHORT, { [SHORT]: "https://www.google.com/maps?q=25.20,55.27" }), place(SHORT, { [SHORT]: "https://evil.example/maps?q=23.5,58.1" }), place(SHORT, { [SHORT]: "https://www.google.com/maps/search/cafe" })])).every((x) => /^Nothing was changed/.test(x.error ?? "")) && JSON.stringify(await at()) === "[23.6,58.5,true]", await at());
+  check("no link, another site, abroad, no point: nothing changed and it says why", (await Promise.all([place("صلح الموقع"), place("https://example.com/maps?q=23.6,58.5"), place(SHORT, { [SHORT]: "https://www.google.com/maps?q=25.20,55.27" }), place(SHORT, { [SHORT]: "https://evil.example/maps?q=23.5,58.1" })])).every((x) => /^Nothing was changed/.test(x.error ?? "")) && JSON.stringify(await at()) === "[23.6,58.5,true]", await at());
   await runAdminTool("undo_plan_change", {});
   check("undo puts it back on the map", JSON.stringify(await at()) === "[23.575,58.18,true]", await at());
+  const was0 = JSON.stringify(await at()), row0 = async () => (await db.select().from(properties).where(eq(properties.id, p.id)))[0];
+  const bare = await place(SHORT, { [SHORT]: "https://www.google.com/maps/search/cafe" });
+  check("a Google Maps link that shows no point is kept for customers as it is, and undone", bare.ok === true && bare.map_link_now === SHORT && (await row0()).mapUrl === SHORT && !!((await runAdminTool("undo_plan_change", {}, { contactId: 0, said: "تراجع" })) as { ok?: boolean }).ok && JSON.stringify(await at()) === was0, [bare, await at()]);
   await db.update(properties).set({ lat: start[0] as number | null, lng: start[1] as number | null, showExactLocation: start[2] as boolean }).where(eq(properties.id, p.id));
   // Going round in circles ends in words that help, never in a bare "try again".
   let round = 0;

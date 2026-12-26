@@ -142,7 +142,7 @@ export async function availabilityReply(ask: string, lastOurs: string, orders: O
   const order = orders.find((o) => o.asked && lastOurs.includes(o.number));
   if (!order || ask.length > 60 || /[؟?]/.test(ask)) return null;
   const no = /(^\s*(لا|لأ|no|nope)(?![\p{L}])|(?<![\p{L}])(انباع|إنباع|بعته|بعتها|انباعت|تأجر|تاجر|انأجر|اجرته|أجرته|تأجرت|تم بيعه|تم تأجيره|غير متاح|مو متاح|ما متاح|غير متوفر|مو متوفر|ما متوفر)(?![\p{L}])|\b(sold|rented|not available|no longer)\b)/iu.test(ask);
-  const yes = !no && /(^\s*(نعم|اي|إي|ايه|إيه|ايوه|أيوه|هيه|yes|yep|yeah)(?![\p{L}])|(?<![\p{L}])(متاح|متوفر|موجود|باقي)(ة|ه)?(?![\p{L}])|\b(still )?available\b)/iu.test(ask);
+  const yes = !no && /(^\s*(نعم|اي|إي|ايه|إيه|ايو[هاةى]|أيو[هاةى]|هيه|yes|yep|yeah)(?![\p{L}])|(?<![\p{L}])(متاح|متوفر|موجود|باقي)(ة|ه)?(?![\p{L}])|\b(still )?available\b)/iu.test(ask);
   if (!yes && !no) return null;
   const why = /(نباع|بعت|بيع|\bsold\b)/i.test(ask) ? "sold" as const : /([أا]جر|تأجير|\brented\b)/i.test(ask) ? "rented" as const : undefined;
   if (!dryRun && !(await confirmAvailable(order.id, yes, yes ? undefined : why)).ok) return null;

@@ -147,6 +147,7 @@ export const projectUnitTypes = pgTable("project_unit_types", {
 
 export const propertyCodes = pgSequence("property_code_seq", { startWith: 1 });
 
+export const REST_PAYMENTS = ["cheques", "transfer", "monthly", "cash", "agreed"] as const;
 /** A property for sale/rent, or a unit inside a project (projectId set). */
 export const properties = pgTable("properties", {
   id: serial("id").primaryKey(),
@@ -178,7 +179,22 @@ export const properties = pgTable("properties", {
   descriptionEn: text("description_en").notNull().default(""),
   descriptionAr: text("description_ar").notNull().default(""),
   coverImage: text("cover_image"),
-  mediaLinks: text("media_links").notNull().default(""), // Instagram / YouTube links, one per line, shown on the property page
+  mediaLinks: text("media_links").notNull().default(""), // links of VIDEOS (Instagram reels, YouTube…), one per line, shown on the property page
+  mapUrl: text("map_url").notNull().default(""), // the Google Maps link given for its place; customers get it when there is no exact point
+  photoLinks: text("photo_links").notNull().default(""), // links of photos (Instagram posts…), one per line, shown on the property page too
+  // When this one can be seen: for the team and the WhatsApp agent, never on the website. Empty = the hours in Settings.
+  viewingDays: text("viewing_days").notNull().default(""), // "0,1,2,3,4", 0 = Sunday
+  viewingStart: integer("viewing_start"),
+  viewingEnd: integer("viewing_end"),
+  viewingByTeam: boolean("viewing_by_team").notNull().default(false), // no free booking: our team agrees each time (e.g. with the tenant)
+  viewingNoteAr: text("viewing_note_ar").notNull().default(""),
+  viewingNoteEn: text("viewing_note_en").notNull().default(""),
+  // Contract terms of a rent. Empty = 12 months, the first month in advance, the rest by cheques.
+  contractMinMonths: integer("contract_min_months"),
+  advanceMonths: integer("advance_months"),
+  restPayment: text("rest_payment").$type<(typeof REST_PAYMENTS)[number] | "">().notNull().default(""),
+  termsAr: text("terms_ar").notNull().default(""), // anything more, one per line
+  termsEn: text("terms_en").notNull().default(""),
   createdAt: created(),
   updatedAt: updated(),
 }, (t) => [index("properties_project_idx").on(t.projectId), index("properties_area_idx").on(t.areaId)]);
@@ -300,6 +316,24 @@ export const activities = pgTable("activities", {
   createdAt: created(),
 }, (t) => [index("activities_request_idx").on(t.requestId), index("activities_contact_idx").on(t.contactId),
   index("activities_due_idx").on(t.dueAt)]);
+
+export type Liked = "yes" | "partly" | "no";
+/** What a customer said after a viewing: keeps their taste, and goes (without their name) into the owner's monthly report. */
+export const viewingFeedback = pgTable("viewing_feedback", {
+  id: serial("id").primaryKey(),
+  activityId: integer("activity_id").notNull().unique().references(() => activities.id, { onDelete: "cascade" }),
+  contactId: integer("contact_id").notNull().references(() => contacts.id, { onDelete: "cascade" }),
+  propertyId: integer("property_id").notNull().references(() => properties.id, { onDelete: "cascade" }),
+  askedAt: timestamp("asked_at", { withTimezone: true }),
+  answeredAt: timestamp("answered_at", { withTimezone: true }),
+  liked: text("liked").$type<Liked>(),
+  reasons: text("reasons").notNull().default(""),
+  notes: text("notes").notNull().default(""),
+  improve: text("improve").notNull().default(""), // what they think should be better
+  wants: text("wants").notNull().default(""), // what they look for instead
+  said: text("said").notNull().default(""), // their own words, for us only
+  createdAt: created(),
+}, (t) => [index("viewing_feedback_property_idx").on(t.propertyId), index("viewing_feedback_contact_idx").on(t.contactId)]);
 
 // ---- Matching and offers ---------------------------------------------------------------------------------------
 export const MATCH_STATUSES = ["suggested", "approved", "sent", "rejected", "withdrawn"] as const;
@@ -730,7 +764,7 @@ export const waMessages = pgTable("wa_messages", {
 }, (t) => [index("wa_messages_contact_idx").on(t.contactId)]);
 
 export type WaPreferences = { purpose?: "buy" | "rent"; kind?: string; areaIds?: number[]; budgetMin?: number; budgetMax?: number;
-  bedrooms?: number; notes?: string };
+  bedrooms?: number; notes?: string; /** what they said of the places they saw, newest last */ taste?: string[] };
 /** The WhatsApp agent's memory per customer: paused (a person took over) and what they are looking for. */
 export const waBot = pgTable("wa_bot", {
   contactId: integer("contact_id").primaryKey().references(() => contacts.id, { onDelete: "cascade" }),

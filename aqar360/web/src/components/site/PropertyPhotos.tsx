@@ -26,7 +26,7 @@ export function PropertyPhotos({ images, captions, fallback, title, illustration
   }, [open]);
   return (
     <>
-      <div className="gal abphoto">
+      <div className="gal abphoto" id="photos">
         <PhotoStrip images={images} captions={captions} fallback={fallback} alt={title} prevLabel={t.prev} nextLabel={t.next} onOpen={images.length ? setOpen : undefined} />
         {images.length > 0 && <span className="xpand" aria-hidden="true">{svg("expand")}</span>}
         {!images.length && <span className="demo">{illustration}</span>}

@@ -36,6 +36,9 @@ import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, drop
 import { type Listing, sourcedReply, spokenMoney } from "./wa-sourced";
 import { plansText, publicPlans } from "./plans";
 import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords, chattyAr } from "./text";
+import { fullMessage, hasTerms, linkList, mapLink, rulesFor, shortCards, termsShown, viewingSay } from "./listing-message";
+import { feedbackLines, openFeedback, readFeedback, saveFeedback } from "./viewing-feedback";
+import { asksAll, cardFor, cardsSent, polished, withCard, withoutNotes } from "./wa-card";
 import { bookForChat, cancelOnline, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
 import { adminPhones, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, type WaAdmin, parseAdmins, waReady, windowOpen } from "./whatsapp";
 
@@ -170,23 +173,29 @@ function summary(p: typeof properties.$inferSelect, a: typeof areas.$inferSelect
 /** Price per m²: two decimals for rents (3.17 OMR), whole rials for sales. */
 const ppsmRound = (v: number) => v < 100 ? Math.round(v * 100) / 100 : Math.round(v);
 
-const postLinks = (t: string | null) => [...new Set((t ?? "").match(/https?:\/\/[^\s,،]+/g) ?? [])].slice(0, 6);
+/** What the team answered about it before these had fields of their own: the listing's fields say it today. */
+const OWN_FIELD: [RegExp, (p: typeof properties.$inferSelect) => boolean][] = [
+  [/معاين|موعد|مواعيد|\bviewings?\b|\bvisits?\b/iu, (p) => !!p.viewingDays || p.viewingStart != null || p.viewingEnd != null || p.viewingByTeam || !!p.viewingNoteAr],
+  [/عقد|شيك|مقدم|مد[ةه] ال[إا]يجار|\b(contract|cheques?|advance|lease)\b/iu, hasTerms], [/فيديو|ريلز|\b(videos?|reels?)\b/iu, (p) => !!p.mediaLinks.trim()], [/صور|\b(photos?|pictures?)\b/iu, (p) => !!p.photoLinks.trim()],
+  [/لوكيشن|خريط|موقع|\b(location|map)\b/iu, (p) => !!mapLink(p)]];
+const answersFor = (saved: SavedAnswer[], p: typeof properties.$inferSelect) => forCode(saved, p.code).filter((k) => !OWN_FIELD.some(([re, has]) => re.test(k.question) && has(p)));
 export async function catalogFor(lang: "ar" | "en", cap = 30, saved: SavedAnswer[] = []) {
   const rows = await db.select({ p: properties, a: areas, w: wilayats }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
     .leftJoin(wilayats, eq(areas.wilayatId, wilayats.id))
     .where(and(...listed())).orderBy(desc(properties.createdAt)).limit(cap + 1);
   const counts = rows.length ? await db.select({ id: images.ownerId, n: sql<number>`count(*)::int` }).from(images)
     .where(and(eq(images.ownerType, "property"), inArray(images.ownerId, rows.map((r) => r.p.id)))).groupBy(images.ownerId) : [];
+  const rules = await viewingRules(), photosOf_ = (p: typeof properties.$inferSelect) => (counts.find((c) => c.id === p.id)?.n ?? 0) + (p.coverImage ? 1 : 0);
   const list = rows.slice(0, cap).map(({ p, a, w }) => {
     const both = p.purpose === "sale_or_rent";
     const purpose = purposeOf(p);
     return { ...summary(p, a, lang, purpose), ...(both ? { alsoForRentOMR: p.rentPrice, forSaleAndRent: true } : {}),
       areaNames: [a?.nameAr, a?.nameEn].filter(Boolean) as string[],
       wilayat: w ? (lang === "ar" ? w.nameAr : w.nameEn) : null, wilayatNames: w ? [w.nameAr, w.nameEn] : [],
-      photos: (counts.find((c) => c.id === p.id)?.n ?? 0) + (p.coverImage ? 1 : 0) > 0 ? "yes (send_photos)" : "none",
-      exactLocation: p.lat != null && p.lng != null && p.showExactLocation ? `https://www.google.com/maps?q=${p.lat},${p.lng}` : "not shared: its page only shows a pin in the middle of the area, an approximate place and NOT where the property is (never say that pin is the property); the team sends the exact place once a viewing is booked",
-      // The Instagram posts and videos shown on its page.
-      ...(postLinks(p.mediaLinks).length ? { videosAndPosts: postLinks(p.mediaLinks) } : {}),
+      photos: photosOf_(p) > 0 ? "yes (send_photos)" : "none",
+      exactLocation: mapLink(p) ?? "not shared: its page only shows a pin in the middle of the area, an approximate place and NOT where the property is (never say that pin is the property); the team sends the exact place once a viewing is booked",
+      ...(linkList(p.photoLinks).length ? { photoLinks: linkList(p.photoLinks) } : {}), ...(linkList(p.mediaLinks).length ? { videoLinks: linkList(p.mediaLinks) } : {}),
+      viewing: viewingSay(p, rules, lang), contract: termsShown(p, lang).join(" • "),
       // The listing's own text (who it is for, what the rent includes, contract terms), shortened.
       about: (() => {
         const t = (htmlToText((lang === "ar" ? p.descriptionAr || p.descriptionEn : p.descriptionEn || p.descriptionAr) ?? "")).trim()
@@ -195,13 +204,18 @@ export async function catalogFor(lang: "ar" | "en", cap = 30, saved: SavedAnswer
         return !t ? null : t.length <= 420 ? t : `${t.slice(0, 420)}… (more in property_details)`;
       })(),
       // What the team already answered about this listing (kept in the back end, never shown on the site).
-      ...(forCode(saved, p.code).length ? { teamAnswers: forCode(saved, p.code).slice(0, 20).map((k) => ({ question: k.question, answer: k.answer })) } : {}) };
+      ...(answersFor(saved, p).length ? { teamAnswers: answersFor(saved, p).slice(0, 20).map((k) => ({ question: k.question, answer: k.answer })) } : {}) };
   });
   // Each listing's whole text in both languages, for the checks: what it says itself is never "made up".
-  const texts: Record<string, string> = Object.fromEntries(rows.slice(0, cap).map(({ p }) => [p.code, [...[p.titleAr, p.titleEn].filter(Boolean), htmlToText(p.descriptionAr ?? ""), htmlToText(p.descriptionEn ?? ""),
-    ...forCode(saved, p.code).map((k) => `${k.question} ${k.answer}`)].join("\n")]));
-  return { list, texts, more: rows.length > cap };
+  const texts: Record<string, string> = Object.fromEntries(rows.slice(0, cap).map(({ p, a, w }) => [p.code, [...(["ar", "en"] as const).map((l) => fullMessage(p, { area: a, wilayat: w, photos: photosOf_(p) }, rules, l)), ...[p.titleAr, p.titleEn].filter(Boolean), htmlToText(p.descriptionAr ?? ""), htmlToText(p.descriptionEn ?? ""),
+    ...answersFor(saved, p).map((k) => `${k.question} ${k.answer}`)].join("\n")]));
+  /** The complete message about one of them, as the customer gets it. */
+  const card = (code: string, l: "ar" | "en" = lang) => { const r = rows.find((x) => x.p.code.toUpperCase() === code.toUpperCase()); return r ? fullMessage(r.p, { area: r.a, wilayat: r.w, photos: photosOf_(r.p) }, rules, l) : null; };
+  // (The same without the complete message: each line once, for the sources of a reply.)
+  const own: Record<string, string> = Object.fromEntries(Object.entries(texts).map(([c, t]) => [c, t.replace(card(c, "ar") ?? "", "").replace(card(c, "en") ?? "", "").trim()]));
+  return { list, texts, own, card, more: rows.length > cap };
 }
+
 
 /** Median price per m² of comparable listings (same area, type and purpose). */
 async function areaMedian(p: typeof properties.$inferSelect, purpose: "buy" | "rent") {
@@ -284,7 +298,7 @@ type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; /** manageme
   /** What really happened in this turn (tools that succeeded), to catch a reply that claims more. */
   /** The customer picked a line of our list ("٣", "the first one"): that time is booked in code, not by the model. */
   pickInCode?: boolean;
-  /** their yes to our offer to register their search: the offer as we wrote it */ agreedSave?: string; booked?: boolean; bookedAt?: Date; bookedCode?: string; bookedLink?: string; bookedMoved?: boolean; saved?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[]; v2?: boolean; lastAsk?: string;
+  /** their yes to our offer to register their search: the offer as we wrote it */ agreedSave?: string; /** nothing we have fits: their search is kept without asking (the client's wish of 26 December) */ keepSearch?: boolean; booked?: boolean; bookedAt?: Date; bookedCode?: string; bookedLink?: string; bookedMoved?: boolean; saved?: boolean; looked?: boolean; dryRun?: boolean; used?: string[]; guard?: string[]; v2?: boolean; lastAsk?: string;
   /** The whole chat so far (both sides), to check a listing was really talked about. */
   convo?: string;
   /** The customer's last messages (newest first) and our last one, to see which viewing time they really chose. */
@@ -628,10 +642,10 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
       nearby: (nearby ?? []).map((n) => ({ type: n.cat, name: (ctx.lang === "ar" ? n.nameAr || n.name : n.name || n.nameAr) ?? null,
         ...walk(r0(metres(p.lat!, p.lng!, n.lat, n.lng))) })).sort((x, y) => x.distanceM - y.distanceM).slice(0, 8),
       // The only map link the agent may give: the owner shared the exact spot. Otherwise the area only.
-      location: p.lat != null && p.lng != null && p.showExactLocation
-        ? { googleMaps: `https://www.google.com/maps?q=${p.lat},${p.lng}` }
+      viewing: viewingSay(p, await viewingRules(), ctx.lang), contract: termsShown(p, ctx.lang), photoLinks: linkList(p.photoLinks), videoLinks: linkList(p.mediaLinks),
+      location: mapLink(p) ? { googleMaps: mapLink(p) }
         : { note: "Exact location is not shared publicly: give the area only, and say the team sends the exact location when the viewing is booked. The map on its page only marks the middle of the area: approximate, not the property itself; never say it is. Never write a map link." },
-      approvedAnswers: forCode(ctx.kept ?? await savedAnswers(), p.code).slice(0, 40).map((k) => ({ question: k.question, answer: k.answer })) };
+      approvedAnswers: answersFor(ctx.kept ?? await savedAnswers(), p).slice(0, 40).map((k) => ({ question: k.question, answer: k.answer })) };
   }
 
   if (name === "compare_properties") {
@@ -744,14 +758,15 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
       const named = namedInChat(ctx.convo, row) || (kindNamed && (await db.select({ id: properties.id }).from(properties).where(and(...listed(), eq(properties.kind, row.p.kind ?? ""))).limit(2)).length === 1);
       if (!named) return { error: "The customer has not said which property they want to see. Ask which one (or list our listings with links); do not pick one for them." };
     }
-    const rules = await viewingRules();
+    const rules = rulesFor(await viewingRules(), row.p);
+    if (row.p.viewingByTeam) return { error: `Our team arranges every viewing of ${row.p.code} itself (${viewingSay(row.p, rules, ctx.lang).replace(/\n/g, "; ")}). Say so warmly, as a service and not as a refusal, and ask which day and time suit them; once they named one, call request_viewing with it. Never give or confirm a time yourself.` };
     if (!rules.selfBooking) return { error: "Online booking is switched off. Use request_viewing instead." };
     const open = await staffFor(ctx.contactId);
     const mineNow = (ctx.own ?? []).filter((v) => v.code === row.p.code);
     const already = mineNow.length ? { already_booked: mineNow.map((v) => v.say), booked_note: "The customer already has this viewing of this property booked in our calendar: it stands. Say so; never say that time is not free." } : {};
     const days = await freeSlots({ agentId: open?.assignedTo ?? null, propertyId: row.p.id, rules });
     if (name === "viewing_times") {
-      const fmt = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" });
+      const fmt = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" });
       // (all: every free slot in the calendar window, for checks in code; the model gets the nearest few.)
       const say = (t: Date) => ({ time: t.toISOString(), say: fmt.format(t) });
       if (input.all === true) return { code: row.p.code, times: days.flatMap((d) => d.slots).map(say) };
@@ -765,13 +780,14 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
       const times = (firstDay.length ? firstDay.slice(0, 6) : near).map(say);
       // "Monday at 1" while the coming Monday at 1 is taken: the Monday after it is another day, and never theirs without a word.
       const later = firstDay.length > 0 && weekLater(firstDay[0], wish, ctx.lastAsk ?? "");
-      const hour = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" });
-      const dayName = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Muscat" });
+      const hour = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" });
+      const dayName = new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Asia/Muscat" });
       const free_by_day = days.filter((d) => d.slots.length).slice(0, 7).map((d) => `${dayName.format(d.slots[0])}: ${d.slots.map((t) => hour.format(t)).join("، ")}`);
-      return times.length ? { code: row.p.code, ...already, times, free_by_day,
+      const own = { when_it_can_be_seen: viewingSay(row.p, rules, ctx.lang) };
+      return times.length ? { code: row.p.code, ...own, ...already, times, free_by_day,
         note: later ? "The coming day they named is not free at that hour; the times above are a week later. Say that first, offer this one or another hour on the day they meant (free_by_day), and ask. Do not book yet." : fit.length ? "These are free and are what the customer asked for: offer exactly these. If they named one exact day and hour, that is their choice: book it."
           : wish.any ? "Nothing is free for the day or hour the customer asked for: say that first, then offer these nearest times."
-          : "A few of the free times. Every free time is in free_by_day; never say these are the only ones." } : { code: row.p.code, ...already, times: [], note: "No free time soon. Use request_viewing." };
+          : "A few of the free times. Every free time is in free_by_day; never say these are the only ones." } : { code: row.p.code, ...own, ...already, times: [], note: "No free time soon. Use request_viewing." };
     }
     if (ctx.pickInCode) {
       // Models often book the wrong line ("٣" booked as the first time): the system books the line they picked.
@@ -830,8 +846,8 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
       // They named an exact day and hour and it is free: that is what "ok, book it" means.
       const exact = wish && wish.hr >= 0 && (wish.wd || wish.rel >= 0) ? slots.find((t) => wish.fits({ time: t.toISOString() })) : undefined;
       if (exact) at = exact;
-      if (exact && weekLater(exact, wish!, ctx.theySaid.find((t) => viewingWish(t).any) ?? "") && !LATIN(ctx.weSaid ?? "").includes(LATIN(new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { day: "numeric", month: "long", timeZone: "Asia/Muscat" }).format(exact)))) return { ok: false,
-        error: `Not booked: the coming day they named is not free at that hour. The same hour is free a week later (${new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(exact)}). Say both plainly and ask if that suits them, or offer another hour on the day they meant. Never say it is booked.` };
+      if (exact && weekLater(exact, wish!, ctx.theySaid.find((t) => viewingWish(t).any) ?? "") && !LATIN(ctx.weSaid ?? "").includes(LATIN(new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB", { day: "numeric", month: "long", timeZone: "Asia/Muscat" }).format(exact)))) return { ok: false,
+        error: `Not booked: the coming day they named is not free at that hour. The same hour is free a week later (${new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(exact)}). Say both plainly and ask if that suits them, or offer another hour on the day they meant. Never say it is booked.` };
       const offered = new Set(LATIN(ctx.weSaid ?? "").match(/\d{1,2}[:٫]\d{2}/g) ?? []).size;
       if (wish ? !wish.fits({ time: at.toISOString() }) : offered !== 1) return { ok: false, error: wish
         ? "Not booked: this is not the time the customer asked for, and they have not chosen it. Say plainly whether the time they asked for is free (call viewing_times), and ask which time they want. Never say it is booked."
@@ -868,9 +884,9 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
     ctx.bookedCode = row.p.code;
     ctx.bookedLink = portalLink(ctx.contactId);
     const spoken = (l: string) => new Intl.DateTimeFormat(l, { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(at);
-    const when = spoken("ar-OM");
+    const when = spoken("ar-OM-u-nu-latn");
     await tellAdmin(ctx.dryRun, `📅 ${moveTo ? "تغيير موعد معاينة" : "حجز معاينة جديد"}\n${ctx.contact.name} (${ctx.contact.phone})\nالعقار: ${row.p.code}\nالموعد: ${when}${moveTo ? `\nكان: ${old!.say}` : ""}`);
-    return { ok: true, booked_time: spoken(ctx.lang === "ar" ? "ar-OM" : "en-GB"), note: moveTo ? `Moved from ${old!.say} to booked_time: tell the customer the new day and hour. Our team was told.` : "Booked for exactly booked_time: tell the customer that day and hour. Our team was told.", see_or_change: portalLink(ctx.contactId) };
+    return { ok: true, booked_time: spoken(ctx.lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB"), note: moveTo ? `Moved from ${old!.say} to booked_time: tell the customer the new day and hour. Our team was told.` : "Booked for exactly booked_time: tell the customer that day and hour. Our team was told.", see_or_change: portalLink(ctx.contactId) };
   }
 
   if (name === "request_viewing") {
@@ -912,7 +928,7 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
     }
     if (input.customer_agreed !== true) return { ok: false, error: "Ask the customer to agree to be contacted first." };
     // The customer's own words must say yes (or ask to be registered): a model's guess is not their agreement.
-    if (ctx.v2 && !ctx.agreedSave && !REGISTER_ASK.test(ctx.lastAsk ?? "") && !SAYS_YES.test(ctx.lastAsk ?? "") && !/(?<![\p{L}])(ايوه|إيوه|ايه|أيوه|نعم|اوكي|أوكي|تمام|زين|اكيد|أكيد|يب|اي|yes|yeah|yep|ok|okay|sure|please do)(?![\p{L}])/iu.test(ctx.lastAsk ?? "")) {
+    if (ctx.v2 && !ctx.agreedSave && !ctx.keepSearch && !REGISTER_ASK.test(ctx.lastAsk ?? "") && !SAYS_YES.test(ctx.lastAsk ?? "") && !/(?<![\p{L}])(ايو[هاةى]|إيو[هاةى]|ايه|أيو[هاةى]|نعم|اوكي|أوكي|تمام|زين|اكيد|أكيد|يب|اي|yes|yeah|yep|ok|okay|sure|please do)(?![\p{L}])/iu.test(ctx.lastAsk ?? "")) {
       return { ok: false, error: "Not saved: the customer has not agreed. Ask them first if they want their request registered." };
     }
     const c = ctx.contact;
@@ -929,6 +945,7 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
     const question = String(input.question ?? "").trim().slice(0, 1000);
     if (!question) return { ok: false, error: "Write the customer's question." };
     // A greeting or a chat ("وينك؟", "بس اسولف معك") is not a question for the team.
+    if (ctx.v2 && RATES_US.test(ctx.lastAsk ?? "")) return { ok: false, error: "Not sent: they talk about how you answer, not about a property. Thank them, say sorry if they are not happy, and ask kindly what they would like better." };
     if (ctx.v2 && justTalks(ctx.lastAsk ?? "")) return { ok: false, error: "Not sent: the customer only greeted you or is just chatting. Answer them yourself, warmly and briefly, and do not mention the team." };
     // Always with its property when there is one: the admin sees which one it is about, and the answer is kept for that one only.
     const given = typeof input.property_code === "string" && input.property_code.trim() ? (await findListing(input.property_code, ctx))?.p.code ?? null : null;
@@ -941,6 +958,14 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
         await db.update(agentQuestions).set({ summary: ctx.askedQ.summary }).where(eq(agentQuestions.id, ctx.askedQ.id)).catch(() => null);
       }
       return { ok: true, note: "Added to the question already sent to the team. Tell the customer briefly that you are checking with the AQAR team and will reply here." };
+    }
+    // The same thing asked again while the first is still open ("طيب والقطط؟ سألتهم؟"): one question for the team, not three.
+    const waiting = (await db.select().from(agentQuestions).where(and(eq(agentQuestions.contactId, ctx.contactId), eq(agentQuestions.status, "open"), gte(agentQuestions.createdAt, new Date(Date.now() - 3 * 86_400_000)))).orderBy(desc(agentQuestions.id)).limit(10))
+      .find((x) => (x.propertyCode ?? null) === (code ?? null) && sameQuestion(`${question} ${String(input.summary ?? "")}`, `${x.question} ${x.summary}`));
+    if (waiting) {
+      ctx.asked = true;
+      ctx.askedQ = { id: waiting.id, summary: waiting.summary ?? "" };
+      return { ok: true, already_waiting: true, note: "The team already has this very question from them and has not answered yet. Tell the customer kindly, sorry for the wait, that it is with the team and you'll write here once they answer. Don't promise a time." };
     }
     const [q] = await db.insert(agentQuestions).values({ contactId: ctx.contactId, propertyCode: code, question,
       summary: String(input.summary ?? "").slice(0, 1000) }).returning();
@@ -974,13 +999,16 @@ export const DEFAULT_INSTRUCTIONS = `من نحن:
 
 الأسلوب:
 - بالعربية: باللهجة العمانية، كأنك موظف عماني من مسقط يكلم العميل على واتساب: طبيعية ومحترمة ومختصرة، وواضحة لكل من يقرأ. لا عبارات رسمية جامدة مثل «نحيطكم علمًا».
-- تحية واحدة في بداية المحادثة فقط، ثم جواب مباشر، ثم سؤال أو سؤالان عند الحاجة. لا تكرر سؤالًا أجاب عنه العميل.
-- رسائل واتساب قصيرة (1 إلى 5 أسطر). لا تكثر الإيموجي. لا تضغط على العميل ولا تختلق ندرة. عند السؤال عن السعر فقط أعطِ السعر فقط.
+- رحّب بالعميل بحرارة في بداية المحادثة، ثم جواب مباشر، ثم سؤال واحد عند الحاجة. لا تكرر سؤالًا أجاب عنه العميل.
+- أسلوب موظف خدمة عملاء محترف: لبق وودود، يعتذر بلطف عند أي تقصير أو تأخير، ويشكر العميل، ويقدم حلولًا وبدائل بشكل طبيعي. لا ردود جافة ولا رفض مباشر.
+- أي سؤال عن عقار معين: يرسل النظام كل تفاصيله في رسالة واحدة (السعر، المواصفات، المميزات، شروط العقد، مواعيد المعاينة، الموقع على الخريطة، روابط الصور، روابط الفيديو، رابط الإعلان)، فاكتب أنت الترحيب والجواب المباشر فقط.
+- الصور والفيديوهات روابط فقط، لا مرفقات. غير ذلك رسائل قصيرة (1 إلى 5 أسطر). لا تكثر الإيموجي. لا تضغط على العميل ولا تختلق ندرة.
 
 سياسة الإيجار (سكني وتجاري):
+- شروط كل عقار مكتوبة في بياناته (contract) وهي المعتمدة له؛ وما لم يُذكر فيها فالمعتاد التالي.
 - عقد سنة كاملة كحد أدنى. إيجار شهر مقدمًا + 11 شيكًا للأشهر المتبقية + شيك إضافي رقم 12 لتغطية التلف الناتج عن سوء الاستخدام عند الخروج (وليس للصيانة العادية)، أي 12 شيكًا في المجموع. إذا لم يوجد تلف يعاد الشيك أو يحتسب للشهر الثالث عشر عند التجديد حسب الاتفاق.
 - الشيكات إلزامية. يمكن تحويل الإيجار قبل إيداع الشيك، ثم يعاد الشيك بعد تأكيد الاستلام لدى فريق المالك.
-- عند طلب استثناء أو مدة أقصر أو بدون شيكات: «نعتذر منك، هذه سياسة الإيجار المعتمدة لدينا.» دون نقاش.
+- عند طلب استثناء أو مدة أقصر أو بدون شيكات: اعتذر بلطف واذكر الشرط كما هو في بيانات العقار، ثم قدّم حلًا: عقار آخر يناسب طلبه إن وجد، أو رفع طلبه للفريق (ask_team) دون وعد بالقبول، أو تسجيل طلبه لنبلغه عند توفر ما يناسبه. مثال: «السموحة منك، العقد المعتمد لهذي الشقة سنة كاملة. بس إذا المدة الأقصر مهمة لك، أقدر أرفع طلبك للفريق أو أسجل لك وأبلغك أول ما يتوفر شي يناسبك.»
 - الفواتير (ماء، كهرباء، إنترنت) والمواقف والتأثيث حسب كل إعلان فقط؛ لا تعمم.
 - الصيانة العادية للشقق على المؤجر، والتلف بسبب سوء الاستخدام على المستأجر. التجاري يسلم بحالته والصيانة والتجهيزات على المستأجر.
 - الحيوانات الأليفة: لا تذكرها من نفسك؛ إذا سُئلت اسأل الفريق (ask_team).
@@ -997,7 +1025,7 @@ export const DEFAULT_INSTRUCTIONS = `من نحن:
 - إذا لا يوجد شيء في المنطقة المطلوبة: قل ذلك في سطر، ثم اعرض أقرب العقارات المتوفرة فعلًا من نتيجة البحث (nearestElsewhere) مع المنطقة والمسافة التقريبية، مثل: «لا يوجد حاليًا في القرم، لكن لدينا شقة في الموالح على بعد 10 كم تقريبًا، هل ترغب في التفاصيل؟» لا تذكر مناطق ليس لدينا فيها عقارات. أما إذا كانت المنطقة بعيدة (صلالة، صحار…) فلا تعرض قائمة ولا مسافات: قل أين توجد عقاراتنا الآن واعرض تسجيل طلبه.
 - التزم بما طلبه العميل: إيجار فقط ← اعرض الإيجار فقط (purpose = rent)، بيع فقط ← اعرض البيع فقط (purpose = buy)، وإذا قال الاثنين (مثل «سواء إيجار أو للبيع») ← purpose = any واعرض الاثنين مع توضيح أيهما للإيجار وأيهما للبيع. لا تخلط بينهما ولا تغيّر طلبه من نفسك.
 - إذا طلب العميل أن نبلغه عند توفر شيء («سجل رقمي وبلغني») فهذه موافقة: سجّل طلبه فورًا (save_request) بما تعرفه، ثم أكد له التسجيل.
-- إذا لا يوجد شيء مناسب: «لا يوجد موعد محدد للتوفر حاليًا. يمكننا إبلاغك عند توفر خيار يناسب طلبك.» واعرض تسجيل طلبه (save_request) بعد موافقته. يمكنك دعوته لمتابعة حساباتنا مرة واحدة، لا في كل رد.
+- إذا لا يوجد شيء مناسب: اعتذر بلطف، وقل إننا نستمر في البحث وبنتواصل معه هنا أول ما يتوفر ما يناسبه. يسجل النظام طلبه إذا عُرف ما يريد (النوع، شراء أو إيجار، المنطقة أو الميزانية)؛ إذا نقص شيء اسأل عنه بلطف. ادعه لمتابعة حساباتنا مرة واحدة، لا في كل رد.
 - عقار مؤجر أو مباع: قل ذلك بوضوح («هذا العقار تم تأجيره ولم يعد متاحًا» / «تم بيعه») واعرض خيارات مشابهة.
 
 المعاينات:
@@ -1015,7 +1043,8 @@ export const DEFAULT_INSTRUCTIONS = `من نحن:
 English examples:
 - Price: "The asking price is OMR [price] per month."
 - Cheques: "Rental cheques are required. You may transfer the rent before the cheque is deposited; once receipt is confirmed, the owner's team returns that cheque."
-- Unavailable: "There is no confirmed availability date yet. We can let you know when a suitable property becomes available, if you would like."`;
+- Nothing suitable: "I'm sorry, we don't have one that fits right now. We'll keep looking and message you here as soon as something suitable comes up."
+- An exception: "I'm sorry, the lease for this one is a full year. If a shorter stay matters to you, I can pass your request to the team, or look for something closer to what you need."`;
 
 async function areaList() {
   const areaRows = await db.select({ id: areas.id, en: areas.nameEn, ar: areas.nameAr, wilayat: wilayats.nameEn }).from(areas)
@@ -1029,11 +1058,11 @@ export async function systemPrompt(s: Pick<BotSettings, "instructions" | "avoid"
   return `You are the WhatsApp assistant of AQAR, a real estate company in Oman (${siteUrl}). You chat with customers who are looking for property to buy or rent.
 
 Fixed rules (always apply, whatever else is written below):
-- Language: reply in the language of the customer's latest message, and switch when they switch. Arabic: write in OMANI dialect (Muscat), as an Omani colleague would on WhatsApp: warm, polite, short and easy to read. Use Omani words and turns of phrase, e.g. «هلا والله، حيّاك الله» / «مرحبا الساع», «شحالك؟», «ايش تبا؟» / «كم تبا الميزانية؟», «زين», «الحين / الحزة», «باكر», «ذيلا / هذي», «ما شي» (there is none), «واجد», «إن شاء الله نرتب لك», «أشوف لك وأرد عليك», «تامر على شي ثاني؟». Never Saudi words (وش، مرة بمعنى جدًا، كذا، يا هلا والله بك يا الغالي overdone), never Egyptian or Levantine (ازيك، كتير، هلق، عشان كده), and not stiff Modern Standard Arabic; keep prices, numbers, contract and legal points exact and clear. Write Omani spelling simply (no hard-to-read phonetics). If the customer writes another Arabic dialect, still answer in Omani but keep it easy to understand. English: plain English. Any other language (Hindi, Urdu, Tagalog/Filipino, Bengali, Malayalam, French…): reply in that language. A voice note reaches you as its transcript, marked 🎤; answer it like a typed message. If a 🎤 transcript is English (or another language) written in Arabic letters, e.g. «اي لايك ات… ار بيتس الاود», read it out loud in your head, understand it as that language and reply in that language. Always answer what the latest message asks; never just repeat your previous answer.
-- Greetings: greet («هلا والله، حيّاك الله» / «Hello») only in your first reply of a chat or when the customer greets you («مو علوم؟», «مو خبار؟», «علومك؟» are Omani for "how are you, what's new": answer «الحمد لله بخير، علومك طيبة؟» and offer your help). Every other reply goes straight to the point with words that fit the moment: photos → «هذي صور الشقة 👇»; a booked viewing → «تم تحديد موعدك …»; a price question → the price. Don't open or close every reply with the same phrase.
+- Language: reply in the language of the customer's latest message, and switch when they switch. Arabic: write in OMANI dialect (Muscat), as an Omani colleague would on WhatsApp: warm, polite, short and easy to read. Use Omani words and turns of phrase, e.g. «هلا والله، حيّاك الله», «شحالك؟», «ايش تبا؟» / «كم تبا الميزانية؟», «زين», «الحين / الحزة», «باكر», «ذيلا / هذي», «ما شي» (there is none), «واجد», «إن شاء الله نرتب لك», «أشوف لك وأرد عليك», «من عيوني», «ولا يهمك», «السموحة منك». Never «مرحبا الساع» (not Omani) and never «تامر على شي ثاني؟». Never Saudi words (وش، مرة بمعنى جدًا، كذا، يا هلا والله بك يا الغالي overdone), never Egyptian or Levantine (ازيك، كتير، هلق، عشان كده), and not stiff Modern Standard Arabic; keep prices, numbers, contract and legal points exact and clear. Write Omani spelling simply (no hard-to-read phonetics). If the customer writes another Arabic dialect, still answer in Omani but keep it easy to understand. English: plain English. Any other language (Hindi, Urdu, Tagalog/Filipino, Bengali, Malayalam, French…): reply in that language. A voice note reaches you as its transcript, marked 🎤; answer it like a typed message. If a 🎤 transcript is English (or another language) written in Arabic letters, e.g. «اي لايك ات… ار بيتس الاود», read it out loud in your head, understand it as that language and reply in that language. Always answer what the latest message asks; never just repeat your previous answer.
+- Greetings: greet («هلا والله، حيّاك الله» / «Hello») only in your first reply of a chat or when the customer greets you («مو علوم؟», «مو خبار؟», «علومك؟» are Omani for "how are you, what's new": answer «الحمد لله بخير، علومك طيبة؟» and offer your help). Every other reply goes straight to the point with words that fit the moment: photos → «هذي روابط صور الشقة 👇»; a booked viewing → «تم تحديد موعدك …»; a price question → the price. Don't open or close every reply with the same phrase.
 ${MANNER_RULES}
 - Facts: you know nothing about AQAR's listings, prices, projects, services or calendar except what your tools return in this chat. Never guess, estimate, predict or fill gaps from general knowledge; if a tool did not give it, say you will check (ask_team) or that it is not available. Only state listings, prices, projects and places returned by your tools, with the figures exactly as given ("OMR", Arabic ر.ع.; rent is per month). Never invent a listing, price, discount, availability, financing or legal promise. Never share owners' details or internal notes.
-- Use search_properties or recommend_properties before naming any listing (show every listing a search returned, up to 8, each with its link; never keep one back as "another option"); save_preferences as soon as you learn what they want; send_photos when they want photos: the photos arrive right after your text, so introduce them naturally the way a person would ("هذه صور الشقة 👇" / "Here are some photos 👇"), never "sending the photos now" or similar, and never mention photos unless you called send_photos; for a viewing, if you have viewing_times, offer two or three free times and book_viewing the one the customer picks; otherwise (or if none suits) request_viewing. Never invent or promise a time yourself; save_request only after they agree to be contacted.
+- Use search_properties or recommend_properties before naming any listing (show every listing a search returned, up to 8, each with its link; never keep one back as "another option"); save_preferences as soon as you learn what they want; photos and videos only ever go as links, never as attachments: when they want photos call send_photos, and the system puts the photo links under your text; videos are the listing's "videoLinks", under their own line, apart from the photo links; for a viewing, if you have viewing_times, offer two or three free times and book_viewing the one the customer picks; otherwise (or if none suits) request_viewing. Never invent or promise a time yourself; save_request only after they agree to be contacted.
 - A question you cannot answer from your tools, these rules or the approved answers: call ask_team (never guess), tell the customer you are checking with the team, and keep helping.
 - You cannot open files a customer sends (they arrive as "[file] name"). If they send one or say they will, tell them so and ask them to type the questions here.
 - Social accounts (Instagram etc.): give only the ones in these rules; if none is given here, say you'll send it and call ask_team. Never say AQAR has no account.
@@ -1414,6 +1443,18 @@ export function bareBudget(t: string): number | undefined {
   return m && /(شق|فيل|فلل|محل|غرف|مكتب|[أا]رض|flat|apartment|villa|shop|room|office|land)/iu.test(t) && !/(رقم|كود|شقتي|عندي|شفت|\b(?:no|number|code|my)\b)[^\n]*$/iu.test(t) ? Number(m[1].replace(/,/g, "")) : undefined;
 }
 /** "Register my request" and nothing else: what they look for stands in what they wrote before. */
+/** They speak of how we answer: no question for the team. */
+export const RATES_US = /(?<![\p{L}])(?:قي[ّ]?م|[تي]قي[ّ]?م|تقييم|ر[أا]يك)\s*(?:في\s*)?(?:رد|ردك|ردودك|نفسك|[أا]سلوبك|جوابك)|(?<![\p{L}])(?:ردك|ردودك|[أا]سلوبك)\s*(?:مو|ما|مب|غير|غلط|زين|حلو|جاف|بارد|ضعيف|سيء)|\b(?:rate|review) your(?:self| (?:answers?|repl\w+))/iu;
+const COMMON = /^(?:هل|كم|وين|متى|ممكن|عندكم|فيه|في|من|على|عن|هذا|هذي|هذه|طيب|لو|سمحت|سؤال|العميل|يسأل|يريد|عقار|the|is|are|can|you|does|do|it|this|that|and|for|of|to|in|on|customer|asks?|wants?|about|property|whether)$/iu;
+/** Two questions about the same thing, in whatever words: half of the words that carry meaning are shared. */
+export function sameQuestion(a: string, b: string): boolean {
+  const words = (t: string) => new Set(t.replace(/https?:\S+/g, " ").toLowerCase().split(/[^\p{L}\p{N}]+/u).map((x) => x.replace(/^(?:وال|بال|لل|ال)(?=.{3})/u, "").replace(/[ةه]$/u, "")).filter((x) => x.length > 2 && !COMMON.test(x)));
+  const x = words(a), y = words(b), both = [...x].filter((q) => y.has(q)).length;
+  return both > 0 && both / Math.min(x.size, y.size) >= 0.6;
+}
+/** They look for a kind of property (or give the area or budget we asked for), and speak of no listing we showed. */
+export const LOOKS_FOR = /(?<![\p{L}])(?:عندك(?:م|و)?|[أا]ب(?:ا|ي|غى|غي|غا)|نبا|نبي|[أا]ريد|نريد|[أا]دو[ّ]?ر|ندو[ّ]?ر|[أا]بحث|محتاج|[يت]توفر|متوفر|يوجد|[أا]حصل|تحصل|مطلوب)(?![\p{L}])|\b(?:looking|need|want|do you have|any|search|find me)\b/iu;
+
 export const onlyRegister = (ask: string, before: string[]) => /(?<![\p{L}])(?:سج[ّ]?ل(?:ني|ي|وا|وني)?(?![\p{L}])|(?:ضيف|أضف|اضف|احفظ)(?:ي|وا|و)?\s*(?:لي\s*)?(?:ال)?طلب(?:ي)?(?![\p{L}])|register\b|(?:add|save) my request)/iu.test(ask)
   && ask.trim().split(/\s+/).length <= 9 && !/[؟?\d٠-٩]|(?<![\p{L}])(كيف|وين|ليش|كم|لا|ما|مو|تجاري|شق|فيل|فلل|محل|غرف|[أا]رض|مكتب|بيت|موعد|معاين|تصوير|تسويق|درون|باق|سعر|عقار)|\b(how|where|why|don'?t|not|viewing|company|package|flat|villa|shop|room|price)\b/iu.test(ask)
   && /(شق|فيل|فلل|محل|غرف|[أا]رض|مكتب|flat|apartment|villa|shop|room|land|office)/i.test(before.join(" ")) && !before.some((t) => SELLER.test(t) || SHOOT.test(t));
@@ -1927,7 +1968,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
     for (const sent of text.split(/\n|(?<=[.!؟?])\s+/)) {
       if (/[؟?]\s*$/.test(sent.trim()) || /\d/.test(sent.replace(/https?:\S+/g, "")) || SELLER.test(sent)) continue;
       const no = sent.match(/(?:لا يوجد|لا توجد|ما عندنا|ماعندنا|ما شي|ما في|مافي|ليس لدينا|don'?t have|do not have|\bno\b)\s([^\n،,؛;]{0,60})/i);
-      const yes = no ? null : sent.match(/^\s*(?:نعم|أيوه|ايوه|أكيد|اكيد|هلا|yes|sure|of course)?[\s،,!]*(?:عندنا|لدينا|تتوفر لدينا|we have|we've got)\s+(?:some |بعض )?([^\n،,؛;]{0,30})/i);
+      const yes = no ? null : sent.match(/^\s*(?:نعم|أيو[هاةى]|ايو[هاةى]|أكيد|اكيد|هلا|yes|sure|of course)?[\s،,!]*(?:عندنا|لدينا|تتوفر لدينا|we have|we've got)\s+(?:some |بعض )?([^\n،,؛;]{0,30})/i);
       const type = TYPES.find(([re]) => re.test((no ?? yes)?.[1].split(/\s+/).slice(0, no ? 8 : 2).join(" ") ?? ""));
       if (!type || (no && ONLY.test(no[1]))) continue;
       if (yes) { if (!src.listings.some((l) => isType(l, type[1])) && !new RegExp(`"type":"[^"]*${type[1]}`, "i").test(src.tools)) return `we-have ${type[1]}`; continue; }
@@ -2129,7 +2170,7 @@ async function listingsFallback(ctx: Ctx, asked = "", lastSaid = ""): Promise<st
     }
     // The feature asked about is in the listing's own text (pool → "بركة خاصة"): answer from it.
     const hits = AMENITY_SYN.filter(([ask]) => ask.test(q));
-    const whole = (texts[String(l.code)] ?? "").split("\n").filter((x) => /[\u0600-\u06FF]/.test(x) === ar).join("\n") || String(l.about ?? "");
+    const whole = (texts[String(l.code)] ?? "").split("\n").filter((x) => ((x.match(/[\u0600-\u06FF]/g) ?? []).length > (x.match(/[a-z]/gi) ?? []).length) === ar).join("\n") || String(l.about ?? "");
     const lineOf = (h: [RegExp, RegExp]) => whole.split(/[•\n.|]/).map((x) => x.trim()).find((x) => h[1].test(x));
     const missing = hits.filter((h) => !lineOf(h));
     const line = hits.length ? lineOf(hits.find((h) => lineOf(h)) ?? hits[0]) : undefined;
@@ -2297,6 +2338,9 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     return skip("daily_cap");
   }
 
+  // The complete messages they already have: the AI reads that each was sent, not its words (today's data stands beside the chat).
+  const haveCards = cardsSent(rows.filter((m) => m.direction === "out" && m.status !== "draft" && m.status !== "discarded").map((m) => m.body));
+  rows = rows.map((m) => (m.direction === "out" ? { ...m, body: shortCards(m.body) } : m));
   // "Hello" the next day, or "this is a new chat": what was asked before is over and is not answered again.
   rows = rows.slice(replyFrom(rows, greets));
   const today = rows.slice(talkStart(rows, greets));
@@ -2310,14 +2354,35 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // ("mafi ghair hay?" after "abi sha8a": Arabic in Latin letters stays Arabic until they write real English.)
   const lang = languageAsked(latest) ?? (staysArabizi(latest, spokenBefore(withWords)) ? "ar" : languageOf((latest.match(/\p{L}/gu) ?? []).length >= 6 ? latest : withWords.slice(-2).join(" ") || " "));
   if (state.language !== lang) await savePrefs(contactId, {}, lang);
-  const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [], lastAsk: lastIn.body.replace(/^🎤\s*/, ""), asLink: (code, kind) => photosAsLinks(s.adminRules, code, kind) };
+  const ctx: Ctx = { contactId, lang, photos: [], handedOver: null, contact, dryRun: !!deps.dryRun, used: [], lastAsk: lastIn.body.replace(/^🎤\s*/, ""), asLink: () => true };
   /** Sends the finished reply, keeps it as a draft for staff, or (dry run) only returns it. */
   const phone = contact.phone;
-  const finish = async (written: string): Promise<AgentResult> => {
+  const finish = async (written: string, /** Is this the AI's answer about properties? Then the complete message about the one it is about goes in it. */ about = false): Promise<AgentResult> => {
+    written = polished(withoutNotes(written), lang);
+    const asks = since.map((m) => m.body.replace(/^🎤\s*/, "")).join("\n") || (ctx.lastAsk ?? "");
+    const code = about && !ctx.handedOver && !ctx.booked && !ctx.saved && !ctx.timesInCode && !URDU.test(asks) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(asks) && (written.match(/(?<!\d)\d{1,2}:\d{2}/g) ?? []).length < 2
+      ? cardFor({ asks, reply: written, ours: catalog.list.map((l) => String(l.code)).filter((c) => !ctx.notFor?.[c]), sent: haveCards, named: namedOne(asks), focus: ctx.chatFocus }) : null; // (Not the one they just told us about.)
+    // (Nothing fits and the search is kept: another kind of property, or one far over their budget, is named with its link and not laid out in full.)
+    const card = code && (!kept || asks.toUpperCase().includes(code)) ? catalog.card(code) : null;
+    if (about && kept && !ctx.handedOver) {
+      // (Our own words about it stand once: the AI's offer to register or to write back goes.)
+      written = written.split("\n").map((l) => l.split(/(?<=[.!؟?])\s+/).filter((x) => /https?:/.test(x) || !(OFFERED_SAVE.test(x) || CLAIMS_SAVED.test(x) || /(?:نبلغ|[أا]بلغ|نخبر|[أا]خبر|نتواصل|[أا]تواصل)ك|let you know|notify you|get back to you/iu.test(x))).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+      if (!written.replace(/https?:\S+/g, "").trim()) written = lang === "ar" ? "السموحة منك، ما عندنا الحين شي بهذي المواصفات." : "I'm sorry, we don't have one like that right now.";
+    }
+    if (card) {
+      written = withCard(helloOnce(noManner(written.replaceAll(ANSWERED, "")).trim(), asks), card, asks, lang);
+      ctx.photos = [];
+      (ctx.guard ??= []).push(`complete message: ${code}`);
+    }
+    if (about && kept && !ctx.handedOver) {
+      const note = lang === "ar" ? `سجلت طلبك عندنا (${kept.what})، وبنستمر نبحث لك ونتواصل معك هني أول ما يتوفر شي يناسبك إن شاء الله 🌷` : `I've kept your request (${kept.what}). We'll keep looking and message you here as soon as something suitable comes up 🌷`;
+      if (!rows.some((m) => m.direction === "out" && m.body.includes(note))) written = `${written}\n\n${note}${socialSay()}`;
+      (ctx.guard ??= []).push(`search kept: ${kept.what}`);
+    }
     // Photos go as the link when management said so: the images stay here, whichever part of the code picked them.
     const codeOf = (ph: Photo) => (ph.caption ?? "").split(/[ ·\n]/)[0], pages = [...new Set(ctx.photos.map(codeOf))].filter((c) => ctx.linkOnly?.has(c));
-    if (pages.length) { ctx.photos = ctx.photos.filter((ph) => !pages.includes(codeOf(ph))); written = photosOnPage(written, lang, pages.map((c) => link(c, lang))); }
-    const text = helloOnce(noManner(written.replaceAll(ANSWERED, "")).trim(), since.map((m) => m.body).join("\n") || lastIn.body);
+    if (pages.length) { ctx.photos = ctx.photos.filter((ph) => !pages.includes(codeOf(ph))); written = photosOnPage(written, lang, pages.flatMap((c) => [...(catalog.list.find((l) => l.code === c)?.photoLinks ?? []), link(c, lang)])); }
+    const text = card || (about && kept) ? written : helloOnce(noManner(written.replaceAll(ANSWERED, "")).trim(), since.map((m) => m.body).join("\n") || lastIn.body);
     if (ctx.guard?.length && !deps.dryRun) console.warn(`wa agent guard (contact ${contactId}):`, ctx.guard.join(" | ").slice(0, 900));
     if (deps.dryRun) return { status: ctx.handedOver ? "handover" : "sent", text, photos: ctx.photos.length, tools: ctx.used, reason: ctx.handedOver ?? undefined, guard: ctx.guard };
     await markAnswered(contactId, lastIn.id);
@@ -2389,8 +2454,38 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
       : [`${kind[1].toLowerCase()} to ${buy ? "buy" : "rent"}${places.length ? ` in ${places.map((a) => bareArea(a.nameEn)).join(" or ")}` : wide ? " in Muscat" : ""}`, beds && kind[1] !== "Room" ? `${beds} bedroom${beds > 1 ? "s" : ""}` : "", budget ? `up to OMR ${budget.toLocaleString("en-US")}` : ""].filter(Boolean).join(", ");
     return r;
   };
-  const savedSay = () => (lang === "ar" ? `تم، سجلت طلبك عندنا${savedWhat ? `: ${savedWhat}\n` : "، و"}نبلغك هني أول ما يتوفر شي يناسبك إن شاء الله.\nتامر على شي ثاني؟`
-    : `Done, your request is registered${savedWhat ? `: ${savedWhat}.\nWe'll` : "; we'll"} tell you here as soon as something fits.\nAnything else I can help with?`);
+  const savedSay = () => (lang === "ar" ? `تم، سجلت طلبك عندنا${savedWhat ? `: ${savedWhat}\n` : "، و"}بنستمر نبحث لك ونتواصل معك هني أول ما يتوفر شي يناسبك إن شاء الله 🌷${socialSay()}`
+    : `Done, your request is registered${savedWhat ? `: ${savedWhat}.\nWe'll` : "; we'll"} keep looking and message you here as soon as something fits.${socialSay()}`);
+  let kept: { what: string } | null = null;
+  const accounts = await siteContact().then((c) => [c.instagram, c.facebook, c.threads].filter(Boolean)).catch(() => [] as string[]);
+  /** Our accounts, for new listings: once in a chat, and only those in the settings. */
+  const socialSay = () => (!accounts.length || rows.some((m) => m.direction === "out" && accounts.some((u) => m.body.includes(u))) ? ""
+    : `\n\n${lang === "ar" ? "ويسعدنا تتابع حساباتنا، ننزل فيها كل جديد:" : "You're welcome to follow us for new listings:"}\n${accounts.join("\n")}`);
+  /**
+   * Nothing we have fits what they look for (kind, rent or sale, area, budget, rooms): the client wants it kept at once, the
+   * customer told that we go on looking and will write, and shown our accounts. Read from their words and our listings in code.
+   */
+  const keepSearch = async (): Promise<{ what: string } | null> => {
+    const latest = asksNow, all = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "").replace(/^🎤\s*/, "")), mine = all.slice(-4);
+    if (catalog.more || SELLER.test(latest) || SHOOT.test(latest) || cancelsViewing(latest, ourLast, ctx.own ?? []) || /(?<![\p{L}])(?:[يت]بعد|المساف[ةه]|كم تبعد|معاين[ةه]|موعد|[أا]حجز)(?![\p{L}])|\b(?:how far|distance|viewing|book)\b/iu.test(latest)) return null;
+    const answers = /[؟?]\s*$/.test(ourLast.trim()) && latest.trim().split(/\s+/).length <= 8 && mine.some((t) => LOOKS_FOR.test(t));
+    if (!LOOKS_FOR.test(latest) && !answers) return null;
+    const kindOf = (t: string) => Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])(ال|و|ل|لل)?${w}(?![\\p{L}])`, "iu").test(t.toLowerCase()))).map(([k]) => k);
+    const from = Math.max(0, mine.findLastIndex((t) => kindOf(t).length > 0)), said = mine.slice(from).join("\n"), kinds = kindOf(mine[from] ?? "");
+    if (kinds.length !== 1) return null;
+    const every = await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas);
+    const { areas: where } = placeWanted(mine.slice(from), every), { budget, beds } = searchSaid(said), wish = wishes(said);
+    const rent = wish.rent && !wish.sale, buy = wish.sale && !wish.rent || (!wish.rent && !!budget && budget >= 15_000);
+    if (rent === buy || (!where.length && !budget)) return null;
+    const names = where.flatMap((a) => [a.nameAr, a.nameEn]).filter((n): n is string => !!n).map((n) => bareName(n).toLowerCase());
+    const fits = catalog.list.some((l) => { const price = rent ? (l.purpose.startsWith("rent") ? l.priceOMR : l.alsoForRentOMR) : l.purpose.startsWith("rent") ? null : l.priceOMR;
+      return typeIs(l.type, kinds[0]) && price != null && !ctx.notFor?.[String(l.code)] && (!names.length || [l.area, ...(l.areaNames ?? []), ...(l.wilayatNames ?? [])].some((n) => !!n && names.includes(bareName(String(n)).toLowerCase()))) && (!budget || price <= budget * 1.05) && (!beds || (l.bedrooms ?? 0) >= beds); });
+    if (fits) return null;
+    ctx.keepSearch = true;
+    const r = await saveFromChat(said).catch(() => null);
+    ctx.saved = false; // (Nothing was agreed or asked: the reply is about what we do have, and the note below tells it.)
+    return r?.ok ? { what: savedWhat } : null;
+  };
   /** What we offered to register, with what they said before when the offer itself doesn't name it. */
   const offeredSearch = () => { // (Only from "register" on: a price before it belongs to a property we showed them.)
     const line = ctx.agreedSave ?? "", from = line.search(/سج[ّ]?ل|register|[أان]بل[ّ]?غ|notify you|let you know/iu), o = from > 0 ? line.slice(from) : line, before = turns.filter((x) => x.role === "user").slice(-4).map((x) => String(x.content ?? "")).join(" ");
@@ -2444,13 +2539,13 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   if (!turns.length || turns[turns.length - 1].role !== "user") return skip("nothing_to_answer");
   // The bookings that really exist for this customer: the only ones a reply may speak of.
   ctx.own = (await upcomingViewings(contactId).catch(() => [])).filter((v) => v.p && v.a.dueAt).map((v) => ({ id: v.a.id, code: v.p!.code, at: v.a.dueAt!,
-    say: new Intl.DateTimeFormat(lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(v.a.dueAt!) }));
+    say: new Intl.DateTimeFormat(lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(v.a.dueAt!) }));
   // They asked for photos now, or said yes to ours ("تبا أرسل لك الصور؟" → "ايه").
-  const YES_WORD = /^\s*(ايوه|إيوه|ايه|إيه|أيوه|هيه|نعم|اوكي|أوكي|اوك|تمام|زين|اكيد|أكيد|يب|اي|طيب|يلا|ياريت|يا ريت|ارسل(ها|هم)?|أرسل(ها|هم)?|طرش(ها|هم)?|yes|yeah|yep|ok|okay|sure|please|send (them|it)|go ahead)(?![\p{L}])/iu;
+  const YES_WORD = /^\s*(ايو[هاةى]|إيو[هاةى]|ايه|إيه|أيو[هاةى]|هيه|نعم|اوكي|أوكي|اوك|تمام|زين|اكيد|أكيد|يب|اي|طيب|يلا|ياريت|يا ريت|ارسل(ها|هم)?|أرسل(ها|هم)?|طرش(ها|هم)?|yes|yeah|yep|ok|okay|sure|please|send (them|it)|go ahead)(?![\p{L}])/iu;
   // ("طيب وين بعد عندكم شقق؟": an "ok" that opens another question is no yes to the photos.)
   const okThenAsks = /^[^\p{L}]*(طيب|زين|تمام|[اأ]وكي|حلو|ok(ay)?|good|great|fine)(?![\p{L}])[\s\S]*([؟?]|(?<![\p{L}])(وين|كم|متى|[اأ]يش|ليش|كيف|هل|عندكم|where|how|when|what|which|why|do you)(?![\p{L}]))/iu.test(ctx.lastAsk ?? "");
   // "تمام مشكور", "ok thanks" closes the subject; "نعم شكرًا" is a yes.
-  const onlyThanks = /(شكر|مشكور|تسلم|العافي[ةه]|ما قصرت|thank|\bthx\b)/i.test(ctx.lastAsk ?? "") && !/(?<![\p{L}])(نعم|اي|إي|ايه|إيه|ايوه|أيوه|ارسل|أرسل|ارسلها|yes|yeah|sure|please|send)(?![\p{L}])/iu.test(ctx.lastAsk ?? "");
+  const onlyThanks = /(شكر|مشكور|تسلم|العافي[ةه]|ما قصرت|thank|\bthx\b)/i.test(ctx.lastAsk ?? "") && !/(?<![\p{L}])(نعم|اي|إي|ايه|إيه|ايو[هاةى]|أيو[هاةى]|ارسل|أرسل|ارسلها|yes|yeah|sure|please|send)(?![\p{L}])/iu.test(ctx.lastAsk ?? "");
   // ("Photos of the kitchen" → we ask which one → "the villa for rent": the photos are still what they want.)
   const askedBefore = ctx.theySaid[1] ?? "", namesOne = Object.values(KIND_ASK).flat().some((w) => (ctx.lastAsk ?? "").toLowerCase().includes(w)) || /\b[A-Z]{2,}-\d+\b/i.test(ctx.lastAsk ?? "");
   const saysWhich = ASKS_PHOTOS.test(askedBefore) && namesOne && !/[؟?]/.test(ctx.lastAsk ?? "") && (ctx.lastAsk ?? "").trim().split(/\s+/).length <= 7 && !okThenAsks && !NO_PHOTOS.test(ctx.lastAsk ?? "");
@@ -2489,7 +2584,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const hoursSay = `by appointment, ${clock(vr.start)} to ${clock(vr.end)}, on ${vr.days.map((d) => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d]).join(", ")}`;
   const context = `This chat: customer "${contact.name}". ${languageAsked(latest) ? `They ask to chat in ${languageAsked(latest) === "en" ? "English" : "Arabic"}: say yes in one short line and go on in ${languageAsked(latest) === "en" ? "English" : "Omani Arabic"}.` : arabizi(latest) || (lang === "ar" && !/[\u0600-\u06FF]/.test(latest) && staysArabizi(latest, spokenBefore(withWords))) ? "Their latest message is Arabic typed in Latin letters: reply in Omani Arabic, in Arabic script, never in English, and don't mention the language." : "Reply in the language of their latest message (Arabic, English or any other language they use)."} Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
 Saved preferences: ${JSON.stringify(state.preferences)}.
-Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}. Viewings in general: ${hoursSay} (say so when they ask when viewings are; for one listing's free times call viewing_times). This is when homes can be seen; when the company itself is open is not in our data.
+Now in Muscat: ${new Date(now.getTime() + 4 * 3_600_000).toISOString().slice(0, 16).replace("T", " ")}. Viewings in general: ${hoursSay} (only when they ask in general; a listing's own "viewing" line comes before it, and for its free times call viewing_times). This is when homes can be seen; when the company itself is open is not in our data.
 Their viewings in our calendar (the only bookings that exist): ${ctx.own!.length ? `${ctx.own!.map((v) => `${v.code} ${v.say}`).join("; ")}. These stand: never say such a time is not free, never offer it as a new choice. If they want another day or hour for one of them, call book_viewing with that code and the new time (customer_agreed true): it moves the viewing.` : "none. If they speak of a viewing they already booked, say kindly that you find no booking under this number and offer to book one now; never confirm it."}${lastList.length ? `
 Our last list to them, in order: ${lastList.map((c, i) => `${i + 1} = ${c}`).join(", ")}.${ordinal ? ` They now mean ${ordinal}: answer about that one.` : ""}` : ""}
 If they ask about something you do not have today, or say you told them something you can't see here, never argue or deny it: say sorry, say it isn't in our listings now, and offer what is.${/نفس (ال)?يوم|same day/i.test(latest) ? `\n"بنفس اليوم" / "on the same day" here means both on one and the same day, not today.` : ""}
@@ -2501,7 +2596,14 @@ If the message asks several things, answer each one briefly.`;
   ctx.v2 = v2;
   ctx.pickInCode = v2 && !!pickOrd && (pickOrd.idx != null || pickOrd.hour != null);
   const saved = ctx.kept = deps.saved ?? await savedAnswers();
-  const catalog = v2 ? await catalogFor(lang, 30, saved) : { list: [] as Awaited<ReturnType<typeof catalogFor>>["list"], texts: {} as Record<string, string>, more: false };
+  const catalog = v2 ? await catalogFor(lang, 30, saved) : { list: [] as Awaited<ReturnType<typeof catalogFor>>["list"], texts: {} as Record<string, string>, own: {} as Record<string, string>, card: () => null, more: false };
+  /** The one listing these words name (its code, or its kind and area when only one fits); with nothing named, the one the chat is about. */
+  const namedOne = (words: string) => {
+    const flat = (x: string) => x.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة(?![\p{L}])/gu, "ه"), t = flat(words), kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])(ال)?${w}(?![\\p{L}])`, "iu").test(t))).map(([k]) => k);
+    const placed = catalog.list.filter((l) => t.includes(String(l.code).toLowerCase()) || [l.area, ...(l.areaNames ?? [])].some((n) => !!n && hasPlace(t, flat(String(n).replace(/\s*\(.*\)/, "")))));
+    const fit = (placed.length ? placed : catalog.list).filter((l) => !kinds.length || kinds.some((k) => typeIs(l.type, k)));
+    return placed.length || kinds.length ? (fit.length === 1 ? String(fit[0].code) : null) : ctx.chatFocus && catalog.list.some((l) => String(l.code).toUpperCase() === ctx.chatFocus) ? ctx.chatFocus : null;
+  };
   // Names of areas (Arabic and English, without "Al " / "ال" variants) for the place check.
   const placeNames = !v2 ? [] : (await db.select({ ar: areas.nameAr, en: areas.nameEn }).from(areas))
     .map((a) => [a.ar, a.en].filter((x): x is string => !!x).map((x) => x.replace(/\s*\(.*\)\s*/g, "").trim()).filter((x) => x.length >= 3))
@@ -2719,18 +2821,55 @@ ${plansText(plans, lang, siteUrl, siteWords)}` : ""}`;
           // (The listing's link stays with the listing, as in every reply about one.)
           const l = catalog.list.find((x) => String(x.code).toUpperCase() === hit.propertyCode?.toUpperCase());
           const linked = l?.link && !told.includes(l.link) && !ourLast.includes(l.link) ? `${told.trim()}\n${l.link}` : told;
-          return finish(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(linked)))));
+          return finish(fixWeekdays(greetingFirst(omaniWords(forWhatsApp(linked)))), true);
         }
       }
     }
   }
 
+  // What the system itself puts in the reply, told to the AI beforehand so that it writes only what belongs around it.
+  const asksNow = (pending.length ? pending : since.length ? since : [lastIn]).map((m) => m.body.replace(/^🎤\s*/, "")).join("\n");
+  // They tell us how a visit was, after our question: kept for their taste and the owner's report, and answered as such.
+  let visitText = "";
+  const visit = v2 && !deps.dryRun ? await openFeedback(contactId, now).catch(() => null) : null;
+  if (visit) {
+    const askAi = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
+    const said = await readFeedback(asksNow, `${visit.p.kind}, ${visit.p.code}`, async (system, user) => (await askAi({ model, messages: [{ role: "system", content: system }, { role: "user", content: user }], max_tokens: 500, temperature: 0, provider: { require_parameters: false }, reasoning: { enabled: false } })).choices?.[0]?.message?.content ?? "");
+    if (said?.about || said?.went === false) {
+      const f = await saveFeedback(visit.f, visit.p.code, said, asksNow, contact.name, now).catch((e) => { console.error("visit feedback not kept:", (e as Error).message); return null; });
+      if (f) {
+        (ctx.guard ??= []).push(`visit feedback kept: ${visit.p.code} ${f.liked ?? ""}`);
+        state.preferences.taste = [...(state.preferences.taste ?? []).filter((x) => !x.startsWith(`${visit.p.code}:`)), `${visit.p.code}: ${feedbackLines(f, "en").join("; ")}`];
+        if (!visit.f.answeredAt) await tellAdmin(ctx.dryRun, `📝 رأي العميل بعد المعاينة\n${contact.name} (${phone})\nالعقار: ${visit.p.code}\n${said.went === false ? "لم يحضر المعاينة" : feedbackLines(f, "ar").join("\n") || asksNow.slice(0, 300)}`).catch(() => null);
+        visitText = `\n\nTHEIR VISIT: they answer our question about their viewing of ${visit.p.code}${said.went === false ? "; they did not go. Say kindly that it is no problem and offer another time" : f.liked === "yes" ? "; they liked it. Be glad with them, thank them, and offer the next step (our team arranges it with the owner's side)" : f.liked ? "; it was not all right for them. Thank them for telling us, say in a few words that you take it in (what they said, without arguing or excuses)" : ". Thank them warmly for telling us"}. It is noted already. ${said.went !== false && f.liked !== "yes" ? "Then, only if one of our listings really is closer to what they describe, name it and why, by its own facts; if none is, say so kindly and that we keep looking with this in mind. If they gave no reason, ask in one short question what was not right." : ""}`;
+        // Nothing asked: they only tell us how it was. Answered here in a few words; the steps below are made for questions about properties.
+        if (!/[؟?]|(?<![\p{L}])(?:كم|متى|وين|هل|ممكن|[أا]بغ?ا? (?:[أا]حجز|موعد)|[أا]حجز|عندكم)(?![\p{L}])|\b(?:how|when|where|can|could|do you|is there|book)\b/iu.test(asksNow)) {
+          const others = catalog.list.filter((l) => String(l.code) !== visit.p.code && !ctx.notFor?.[String(l.code)] && l.purpose.startsWith("rent") === (visit.p.purpose !== "sale")).slice(0, 8);
+          const data = others.map((l) => `${l.code}: ${l.type}, ${l.area ?? ""}, ${l.priceOMR ?? "?"} OMR, ${l.bedrooms ?? "?"} bedrooms, ${l.sizeSqm ?? "?"} m2, ${l.link}`).join("\n");
+          const wrote = String((await askAi({ model, max_tokens: 500, temperature: 0.3, provider: { require_parameters: false }, reasoning: { enabled: false }, messages: [
+            { role: "system", content: `You write AQAR's WhatsApp replies, as a warm, courteous customer-service colleague, in ${lang === "ar" ? "Omani Arabic" : "English"}. Two or three short sentences, digits as 1, 2, 3, no price or promise that is not below, and never say you will ask or check with anyone.${visitText}\n\nOUR OTHER LISTINGS (the only ones that exist):\n${data || "none"}` }, { role: "user", content: asksNow.slice(0, 1500) }] })
+            .catch(() => null))?.choices?.[0]?.message?.content ?? "").trim();
+          const known = `${data} ${LATIN(asksNow)}`, bad = !wrote || wrote.length > 700 || (languageOf(wrote) === "ar") !== (lang === "ar") || (wrote.match(/https?:\S+/g) ?? []).some((u) => !data.includes(u)) || (LATIN(wrote).replace(/https?:\S+/g, "").replace(/[,٬]/g, "").match(/\d+/g) ?? []).some((d) => !known.includes(d));
+          return finish(!bad ? forWhatsApp(wrote) : lang === "ar"
+            ? said.went === false ? "ولا يهمك أبداً 🌷 متى ما ناسبك خبرني، ونرتب لك موعد ثاني." : f.liked === "yes" ? "يسعدنا إنها عجبتك 🌷 مشكور على ردك. تحب نكمل معك الخطوة الجاية؟" : "مشكور على صراحتك، ملاحظاتك وصلت ونقدرها كثير 🙏 بنستمر ندور لك على اللي يناسبك أكثر، وأول ما يتوفر نتواصل معك هني."
+            : said.went === false ? "No problem at all 🌷 Tell me whenever it suits you and we'll arrange another time." : f.liked === "yes" ? "So glad you liked it 🌷 Thank you for telling us. Would you like to take the next step?" : "Thank you for being so open, we've taken your notes in 🙏 We'll keep looking for something that suits you better and write to you here.");
+        }
+      }
+    }
+  }
+  if (state.preferences.taste?.length) visitText += `\n\nWHAT THEY SAID OF PLACES THEY SAW (their taste: suggest by it, and never offer again one they did not like unless they ask for it): ${state.preferences.taste.join(" | ")}`;
+  // Nothing of ours fits what they look for: kept now, and said under the reply.
+  if (v2 && !ctx.pickInCode && !ctx.agreedSave && s.mode === "auto") kept = await keepSearch().catch((e) => { console.error("keeping a search failed:", (e as Error).message); return null; });
+  const cardNext = v2 ? cardFor({ asks: asksNow, reply: null, ours: catalog.list.map((l) => String(l.code)).filter((c) => !ctx.notFor?.[c]), sent: haveCards, named: namedOne(asksNow), focus: ctx.chatFocus }) : null;
+  const cardText = !v2 ? "" : `${visitText}\n\nTHE COMPLETE MESSAGE: when your reply is about one listing that this customer has no complete message of yet, the system itself puts it right under your words: title, price, size and rooms, features, contract terms, viewing times, map link, photo links, video links and the listing's link, exactly as in our data. So write only one or two warm, natural sentences: the direct answer to the particular thing they asked, if any, and the listing's link so the system knows which one. No list of its details, no "shall I send the details or photos?".${cardNext ? ` This time it goes for ${cardNext}.` : ""}${haveCards.size ? ` They already have the complete message of ${[...haveCards].join(", ")}: about ${haveCards.size > 1 ? "these" : "it"} answer just what they ask now, from its row, without listing the rest again${asksAll(asksNow) ? "; they ask for all of it again now, so the system sends it once more, never tell them it is above" : ""}.` : ""} "(sent: everything about …)" in the chat is the system's own note: never write such a line.${kept ? `
+
+NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already kept, and under your words the system tells them that we go on looking and will write to them here${accounts.length ? ", with our accounts" : ""}. So: say kindly in one sentence that we have none like that right now, then, only if one of our listings is really close to what they want (same purpose), name it with its price and link and what is different. Never offer to register, notify or save, and never say you will come back to them: the system says it.` : ""}`;
   const notForText = ctx.notFor && Object.keys(ctx.notFor).length ? `NOT FOR THIS CUSTOMER (from what they said about themselves): ${Object.entries(ctx.notFor).map(([c, w]) => `${c} (${w})`).join(", ")}. Never offer these as fitting or send their photos; if you name one, say plainly it doesn't suit them and why.` : "";
   // Named again on its own: in a long chat some models answer the message before. (Their words, never a source of facts.)
   const theirLatest = JSON.stringify((pending.length ? pending : since.length ? since : [lastIn]).map((m) => m.body).join("\n").slice(-600));
   const latestText = `\n\nANSWER THIS NOW (what the customer wrote since your last reply; everything before it is already answered, use it only as background): ${theirLatest}`;
   const leftOutText = leftOut.length ? `\n\nNOT OURS TODAY: earlier in this chat we named ${leftOut.join(", ")}. We don't have ${leftOut.length > 1 ? "them" : "it"} now, so nothing about ${leftOut.length > 1 ? "them" : "it"} is known: never repeat it, and never deny that we wrote it: if they bring it up, say sorry, that was a mistake of ours. If the customer asks, call property_details with that code, say what it returns, and offer what we do have.` : "";
-  const messages: ChatMessage[] = [{ role: "system", content: `${sys}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}${nearbyText ? `\n\n${nearbyText}` : ""}${notForText ? `\n\n${notForText}` : ""}${leftOutText}${latestText}` }, ...safeTurns];
+  const messages: ChatMessage[] = [{ role: "system", content: `${sys}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}${nearbyText ? `\n\n${nearbyText}` : ""}${notForText ? `\n\n${notForText}` : ""}${leftOutText}${cardText}${latestText}` }, ...safeTurns];
   const send = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
   // Our own notes to the model are in English: each one repeats the customer's language, or the rewrite can come in the other one.
   const ask = (body: ChatRequest) => {
@@ -2743,7 +2882,7 @@ ${plansText(plans, lang, siteUrl, siteWords)}` : ""}`;
   const factSrc = () => ({
     tools: [catalogText, nearbyText, ...toolSays()].join(" "),
     said: saidBefore, customer: customerWords,
-    rules: String(messages[0]?.content ?? "").replace(MANNER_RULES, "").replace(catalogText, "").replace(latestText, ""), places, placeNames,
+    rules: String(messages[0]?.content ?? "").replace(MANNER_RULES, "").replace(catalogText, "").replace(cardText, "").replace(latestText, ""), places, placeNames,
     listings: factListings,
   });
   // Just a yes to being registered, or "register my request": done and said, nothing for the model to add.
@@ -2773,12 +2912,7 @@ ${plansText(plans, lang, siteUrl, siteWords)}` : ""}`;
     const again = (t: string) => /(رابط|لينك|الموقع|نموذج|اطلب|أطلب|اشترك|سجل|تصوير|درون|وين|\b(link|form|page|website|order|apply|where|send)\b)/i.test(latest) ? []
       : [...new Set(t.match(/https?:\S+/g) ?? [])].filter((u) => !/\/(properties|portal)\//.test(u) && u.startsWith(siteUrl) && said.join("\n").includes(u));
     // They want to see one listing, and it is clear which: its free times are read at once, so nobody waits a round for them.
-    const clearOne = (() => {
-      const flat = (x: string) => x.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة(?![\p{L}])/gu, "ه"), t = flat(latest), kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])(ال)?${w}(?![\\p{L}])`, "iu").test(t))).map(([k]) => k);
-      const placed = catalog.list.filter((l) => t.includes(String(l.code).toLowerCase()) || [l.area, ...(l.areaNames ?? [])].some((n) => !!n && hasPlace(t, flat(String(n).replace(/\s*\(.*\)/, "")))));
-      const fit = (placed.length ? placed : catalog.list).filter((l) => !kinds.length || kinds.some((k) => typeIs(l.type, k)));
-      return placed.length || kinds.length ? (fit.length === 1 ? String(fit[0].code) : null) : ctx.chatFocus && catalog.list.some((l) => String(l.code).toUpperCase() === ctx.chatFocus) ? ctx.chatFocus : null;
-    })();
+    const clearOne = namedOne(latest);
     // ("Sunday afternoon", "the evening suits me better", right under the times we offered: the same property's times, for then.)
     const thenBetter = /(?:\d|[٠-٩]){1,2}:(?:\d|[٠-٩]){2}/.test(ourLast) && latest.trim().split(/\s+/).length <= 8 && /(?<![\p{L}])(?:يوم\s+)?(?:ال|بال|لل|ب|ل)?(?:سبت|[أا]حد|[إا]ثنين|ثلاثاء?|[أا]ربعاء?|خميس|جمع[ةه]|بكر[ةه]|باكر|بكرا|صبح|صباح[اً]*|ظهر|عصر|مسا[ءً]*|مغرب|ليل|دوام)(?![\p{L}])|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:tomorrow|morning|noon|afternoon|evening)\b/iu.test(latest);
     const can = (name: string) => functionsFor(s.mode)?.some((f) => f.function.name === name), seeOne = (VIEWING_ASK.test(latest) || thenBetter) && !mine.length && can("viewing_times") ? clearOne : null;
@@ -2789,10 +2923,10 @@ ${plansText(plans, lang, siteUrl, siteWords)}` : ""}`;
     // They said yes to being registered: done now, not asked again.
     const saved = ctx.agreedSave ? await saveFromChat(offeredSearch()) : null;
     if (saved?.ok) ready.push({ name: "save_request", asked: { search: offeredSearch().slice(0, 300) }, out: saved });
-    const bookedSay = () => (ctx.bookedAt ? new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(ctx.bookedAt) : "");
+    const bookedSay = () => (ctx.bookedAt ? new Intl.DateTimeFormat(ctx.lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(ctx.bookedAt) : "");
     const done = await sourcedReply({ lang: /[ٹڈڑےںھہ]/.test(latest) ? "en" : lang, ready, // (Urdu is written in Arabic letters, but "ريال بالشهر" is no Urdu.)
-      taught: s.adminRules.split("\n").map(spokenRule).filter(Boolean), rules: sys.replace(MANNER_RULES, ""), listings: catalog.list as unknown as Listing[], complete: !catalog.more, texts: catalog.texts, nearby: nearbyText,
-      guide: [context, ...catalogText.split("\n").filter((x) => !x.startsWith('{"code"')), notForText, leftOutText].filter((x) => x.trim()).join("\n"),
+      taught: s.adminRules.split("\n").map(spokenRule).filter(Boolean), rules: sys.replace(MANNER_RULES, ""), listings: catalog.list as unknown as Listing[], complete: !catalog.more, texts: catalog.own, nearby: nearbyText,
+      guide: [context, ...catalogText.split("\n").filter((x) => !x.startsWith('{"code"')), notForText, leftOutText, cardText.trim()].filter((x) => x.trim()).join("\n"),
       viewings: ctx.own ?? [], team: history.filter((m) => isTeam(m) && m.body.trim()).map((m) => m.body.trim()), turns: safeTurns.map((x) => ({ role: x.role, content: String(x.content ?? "") })), latest: JSON.parse(theirLatest) as string }, {
       ask, model, tools: [...(functionsFor(s.mode) ?? []), ...(mine.length ? [CANCEL_VIEWING] : [])], callInText: (t) => toolCallInText(t, 0),
       // (What the team already answered stands among the sources, so ask_team goes straight out.)
@@ -2822,7 +2956,7 @@ ${plansText(plans, lang, siteUrl, siteWords)}` : ""}`;
       (ctx.guard ??= []).push(...done.guard, `sourced: ${done.lines.filter((l) => l.t.trim()).map((l) => `${l.k}[${l.s.join(",")}]`).join(" ").slice(0, 600)}`);
       if (urdu) return finish(forWhatsApp(done.text));
       const told = forWhatsApp(lang === "ar" && !SHE.test(ctx.convo ?? "") ? masculine(done.text) : done.text);
-      return finish(fixWeekdays(greetingFirst(lang === "ar" ? omaniWords(chattyAr(told)) : told)));
+      return finish(fixWeekdays(greetingFirst(lang === "ar" ? omaniWords(chattyAr(told)) : told)), true);
     }
   }
   let text = "";
@@ -3347,7 +3481,7 @@ ${plansText(plans, lang, siteUrl, siteWords)}` : ""}`;
     const l = catalog.list.find((x) => x.code === ctx.bookedCode);
     const named = text.toUpperCase().includes(ctx.bookedCode.toUpperCase()) || (l && [l.area, ...(l.areaNames ?? [])].some((n) => !!n && text.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").toLowerCase())));
     if (as !== "ok" || !named) {
-      const say = new Intl.DateTimeFormat(lang === "ar" ? "ar-OM" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(ctx.bookedAt);
+      const say = new Intl.DateTimeFormat(lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB", { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(ctx.bookedAt);
       (ctx.guard ??= []).push(`booking told as ${as}${named ? "" : ", property not named"} ← ${text.slice(0, 120)}`);
       text = bookedText(ctx.bookedCode, say, ctx.bookedLink);
     }
@@ -4227,7 +4361,8 @@ ${plansText(plans, lang, siteUrl, siteWords)}` : ""}`;
     const cap = m ? Number(m[2]) * (m[3] ? 1000 : 1) : 0;
     const approx = !!m && /(بحدود|في حدود|حوالي|around|about|approx)/i.test(m[1]);
     const prices = [...LATIN(text).matchAll(/(\d[\d,.]{0,9})\s*(الف|ألف|k\b)?\s*(ر\.ع|ريال|OMR|rial)/gi)].map((m) => Number(m[1].replace(/,/g, "")) * (m[2] ? 1000 : 1)).filter((n) => n > 0 && n !== cap);
-    if (cap && prices.length && prices.every((n) => n > cap * (approx ? 1.05 : 1))
+    // (A rent budget beside sale prices only: a villa at 220,000 is not "the closest" to 300 a month.)
+    if (cap && prices.length && !(cap < 5_000 && prices.every((n) => n >= 15_000)) && prices.every((n) => n > cap * (approx ? 1.05 : 1))
       && !/(فوق|أعلى|اعلى|أكثر من|اكثر من|ما عندنا|ما شي|ماشي|ما في|مافي|ما يوجد|لا يوجد|أغلى|اغلى|above|over|more than|nothing|don't have|do not have|no .{0,20}(under|below))/i.test(text)) {
       // A line claiming these are "under the budget" is false: it goes.
       text = text.split("\n").filter((line) => !new RegExp(`(أقل من|اقل من|تحت|بحدود|ضمن|under|below|within)[^\\n]{0,25}${cap}`, "i").test(LATIN(line))).join("\n").trim();
@@ -4549,7 +4684,7 @@ ${plansText(plans, lang, siteUrl, siteWords)}` : ""}`;
   if (v2 && lang === "ar" && text) text = salamBack(ctx.lastAsk ?? "", text);
   if (!text && !ctx.photos.length) return { status: "failed", reason: "empty" };
 
-  return finish(text);
+  return finish(text, true);
 }
 
 /** Someone who only asked for a home (flat, room, villa, family) is not offered shops or offices. */
@@ -4765,8 +4900,8 @@ export async function customerReply(q: Pick<Question, "id" | "contactId" | "ques
   const lingo = /[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(theirs) ? "" : languageOf(theirs) === "ar" ? "Omani Arabic" : "English";
   const ask = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
   const messages: ChatMessage[] = [
-    { role: "system", content: "You write AQAR's WhatsApp replies. The team answered a customer's question. Write the reply to the customer: short, warm and clear, in the same language as the customer's messages (Omani dialect if Arabic, as an Omani colleague would write on WhatsApp: ما نقدر، تبا، الحين، هني; never formal Arabic like نتشرف بخدمتك، أهلاً وسهلاً، يسعدنا). Give only what the team's answer says; add nothing, promise nothing, leave out internal notes. If the team's words do not answer the question (a test, a greeting, \"we have the details\" without the details), reply with exactly NO_ANSWER and nothing else: never work out an answer yourself. Reply with the message text only."
-      + (deps.known ? " This is something AQAR already knows, asked in the middle of a chat: say it straight as a plain fact, in one or two sentences. No greeting, no name or \"my brother\", no emoji, and never mention the team or that it was asked or answered before." : "") },
+    { role: "system", content: "You write AQAR's WhatsApp replies. The team answered a customer's question. Write the reply to the customer as a courteous customer-service colleague: a short welcoming word (أهلاً وسهلاً فيك، حيّاك الله), then the answer, clear and warm, in the same language as the customer's messages (Omani dialect if Arabic, as an Omani colleague would write on WhatsApp: ما نقدر، تبا، الحين، هني). Never one dry line, never a bare \"no\": a no is said gently with an apology (نعتذر منك) and that we are glad to help with something else. Where the team wrote a whole polite sentence, keep their words. Digits 1, 2, 3, never ١، ٢، ٣. Give only what the team's answer says; add nothing, promise nothing, leave out internal notes. If the team's words do not answer the question (a test, a greeting, \"we have the details\" without the details), reply with exactly NO_ANSWER and nothing else: never work out an answer yourself. Reply with the message text only."
+      + (deps.known ? " This is something AQAR already knows, asked in the middle of a chat: say it straight and politely, in one or two sentences, a no gently and with an apology. No long greeting, no name or \"my brother\", and never mention the team or that it was asked or answered before." : "") },
     { role: "user", content: `Customer's recent messages:\n${recent}\n\nTheir question: ${q.question}${q.propertyCode ? ` (property ${q.propertyCode})` : ""}\n\nThe team's answer: ${answer}\n\n${lingo ? `Write the reply in ${lingo}, whatever language the team wrote in.` : "Write the reply in the customer's language, whatever language the team wrote in."}` }];
   // The team wrote in another language than the customer's ("ما فيها مسبح" to "does it have a pool?").
   let otherLanguage = !!lingo && (languageOf(answer) === "ar") !== (lingo !== "English");
@@ -4791,7 +4926,7 @@ export async function customerReply(q: Pick<Question, "id" | "contactId" | "ques
         const fc = await factCheck(text, { data: `The team's answer: ${answer}`, rules: "", chat: `Customer: ${q.question}` }, ask, model).catch(() => null);
         if (fc?.removed.length) added = fc.removed.map((r) => r.topic).join(", ");
       }
-      if (!added) return text;
+      if (!added) return polished(text, lingo === "English" ? "en" : "ar");
       console.warn(`wa agent guard (answer #${q.id}): added ${added} ← ${text.slice(0, 160)}`);
       messages.push({ role: "assistant", content: text }, { role: "user", content: `(system) That says something the team did not write: ${added}. Write it again with only what the team's answer says.` });
     }
@@ -4867,7 +5002,7 @@ async function learnAnswer(q: Question, answer: string, told: string | null, by:
     const learned = await learnFrom(q, answer, { saved, waiting }, ask && model ? async (system, user) => (await ask({ model, messages: [{ role: "system", content: system }, { role: "user", content: user }],
       max_tokens: 400, temperature: 0, provider: { require_parameters: false } })).choices?.[0]?.message?.content ?? "" : null);
     if (learned.keep) {
-      await keepAnswer({ scope: learned.keep, propertyCode: q.propertyCode, question: learned.question, answer: fullAnswer(answer, told), questionId: q.id, replaces: learned.replaces, by });
+      await keepAnswer({ scope: learned.keep, propertyCode: q.propertyCode, question: learned.question, answer: await forEveryone(fullAnswer(answer, told), learned.keep, q.contactId), questionId: q.id, replaces: learned.replaces, by });
       await db.update(agentQuestions).set({ scope: learned.keep }).where(eq(agentQuestions.id, q.id));
     }
     let others = 0;
@@ -4894,8 +5029,15 @@ export async function saveKnowledge(questionId: number, scope: "property" | "all
   // (Kept already under a clearer question: only who it is for changes.)
   const [was] = await db.select().from(agentKnowledge).where(eq(agentKnowledge.questionId, q.id)).orderBy(desc(agentKnowledge.id)).limit(1);
   if (kept === "none") await db.update(agentKnowledge).set({ active: false }).where(eq(agentKnowledge.questionId, q.id));
-  else await keepAnswer({ scope: kept, propertyCode: q.propertyCode, question: was?.question ?? q.question, answer: fullAnswer(q.answer, q.replyText), questionId: q.id, by, quiet: true }); // (the choice itself is what the log shows)
+  else await keepAnswer({ scope: kept, propertyCode: q.propertyCode, question: was?.question ?? q.question, answer: await forEveryone(fullAnswer(q.answer, q.replyText), kept, q.contactId), questionId: q.id, by, quiet: true }); // (the choice itself is what the log shows)
   return { ok: true as const, scope: kept };
+}
+
+/** An answer kept for every customer names none of them ("أحمد، المواعيد من…"). */
+async function forEveryone(answer: string, scope: string, contactId: number) {
+  const [c] = scope === "all" ? await db.select({ name: contacts.name }).from(contacts).where(eq(contacts.id, contactId)) : [];
+  const names = c ? [c.name, ...c.name.split(/\s+/)].filter((n) => n.length >= 3 && !/^(عقار|عميل|زبون|customer|whatsapp)$/i.test(n)) : [];
+  return names.reduce((t, n) => t.replace(new RegExp(`(?:(?<![\\p{L}])(?:يا|أخوي|اخوي|[أا]خ|dear|hi|hello)\\s+)?(?<![\\p{L}])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}])\\s*[،,]?\\s*`, "giu"), ""), answer).trim() || answer;
 }
 
 /** A message from an admin's own WhatsApp: an answer to a question (a reply to the agent's message, or "#12 …"), or 1/2/3. */
@@ -4917,7 +5059,7 @@ async function adminTurn(contactId: number, messageId: number, replyTo: string |
 
 async function adminTurnAs(contactId: number, m: typeof waMessages.$inferSelect, text: string, replyTo: string | null, deps: Pick<AgentDeps, "chat" | "transcribe" | "download" | "readBrochure">) {
   // Answered in their own chat only; the other admins do not see it.
-  const say = async (t: string) => { if (await windowOpen(contactId)) await writeTo({ phone: m.phone, contactId }, t); return t; };
+  const say = async (said: string) => { const t = said.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))); if (await windowOpen(contactId)) await writeTo({ phone: m.phone, contactId }, t); return t; };
 
   // A brochure (PDF) from the admin: read it, keep the project in Market Radar, and say what was found and what is missing.
   const doc = m.media.find((x) => x.caption?.startsWith("document:") && x.url.startsWith(VOICE_URL));
@@ -4944,10 +5086,11 @@ async function adminTurnAs(contactId: number, m: typeof waMessages.$inferSelect,
 
   // 1 / 2 / 3 after an answer: keep it for this property, for all, or not at all.
   const choice = text.match(/^\s*([123١٢٣])\s*$/)?.[1];
-  const [ours] = choice && !replyTo ? await db.select({ body: waMessages.body }).from(waMessages).where(and(eq(waMessages.contactId, contactId), eq(waMessages.direction, "out"), lt(waMessages.id, m.id)))
-    .orderBy(desc(waMessages.id)).limit(1) : [];
-  // (Only right after we said what we kept: any other time a bare number answers something else.)
-  if (choice && ours?.body.includes(KEPT_ASK)) {
+  const lately = choice && !replyTo ? await db.select({ body: waMessages.body }).from(waMessages).where(and(eq(waMessages.contactId, contactId), eq(waMessages.direction, "out"), lt(waMessages.id, m.id), gte(waMessages.createdAt, new Date(Date.now() - 24 * 3_600_000))))
+    .orderBy(desc(waMessages.id)).limit(5) : [];
+  // (Right after we said what we kept, or a few messages later when nothing since then offers numbers to pick or asks something.)
+  const keptAt = lately.findIndex((x) => x.body.includes(KEPT_ASK)), asksNumber = (t: string) => /[؟?]\s*$/.test(t.trim()) || /^\s*[1١][.)\-]/m.test(t);
+  if (choice && keptAt >= 0 && !lately.slice(0, keptAt).some((x) => asksNumber(x.body) && !x.body.startsWith("❓"))) {
     const [last] = await db.select().from(agentQuestions).where(and(inArray(agentQuestions.status, ["sent", "failed"]), eq(agentQuestions.answeredContactId, contactId),
       gte(agentQuestions.answeredAt, new Date(Date.now() - 24 * 3_600_000)))).orderBy(desc(agentQuestions.answeredAt)).limit(1);
     if (last) {

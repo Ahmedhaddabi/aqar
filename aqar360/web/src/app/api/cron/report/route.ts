@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { askAfterViewings } from "@/lib/viewing-feedback";
 import { maybeSendReport } from "@/lib/wa-agent";
 
 /** Vercel Cron (vercel.json), 19:00 UTC = 23:00 Muscat: a safety net for the daily report. The report goes at the hour the
@@ -9,5 +10,5 @@ export async function GET(request: Request) {
   if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
-  return NextResponse.json({ ok: true, sent: await maybeSendReport() });
+  return NextResponse.json({ ok: true, sent: await maybeSendReport(), visitsAsked: await askAfterViewings().catch(() => 0) });
 }

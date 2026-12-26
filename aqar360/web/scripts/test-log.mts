@@ -37,7 +37,7 @@ check("every action that changes something writes to the log", silent.length ===
 const REVIEWED = new Set([...EXEMPT, "saveText" /* (changeRecord writes the line) */, "changeViewing", "markAll", "login", "createAgreementForm", "resendAgreement", "aiExtractRequest", "aiDescribeProperty", "aiAsk", "aiDraftReply", "aiCustomerSummary",
   "aiReadId", "aiSocial", "approveRefund", "rejectRefund", "uploadClaimReceipt", "approveClaim", "rejectClaim", "rematch", "listingLabel", "saveIntegrationForm", "saveAndTestIntegrationForm", "restoreTemplate",
   "uploadReceipt", "savePlan", "savePrices", "saveMoney", "saveChannel", "saveTerms", "putTermsInForce", "undoPlanChange", "moveOrderAction", "closeOrderAction", "filesAction", "costAction", "orderPriceAction",
-  "taskAction", "adviceAction", "reportAction", "newReportAction", "sendReportAction", "proposalAction", "sendProposalAction", "intakePrices"]);
+  "taskAction", "adviceAction", "reportAction", "newReportAction", "sendReportAction", "proposalAction", "sendProposalAction", "intakePrices", "pointOfLink" /* (only reads where a map link points) */]);
 const unseen = all.filter(([f, s]) => f.includes("app/admin/") && /["']use server["']/.test(s)).flatMap(([f, s]) => {
   const whole = /^\s*["']use server["']/.test(s);
   return s.split(/(?=^(?:export )?(?:async )?function )/m).flatMap((part) => {

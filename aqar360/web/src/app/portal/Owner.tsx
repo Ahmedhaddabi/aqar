@@ -43,6 +43,12 @@ export async function OwnerDashboard({ contactId }: { contactId: number }) {
                 <ul className="a-list">{x.viewings.results.map((r, i) => <li key={i}><span dir="ltr">{day(r.at)}</span><span>{RESULT[r.result] ?? r.result}</span></li>)}</ul>
               </div>
             )}
+            {x.said.length > 0 && (
+              <div>
+                <p><strong>ملاحظات الزوار · What visitors said</strong></p>
+                <ul className="a-list">{x.said.map((r, i) => <li key={i}><span dir="ltr">{day(r.at)}</span><span dir="auto">{r.ar}</span></li>)}</ul>
+              </div>
+            )}
             <div className="p-market">
               <p><strong>📊 السوق · The market</strong></p>
               {x.market ? (

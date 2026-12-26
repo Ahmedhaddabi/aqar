@@ -40,7 +40,7 @@ export async function pointFromMapLink(link: string, doFetch: Fetcher = fetch): 
       if (res.status >= 300 && res.status < 400 && next) {
         // (Google's "before you continue" page holds the real address inside it.)
         const to = parse(new URL(next, at).href), real = to && /^consent\./i.test(to.hostname) ? parse(to.searchParams.get("continue") ?? "") : to;
-        if (!real || !isMaps(real)) return { error: "not_found" };
+        if (!real || !isMaps(real)) return { error: "not_maps" };
         at = real;
         continue;
       }

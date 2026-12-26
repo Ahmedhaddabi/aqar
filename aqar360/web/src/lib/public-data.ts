@@ -6,6 +6,7 @@ import { areas, images, jobs, pages, plots, projects, projectUnitTypes, properti
 
 import { contact as envContact, type Locale } from "./config";
 import { governorateOf } from "./governorates";
+import { hasTerms, termLines } from "./listing-message";
 import { mediaEmbeds, type MediaEmbed } from "./media";
 import { htmlToText } from "./text";
 import type {
@@ -212,7 +213,7 @@ export type PropertyCard = {
   /** Exact only with the owner's permission (exact = true); otherwise the area's centre. */
   point: Point | null; exact: boolean;
 };
-export type PropertyPage = PropertyCard & { description: string; gallery: string[]; /** what a photo shows, by its address */ captions: Record<string, string>; media: MediaEmbed[] };
+export type PropertyPage = PropertyCard & { description: string; gallery: string[]; /** what a photo shows, by its address */ captions: Record<string, string>; media: MediaEmbed[]; /** its own contract terms, when the team filled them in */ terms: string[] | null };
 
 /** Public, verified, available stand-alone properties (project units are shown on their project), newest first. */
 async function propertyRows(code?: string) {
@@ -256,7 +257,7 @@ export async function getProperty(lang: Locale, code: string): Promise<PropertyP
   // Descriptions saved in the admin are stored as safe HTML paragraphs; the page renders plain text.
   return { ...propertyCard(lang, row), description: htmlToText(pick(lang, p.descriptionAr, p.descriptionEn)), gallery: urls, images: urls,
     captions: Object.fromEntries(photos.map((i) => [i.url, pick(lang, i.ar, i.en)]).filter(([, c]) => c)),
-    media: mediaEmbeds(p.mediaLinks) };
+    media: mediaEmbeds(`${p.mediaLinks}\n${p.photoLinks}`), terms: hasTerms(p) ? termLines(p, lang) : null };
 }
 
 // ---- Careers -----------------------------------------------------------------------------------------------------

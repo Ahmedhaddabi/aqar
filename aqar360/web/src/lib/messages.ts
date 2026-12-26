@@ -13,7 +13,7 @@ import { integrationConfig } from "./integrations";
 
 export const TEMPLATE_KEYS = ["received", "match_sent", "viewing_reminder", "still_searching", "request_expiring",
   "invoice_sent", "payment_reminder", "job_brief", "job_review", "not_selected", "portal_link", "viewing_booked",
-  "review_request", "agreement_sent", "plan_paid", "plan_update", "plan_available"] as const;
+  "review_request", "agreement_sent", "plan_paid", "plan_update", "plan_available", "viewing_feedback"] as const;
 export type TemplateKey = (typeof TEMPLATE_KEYS)[number];
 
 /** Draft wording (the customer edits it in Admin → Messages). Variables: {{name}}, {{number}}, {{link}}, … */
@@ -45,6 +45,10 @@ export const DEFAULT_TEMPLATES: Record<TemplateKey, Record<"ar" | "en", { subjec
   plan_available: {
     ar: { subject: "{{company}}: هل عقارك ما زال متاحا؟ ({{number}})", body: "مرحبا {{name}}،\nهل عقارك في الطلب {{number}} ما زال متاحا؟ أكّد لنا من هنا حتى نستمر في عرضه:\n{{link}}" },
     en: { subject: "{{company}}: is your property still available? ({{number}})", body: "Hello {{name}},\nIs the property in your order {{number}} still available? Please confirm here so we keep offering it:\n{{link}}" },
+  },
+  viewing_feedback: {
+    ar: { subject: "{{company}}: كيف كانت المعاينة؟", body: "مرحبا {{name}}،\nنتمنى أن معاينة {{property}} كانت موفقة، ونشكرك على وقتك.\nهل أعجبك العقار؟ يسعدنا أن نسمع رأيك وملاحظاتك لنختار لك الأنسب." },
+    en: { subject: "{{company}}: how was your viewing?", body: "Hello {{name}},\nWe hope your visit to {{property}} went well, and thank you for your time.\nDid you like it? We would be glad to hear your thoughts so we can find what suits you best." },
   },
   viewing_booked: {
     ar: { subject: "{{company}}: تم حجز موعد المعاينة", body: "مرحبا {{name}}،\nتم تأكيد موعد معاينة {{property}} يوم {{when}}.\nيمكنك تغيير الموعد أو إلغاؤه من حسابك: {{portal}}" },

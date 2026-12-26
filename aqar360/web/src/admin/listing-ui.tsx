@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { type ReactNode, useActionState, useEffect, useRef, useState } from "react";
 
 import type { FormState } from "@/app/admin/actions";
-import { saveProject, saveProperty, uploadPhoto } from "@/app/admin/listing-actions";
+import { pointOfLink, saveProject, saveProperty, uploadPhoto } from "@/app/admin/listing-actions";
 import { mapStyleUrl } from "@/lib/config";
 import { loadMapLibre } from "@/lib/format";
 import { coordsFromLink } from "@/lib/text";
@@ -40,9 +40,9 @@ export function ListingForm({ kind, t, checkText, children }: { kind: "project" 
 const MUSCAT: [number, number] = [58.38, 23.59];
 
 /** Click to place the pin; or paste a Google Maps link. Writes hidden lat/lng inputs. */
-export function MapPicker({ lat, lng, t }: { lat: number | null; lng: number | null; t: T }) {
+export function MapPicker({ lat, lng, mapUrl, t }: { lat: number | null; lng: number | null; mapUrl?: string; t: T }) {
   const [point, setPoint] = useState<[number, number] | null>(lat != null && lng != null ? [lat, lng] : null);
-  const [link, setLink] = useState("");
+  const [link, setLink] = useState(mapUrl ?? "");
   const [linkError, setLinkError] = useState(false);
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<import("maplibre-gl").Map | null>(null);
@@ -74,8 +74,9 @@ export function MapPicker({ lat, lng, t }: { lat: number | null; lng: number | n
     markerRef.current = point ? new ml.Marker({ color: "#1020F0" }).setLngLat([point[1], point[0]]).addTo(map) : null;
   }, [point]);
 
-  const useLink = () => {
-    const coords = coordsFromLink(link);
+  const useLink = async () => {
+    // (A short link from the phone, maps.app.goo.gl/…, is opened on the server for its point.)
+    const coords = coordsFromLink(link) ?? (link.trim() ? await pointOfLink(link).catch(() => null) : null);
     setLinkError(!coords);
     if (coords) {
       setPoint(coords);
@@ -86,10 +87,11 @@ export function MapPicker({ lat, lng, t }: { lat: number | null; lng: number | n
     <div className="a-mappicker">
       <p className="a-muted">{t.mapHelp}</p>
       <div className="a-inline">
-        <input value={link} onChange={(e) => setLink(e.target.value)} placeholder={t.mapLink} aria-label={t.mapLink} dir="ltr" />
+        <input name={mapUrl === undefined ? undefined : "mapUrl"} value={link} onChange={(e) => setLink(e.target.value)} placeholder={t.mapLink} aria-label={t.mapLink} dir="ltr" />
         <button type="button" className="a-btn small" onClick={useLink}>{t.useLink}</button>
         {point && <button type="button" className="a-btn small" onClick={() => setPoint(null)}>{t.clearPin}</button>}
       </div>
+      {mapUrl !== undefined && <p className="a-muted">{t.mapLinkHelp}</p>}
       {linkError && <p className="a-error">{t.linkFailed}</p>}
       <div ref={container} className="a-map" />
       <input type="hidden" name="lat" value={point ? point[0] : ""} />

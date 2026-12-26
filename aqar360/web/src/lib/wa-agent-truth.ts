@@ -48,6 +48,10 @@ const TEACHES = [
   new RegExp(`(?<![\\p{L}])(?:[أا]حسن|ال[أا]حسن|ال[أا]فضل|[أا]فضل|يفضل|[أا]ب[اي]ك|[أا]بغاك|[أا]ريدك|يا ?ريت)\\s+(?:لو\\s+|[إا]نك\\s+|[أا]ن\\s+)?[^\\n]{0,30}?(?<![\\p{L}])${DOES}(?!\\s+(?:لي|لنا|الي)(?![\\p{L}]))(?![\\p{L}])`, "iu"),
   /(?<![\p{L}])خل[ّ]?ي?\s+(?:ال)?(?:رد|ردود|رسال[ةه]|رسائل|رسايل|كلام|جواب|[أا]سلوب|تفاصيل)(?:ك|ه|ها)?\s+\p{L}{3,}/iu,
   /(?<![\p{L}])(خل(ي|ّي)?ك|خلك|كن|صير)\s+(لطيف|ودي|محترم|مختصر|واضح|رسمي|طبيعي|مؤدب|مهذب|صبور|سريع|دقيق|أهدى|حلو)/iu,
+  // "نكون راقين في التعامل", "أفضل طريقة التواصل فيها نوع من الود", "ردودك تكون فيها ترحيب": the manner they want.
+  /(?<![\p{L}])[وف]?(?:[نتي]كون(?:وا|ي)?|[أا]كون)\s+(?:\p{L}+\s+)?(?:راق|لطيف|لطف|ودود|ودي|محترم|مهذب|مؤدب|مرحب|بشوش|متعاون|رسمي|مختصر|واضح)/iu,
+  /(?<![\p{L}])(?:ال)?(?:طريق[ةه]|[أا]سلوب|تواصل|تعامل|رد|ردود|كلام|رسائل|رسايل)(?:ك|ه|ها)?\s+[^\n]{0,30}(?<![\p{L}])(?:ب|من |فيها |فيه |وال|و|ال)*(?:ود|ودي[ةه]|لطاف[ةه]|لطف|رقي|راقي[ةه]?|[إا]حترام|ترحيب|[أا]دب)(?![\p{L}])/iu,
+  /\b(?:be|sound|keep it)\s+(?:more |very |a bit |always )?(?:friendl(?:y|ier)|warm(?:er)?|polite|kind(?:er)?|welcoming|respectful|professional|brief|clear(?:er)?)\b/iu,
   /\b(when|whenever|if)\s+(some(one|body)|any(one|body)|a (customer|client)|they|customers?|clients?)\s+(asks?|says?|wants?|greets?|messages?|writes?)\b[^\n]{0,80}\b(show|send|tell|give|say|offer|reply|answer|ask)\b/iu,
 ];
 export const teaches = (text: string) => !/[؟?]|(?<![\p{L}])(ليش|هل|متى|كم(?! مر[ةه]))(?![\p{L}])|\bwhy\b/iu.test(text) && !/^\s*لو سمحت/u.test(text) && TEACHES.some((re) => re.test(text));
@@ -167,7 +171,7 @@ export const moreComes = (t: string) => /(?<![\p{L}])(لحظ[ةه]|ثواني|ث
 /** The part of such an answer that already says something ("نعم متوفر"). */
 export const saidSoFar = (t: string) => t.split(/[،,.\n]|\s+(?=(?:ب|س)?[أا]?(?:عطي|رسل|طرش)(?:ك|كم)?(?![\p{L}]))/u).map((x) => x.trim()).filter((x) => x && !moreComes(x) && !/^(?:ب|س)?[أا]?(?:عطي|رسل|طرش)/u.test(x)).join("، ");
 
-const SEND_NOW = /^[\s\p{P}\p{S}]*(?:(?:خلاص|تمام|زين|طيب|يلا|الحين|ايه|إيه|ايوه|نعم|ok|yes)[\s،,.]*)*(?:[أا]رسل|رسل|طرش|وص[ّ]?ل|[أا]عط|عط|حو[ّ]?ل|send)(?:ه|ها|هم|هن|لهم|ي)?(?: ?(?:له|لها|لهم|اياهم|إياهم|للعميل|للزبون|الحين|كلهم|الروابط|الرابط|الفيديوهات|them|it|to (?:him|her|them|the customer)|now))*[\s\p{P}\p{S}]*$/iu;
+const SEND_NOW = /^[\s\p{P}\p{S}]*(?:(?:خلاص|تمام|زين|طيب|يلا|الحين|ايه|إيه|ايو[هاةى]|نعم|ok|yes)[\s،,.]*)*(?:[أا]رسل|رسل|طرش|وص[ّ]?ل|[أا]عط|عط|حو[ّ]?ل|send)(?:ه|ها|هم|هن|لهم|ي)?(?: ?(?:له|لها|لهم|اياهم|إياهم|للعميل|للزبون|الحين|كلهم|الروابط|الرابط|الفيديوهات|them|it|to (?:him|her|them|the customer)|now))*[\s\p{P}\p{S}]*$/iu;
 /** "رسلت لك رابطين، ارسل له": an order to send at the end of a longer message (not "I'll collect them, then send"). */
 const ENDS_SEND = /(?:^|[\s،,.])(?:[أا]رسل|طرش|وص[ّ]?ل|حو[ّ]?ل|send)(?:ه|ها|هم|هن)?\s*(?:له|لها|لهم|للعميل|للزبون|(?:it |them )?to (?:him|her|them|the customer))[\s\p{P}\p{S}]*$/iu;
 const LATER = /(?<![\p{L}])(?:بعدين|لما|بعد ما|قبل|لا|لاحق[اً]*|ب?[أان]?جم[ّ]?ع(?:هم|ها|ه)?)(?![\p{L}])|\b(?:later|don'?t|when|before|after)\b/iu;
@@ -205,7 +209,8 @@ export function gather(told: string[], asked = false): { links: { url: string; l
 }
 
 /** How the agent speaks. Never evidence for anything it says: kept out of what the checks read as our rules. */
-export const MANNER_RULES = `- Manner: a kind, well-mannered colleague who enjoys helping, never curt and never pushy. Soften a "no" and give them something with it («للأسف ما عندنا غيرهم حاليًا، بس أقدر أبلغك أول ما ينزل شي جديد»), never a bare «ما شي غيرهم» or «ما عندي». Thank them, wish them well or say you're sorry where a person would, in a few words. Full, easy sentences; no lines strung together with dashes.
+export const MANNER_RULES = `- Manner: like the best customer-service employee of a good company, in Arabic and in English: warm, courteous, patient, glad to help, never curt, dry or pushy. Welcome them properly when a chat starts («هلا والله وحيّاك الله، يسعدنا نخدمك» / "Welcome to AQAR, I'm happy to help"). Say you're sorry when something is late, missing or not what they hoped, thank them for their time or their patience, and wish them well where a person would, in a few natural words that fit this message, not the same ones each time.
+- Never a bare refusal or a dry "no": say kindly how it is, then give them a way forward that is real: another of our listings, passing their wish to the team, or keeping their request so we message them («السموحة منك، العقد لهذي الشقة سنة كاملة، بس أقدر أرفع طلبك للفريق أو أشوف لك خيار ثاني»; "I'm sorry, this one is a full-year lease, but I can pass your request to the team or look for another option"). Never «ما يصير», «ما شي غيرهم», «هذه سياستنا» on their own, never "if you are serious", never argue. Full, easy sentences; no lines strung together with dashes.
 - Meaning, not letters: read the message together with the ones before it, past typos, short forms and voice-note slips, and answer what they mean. "وين موقعها؟", "كم سعرها؟", "عطيني" are about what was just talked of. When they correct you, take the correction at once with a short «معذرة», without defending the earlier reply.
 - Don't repeat yourself: what already stands in the chat (listings, prices, links, terms, a question you asked) is not sent again unless they ask for it. "Any others?" («عندكم غيرهم؟», «فلل أخرى؟») after you listed all we have: say kindly in one or two lines that those are all for now, without listing them again, and offer the one next step that helps most.
 - Take the initiative: end with one useful step that fits what they said and that you can really do (photos, a viewing, the closest real alternative and how it differs, registering their request), not the same offer every time. Nothing when they are only thanking you or saying goodbye.`;

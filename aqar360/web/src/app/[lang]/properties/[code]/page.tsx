@@ -66,7 +66,7 @@ export default async function PropertyPage({ params }: Props) {
   const instagram = p.media.find((m) => m.kind === "instagram")?.url ?? null;
   const facts = [...text.intro, ...text.more, ...(p.point || !text.location ? [] : [text.location])];
   const videos = p.media.filter((m) => m.kind !== "instagram");
-  const contract = text.contract.length ? text.contract : rent ? t2.rentTerms : p.purpose === "sale" ? t2.buyTerms : [];
+  const contract = p.terms?.length ? p.terms : text.contract.length ? text.contract : rent ? t2.rentTerms : p.purpose === "sale" ? t2.buyTerms : [];
 
   return (
     <div className="wrap">
@@ -116,7 +116,7 @@ export default async function PropertyPage({ params }: Props) {
         )}
         <div className="absec2"><h2>{t2.know}</h2>
           <div className="know">
-            {contract.length > 0 && <div><h3>{rent || text.contract.length ? t2.contract : t2.buying}</h3>{contract.map((l) => <p key={l}>{l}</p>)}</div>}
+            {contract.length > 0 && <div><h3>{rent || p.terms?.length || text.contract.length ? t2.contract : t2.buying}</h3>{contract.map((l) => <p key={l}>{l}</p>)}</div>}
             {facts.length > 0 && <div dir="auto"><h3>{t2.about}</h3>{facts.map((l) => <p key={l}>{l}</p>)}</div>}
             <div><h3>{t2.viewing}</h3><p>{text.viewing ?? t2.viewingText}</p></div>
           </div>

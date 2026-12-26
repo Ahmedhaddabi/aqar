@@ -243,7 +243,7 @@ export async function dailyReport(now = new Date()) {
   const buy = newReqs.filter((r) => r.kind === "search" && /buy/i.test(r.subtype ?? "")).length;
   const rent = newReqs.filter((r) => r.kind === "search" && /rent/i.test(r.subtype ?? "")).length;
   const owners = newReqs.filter((r) => r.kind === "listing").length;
-  const date = new Intl.DateTimeFormat("ar-OM", { timeZone: "Asia/Muscat", weekday: "long", day: "numeric", month: "long" }).format(now);
+  const date = new Intl.DateTimeFormat("ar-OM-u-nu-latn", { timeZone: "Asia/Muscat", weekday: "long", day: "numeric", month: "long" }).format(now);
   return [
     `📊 تقرير عقار اليومي — ${date}`,
     "",

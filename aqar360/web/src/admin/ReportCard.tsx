@@ -1,7 +1,7 @@
 // A campaign report as the owner sees it. Used on the owner's page, in the admin and in the live preview while typing, so it holds no
 // server code and no internal number (no spend, no cost).
 export type ReportRow = { key: string; name: string; reach?: number; views?: number; clicks?: number; messages?: number };
-export type ReportData = { number: string; title: string; from: string; to: string; rows: ReportRow[]; note?: string; counts?: { enquiries: number; qualified: number; viewings: number } | null };
+export type ReportData = { number: string; title: string; from: string; to: string; rows: ReportRow[]; note?: string; counts?: { enquiries: number; qualified: number; viewings: number; /** what visitors said of the property, without names */ said?: { ar: string; en: string }[] } | null };
 
 const T = {
   ar: { h: "تقرير أداء حملتك", views: "مشاهدة", enq: "استفسار", viewings: "معاينة", by: "الاستفسارات حسب المنصة", platform: "المنصة", cViews: "مشاهدات", clicks: "نقرات", cEnq: "استفسارات", reach: "الوصول", none: "لم تُدخل أرقام المنصات بعد.",
@@ -29,6 +29,7 @@ export function ReportCard({ data: r, lang }: { data: ReportData; lang: "ar" | "
         <div className="rpt-scroll"><table><thead><tr><th>{t.platform}</th>{reach && <th className="n">{t.reach}</th>}<th className="n">{t.cViews}</th><th className="n">{t.clicks}</th><th className="n">{t.cEnq}</th></tr></thead>
           <tbody>{r.rows.map((x) => <tr key={x.key}><td>{x.name}</td>{reach && <td className="n">{num(x.reach)}</td>}<td className="n">{num(x.views)}</td><td className="n">{num(x.clicks)}</td><td className="n">{num(x.messages)}</td></tr>)}</tbody></table></div>)}
       {r.counts && r.counts.enquiries > 0 && <p className="rpt-muted">{t.ours(r.counts.enquiries, r.counts.qualified)}</p>}
+      {!!r.counts?.said?.length && <div><h3>{lang === "ar" ? "آراء من عاين العقار" : "What visitors said"}</h3><ul>{r.counts.said.map((x, i) => <li key={i} dir="auto">{x[lang]}</li>)}</ul></div>}
       {r.note && <p dir="auto" className="rpt-note">{r.note}</p>}
       {r.rows.length > 0 && <p className="rpt-faint">{t.foot}</p>}
     </article>

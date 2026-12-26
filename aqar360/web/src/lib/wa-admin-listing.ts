@@ -3,13 +3,14 @@
 import { and, asc, eq } from "drizzle-orm";
 
 import { db } from "@/db";
-import { areas, images, projects, properties } from "@/db/schema";
+import { areas, images, projects, properties, REST_PAYMENTS } from "@/db/schema";
 
 import { guessArea } from "./agent-web";
 import { audit } from "./auth";
 import { areaForText } from "./oman-places";
 import { refreshSite } from "./plans";
 import { notTheirs, valueFor } from "./records";
+import { saidNumbers } from "./wa-admin-plans";
 
 type Listing = typeof properties.$inferSelect;
 export const LISTING_TYPES = ["Apartment", "Villa", "Land", "Building", "Shop", "Office", "Warehouse", "Showroom", "Room", "Commercial", "Other"] as const;
@@ -23,6 +24,12 @@ export const LISTING_FIELDS = {
   project: { type: "string", description: "the project it belongs to; \"-\" for none" }, unit_number: { type: "string" }, unit_type: { type: "string" },
   exact_on_map: { type: "boolean", description: "show its exact place to customers (true) or only the area (false)" },
   add_videos: { type: "array", items: { type: "string" }, description: "links of videos or posts to show on its page (Instagram, YouTube…); the customer agent sends them too" }, remove_videos: { type: "array", items: { type: "string" }, description: "those links to take off; \"all\" for every one" },
+  add_photo_links: { type: "array", items: { type: "string" }, description: "links where its PHOTOS are (an Instagram post, an album); customers get them under 'photo links'. Videos and reels: add_videos" }, remove_photo_links: { type: "array", items: { type: "string" }, description: "those photo links to take off; \"all\" for every one" },
+  viewing_days: { type: "array", items: { type: "integer" }, description: "the days THIS property can be seen (0 Sunday … 6 Saturday); [] = the general days again" }, viewing_from: { type: "integer", description: "the hour its viewings start, 24-hour clock ('من 4 العصر' = 16); -1 = the general hour again" }, viewing_to: { type: "integer", description: "the hour its viewings end, 24-hour clock; -1 = the general hour again" },
+  viewing_by_team: { type: "boolean", description: "true: no direct booking for this property, our team arranges every viewing (e.g. it is rented and the tenant must agree)" }, viewing_note_ar: { type: "string", description: "what customers should know about seeing it, e.g. 'نرجو تأكيد الحضور قبل ساعتين'; \"-\" takes it off" }, viewing_note_en: { type: "string", description: "the same in English (translate)" },
+  contract_months: { type: "integer", description: "its shortest contract in months ('سنة' = 12); -1 = as usual (12)" }, advance_months: { type: "integer", description: "how many months' rent are paid in advance (0 = none); -1 = as usual (1)" },
+  rest_payment: { type: "string", enum: [...REST_PAYMENTS, "usual"], description: "how the rest of the contract is paid: cheques (the usual), transfer, monthly, cash, agreed" },
+  terms_ar: { type: "string", description: "its other contract terms, one per line; replaces the ones there now; \"-\" takes them off" }, terms_en: { type: "string", description: "the same in English (translate)" },
   owner_name: { type: "string" }, owner_phone: { type: "string" }, internal_title: { type: "string", description: "our own title in the CRM, never shown to customers" },
 };
 const linksOf = (t: string) => t.split(/\s+/).filter(Boolean);
@@ -83,24 +90,78 @@ export async function listingDetails(p: Listing, input: Record<string, unknown>,
     set.ownerPhone = String(v.value);
   }
   const list = (k: string) => (Array.isArray(input[k]) ? (input[k] as unknown[]).map((x) => String(x).trim()).filter(Boolean) : text(k) ? linksOf(text(k)!) : []);
-  const more = list("add_videos"), less = list("remove_videos");
-  if (more.length || less.length) {
-    let now = linksOf(p.mediaLinks);
+  const flat = (u: string) => u.replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, "").replace(/\/$/, "").toLowerCase();
+  // An Instagram post is photos and a reel is a video, whichever list it was handed in for.
+  const isPost = (u: string) => /instagram\.com\/(?:[^/\s]+\/)?p\//i.test(u), isVideo = (u: string) => /instagram\.com\/(?:[^/\s]+\/)?(?:reels?|tv)\/|youtu\.?be|tiktok\.com|vimeo\.com/i.test(u);
+  const handed = { videos: list("add_videos"), photos: list("add_photo_links") }, given2 = [...handed.videos, ...handed.photos];
+  for (const kind of ["videos", "photos"] as const) {
+    const more = given2.filter((u) => (isPost(u) ? "photos" : isVideo(u) ? "videos" : handed.photos.includes(u) ? "photos" : "videos") === kind), less = list(kind === "videos" ? "remove_videos" : "remove_photo_links"), key = kind === "videos" ? "mediaLinks" as const : "photoLinks" as const;
+    if (!more.length && !less.length) continue;
+    let now = linksOf(p[key]);
     if (less.some((x) => /^(all|الكل|كل)/i.test(x))) now = [];
-    const flat = (u: string) => u.replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, "").replace(/\/$/, "").toLowerCase();
     for (const u of less) now = now.filter((x) => flat(x) !== flat(u));
     for (const u of more) {
-      const v = await valueFor({ key: "add_videos", type: "url", names: "" }, u);
+      const v = await valueFor({ key: kind === "videos" ? "add_videos" : "add_photo_links", type: "url", names: "" }, u);
       if ("error" in v) return no(`"${u}" is not a full https link.`);
       if (said !== undefined && !said.toLowerCase().includes(flat(u))) return no(`the admin did not send the link ${u}. Use only links from their messages.`);
       if (!now.some((x) => flat(x) === flat(u))) now.push(u);
     }
     if (now.length > 20) return no("at most 20 links fit on one listing.");
-    set.mediaLinks = now.join("\n");
-    if (more.some((u) => !/instagram\.com|youtu\.?be/i.test(u))) notes.push("Only Instagram and YouTube links play on the page itself; the others are given to customers by the agent.");
+    set[key] = now.join("\n");
+    if (kind === "videos" && more.some((u) => !/instagram\.com|youtu\.?be/i.test(u))) notes.push("Only Instagram and YouTube links play on the page itself; the others are given to customers by the agent.");
+  }
+  // When it can be seen, and its contract terms: the admin's own days and numbers, in digits or in words.
+  const spoken = said === undefined ? null : saidNumbers(said), has = (...n: number[]) => !spoken || n.some((x) => spoken.includes(x));
+  const hour = (k: string, name: "viewingStart" | "viewingEnd") => {
+    const v = input[k];
+    if (typeof v !== "number" || !Number.isInteger(v)) return null;
+    if (v === -1) { set[name] = null; return null; }
+    if (v < 0 || v > 24) return `${k} is an hour from 0 to 24.`;
+    if (!has(v, v > 12 ? v - 12 : v === 0 ? 12 : v) && !(v === 12 && /ظهر|noon/i.test(said ?? "")) && !(v === 24 && /منتصف|midnight/i.test(said ?? "")) && !SPOKEN_HOUR(said ?? "", v)) return `the admin did not say the hour ${v}. Ask from which hour to which hour.`;
+    set[name] = v;
+    return null;
+  };
+  const wrongHour = hour("viewing_from", "viewingStart") ?? hour("viewing_to", "viewingEnd");
+  if (wrongHour) return no(wrongHour);
+  const from = "viewingStart" in set ? set.viewingStart : p.viewingStart, to = "viewingEnd" in set ? set.viewingEnd : p.viewingEnd;
+  if (from != null && to != null && to <= from) { if ("viewingEnd" in set && "viewingStart" in set) return no("its viewings would end before they start. Ask from which hour to which hour."); if ("viewingStart" in set) set.viewingEnd = null; else return no(`its viewings start at ${from}:00, so they can't end at ${to}:00. Ask for both hours.`); }
+  if (Array.isArray(input.viewing_days)) {
+    const days = [...new Set(input.viewing_days.map(Number).filter((d) => d >= 0 && d <= 6))];
+    if (days.length && said !== undefined && !/سبت|[أا]حد|[إا]ثنين|ثلاثاء|[أا]ربعاء|خميس|جمع[ةه]|يومي|كل يوم|كل (ال)?[أا]يام|[أا]يام|\b(sun|mon|tues|wednes|thurs|fri|satur)day|every ?day|week/iu.test(said)) return no("the admin did not say which days.");
+    set.viewingDays = days.join(",");
+  }
+  if (typeof input.viewing_by_team === "boolean") set.viewingByTeam = input.viewing_by_team;
+  const months = (k: string, name: "contractMinMonths" | "advanceMonths", words: (n: number) => boolean) => {
+    const v = input[k];
+    if (typeof v !== "number" || !Number.isInteger(v)) return null;
+    if (v === -1) { set[name] = null; return null; }
+    if (v < 0 || v > 120) return `${k} is a number of months.`;
+    if (said !== undefined && !has(v, ...(v % 12 === 0 && v ? [v / 12] : [])) && !words(v)) return `the admin did not say ${v} month(s). Ask how many.`;
+    set[name] = v;
+    return null;
+  };
+  const t = said ?? "";
+  const inWords = (n: number) => (n === 1 && /شهر(?!ين)|\bmonth\b/iu.test(t)) || (n === 2 && /شهرين/u.test(t)) || (n === 12 && /سن[ةه](?!\p{L})|\byear\b/iu.test(t)) || (n === 24 && /سنتين|two years/iu.test(t)) || (n === 6 && /(نص|نصف) سن[ةه]|half a year/iu.test(t)) || (n === 0 && /بدون|ما في|ما شي|\bno\b|without/iu.test(t));
+  const wrongMonths = months("contract_months", "contractMinMonths", inWords) ?? months("advance_months", "advanceMonths", inWords);
+  if (wrongMonths) return no(wrongMonths);
+  const rest = text("rest_payment");
+  if (rest) {
+    if (rest !== "usual" && !(REST_PAYMENTS as readonly string[]).includes(rest)) return no(`rest_payment is one of: ${REST_PAYMENTS.join(", ")}, usual.`);
+    if (said !== undefined && rest !== "usual" && !({ cheques: /شيك|cheque|check/i, transfer: /تحويل|حوال[ةه]|transfer|bank/i, monthly: /شهر|month/i, cash: /كاش|نقد|cash/i, agreed: /اتفاق|يتفق|agree/i } as Record<string, RegExp>)[rest].test(said)) return no("the admin did not say how the rest is paid. Ask them.");
+    set.restPayment = rest === "usual" ? "" : (rest as Listing["restPayment"]);
+  }
+  const pairs = [["terms_ar", "termsAr"], ["terms_en", "termsEn"], ["viewing_note_ar", "viewingNoteAr"], ["viewing_note_en", "viewingNoteEn"]] as const;
+  const wrote = pairs.flatMap(([k, name]) => { const v = text(k); return v === undefined ? [] : [{ k, name, value: v === "-" ? "" : v.slice(0, 1500), x: { key: name, type: "long" as const, names: "" } }]; });
+  for (const w of wrote) {
+    const why = notTheirs(w.x, w.value, said, wrote.map((o) => ({ x: o.x, value: o.value })));
+    if (why) return no(`${w.k}: ${why}. Use what the admin wrote (the other language may be a translation).`);
+    set[w.name] = w.value;
   }
   return { set, notes };
 }
+/** "خمس العصر", "ست المسا": an hour said in a word. */
+const HOUR_WORDS = ["وحد[ةه]", "ثنتين", "ثلاث", "[أا]ربع", "خمس", "ست", "سبع", "ثمان", "تسع", "عشر", "حد[اع]?عش", "اثن[اع]?عش"];
+const SPOKEN_HOUR = (t: string, h: number) => new RegExp(`(?<!\\p{L})(?:ال)?${HOUR_WORDS[((h % 12) || 12) - 1]}(?:[ةه])?(?!\\p{L})`, "u").test(t);
 
 // ---- Photos ----------------------------------------------------------------------------------------------------------
 type Photo = typeof images.$inferSelect;

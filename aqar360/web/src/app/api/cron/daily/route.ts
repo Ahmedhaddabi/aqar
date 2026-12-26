@@ -4,6 +4,7 @@ import { reassignOverdue } from "@/lib/assign";
 import { notifyLateJobs, notifyLateReplies } from "@/lib/jobs";
 import { runDailyReminders } from "@/lib/messages";
 import { runPlanOrders } from "@/lib/plan-orders";
+import { askAfterViewings } from "@/lib/viewing-feedback";
 import { warmNearby } from "@/lib/nearby";
 import { sendWeeklyReport } from "@/lib/weekly";
 
@@ -17,6 +18,6 @@ export async function GET(request: Request) {
   const step = async <T>(name: string, run: () => Promise<T>) => run().catch((e) => { console.error(`daily job, ${name}:`, (e as Error).message); return null; });
   return NextResponse.json({ ok: true, sent: await step("reminders", () => runDailyReminders()), lateJobs: await step("late jobs", () => notifyLateJobs()),
     lateReplies: await step("late replies", () => notifyLateReplies()), reassigned: await step("reassign", () => reassignOverdue()),
-    weeklyReport: await step("weekly report", () => sendWeeklyReport()), planOrders: await step("plan orders", () => runPlanOrders()),
+    weeklyReport: await step("weekly report", () => sendWeeklyReport()), visitsAsked: await step("after viewings", () => askAfterViewings()), planOrders: await step("plan orders", () => runPlanOrders()),
     nearby: await step("nearby", () => warmNearby()) });
 }

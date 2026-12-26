@@ -1,5 +1,6 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 
+import { askAfterViewings } from "@/lib/viewing-feedback";
 import { adminMessage, agentReply, maybeSendReport } from "@/lib/wa-agent";
 import { handleWebhook, validSignature, waConfig } from "@/lib/whatsapp";
 
@@ -26,6 +27,7 @@ export async function POST(request: NextRequest) {
   try {
     const { inbound, admin } = await handleWebhook(payload as Parameters<typeof handleWebhook>[0]);
     after(() => maybeSendReport().then(() => undefined).catch((error) => console.error("daily report:", (error as Error).message)));
+    after(() => askAfterViewings().then(() => undefined).catch((error) => console.error("after a viewing:", (error as Error).message)));
     if (inbound.length || admin.length) {
       // Customers are answered side by side (one slow answer never holds up the others); within one chat the agent takes
       // one message at a time (see oneAtATime in wa-agent).

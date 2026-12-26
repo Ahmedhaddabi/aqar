@@ -57,7 +57,7 @@ const PLAN_VERB = /(?<![\p{L}])(?:[وف]?[يتنأا]?|بن?|ون)(غي[ّ]?ر|�
 /** "سعر الأساسية 300": a bare statement with the new number is a change; a question never is. */
 const STATES = /(سعر|السعر|price|رسوم|نسب[ةه]|دولار|dollar|rate|fee|cost)[^\n]*[\d٠-٩]/i;
 const QUESTION = /([؟?]|(?<![\p{L}])[وف]?(كم|بكم|ايش|شو|ويش|هل|متى)(?![\p{L}])|\b(what|how much|which|when)\b)/iu;
-const YES = /^\s*(اي|إي|ايه|إيه|ايوه|أيوه|نعم|اوكي|أوكي|تمام|يلا|اوك|زين|ok|okay|yes|yep|sure|go ahead|publish)(?![\p{L}])/iu;
+const YES = /^\s*(اي|إي|ايه|إيه|ايو[هاةى]|أيو[هاةى]|نعم|اوكي|أوكي|تمام|يلا|اوك|زين|ok|okay|yes|yep|sure|go ahead|publish)(?![\p{L}])/iu;
 const UNDO = /(تراجع|رج[ّ]?ع|الغ|ألغ|ارجع|undo|revert|back|cancel)/i;
 /** Did the admin's own message ask for a package change? A short "yes" or "make it 330" counts after a message about packages. */
 export function planWriteAsked(name: string, text: string, lastBot: string) {

@@ -7,8 +7,10 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { db } from "@/db";
-import { AVAILABILITY, images, projects, projectUnitTypes, properties, PROPERTY_STATUS } from "@/db/schema";
+import { AVAILABILITY, images, projects, projectUnitTypes, properties, PROPERTY_STATUS, REST_PAYMENTS } from "@/db/schema";
 import { audit, auditChange, requireUser } from "@/lib/auth";
+import { daysOf } from "@/lib/listing-message";
+import { pointFromMapLink } from "@/lib/map-link";
 import { matchSupply } from "@/lib/matching";
 import { refreshWebsite } from "@/lib/refresh";
 import { uploadImage } from "@/lib/storage";
@@ -21,6 +23,8 @@ const EDITORS = ["admin", "manager"] as const;
 const optNum = z.preprocess((v) => (v === "" || v == null ? null : v), z.coerce.number().finite().nonnegative().nullable());
 const optInt = z.preprocess((v) => (v === "" || v == null ? null : v), z.coerce.number().int().min(0).max(1000).nullable());
 const optText = (max = 300) => z.preprocess((v) => (v == null ? "" : v), z.string().trim().max(max));
+const optHour = z.preprocess((v) => (v === "" || v == null ? null : v), z.coerce.number().int().min(0).max(24).nullable());
+const optMonths = z.preprocess((v) => (v === "" || v == null ? null : v), z.coerce.number().int().min(0).max(120).nullable());
 const check = z.preprocess((v) => v === "on" || v === "true", z.boolean());
 const optDate = z.preprocess((v) => (v ? v : null), z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable());
 const coord = (limit: number) => z.preprocess((v) => (v === "" || v == null ? null : v), z.coerce.number().min(-limit).max(limit).nullable());
@@ -86,8 +90,17 @@ const propertySchema = z.object({
   sizeSqm: optNum, furnished: z.preprocess((v) => (v ? v : null), z.enum(["Furnished", "Unfurnished"]).nullable()),
   areaId: z.preprocess((v) => (v ? v : null), z.coerce.number().int().positive().nullable()), lat: coord(90), lng: coord(180),
   showExactLocation: check, status: z.enum(PROPERTY_STATUS), public: check, verified: check, ownerName: optText(120),
-  ownerPhone: optText(30), descriptionEn: optText(5000), descriptionAr: optText(5000), mediaLinks: optText(3000),
+  ownerPhone: optText(30), descriptionEn: optText(5000), descriptionAr: optText(5000), mediaLinks: optText(3000), photoLinks: optText(3000), mapUrl: z.preprocess((v) => v || "", z.string().trim().max(1000).regex(/^(https?:\/\/\S+)?$/)),
+  viewingStart: optHour, viewingEnd: optHour, viewingByTeam: check, viewingNoteAr: optText(300), viewingNoteEn: optText(300),
+  contractMinMonths: optMonths, advanceMonths: optMonths, restPayment: z.preprocess((v) => v ?? "", z.enum(["", ...REST_PAYMENTS])), termsAr: optText(1500), termsEn: optText(1500),
 });
+
+/** The point a Google Maps link shows, also for the short links phones share. null = it opens no exact point. */
+export async function pointOfLink(link: string): Promise<[number, number] | null> {
+  await requireUser([...EDITORS]);
+  const got = await pointFromMapLink(String(link).trim().slice(0, 1000));
+  return "point" in got ? got.point : null;
+}
 
 export async function saveProperty(_prev: FormState, form: FormData): Promise<FormState> {
   const user = await requireUser([...EDITORS]);
@@ -95,9 +108,17 @@ export async function saveProperty(_prev: FormState, form: FormData): Promise<Fo
   if (!parsed.success) return { error: "invalid", fields: Object.fromEntries(parsed.error.issues.map((i) => [String(i.path[0]), "invalid"])) };
   const { id, descriptionEn, descriptionAr, ...p } = parsed.data;
   if (!(LISTING_TYPES as readonly string[]).includes(p.kind) && !(id && (await db.select({ kind: properties.kind }).from(properties).where(eq(properties.id, id)))[0]?.kind === p.kind)) return { error: "invalid", fields: { kind: "invalid" } };
-  const values = { ...p, descriptionEn: textToHtml(descriptionEn), descriptionAr: textToHtml(descriptionAr), updatedAt: new Date() };
+  // A last viewing at or before the first one is a slip: said, not saved.
+  if (p.viewingStart != null && p.viewingEnd != null && p.viewingEnd <= p.viewingStart) return { error: "invalid", fields: { viewingEnd: "invalid" } };
+  const viewingDays = daysOf(form.getAll("viewingDays").join(",")).join(",");
+  const values = { ...p, viewingDays, descriptionEn: textToHtml(descriptionEn), descriptionAr: textToHtml(descriptionAr), updatedAt: new Date() };
   let propertyId = id;
   const [had] = id ? await db.select().from(properties).where(eq(properties.id, id)) : [];
+  // A map link pasted without pressing "use link": its point goes on the map too, unless the pin was moved by hand.
+  if (p.mapUrl && p.mapUrl !== had?.mapUrl && p.lat === (had?.lat ?? null) && p.lng === (had?.lng ?? null)) {
+    const at = await pointFromMapLink(p.mapUrl);
+    if ("point" in at) [values.lat, values.lng] = at.point;
+  }
   if (id) {
     await db.update(properties).set(values).where(eq(properties.id, id));
   } else {

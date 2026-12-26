@@ -102,7 +102,10 @@ export function listingSources(l: Listing, text: string, lang: "ar" | "en"): Sou
   const map = String(l.exactLocation ?? "");
   put("map", /^https?:/.test(map) ? "exact spot: shared, the link is the value" : "exact spot: not shared, only the area. The pin on its page is the middle of the area (approximate), NOT the property: never say the property is there. The team sends the exact place once a viewing is booked", /^https?:/.test(map) ? map : undefined);
   if (l.link) put("link", "its page on our website", String(l.link));
-  ((l.videosAndPosts as string[]) ?? []).forEach((u, i) => put(`post${i + 1}`, `${/\/(?:reel|tv|shorts)\/|youtu/.test(u) ? "a video of it" : "an Instagram post about it (photos or a video)"}, also shown on its page; for whoever asks for a video of it. It is no 3D or virtual tour: who asks for one is told that none is mentioned, and the team is asked`, u));
+  ((l.videoLinks as string[]) ?? []).forEach((u, i) => put(`video${i + 1}`, "a video of it: for whoever asks for a video. It is no 3D or virtual tour: who asks for one is told that none is mentioned, and the team is asked", u));
+  ((l.photoLinks as string[]) ?? []).forEach((u, i) => put(`photo${i + 1}`, "a link with photos of it (photos only ever go as links)", u));
+  if (l.viewing) put("viewing", `when it can be seen: ${String(l.viewing).replace(/\n/g, "; ")}. Its own rule, before anything said about viewings in general`);
+  if (l.contract) put("contract", `its contract terms: ${l.contract}. Its own rule, before anything said about contracts in general`);
   const lines = [...new Set((text || String(l.about ?? "")).split(/\n| • /).map((x) => x.replace(/\s+/g, " ").trim()).filter((x) => /[\p{L}\d]/u.test(x)))].slice(0, 80);
   lines.forEach((x, i) => put(`t${i + 1}`, `its text says: ${x}${TWELFTH_REPAIR.test(x) ? " (our policy decides here: cheque 12 is for damage from misuse when they leave, not for maintenance, and comes back if there is none)" : ""}`));
   ((l.teamAnswers as { question: string; answer: string }[]) ?? []).forEach((a, i) => put(`a${i + 1}`, `our team answered "${a.question}": ${a.answer}`));
@@ -153,7 +156,7 @@ Every line of our data above has an id in [brackets]. For each line of the messa
 Prices, links, viewing times, phone numbers and request numbers are never typed: write the id in curly braces, e.g. "الإيجار {AQ-1001.price}" or "{V1.2}" or a line with only {AQ-1001.link}, and the system fills in the value. The value of a price already says "ريال بالشهر" / "per month": do not repeat it.
 Other numbers (rooms, size, cheques) you may write, exactly as the source has them. A sum of your own: add "calc":"220000/(1450*12)" with the numbers from the sources, and write its result.
 A place the customer names means the property whose own area it is. One that only lies in the same wilayat is another property somewhere else: speak of it only when they ask about the whole wilayat or nothing fits in the place itself, and say where it really is.
-They want to see one: look up its free times now and offer them, never "I'll check and come back". They offer a price: name the listed price, say you've passed their figure to the team ("team"), and don't ask for a figure they gave.
+They want to see one: look up its free times now and offer them (when our team arranges its viewings: ask warmly which day and time suit them), never "I'll check and come back". They offer a price: name the listed price, say you've passed their figure to the team ("team"), and don't ask for a figure they gave.
 The first line answers what they asked. A property's details only when they ask about it or they are the answer; never open with a property before the answer.
 What we don't have ([ALL]) is not offered to be looked for ("shall I find you flats for sale?"): offer to register their wish instead, once.
 Asked in general what we have: name every listing that fits what they said, none left out, each with its price and link.
@@ -163,7 +166,7 @@ A property that is only for some people (its "who" line) is named with that cond
 An advert they saw somewhere else: you can't see it, so never say it is ours, or another one. Name what we have that fits and ask if that is the one.
 A shoot, a drone or a marketing order is not a wish for a property: the team fixes it. Pass it on at once ("team") and give our form's link; never save_request, and never ask them to say "register".
 The price is too high for them, or "what is the solution?": name a cheaper property we really have for the same purpose, with its price, and say honestly what is different (a flat instead of a villa) and for whom it is; nothing cheaper: say so. Then offer once to register their wish. Never only ask for their budget again.
-They ask to change a rule of ours (a shorter lease, no cheques): the first line is the rule itself ("لا، أقل مدة سنة كاملة"), then that it is our approved policy.
+They ask to change a rule of ours (a shorter lease, no cheques): say kindly how it is for this property ("السموحة منك، العقد لهذي الشقة سنة كاملة"), then a real way forward: another listing that fits, passing their wish to the team ("team"), or keeping their request. Never a bare no, never "our policy" as the whole answer.
 Something else than property or our company (write code, homework, a recipe): say kindly that you only help with property here, and ask what they look for; never do it.
 They only ask to be registered: do it and say in one or two lines that it is done and for what (kind, area, budget). No properties again.
 Angry, or calling us names: stay kind, never ask why they say so; show what we really have.
@@ -393,7 +396,7 @@ export function lineFault(l: Line, by: Map<string, Source>, /** tool results tha
   if (YES_LATER.test(typed)) return "says yes to something that is not there now and can only be added: say it has none now, but one can be added";
   if (OFFERS_ASK.test(typed)) return "offers to ask the team: don't offer, ask. Say it isn't mentioned and that you've asked them (kind \"unknown\" with its topic)";
   if (MOMENT.test(typed)) return "tells them to wait while you look: look it up now with the tool, or leave the line out";
-  if (/[؟?]\s*(?:لا|نعم|إيوا|ايوا|ايوه|no|yes)\s*[،,.]/iu.test(typed)) return "asks itself a question and answers it: just say what is known";
+  if (/[؟?]\s*(?:لا|نعم|إيوا|ايوا|ايو[هاةى]|no|yes)\s*[،,.]/iu.test(typed)) return "asks itself a question and answers it: just say what is known";
   if (holes.some((id, i) => holes.indexOf(id) !== i && /^https?:/.test(valueOf(by.get(id)) ?? "")) || new Set(l.t.match(/https?:\S+/g) ?? []).size < (l.t.match(/https?:\S+/g) ?? []).length) return "the same link twice in one line: once is enough";
   if (l.k === "talk" && by.has("ALL") && VIEW_DAY.test(typed) && ![...by.keys()].some((id) => /^(V\d|D\d|B[1-9]|BOOKED)/.test(id))) return "names a day for a viewing nobody looked up: call viewing_times, or offer a viewing without a day";
   if (DENIES.test(typed)) return "denies what we wrote before: if it was wrong, say sorry for the mistake; else leave it out";

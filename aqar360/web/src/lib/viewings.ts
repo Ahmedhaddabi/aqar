@@ -8,6 +8,7 @@ import { activities, areas, matches, OPEN_STATUSES, properties, projects, reques
 
 import { audit } from "./auth";
 import { portalLink } from "./doc-link";
+import { rulesFor } from "./listing-message";
 import { sendMessage } from "./messages";
 import { notify } from "./notify";
 
@@ -113,12 +114,12 @@ async function bookable(contactId: number, matchId: number) {
 
 export async function slotsForMatch(contactId: number, matchId: number) {
   const row = await bookable(contactId, matchId);
-  const rules = await viewingRules();
+  const rules = rulesFor(await viewingRules(), row?.p);
   if (!row || !rules.selfBooking) return null;
   return { ...row, rules, days: await freeSlots({ agentId: row.r.assignedTo, propertyId: row.p.id, rules }) };
 }
 
-const whenText = (at: Date, lang: "ar" | "en") => new Intl.DateTimeFormat(lang === "ar" ? "ar-OM" : "en-GB",
+const whenText = (at: Date, lang: "ar" | "en") => new Intl.DateTimeFormat(lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB",
   { dateStyle: "full", timeStyle: "short", timeZone: "Asia/Muscat" }).format(at);
 const propertyText = (p: typeof properties.$inferSelect) => `${p.kind}${p.bedrooms ? ` · ${p.bedrooms} BR` : ""} (${p.code})`;
 
@@ -130,7 +131,7 @@ export type BookResult = { ok: true; activityId: number } | { ok: false; reason:
  */
 export async function bookOnline(contactId: number, matchId: number, slotIso: string, replaces?: number): Promise<BookResult> {
   const row = await bookable(contactId, matchId);
-  const rules = await viewingRules();
+  const rules = rulesFor(await viewingRules(), row?.p);
   if (!row) return { ok: false, reason: "invalid" };
   if (!rules.selfBooking) return { ok: false, reason: "closed" };
   const at = new Date(slotIso);
@@ -168,7 +169,8 @@ export async function bookOnline(contactId: number, matchId: number, slotIso: st
  */
 export async function bookForChat(opts: { contactId: number; propertyId: number; requestId: number | null; agentId: number | null; at: Date; note: string; /** their viewing that this new time takes the place of */ replaces?: number }):
   Promise<{ ok: true; activityId: number } | { ok: false; reason: "closed" | "taken" | "limit" }> {
-  const rules = await viewingRules();
+  const [its] = await db.select().from(properties).where(eq(properties.id, opts.propertyId));
+  const rules = rulesFor(await viewingRules(), its);
   if (!rules.selfBooking) return { ok: false, reason: "closed" };
   const result = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(${7_302_000_000 + opts.propertyId})`);

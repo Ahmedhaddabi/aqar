@@ -79,6 +79,8 @@ async function setBot(values: Record<string, unknown>) {
     .onConflictDoUpdate({ target: settings.key, set: { value: settings.value } });
   for (const [key, value] of Object.entries(values)) await db.update(settings).set({ value }).where(eq(settings.key, key));
 }
+/** What is said above and below the complete message about a property. */
+const around = (t?: string | null) => (t ?? "").replace(/🏡[\s\S]*?🔗[^\n]*\n\S+/g, "[ALL]");
 let waSeq = 0;
 async function customerSays(phone: string, text: string, name = "Customer", sentAt = new Date()) {
   const res = await handleWebhook({ entry: [{ changes: [{ field: "messages", value: { contacts: [{ wa_id: phone.slice(1), profile: { name } }],
@@ -156,12 +158,9 @@ try {
   check("preferences saved", state1.preferences.budgetMax === 400 && state1.preferences.bedrooms === 2 && state1.preferences.areaIds?.[0] === khoudh.id && state1.language === "ar");
   const texts = sent.filter((s) => s.type === "text");
   const photos = sent.filter((s) => s.type === "image");
-  check("WhatsApp: text then 4 photos", texts.length === 1 && photos.length === 4 && sent[0].type === "text", JSON.stringify(sent.map((s) => s.type)));
-  check("photos: cover first as our JPEG link, caption has the code and the listing link", photos[0].link?.startsWith("http") === true && photos[0].link.endsWith(`/api/wa-photo/${tag}-A1/0`)
-    && (photos[0].caption ?? "").includes(`${tag}-A1`) && (photos[0].caption ?? "").includes("/properties/"), JSON.stringify(photos[0]));
+  check("WhatsApp: one text, no photo as an attachment (the client's rule, 26 December)", texts.length === 1 && photos.length === 0, JSON.stringify(sent.map((s) => s.type)));
   const out1 = await db.select().from(waMessages).where(eq(waMessages.contactId, first.contactId));
-  check("recorded: 5 agent messages marked as the agent", out1.filter((x) => x.direction === "out" && x.bot).length === 5);
-  check("recorded: photos kept on the message", out1.some((x) => x.media.length === 1));
+  check("recorded: the one message marked as the agent", out1.filter((x) => x.direction === "out" && x.bot).length === 1);
 
   // ---- Already answered: no double reply ---------------------------------------------------------------------------
   check("already answered: no second reply", (await agentReply(first.contactId, null, { waitMs: 0, chat: fakeAi([() => ({ text: "x" })]) })).reason === "already_answered");
@@ -248,8 +247,8 @@ try {
     (req) => (JSON.stringify(req.messages.at(-1)).includes("did not call send_photos") ? { tools: [{ name: "send_photos", input: { code: `${tag}-A1`, count: 1 } }] } : { text: "no nudge" }),
     () => ({ text: "هذي صور الشقة 👇" }),
   ]) });
-  check("photos promised without the tool: asked again, then sent", rn.photos === 1 && rn.text === "هذي صور الشقة 👇" && sent.slice(beforeNudge).some((x) => x.type === "image"), JSON.stringify(rn));
-  check("prompt: introduce photos naturally, never 'sending now'", systemText(requests[requests.length - 1]).includes("never \"sending the photos now\""));
+  check("photos promised without the tool: asked again, then sent", rn.photos === 0 && /^هذي صور الشقة 👇/.test(rn.text ?? "") && /روابط الصور|properties\//.test(rn.text ?? "") && !sent.slice(beforeNudge).some((x) => x.type === "image"), JSON.stringify(rn));
+  check("prompt: photos and videos only as links", systemText(requests[requests.length - 1]).includes("never as attachments"));
   failImages = true;
   const pf = await customerSays(phone, "Photos of the first one again please");
   const beforeFail = sent.length;
@@ -270,7 +269,7 @@ try {
   const [draft] = await db.select().from(waMessages).where(eq(waMessages.status, "draft")).then((r) => r.filter((x) => x.contactId === first.contactId));
   check("approve mode: booking tools hidden until staff send", !requests[requests.length - 1].tools.some((f) => f.function.name === "book_viewing")
     && requests[0].tools.some((f) => f.function.name === "book_viewing"));
-  check("approve mode: a draft, nothing sent", r5.status === "draft" && !!draft && draft.media.length === 2 && sent.length === sentBefore);
+  check("approve mode: a draft, nothing sent", r5.status === "draft" && !!draft && draft.media.length === 0 && sent.length === sentBefore);
   const d2 = await customerSays(phone, "Also apartments?");
   await agentReply(first.contactId, d2.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "Also apartments: …" })]) });
   const drafts = await db.select().from(waMessages).where(eq(waMessages.contactId, first.contactId)).then((r) => r.filter((x) => x.status === "draft"));
@@ -442,7 +441,7 @@ try {
     await setBot({ waBotAdminRules: "إذا طلب العميل الفيديو أو الصور، لا ترسلهم كصور، أرسل الروابط فقط." });
     await setPaused(first.contactId, false, null);
     const pic = await customerSays(phone, "ارسل لي صور الشقة في الخوض"), picOut = await agentReply(first.contactId, pic.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: "هذي صور الشقة 👇" })]) });
-    check("photos as links only: the link goes, no image", picOut.status === "sent" && picOut.photos === 0 && new RegExp(`/properties/${tag}-A1`).test(picOut.text ?? "") && !/هذي صور/.test(picOut.text ?? ""), JSON.stringify(picOut));
+    check("photos as links only: the link goes, no image", picOut.status === "sent" && picOut.photos === 0 && new RegExp(`/properties/${tag}-A1`).test(picOut.text ?? "") && /🏡/.test(picOut.text ?? ""), JSON.stringify(picOut));
     await setBot({ waBotAdminRules: `خليك لطيف في ردك في جميع الردود\n${greet}` });
     await say("سلام عليكم", [talk]);
     const hello1 = last();
@@ -880,7 +879,7 @@ try {
     const [now] = await db.select().from(requestsT).where(eq(requestsT.number, sr.request_number!));
     const villa = await runTool("save_request", { purpose: "Rent", property_type: "Villa", budget_max: 900, customer_agreed: true }, c2) as { ok: boolean };
     const yes = await runTool("save_request", { purpose: "Rent", property_type: "Villa", budget_max: 900, customer_agreed: true }, { ...c2, lastAsk: "نعم سجل طلبي" } as typeof vctx) as { ok: boolean; request_number?: string };
-    check("a budget after registering updates the same request", more.ok && !!more.updated && more.request_number === sr.request_number && now.budgetMax === 300 && now.areaIds.includes(khoudh.id) && now.notes.includes("Qurum"), JSON.stringify({ more, now }));
+    check("a budget after registering updates the same request", more.ok && !!more.updated && more.request_number === sr.request_number && now.budgetMax === 300 && now.areaIds.includes(khoudh.id) && /Qurum|القرم/.test(now.notes), JSON.stringify({ more, now }));
     check("another kind of property is a new request and needs a yes", !villa.ok && yes.ok && yes.request_number !== sr.request_number, JSON.stringify({ villa, yes }));
   }
   const tr = splitTranscript("LANG: en\nاوكي جود اي لايك ات سو جيس ون مور كويستشن ار بيتس الاود");
@@ -902,7 +901,7 @@ try {
     () => ({ text: "Here is the list again: A1, A3" }),
     () => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1`, count: 1 } }] }),
     () => ({ text: "Here you go 👇" })]) });
-  check("photos asked but not sent: asked again, then sent", rph.photos === 1 && rph.text === "Here you go 👇", JSON.stringify(rph));
+  check("photos asked but not sent: asked again, then sent", rph.photos === 0 && /^Here you go 👇/.test(rph.text ?? "") && (rph.text ?? "").includes(`properties/${tag}-A1`), JSON.stringify(rph));
   const it = await waIn(phone2, { type: "text", text: { body: `I want to visit ${tag}-A1` } });
   const rit = await agentReply(voiceIn.contactId, it.inbound[0].messageId, { waitMs: 0, chat: fakeAi([
     () => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }),
@@ -1242,7 +1241,7 @@ try {
     const pc = await customerSays("+96890000097", `ارسل صور ${tag}-A1`);
     made.contacts.push(pc.contactId);
     const pcOut = await agentReply(pc.contactId, pc.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `http://localhost:3000/ar/properties/${tag}-A1` })]) });
-    check("photos asked, none sent by the model: sent in code with a caption", (pcOut.photos ?? 0) > 0 && /(هذي صور|Here are the photos)/.test(pcOut.text ?? ""), JSON.stringify(pcOut).slice(0, 300));
+    check("photos asked, none sent by the model: sent in code with a caption", !pcOut.photos && /روابط الصور|Photo links|صور العقار/.test(pcOut.text ?? ""), JSON.stringify(pcOut).slice(0, 300));
   }
   {
     const lf = await customerSays("+96890000098", `فيها مصعد ${tag}-A1؟`);
@@ -1369,7 +1368,7 @@ try {
     made.contacts.push(rm.contactId);
     const rmOut = await agentReply(rm.contactId, rm.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: `عندنا غرفة مؤثثة في العلا تجربة، الإيجار 175 ر.ع شهريًا.\n\nهذا رابط الإعلان:\nhttp://localhost:3000/ar/properties/${tag}-R1\n\nتبا تشوف الصور؟` })]) });
     await db.update(properties).set({ public: false }).where(eq(properties.id, r1.id));
-    check("room offered to someone unknown: 'for women students and employees only' goes with it", /للطالبات والموظفات بس/.test(rmOut.text ?? "") && new RegExp(`رابط الإعلان:\\n\\S*${tag}-R1`).test(rmOut.text ?? ""), rmOut.text);
+    check("room offered to someone unknown: 'for women students and employees only' goes with it", /للطالبات والموظفات بس/.test(rmOut.text ?? "") && new RegExp(`رابط الإعلان:?\\n\\S*${tag}-R1`).test(rmOut.text ?? ""), rmOut.text);
     const ft = fmOut.text ?? "";
     check("family asks for the women-only room: why it doesn't suit, then the flat, no opening 'لكن'",
       /للطالبات والموظفات بس، فما تناسب العائلة/.test(ft) && !/^\s*لكن/m.test(ft) && new RegExp(`${tag}-A1`).test(ft) && !new RegExp(`${tag}-R1`).test(ft), ft);
@@ -1405,7 +1404,7 @@ try {
     made.contacts.push(po.contactId);
     const poOut = await agentReply(po.contactId, po.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: `الشقة بـ 380 ريال بالشهر.\nhttp://localhost:3000/ar/properties/${tag}-A1\n\nتبا تشوف صورها؟ أو تبا تحدد موعد معاينة؟` })]) });
     const pt = poOut.text ?? "";
-    check("photos sent with the reply: no 'want to see its photos?' in it, the viewing question stays", (poOut.photos ?? 0) > 0 && !/صور/.test(pt) && /تبا تحدد موعد معاينة؟/.test(pt) && !/^\s*أو/m.test(pt), `${poOut.photos} ${pt}`);
+    check("photos sent with the reply: no 'want to see its photos?' in it, the viewing question stays", !poOut.photos && !/صور/.test(around(pt)) && /تبا تحدد موعد معاينة؟/.test(pt) && !/^\s*أو/m.test(pt), `${poOut.photos} ${pt}`);
   }
   {
     // "Monday at 1" when the model only listed the nearest (non-Monday) times: Monday is not said to be full.
@@ -1519,11 +1518,11 @@ try {
     const tr2 = await customerSays("+96890000114", `${tag}-A1 اقدر اسكن 6 شهور بس؟`);
     made.contacts.push(tr2.contactId);
     const tr2Out = await agentReply(tr2.contactId, tr2.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: "ما نقدر نأجرها 6 شهور." })]) });
-    check("'only 6 months?' quotes only the lease-length line", /سنة كاملة فقط/.test(tr2Out.text ?? "") && !/الخدمات قريبة|11 شيك/.test(tr2Out.text ?? ""), tr2Out.text);
+    check("'only 6 months?' quotes only the lease-length line", /سنة كاملة فقط/.test(tr2Out.text ?? "") && !/الخدمات قريبة|11 شيك/.test(around(tr2Out.text)), tr2Out.text);
     const pc2 = await customerSays("+96890000115", `${tag}-A1 اقدر ادفع كاش بدل الشيكات؟`);
     made.contacts.push(pc2.contactId);
     const pc2Out = await agentReply(pc2.contactId, pc2.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: "ما نقدر." })]) });
-    check("'cash instead of cheques?' quotes only the cheque lines", /11 شيك/.test(pc2Out.text ?? "") && !/الخدمات قريبة|سنة كاملة/.test(pc2Out.text ?? ""), pc2Out.text);
+    check("'cash instead of cheques?' quotes only the cheque lines", /11 شيك/.test(pc2Out.text ?? "") && !/الخدمات قريبة|سنة كاملة/.test(around(pc2Out.text)), pc2Out.text);
     await db.update(properties).set({ descriptionAr: a1.descriptionAr }).where(eq(properties.id, a1.id));
   }
   {
@@ -1848,7 +1847,7 @@ try {
     const pics = () => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1`, count: 1 } }] });
     const reg = await chat([offer], "ok register my request", [pics, () => ({ text: "Sure, tell me your budget and I'll register it." })]);
     const yesPics = await chat([offer], "ok please", [pics, () => ({ text: `Here are the photos 👇\n${url("A1", "en")}` })]);
-    check("'ok register my request' gets no photos, 'ok please' does", !reg.photos && !!yesPics.photos, { reg: [reg.photos, reg.t], yes: [yesPics.photos, yesPics.t] });
+    check("'ok register my request' gets no photos, 'ok please' does", !reg.photos && !/🏡/.test(reg.t) && !yesPics.photos && /properties\//.test(yesPics.t), { reg: [reg.photos, reg.t], yes: [yesPics.photos, yesPics.t] });
     // "I'm from X" / "my plot in X" is not a search in X; "a villa in X" is.
     const empty = (await db.select({ ar: areas.nameAr, id: areas.id }).from(areas)).filter((a) => !!a.ar && a.ar.length >= 4 && !/\s|مسقط|عمان/.test(a.ar) && !/Test/.test(a.ar));
     const used = new Set((await db.select({ a: properties.areaId }).from(properties)).map((p) => p.a)), nowhere = empty.find((a) => !used.has(a.id))?.ar ?? "القرم";
@@ -1898,9 +1897,9 @@ try {
     check("a claimed viewing nobody asked for is dropped, the answer stays, no viewing request is made", /cheques/.test(pay2.t) && !/confirmed|viewing request/.test(pay2.t) && !(await askedFor(pay2.id)), JSON.stringify({ t: pay2.t, g: pay2.guard }));
     // Photos nobody asked for.
     const ph = await chat([], `كم سعر ${tag}-A1؟`, [() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: `هذي صور الشقة 👇\nالإيجار 380 ريال بالشهر.\n${url("A1")}` })]);
-    check("no photos unless asked, and no 'here are the photos' line", !ph.photos && !/صور/.test(ph.t) && /380/.test(ph.t), JSON.stringify({ t: ph.t, p: ph.photos }));
+    check("no photos unless asked, and no 'here are the photos' line", !ph.photos && !/صور/.test(around(ph.t)) && /380/.test(ph.t), JSON.stringify({ t: ph.t, p: ph.photos }));
     const ph2 = await chat([`الشقة بـ 380 ريال.\n${url("A1")}\nتبا أرسل لك صورها؟`], "ايه", [() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: "هذي صور الشقة 👇" })]);
-    check("a yes to our offer of photos sends them", (ph2.photos ?? 0) > 0, JSON.stringify(ph2));
+    check("a yes to our offer of photos sends them (as links)", !ph2.photos && /روابط الصور|properties\//.test(ph2.t), JSON.stringify(ph2));
     // "الأولى" is the first of OUR list, whatever we listed first.
     const two = `عندنا خيارين:\n1. شقة بـ 450 ريال\n${url("A2")}\n2. شقة بـ 380 ريال\n${url("A1")}`;
     const or = await chat([two], "والاولى فيها مصعد؟", [() => ({ text: `نعم، فيها مصعد.\n${url("A2")}` })]);
@@ -1988,11 +1987,11 @@ try {
     const n3 = await chat([bare], "٢", [() => ({ text: `زين، ${three[1].say}` })]);
     check("listing unknown: asked which one, never a reply that reads like a booking", !(await mine(n3.id)).length && /أي عقار/.test(n3.t), JSON.stringify({ t: n3.t, g: n3.guard }));
     const q3 = await chat([`شقة للإيجار بـ 380 ريال بالشهر\n${url("A1")}`], "المالك يقبل ادفع كل 3 شهور؟", [() => ({ text: "أكيد يقبل." })]);
-    check("paying every 3 months is not a 3-month lease", !/أقل مدة للعقد|يقبل/.test(q3.t) && /كل 3 شهور/.test(q3.t) && /سألت الفريق/.test(q3.t), JSON.stringify({ t: q3.t, g: q3.guard }));
+    check("paying every 3 months is not a 3-month lease", !/أقل مدة للعقد|يقبل/.test(around(q3.t)) && /كل 3 شهور/.test(q3.t) && /سألت الفريق/.test(q3.t), JSON.stringify({ t: q3.t, g: q3.guard }));
     const cash = await chat([`فيلا للبيع بـ 180,000 ريال\n${url("V1")}`, "هلا، تامر؟"], "لو دفعت كاش تنزلون السعر؟", [() => ({ text: "بسأل الفريق." })]);
     check("cash for a villa on sale: no rental policy", !/سياسة الإيجار|الشيكات إلزامية/.test(cash.t), JSON.stringify({ t: cash.t, g: cash.guard }));
     const pic = await chat([`شقة بـ 380 ريال\n${url("A1")}`], "ابا اشوف الصور", [() => ({ tools: [{ name: "send_photos", input: { code: `${tag}-A1` } }] }), () => ({ text: "هذي صور الشقة 👇" })]);
-    check("'I want to see the photos' is not a viewing request", (pic.photos ?? 0) > 0 && !/المواعيد|معاين/.test(pic.t), JSON.stringify({ t: pic.t, g: pic.guard }));
+    check("'I want to see the photos' is not a viewing request", !pic.photos && /properties\//.test(pic.t) && !/المواعيد المتاحة|أقرب المواعيد/.test(around(pic.t)), JSON.stringify({ t: pic.t, g: pic.guard }));
     let azAsked = "";
     const az2 = await chat([], "salam, 3ndkm sha8a lil ijar?", [() => ({ text: `Hello! We have a flat for 380 OMR a month.\n${url("A1")}` }), (req) => { azAsked = JSON.stringify(req.messages.at(-1)); return { text: `هلا، أنا أرد عليك بالعربي حسب طلبك. عندنا شقة بـ 380 ريال بالشهر.\n${url("A1")}` }; }]);
     check("Arabic in English letters answered in English: asked again for Arabic, and no talk about the language", /Arabic letters/.test(azAsked) && /شقة/.test(az2.t) && !/بالعربي/.test(az2.t), JSON.stringify({ t: az2.t, g: az2.guard }));
@@ -2023,9 +2022,9 @@ try {
     const card = await chat([`Flat at 380 OMR a month\n${url("A1")}`], "do you take visa?", [() => ({ text: "Yes, visa is fine." })]);
     const safe = await chat([`Flat at 380 OMR a month\n${url("A1")}`], "is the area safe?", [() => ({ tools: [{ name: "ask_team", input: { question: "is it safe", summary: "safe" } }] }), () => ({ text: "That one I can't answer from what I have, so I've asked the AQAR team and will come back to you here.\n\nThe flat is 380 OMR a month." })]);
     await db.update(properties).set({ descriptionAr: flatA1.descriptionAr, descriptionEn: flatA1.descriptionEn }).where(eq(properties.id, flatA1.id));
-    check("'water and electricity on you?' is answered from the bills line, not the electric cooker", /غير مشمولة/.test(util.t) && !/نعم|طباخة/.test(util.t), JSON.stringify({ t: util.t, g: util.guard }));
+    check("'water and electricity on you?' is answered from the bills line, not the electric cooker", /غير مشمولة/.test(util.t) && !/نعم|طباخة/.test(around(util.t)), JSON.stringify({ t: util.t, g: util.guard }));
     check("'can you arrange a visa' is not about paying by card", !/cheque|card/i.test(visa.t) && /team/.test(visa.t), JSON.stringify({ t: visa.t, g: visa.guard }));
-    check("'do you take visa?' still is, and 'cheque no. 12' is not cut", !/visa is fine/i.test(card.t) && /cheque/i.test(card.t) && !/no\.(?!\s*12)/.test(card.t) && /if you stay/.test(card.t) && !/property_details|…/.test(card.t), JSON.stringify({ t: card.t, g: card.guard }));
+    check("'do you take visa?' still is, and 'cheque no. 12' is not cut", !/visa is fine/i.test(card.t) && /cheque/i.test(card.t) && !/no\.(?!\s*12)/.test(around(card.t)) && /if you stay/.test(card.t) && !/property_details|…/.test(around(card.t)), JSON.stringify({ t: card.t, g: card.guard }));
     check("'is the area safe?' says once that the team is asked", (safe.t.match(/asked the/g) ?? []).length === 1, JSON.stringify({ t: safe.t, g: safe.guard }));
     const famAsk = await chat([`غرفة بـ 380 ريال\n${url("A1")}`], `مسموح زيارة الاهل في ${tag}-A1؟`, [() => ({ tools: [{ name: "ask_team", input: { question: "زيارة الأهل", summary: "زيارة" } }] }), () => ({ text: "هذا ما عندي جواب معتمد له الحين، سألت فريق عقار عنه وأرد عليك هنا." })]);
     check("'are family visits allowed?' gets no viewing times", /سألت فريق/.test(famAsk.t) && !/المواعيد/.test(famAsk.t), JSON.stringify({ t: famAsk.t, g: famAsk.guard }));
@@ -2168,7 +2167,7 @@ try {
     const said9 = await sourcedChat(ph4, `ابا اشوف ${tag}-A2`, [() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), J({ t: `هذي أوقات فاضية لـ ${tag}-A2: {V1.1} أو {V1.2}، أي وقت يناسبك؟`, k: "fact", s: ["V1.1", "V1.2", `${tag}-A2.what`] })]);
     const askPm = await customerSays(ph4, `${d9} العصر`);
     await agentReply(askPm.contactId, askPm.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), () => ({ text: `${d9} العصر فاضي، أي ساعة تناسبك؟` })]) });
-    check("'Sunday afternoon' is never booked for Sunday morning", said9.t.includes("٩") && !(await visits(askPm.contactId)).length, JSON.stringify([said9.t, (await visits(askPm.contactId)).map((x) => x.dueAt)]));
+    check("'Sunday afternoon' is never booked for Sunday morning", /\d:\d\d/.test(said9.t) && !(await visits(askPm.contactId)).length, JSON.stringify([said9.t, (await visits(askPm.contactId)).map((x) => x.dueAt)]));
     const mind = await sourcedChat(ph2, "لا خلاص غيرت رايي ما اريد المعاينة", [() => ({ tools: [{ name: "cancel_viewing", input: { viewing: "B1" } }] }), J({ t: "تم، لغيت لك المعاينة", k: "done", s: ["X1"] })]);
     check("sourced: 'I changed my mind, I don't want the viewing' cancels it", (await visits(mind.contactId)).every((x) => x.done) && /لغيت/.test(mind.t), JSON.stringify(mind));
     const eng = await sourcedChat(phone(), "Looking for a flat to rent, how much is it?", [J({ t: "هلا والله، حياك الله، عندنا شقة", k: "talk" }), J({ t: `Hello, the flat is {${one}.price}`, k: "fact", s: [`${one}.price`] })]);

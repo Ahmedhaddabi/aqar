@@ -119,7 +119,7 @@ export async function valueFor(x: Field, raw: unknown): Promise<{ value: unknown
     if (x.must || x.type === "bool") return bad("can't be empty");
     return { value: ["text", "long", "html"].includes(x.type) ? "" : x.type === "areas" ? [] : null };
   }
-  if (x.type === "bool") return /^(true|yes|on|1|نعم|اي|ايه|ايوه|شغال|مفعل|ظاهر|منشور)$/i.test(n) ? { value: true } : /^(false|no|off|0|لا|مخفي|متوقف|معطل|غير منشور)$/i.test(n) ? { value: false } : bad("yes or no");
+  if (x.type === "bool") return /^(true|yes|on|1|نعم|اي|ايه|ايو[هاةى]|شغال|مفعل|ظاهر|منشور)$/i.test(n) ? { value: true } : /^(false|no|off|0|لا|مخفي|متوقف|معطل|غير منشور)$/i.test(n) ? { value: false } : bad("yes or no");
   if (x.type === "int" || x.type === "money") {
     const v = Number(latin(t).replace(/\s*(ريال( عماني)?|ر\.?ع\.?|omr|rials?|%|٪|sqm|m2|م²|متر)\s*$/i, ""));
     if (!Number.isFinite(v) || v < (x.min ?? 0) || v > (x.max ?? 1e9) || (x.type === "int" && !Number.isInteger(v))) return bad(`a ${x.type === "int" ? "whole " : ""}number${x.min != null || x.max != null ? ` from ${x.min ?? 0} to ${x.max ?? 1e9}` : ""} is needed`);

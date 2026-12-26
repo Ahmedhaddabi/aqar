@@ -1,0 +1,93 @@
+// The complete message about a property and the words around it. The client asked (26 December) that a question about a property
+// is answered with everything at once, in one tidy message: the facts are written by listing-message.ts from the listing's own
+// fields, the AI only writes the warm line above them. Decided here: when it goes, for which listing, and what stands around it.
+import { fullIn } from "./listing-message";
+
+type Lang = "ar" | "en";
+const w = (body: string) => new RegExp(`(?<![\\p{L}])(?:${body})(?![\\p{L}])`, "iu");
+
+/** They want all of it, or the message again: "كل التفاصيل في رسالة وحدة", "عشان احولها لصاحبي", "send me everything". */
+const ALL_OF_IT = new RegExp([
+  "(?<![\\p{L}])(?:كل|جميع|كامل)\\s*(?:ال)?(?:تفاصيل|معلومات|بيانات|شي عن)", "(?:ال)?(?:تفاصيل|معلومات|بيانات)\\s*(?:كلها|كامل[ةه]?|مر[ةه] ثاني[ةه]|من جديد)", "رسال[ةه]\\s*(?:وحد[ةه]|واحد[ةه]|كامل[ةه])",
+  "(?:احول|أحول|[اأ]حو[ّ]?ل|ارسل|أرسل|اطرش|اشارك|أشارك)[\\p{L}]*\\s*(?:ل|حق|مع)\\s*(?:صاحب|صديق|زوج|[أا]هل|[أا]خ|ربع|حد|شخص)", "(?:ارسل|أرسل|عطني|عطيني|طرش|ابعث|[اأ]رسلي)[\\p{L}]*\\s*(?:لي\\s*)?(?:ال)?تفاصيل",
+  "\\b(?:all|full|complete)\\s+(?:the\\s+)?(?:details|info|information)\\b", "\\beverything (?:about|on|in one)\\b", "\\b(?:one|single) message\\b", "\\bforward\\b", "\\bsend (?:me )?(?:the |its )?(?:details|info)\\b", "\\bdetails again\\b"].join("|"), "iu");
+/** About what a property is: its price, size, photos, place, terms. */
+const DETAIL = new RegExp(`${w("(?:و|ب|ال|بال|لل|عن\\s)?(?:تفاصيل|تفصيل|معلومات|مواصفات|مميزات|سعر|سعرها|سعره|[أا]سعار|بكم|كم|صور|صوره|صورها|فيديو|فيديوهات|موقع|موقعها|موقعه|لوكيشن|وين|مساح[ةه]|مساحتها|مساحته|غرف|شروط|عقد|دفع|شيك|شيكات|متوفر[ةه]?|متاح[ةه]?|موجود[ةه]?|[إا]يجارها|[إا]يجاره|details?|info|information|price|cost|how much|photos?|pictures?|videos?|location|where|size|terms|contract|available)").source}`, "iu");
+/** To see it, and nothing else asked. */
+const VISIT = w("(?:ال|لل)?معاين[ةه]|[أا]عاين(?:ها|ه)?|[أا]شوفها|[أا]شوفه|موعد|مواعيد|[أا]حجز|[أا]زور(?:ها|ه)?|viewing|visit|appointment|book|see it");
+/** Their own property, a wish to be told, or a matter that is not about one of ours. */
+const NOT_OURS = new RegExp(`${w("شقتي|فيلتي|بيتي|[أا]رضي|محلي|عقاري|عندي (?:شق[ةه]|فيل[اه]|[أا]رض|محل|بيت|عقار|غرف[ةه]|بناي[ةه])|[أا]سو[ّ]?ق|تسو[ّ]?قو?ن?|my (?:flat|villa|property|house|apartment|land|shop)").source}|\\bI (?:own|have) an? (?:flat|villa|property|house|apartment|land|shop)`, "iu");
+/** Only chatting, or asking what we think of the market: no property is meant. */
+const NOT_THAT = /(?<![\p{L}])(?:ما طلبت|ما س[أا]لت|[اأ]سولف|سوالف|[أا]دردش|دردش[ةه]|(?:ت|ن)?نصح(?:ني|وني|ك)?|(?:(?:ال)?[أا]سعار|السوق)[^\n]{0,25}(?:تنزل|ينزل|ترتفع|يرتفع|تزيد|تطيح|تهبط))(?![\p{L}])|\b(?:just chatting|didn'?t ask|prices? (?:to )?(?:fall|drop|rise|go (?:up|down))|do you (?:recommend|advise))\b/iu;
+const TURNED_DOWN = /(?<![\p{L}])(?:ما|مب|مو|مش)\s+(?:[أا]ب(?:ا|ي|غى|غا)|[أا]ريد|عجب|ناسب|يناسب|مناسب|مهتم)|(?<![\p{L}])(?:خلاص|غيره[ام]?|غيرهم)(?![\p{L}])|\b(?:not interested|don'?t (?:want|like)|no thanks|another one|something else|others?)\b/iu;
+
+export const asksAll = (t: string) => ALL_OF_IT.test(t);
+const codesIn = (t: string) => [...new Set([...t.matchAll(/\/properties\/([\w-]+)/g), ...t.matchAll(/\b(AQ-[A-Z]?\d+)\b/gi)].map((m) => m[1].toUpperCase()))];
+/** The listings whose complete message this customer already has. */
+export const cardsSent = (ours: string[]) => new Set(ours.flatMap(fullIn).map((c) => c.toUpperCase()));
+
+export type CardAsk = {
+  /** What the customer wrote since our last reply. */ asks: string; /** The AI's reply, null before it is written. */ reply: string | null;
+  /** Codes of the listings available now. */ ours: string[]; sent: Set<string>;
+  /** The one listing their words name. */ named?: string | null; /** The one the chat is about. */ focus?: string | null;
+};
+/** The listing whose complete message belongs in this reply, or null. */
+export function cardFor(o: CardAsk): string | null {
+  const ours = new Set(o.ours.map((c) => c.toUpperCase())), again = asksAll(o.asks), detail = again || DETAIL.test(o.asks);
+  const ok = (c?: string | null) => { const u = c?.toUpperCase(); return u && ours.has(u) && (again || !o.sent.has(u)) ? u : null; };
+  if (NOT_OURS.test(o.asks) || NOT_THAT.test(o.asks) || (VISIT.test(o.asks) && !detail)) return null;
+  const said = o.reply === null ? [] : codesIn(o.reply).filter((c) => ours.has(c));
+  // (Two or more listings are named: that is a list to choose from. The one chosen next gets its message.)
+  if (said.length > 1 && !(again && o.named)) return null;
+  if (said.length === 1 && !(again && o.named)) {
+    // They turn one down or ask for others: a listing they already spoke of is not pushed again.
+    return TURNED_DOWN.test(o.asks) && said[0] === o.focus?.toUpperCase() ? null : ok(said[0]);
+  }
+  if (!detail || TURNED_DOWN.test(o.asks)) return null;
+  return ok(o.named) ?? (again || o.reply !== null ? ok(o.focus) : null);
+}
+
+const EXTRA = /\(sent: everything about [^)]*\)\s*(?:https?:\S+)?/gi;
+/** Our own note about an earlier complete message, copied by the AI into its reply: never sent. */
+export const withoutNotes = (t: string) => t.replace(EXTRA, "").replace(/\n{3,}/g, "\n\n").trim();
+
+const OFFERS_CARD = /(?:[أا]رسل|نرسل|[أا]طرش|[أا]عطيك|تشوف|send|share|see)[^؟?\n]{0,30}(?:صور|تفاصيل|موقع|فيديو|رابط|photos?|details|location|videos?|link)|(?:صور|تفاصيل|photos?|details)[^؟?\n]{0,12}[؟?]/iu;
+/** "كل التفاصيل فوق": the message goes again, so nothing is above. */
+const ABOVE = /(?<![\p{L}])(?:فوق|[أا]علاه|سبق و?(?:[أا]رسل))(?![\p{L}])|\b(?:above|already sent|earlier message)\b/iu;
+const HELLO = /^\s*(?:و?عليكم السلام(?: ورحم[ةه] الله)?(?: وبركاته)?|هلا(?: والله)?|[أا]هل[اًا]+(?: وسهل[اًا]+)?|مرحبا|حي[ّ]?اك الله|hello|hi|welcome)(?: (?:فيك|بك|فيكم))?(?![\p{L}])[\s،,!.]*/iu;
+/** Says what is not as they asked ("ما عندنا بـ 5 غرف، الأقرب…", "for sale, not rent"): never left out. */
+const DIFFERS = /(?<![\p{L}])[وف]?(?:ما|مو|مب|مش|لا|بس|لكن|غير|[أا]قرب|بدل)(?![\p{L}])|\b(?:no|not|the only|but|closest|nearest|instead|\w+n[’']t)\b/iu;
+const POINTS_DOWN = /(?:هذ[يه]|هذه|تفضل|[إا]ليك|here (?:is|are)|below)[^\n]{0,40}(?:تفاصيل|معلومات|details|everything|information)/iu;
+/** The reply with the complete message in it: our warm line and direct answer above, one question below. */
+export function withCard(reply: string, card: string, asks: string, lang: Lang): string {
+  const ar = lang === "ar", plain = !/[؟?]/.test(asks) || (DETAIL.test(asks) && asks.trim().split(/\s+/).length <= 6);
+  const sentences = withoutNotes(reply).split("\n").flatMap((line) => {
+    // A list, a heading, a link: all of that stands in the message below. (An opening that says what differs stays: "ما عندنا بـ 5 غرف، بس الأقرب:".)
+    const bare = line.replace(/https?:\S+/g, "").replace(/\((?:AQ-[\w-]+)\)|\bAQ-[A-Z]?\d+\b/gi, "").replace(/[:：]\s*$/, (c) => (DIFFERS.test(line) ? " 👇" : c)).trim();
+    if (!/\p{L}/u.test(bare) || /^\s*(?:[-•*▪✅✔]|\d{1,2}[.)]|[📍💰📐📝🗓📷🎥🔗✨🏡🏠🛏🛁📏💵])/u.test(line) || /[:：]\s*$/.test(bare)) return [];
+    return bare.split(/(?<!\bno\.)(?<=[.!؟?🌷🌹🙏😊👋])\s+(?=\S)/iu).map((x) => x.trim()).filter((x) => /\p{L}/u.test(x));
+  });
+  const asked = sentences.filter((x) => /[؟?]\s*[\p{Extended_Pictographic}\s]*$/u.test(x)), told = sentences.filter((x) => !asked.includes(x) && !ABOVE.test(x)).sort((a, b) => Number(/👇$/u.test(a)) - Number(/👇$/u.test(b)));
+  const inTheCard = new Set(card.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []), inCard = (x: string) => { const n = x.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []; return n.length > 0 && !DIFFERS.test(x) && n.every((d) => inTheCard.has(d)); };
+  // (Asked in general, a sentence that only gives the price or the size says the message twice.)
+  let lead: string[] = [];
+  for (const x of told.filter((x) => !(plain && inCard(x)))) { if (lead.length >= 3 || lead.join(" ").length + x.length > 340) break; lead = [...lead, x.replace(/\s+([.!،,])/g, "$1")]; }
+  const closing = asked.filter((x) => x.length < 140 && !OFFERS_CARD.test(x)).at(-1) ?? (ar ? "تحب نرتب لك موعد معاينة؟" : "Would you like us to arrange a viewing for you?");
+  // (Their hello is answered, also where the sentence it stood in was left out.)
+  const hello = HELLO.exec(told[0] ?? "")?.[0];
+  if (hello && !lead.some((x) => HELLO.test(x))) lead.unshift(hello.replace(/[\s،,!.]+$/, "") + (ar ? "،" : "!"));
+  const top = lead.join(" ").trim(), here = ar ? "تفضل، هذي كل التفاصيل 👇" : "Here is everything about it 👇";
+  return [!top ? (ar ? `حيّاك الله، ${here}` : `With pleasure! ${here}`) : POINTS_DOWN.test(top) || /👇/u.test(top) ? top : `${top}${/^\S+(?: \S+){0,2}[،!]$/u.test(top) ? " " : "\n"}${here}`, card, closing].join("\n\n");
+}
+
+/** Words the client does not want from us ("مرحبا الساع" is not Omani; "تامر على شي ثاني؟" at the end of every message), and digits as they want them. */
+export function polished(text: string, lang: Lang): string {
+  let t = text.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+  if (lang !== "ar") return t;
+  t = t.replace(/مرحبا\s*الساع[ةه]?/gu, "حيّاك الله").replace(/(حيّاك الله)([\s،,!.]*)(?:و?حي[ّ]?اك الله)/gu, "$1")
+    .replace(/(?:إذا|اذا|لو)\s*(?:كنت|انت|أنت)?\s*جاد[^\n.،,!؟?]*[،,]?\s*/gu, "");
+  const CLOSES = /(?:^|(?<=[.!؟?\n]\s*|\n))\s*(?:و)?(?:تامر|ت[أا]مر|آمر|[أا]مر)(?:ني)?\s*(?:على|ب)?\s*(?:[أا]ي\s*)?شي\s*(?:ثاني|آخر|اخر|غيره)?\s*[؟?]?\s*[\p{Extended_Pictographic}\s]*$/gimu;
+  const cut = t.replace(CLOSES, "").trim();
+  if (cut !== t.trim()) t = cut.length >= 12 ? cut : `${cut}\nكيف أقدر أخدمك بعد؟`.trim();
+  return t.replace(/\n{3,}/g, "\n\n").trim();
+}
