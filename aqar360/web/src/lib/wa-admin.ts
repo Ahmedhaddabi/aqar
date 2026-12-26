@@ -22,7 +22,7 @@ import { uploadImage } from "./storage";
 import { integrationConfig } from "./integrations";
 import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBlock, viewingRules } from "./viewings";
 import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, leaveNote, madeUpFact, openRouterChat, relayAnswer, setPaused, toolCallInText, withoutFault } from "./wa-agent";
-import { forgetAnswer, fullAnswer, keepAnswer, savedAnswers } from "./wa-agent-memory";
+import { forgetAnswer, fullAnswer, keepAnswer, priceClash, savedAnswers } from "./wa-agent-memory";
 import { refreshSite } from "./plans";
 import { changeLog } from "./change-log";
 import { LISTING_FIELDS, listingDetails, listingType, photosNow, type PhotoUndo, savePhotos, undoPhotos } from "./wa-admin-listing";
@@ -911,9 +911,9 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     return { area: a?.nameEn, ...(areaIds.length > 1 ? { covers: `all of ${a?.nameEn}: ${areaRows.filter((x) => areaIds.includes(x.id)).map((x) => x.nameEn).join(", ")}` } : {}), purpose, other_sites: sum(outside), ours: sum(ours), ...(ours.length ? { our_listings: ours.slice(0, 8).map((x) => ({ ...x, ...metre([x]), size: x.size || undefined })) } : {}), note: "OMR; rent per month. Other sites' ads are not verified." };
   }
   if (name === "saved_answers") {
-    const all = await savedAnswers(), code = String(input.code ?? "").trim().toUpperCase();
+    const all = await savedAnswers(true), code = String(input.code ?? "").trim().toUpperCase();
     const list = all.filter((a) => !code || a.scope === "all" || a.propertyCode?.toUpperCase() === code);
-    return { count: list.length, answers: list.slice(0, 60).map((a) => ({ id: a.id, for: a.propertyCode ?? "all properties", question: a.question, answer: a.answer })), ...(list.length ? {} : { note: "nothing kept yet" }) };
+    return { count: list.length, answers: list.slice(0, 60).map((a) => ({ id: a.id, for: a.propertyCode ?? "all properties", question: a.question, answer: a.answer, ...(a.otherPrice ? { not_used: `gives ${a.otherPrice}, not the listing's price: customers are never told it` } : {}) })), ...(list.length ? {} : { note: "nothing kept yet" }) };
   }
   if (name === "save_answer") {
     const question = String(input.question ?? "").trim().slice(0, 300), answer = fullAnswer(String(input.answer ?? ""), null).slice(0, 2000), code = String(input.code ?? "").trim().toUpperCase();
@@ -921,8 +921,10 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const everyone = code === "ALL";
     const [p] = everyone ? [] : await db.select({ code: properties.code }).from(properties).where(sql`upper(${properties.code}) = ${code}`);
     if (!everyone && !p) return { error: "No listing with that code. Find it with our_listings, or ask the admin which property it is about." };
+    const clash = await priceClash(p?.code, answer);
+    if (clash) return { error: `Not saved: the price of ${p!.code} is ${clash.listed} OMR in the CRM, and customers are only told that one. Tell the admin so, and ask if the listing's price should be changed to ${clash.said} OMR (set_listing_price after their yes).` };
     const flat = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-    const kept = (await savedAnswers()).filter((a) => (everyone ? a.scope === "all" : a.propertyCode === p.code));
+    const kept = (await savedAnswers(true)).filter((a) => (everyone ? a.scope === "all" : a.propertyCode === p.code));
     // Two answers to one question, an old and a new one, would leave the agent to pick: it is said which one goes.
     if (kept.length && !Array.isArray(input.replaces) && !kept.some((a) => flat(a.question) === flat(question))) {
       return { error: "Not saved yet. These are kept already; if one of them answers the same question, call save_answer again with its id in replaces, otherwise with replaces: [].", kept: kept.slice(0, 40).map((a) => ({ id: a.id, question: a.question, answer: a.answer })) };

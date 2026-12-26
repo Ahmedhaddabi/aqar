@@ -4,20 +4,42 @@
 import { and, desc, eq, inArray } from "drizzle-orm";
 
 import { db } from "@/db";
-import { agentKnowledge, agentQuestions } from "@/db/schema";
+import { agentKnowledge, agentQuestions, properties } from "@/db/schema";
 
 import { audit } from "./auth";
 import { moreComes, nonAnswer } from "./wa-agent-truth";
 
-export type SavedAnswer = { id: number; scope: "property" | "all"; propertyCode: string | null; question: string; answer: string };
+export type SavedAnswer = { id: number; scope: "property" | "all"; propertyCode: string | null; question: string; answer: string; /** another price than the listing's: not told to customers */ otherPrice?: number };
 type AskAI = (system: string, user: string) => Promise<string>;
 
-/** Every kept answer still in use, newest first. A bare promise ("I'll give you the links in a moment") is no answer for the next
- * customer: it is left out, so the team is asked again. */
-export async function savedAnswers(): Promise<SavedAnswer[]> {
-  const all = await db.select({ id: agentKnowledge.id, scope: agentKnowledge.scope, propertyCode: agentKnowledge.propertyCode, question: agentKnowledge.question, answer: agentKnowledge.answer })
-    .from(agentKnowledge).where(eq(agentKnowledge.active, true)).orderBy(desc(agentKnowledge.id)).limit(500);
-  return all.filter((a) => !moreComes(a.answer) || /https?:/.test(a.answer));
+const PRICE_WORD = /سعر|[إا]يجار|تأجير|بيع|نزل|تنزل|خصم|نوفر|\b(?:price|rent|rental|asking|sale|discount|lower|reduce)\w*/iu, MONEY = /^\s*(?:ر\.?\s?ع|ريال|rial|omr|ro\b)/iu;
+/** Money that is not the price: what is paid beside it, or what the place earns. */
+const BESIDE = /ت[أا]مين|ضمان|عمول|رسوم|كهرب|(?<![\p{L}])(?:ال)?ماء|انترنت|إنترنت|صيان|خدمات|تنظيف|بلدي|مصعد|مواقف|موقف|دخل|عائد|مستأجر|commission|deposit|\bfees?\b|electric|water|internet|maintenance|service|insurance|\blift\b|parking|income|yield|earns|tenant/iu;
+const OVER_TIME = /شهور|[أا]شهر|شهرين|سن[ةه]|سنوي|مقدم|شيك|months|year|annual|advance|cheque/iu;
+/**
+ * A price in these words that is not the listing's own, or null. The price of a listing is the one in the CRM and nothing else
+ * (user, 26 December): "we can do 1,300 instead of 1,500" said to one customer never becomes a second price for everyone.
+ */
+export function otherPrice(text: string, listed: (string | number | null | undefined)[]): number | null {
+  const own = listed.map(Number).filter((n) => n > 0);
+  if (!own.length) return null;
+  const t = text.replace(/https?:\S+|\bAQ-\w+/gi, " ").replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/(?<=\d)[,٬](?=\d{3})/g, "");
+  for (const m of t.matchAll(/(?<![\d.])\d+(?:\.\d+)?(?![\d])/g)) {
+    const n = Number(m[0]), before = t.slice(Math.max(0, m.index - 40), m.index).split(/[.\n؛;،]/).at(-1)!, after = t.slice(m.index + m[0].length, m.index + m[0].length + 20);
+    if (n < 50 || m[0].length > 7 || !(MONEY.test(after) || PRICE_WORD.test(before)) || /^\s*(?:م²|م2|متر|m²|m2|sqm|sq)/iu.test(after) || BESIDE.test(before) || own.includes(n)) continue;
+    if (OVER_TIME.test(t) && own.some((p) => Number.isInteger(n / p) && n / p <= 36)) continue; // (2 months in advance, a year's rent)
+    return n;
+  }
+  return null;
+}
+
+/** Every kept answer still in use, newest first. Left out: a bare promise ("I'll give you the links in a moment"), so the team is
+ * asked again, and an answer with another price than the listing's (`all`: the admin's own list, which shows those too). */
+export async function savedAnswers(all = false): Promise<SavedAnswer[]> {
+  const rows = await db.select({ rent: properties.rentPrice, sale: properties.salePrice, id: agentKnowledge.id, scope: agentKnowledge.scope, propertyCode: agentKnowledge.propertyCode, question: agentKnowledge.question, answer: agentKnowledge.answer })
+    .from(agentKnowledge).leftJoin(properties, eq(properties.code, agentKnowledge.propertyCode)).where(eq(agentKnowledge.active, true)).orderBy(desc(agentKnowledge.id)).limit(500);
+  return rows.filter((a) => (!moreComes(a.answer) || /https?:/.test(a.answer)) && (all || otherPrice(a.answer, [a.rent, a.sale]) === null))
+    .map(({ rent, sale, ...a }) => { const other = all ? otherPrice(a.answer, [rent, sale]) : null; return other === null ? a : { ...a, otherPrice: other }; });
 }
 export const forCode = (all: SavedAnswer[], code: string | null | undefined) => !code ? [] : all.filter((a) => a.scope === "property" && a.propertyCode?.toUpperCase() === code.toUpperCase());
 
@@ -29,7 +51,7 @@ const idsIn = (v: unknown, allowed: number[]) => (Array.isArray(v) ? v.map(Numbe
 /** About one customer's own deal, visit or call, or about the price (which belongs to the listing): never told to someone else. */
 const ONE_CUSTOMER = /(موعد|معاين|زيار|حجز|عرضي|عرض سعر|[اأآ]خر سعر|خصم|تخفيض|تنزل|ينزل|اتصل|كلموني|طلبي|\b(viewing|appointment|visit|booking|my (offer|request|order)|offer|discount|negotiab\w*|last price|call me|would (they|he|the owner) (take|accept))\b)/i;
 
-export type Learned = { keep: "property" | "all" | null; why?: "one_customer" | "which_property" | "no_answer"; question: string; replaces: number[]; alsoAnswers: number[] };
+export type Learned = { keep: "property" | "all" | null; why?: "other_price" | "one_customer" | "which_property" | "no_answer"; question: string; replaces: number[]; alsoAnswers: number[] };
 
 /** What to keep of an admin's answer. Only the question is put in clear words; the answer itself is never rewritten. */
 export async function learnFrom(q: { question: string; summary?: string | null; propertyCode: string | null }, answer: string, known: { saved: SavedAnswer[]; waiting: { id: number; question: string }[] }, ask: AskAI | null): Promise<Learned> {
@@ -60,6 +82,13 @@ export const fullAnswer = (answer: string, told: string | null | undefined) => {
   const a = bare.length > 3 ? bare : answer.trim();
   return told && told.trim() !== a && a.length < 30 ? `${a} (${told.trim()})`.slice(0, 2000) : a;
 };
+
+/** The listing's own price and the other one this answer gives, or null when it gives no other. */
+export async function priceClash(code: string | null | undefined, answer: string) {
+  const [p] = code ? await db.select({ rent: properties.rentPrice, sale: properties.salePrice }).from(properties).where(eq(properties.code, code)) : [];
+  const said = p ? otherPrice(answer, [p.rent, p.sale]) : null;
+  return said === null ? null : { listed: Number(p.rent ?? p.sale), said };
+}
 
 /** Keeps an answer; what it replaces, or was kept from the same question before, is switched off. */
 export async function keepAnswer(a: { scope: "property" | "all"; propertyCode: string | null; question: string; answer: string; questionId?: number | null; replaces?: number[]; by?: number | null; quiet?: boolean }) {

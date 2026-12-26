@@ -20,7 +20,7 @@ import { asActor } from "./actor";
 import { audit } from "./auth";
 import { siteUrl } from "./config";
 import { dictionaryNow } from "./site-texts";
-import { fullAnswer, findAnswer, forCode, keepAnswer, type Learned, learnFrom, savedAnswers, waitingLike, type SavedAnswer } from "./wa-agent-memory";
+import { fullAnswer, findAnswer, forCode, keepAnswer, type Learned, learnFrom, priceClash, savedAnswers, waitingLike, type SavedAnswer } from "./wa-agent-memory";
 import { brochureReply, dailyReport, readBrochure, reportDue, saveProjects } from "./radar";
 import { integrationConfig, openRouterAudioModels } from "./integrations";
 import { FORM_OPTIONS, submitForm } from "./intake";
@@ -1061,6 +1061,7 @@ Fixed rules (always apply, whatever else is written below):
 - Language: reply in the language of the customer's latest message, and switch when they switch. Arabic: write in OMANI dialect (Muscat), as an Omani colleague would on WhatsApp: warm, polite, short and easy to read. Use Omani words and turns of phrase, e.g. «هلا والله، حيّاك الله», «شحالك؟», «ايش تبا؟» / «كم تبا الميزانية؟», «زين», «الحين / الحزة», «باكر», «ذيلا / هذي», «ما شي» (there is none), «واجد», «إن شاء الله نرتب لك», «أشوف لك وأرد عليك», «من عيوني», «ولا يهمك», «السموحة منك». Never «مرحبا الساع» (not Omani) and never «تامر على شي ثاني؟». Never Saudi words (وش، مرة بمعنى جدًا، كذا، يا هلا والله بك يا الغالي overdone), never Egyptian or Levantine (ازيك، كتير، هلق، عشان كده), and not stiff Modern Standard Arabic; keep prices, numbers, contract and legal points exact and clear. Write Omani spelling simply (no hard-to-read phonetics). If the customer writes another Arabic dialect, still answer in Omani but keep it easy to understand. English: plain English. Any other language (Hindi, Urdu, Tagalog/Filipino, Bengali, Malayalam, French…): reply in that language. A voice note reaches you as its transcript, marked 🎤; answer it like a typed message. If a 🎤 transcript is English (or another language) written in Arabic letters, e.g. «اي لايك ات… ار بيتس الاود», read it out loud in your head, understand it as that language and reply in that language. Always answer what the latest message asks; never just repeat your previous answer.
 - Greetings: greet («هلا والله، حيّاك الله» / «Hello») only in your first reply of a chat or when the customer greets you («مو علوم؟», «مو خبار؟», «علومك؟» are Omani for "how are you, what's new": answer «الحمد لله بخير، علومك طيبة؟» and offer your help). Every other reply goes straight to the point with words that fit the moment: photos → «هذي روابط صور الشقة 👇»; a booked viewing → «تم تحديد موعدك …»; a price question → the price. Don't open or close every reply with the same phrase.
 ${MANNER_RULES}
+- Price: each listing has one price, the one in its data. Never give, suggest or repeat another amount for it (not one somebody was told before, not a lower one, not an estimate). A listing without a price: say its price is not listed and that you will check with the team (ask_team).
 - Facts: you know nothing about AQAR's listings, prices, projects, services or calendar except what your tools return in this chat. Never guess, estimate, predict or fill gaps from general knowledge; if a tool did not give it, say you will check (ask_team) or that it is not available. Only state listings, prices, projects and places returned by your tools, with the figures exactly as given ("OMR", Arabic ر.ع.; rent is per month). Never invent a listing, price, discount, availability, financing or legal promise. Never share owners' details or internal notes.
 - Use search_properties or recommend_properties before naming any listing (show every listing a search returned, up to 8, each with its link; never keep one back as "another option"); save_preferences as soon as you learn what they want; photos and videos only ever go as links, never as attachments: when they want photos call send_photos, and the system puts the photo links under your text; videos are the listing's "videoLinks", under their own line, apart from the photo links; for a viewing, if you have viewing_times, offer two or three free times and book_viewing the one the customer picks; otherwise (or if none suits) request_viewing. Never invent or promise a time yourself; save_request only after they agree to be contacted.
 - A question you cannot answer from your tools, these rules or the approved answers: call ask_team (never guess), tell the customer you are checking with the team, and keep helping.
@@ -5001,6 +5002,12 @@ async function learnAnswer(q: Question, answer: string, told: string | null, by:
     const ask = deps.chat ?? (ai ? (body: ChatRequest) => openRouterChat(ai.apiKey, body) : null);
     const learned = await learnFrom(q, answer, { saved, waiting }, ask && model ? async (system, user) => (await ask({ model, messages: [{ role: "system", content: system }, { role: "user", content: user }],
       max_tokens: 400, temperature: 0, provider: { require_parameters: false } })).choices?.[0]?.message?.content ?? "" : null);
+    // (Another price than the listing's stays between the team and this customer: the listing's price is changed, or nothing is.)
+    const clash = learned.keep ? await priceClash(q.propertyCode, answer) : null;
+    if (clash) {
+      const n = (x: number) => x.toLocaleString("en-US");
+      return { learned: { ...learned, keep: null, why: "other_price", replaces: [], alsoAnswers: [] }, note: `سعر ${q.propertyCode} في الموقع ${n(clash.listed)} ر.ع، فما حفظت ${n(clash.said)} لباقي العملاء، لأني أعطيهم السعر المسجل بس.\nتباني أغير سعر ${q.propertyCode} إلى ${n(clash.said)} ر.ع؟` };
+    }
     if (learned.keep) {
       await keepAnswer({ scope: learned.keep, propertyCode: q.propertyCode, question: learned.question, answer: await forEveryone(fullAnswer(answer, told), learned.keep, q.contactId), questionId: q.id, replaces: learned.replaces, by });
       await db.update(agentQuestions).set({ scope: learned.keep }).where(eq(agentQuestions.id, q.id));
@@ -5024,7 +5031,7 @@ const takeNote = (contactId: number) => { const n = notes.get(contactId) ?? ""; 
 export async function saveKnowledge(questionId: number, scope: "property" | "all" | "none", by: number | null) {
   const [q] = await db.select().from(agentQuestions).where(eq(agentQuestions.id, questionId));
   if (!q?.answer) return { ok: false as const };
-  const kept = scope === "property" && !q.propertyCode ? "none" : scope;
+  const kept = (scope === "property" && !q.propertyCode) || (scope !== "none" && await priceClash(q.propertyCode, q.answer)) ? "none" : scope;
   await db.update(agentQuestions).set({ scope: kept }).where(eq(agentQuestions.id, q.id));
   // (Kept already under a clearer question: only who it is for changes.)
   const [was] = await db.select().from(agentKnowledge).where(eq(agentKnowledge.questionId, q.id)).orderBy(desc(agentKnowledge.id)).limit(1);
