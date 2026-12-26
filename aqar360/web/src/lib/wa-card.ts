@@ -66,6 +66,8 @@ const OFFERS = /^(?:و?(?:إذا|اذا|لو)(?![\p{L}])[^\n]*(?:خبر|قول|�
 const ONLY_FOR = /^(?:ال|the\b)[^\n.،,]{3,70}(?:للعوائل|للطالبات والموظفات|for families|for women)[^\n.،,]{0,30}\.?$/iu, WHO = /عوائل|عائل|عايل|عزاب|طالب|موظف|بنات|رجال|شباب|famil|bachelor|single|women|girls|student|men\b/iu;
 /** Does the message below say itself that it is only for them? */
 const saysWho = (card: string, x: string) => (/عوائل|famil/iu.test(x) ? /(?:للعوائل|للعائلات|families)\s*(?:فقط|بس|only)/iu : /(?:للطالبات|للموظفات|للنساء|women|female)[^\n)]{0,40}(?:فقط|بس|only)/iu).test(card);
+/** "متوفرة؟", "is it available?" (not on a certain day or hour): only what is available has a message here, so the answer is yes. */
+const STILL_THERE = /(?<![\p{L}])(?:متوفر|متاح|موجود)[ةه]?(?![\p{L}])|\b(?:still )?available\b/iu, AT_A_TIME = /\d|day\b|tomorrow|tonight|week|month|(?<![\p{L}])(?:اليوم|باكر|بكر[ةه]|ساع[ةه]|الساع[ةه]|موعد|معاين[ةه]|شهر|[اأ]سبوع|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|الجمع[ةه]|السبت)(?![\p{L}])/iu;
 /** The reply with the complete message in it: our warm line and direct answer above, one question below. */
 export function withCard(reply: string, card: string, asks: string, lang: Lang): string {
   const ar = lang === "ar", plain = !/[؟?]/.test(asks) || (DETAIL.test(asks) && asks.trim().split(/\s+/).length <= 6);
@@ -84,6 +86,7 @@ export function withCard(reply: string, card: string, asks: string, lang: Lang):
   // (Their hello is answered, also where the sentence it stood in was left out.)
   const hello = said.map((x) => HELLO.exec(x)?.[0]).find(Boolean);
   if (hello && !lead.some((x) => HELLO.test(x))) lead.unshift(hello.replace(/[\s،,!.]+$/, "") + (ar ? "،" : "!"));
+  if (STILL_THERE.test(asks) && !AT_A_TIME.test(asks) && !lead.some((x) => STILL_THERE.test(x) || DIFFERS.test(x))) lead.splice(lead.findIndex((x) => HELLO.test(x)) + 1, 0, ar ? "إي نعم، متوفر عندنا حالياً." : "Yes, it's available.");
   const top = lead.join(" ").trim(), here = ar ? "تفضل، هذي كل التفاصيل 👇" : "Here is everything about it 👇";
   return [!top ? (ar ? `حيّاك الله، ${here}` : `With pleasure! ${here}`) : POINTS_DOWN.test(top) || /👇/u.test(top) ? top : `${top}${/^\S+(?: \S+){0,2}[،!]$/u.test(top) ? " " : "\n"}${here}`, card, closing].join("\n\n");
 }

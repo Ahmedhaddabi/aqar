@@ -123,6 +123,8 @@ try {
   check("above it: our hello and one line, no link talk and no second offer", /^هلا والله، هذي شقة الموالح/.test(tidy) && !/رابط|خبرني|للعوائل بس/.test(tidy), tidy);
   const kept2 = withCard("Hi! Yes, it's still available. Here's the link: https://x.y\nLet me know if you'd like a viewing.", full, "is the flat available", "en").split("\n\n")[0];
   check("the direct answer beside a link stays", /Yes, it's still available/.test(kept2) && !/link|let me know/i.test(kept2), kept2);
+  const there = (r: string, a: string, l: "ar" | "en" = "ar") => withCard(r, full, a, l).split("\n\n")[0];
+  check("'is it available?' gets a plain yes, once, and not for a day or an hour", /Yes, it's available\./.test(there("Welcome to AQAR, happy to help 🙏", "Hi, is the shop available?", "en")) && /إي نعم، متوفر/.test(there("هلا والله!", "الشقة متوفرة؟")) && (there("إي متوفرة عندنا.", "الشقة متوفرة؟").match(/متوفر/g) ?? []).length === 1 && !/متوفر/.test(there("هلا والله!", "الشقة متاحة يوم الخميس الساعة 5؟")), there("Welcome to AQAR, happy to help 🙏", "Hi, is the shop available?", "en"));
   check("a half English word never goes out", polished("هذا تقرير شهر ديسمبر لفيلا بوشر:\n📊 تقرير\nما أقدر أرسله للمالك بنفسي، إنت تforwardه أو تضغط الزر.", "ar") === "هذا تقرير شهر ديسمبر لفيلا بوشر:\n📊 تقرير\nما أقدر أرسله للمالك بنفسي" && /الـWhatsApp/.test(polished("تواصل معنا على الـWhatsApp أو على AQAR في أي وقت", "ar")));
   check("what differs from what they asked is never left out", /ما عندنا شي بـ 5 غرف نوم/.test(withCard("ما عندنا شي بـ 5 غرف نوم، بس الأقرب:\n- غرفتين", full, "ابا شقة 5 غرف", "ar")));
 
