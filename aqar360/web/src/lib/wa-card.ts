@@ -50,11 +50,14 @@ export type CardAsk = {
   /** What the customer wrote since our last reply. */ asks: string; /** The AI's reply, null before it is written. */ reply: string | null;
   /** Codes of the listings available now. */ ours: string[]; sent: Set<string>;
   /** The one listing their words name. */ named?: string | null; /** The one the chat is about. */ focus?: string | null;
+  /** What they ask for is not among ours: no other one goes out in full in its place. */ gap?: boolean; /** The one we offered instead, once they said yes to its details. */ yes?: string | null;
 };
 /** The listing whose complete message belongs in this reply, or null. */
 export function cardFor(o: CardAsk): string | null {
   const ours = new Set(o.ours.map((c) => c.toUpperCase())), again = asksAll(o.asks), detail = again || DETAIL.test(o.asks);
   const ok = (c?: string | null) => { const u = c?.toUpperCase(); return u && ours.has(u) && (again || !o.sent.has(u)) ? u : null; };
+  if (o.yes && ours.has(o.yes.toUpperCase())) return o.yes.toUpperCase();
+  if (o.gap) return null;
   if (NOT_OURS.test(o.asks) || NOT_THAT.test(o.asks) || (!again && TOO_DEAR.test(o.asks)) || (VISIT.test(o.asks) && !detail)) return null;
   const said = o.reply === null ? [] : codesIn(o.reply).filter((c) => ours.has(c));
   // (Two or more listings are named: that is a list to choose from. The one chosen next gets its message.)

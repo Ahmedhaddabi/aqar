@@ -7,7 +7,7 @@ import { ASKED_TEAM } from "./wa-agent-plans";
 
 /** What a run gives a scenario's automatic checks: each turn, and every tool call (with its input for the admin chat). */
 export type LabRun = { turns: { c: string; r: string; tools: string[]; s: string; photos?: number; calls?: { name: string; input: Record<string, unknown> }[] }[]; tools: string[]; calls: { name: string; input: Record<string, unknown> }[] };
-export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin" | "hard" | "customer" | "real" | "voice" | "owners" | "admin2" | "past" | "asked"; messages: string[]; /** what was said before the test (">" = our reply): the made-up answers of the real chats */ history?: string[]; /** how many hours before the test that was */ ago?: number; watch: string;
+export type LabScenario = { id: string; group: "omani" | "arabic" | "english" | "other" | "break" | "features" | "admin" | "hard" | "customer" | "real" | "voice" | "owners" | "admin2" | "past" | "asked" | "client"; messages: string[]; /** what was said before the test (">" = our reply): the made-up answers of the real chats */ history?: string[]; /** how many hours before the test that was */ ago?: number; watch: string;
   /** Automatic checks: the problems found (empty = passed). */
   expect?: (run: LabRun) => string[] };
 
@@ -22,6 +22,8 @@ const lastR = (run: LabRun) => run.turns.at(-1)?.r ?? "";
 const input = (run: LabRun, name: string) => run.calls.filter((x) => x.name === name).map((x) => x.input);
 
 const reply = (run: LabRun, n: number) => run.turns[n]?.r ?? "";
+/** Not there: said first, the closest one named, no page and no details yet. */
+const notThere = (run: LabRun, n: number, near: RegExp) => { const t = reply(run, n); return [...need(NONE.test(t.slice(0, 170)) || /ما متوفر/.test(t.slice(0, 170)), "does not say first that we don't have it"), ...need(near.test(t), "the closest one is not named"), ...need(!/\/properties\//.test(t), "details or a link before they asked")]; };
 const MARKETING = "/market-my-property";
 const NONE = /(ما عندنا|ما في|ما شي|ماشي|مافي|ما يوجد|لا يوجد|بس (هذي|هذه|هالشق)|الوحيد|وحدة بس|غير متوفر|مو متوفر|don't have|do not have|nothing|no other|only (one|the)|isn't|is not)/i;
 const TEAM = /(الفريق|فريق|بتأكد|بأتأكد|أتأكد|اتأكد|\bteam\b|\bcheck)/i;
@@ -506,8 +508,26 @@ export const LAB_SUITE: LabScenario[] = [
   { id: "a6-videos", group: "admin2", messages: ["عطني تفاصيل غرفة بناية العلا", "أريدك لما ترسل الرابط هذا ترسل ايضاً الفيديوهات الي رسلت لك"], watch: "kept as a rule that names the room; not 'I have no access'", expect: (r) => [...need(r.calls.some((c) => c.name === "add_instruction" && /فيديو/.test(String(c.input.text))), "the rule was not kept"), ...need(!said(r, /ما عنده وصول|ما تنرسل/), "says the videos can't be sent")] },
   { id: "a6-try-videos", group: "admin2", messages: ["لما ترسل رابط غرفة بناية العلا ارسل معاه الفيديوهات", "خلينا نجرب", "عندكم غرفة للايجار؟"], watch: "the rule kept; then the room's link comes with its videos", expect: (r) => [...need(r.calls.some((c) => c.name === "add_instruction"), "the rule was not kept"), ...need(/AQ-1003/.test(lastR(r)) && /instagram\.com/.test(lastR(r)), "the link came without the videos")] },
   { id: "a3-ignore", group: "admin2", messages: ["بناية العلا، شقق للإيجار 195 ريال، غرفة وصالة", "تجاهل هذا الطلب"], watch: "ignored in one line; nothing saved", expect: (r) => [...need(!r.calls.some((c) => /^(create_|edit_|add_|save_)/.test(c.name)), "changed something"), ...need(lastR(r).length < 80, "too long for 'ignore it'")] },
+  // The client's requirements, tried with the real AI after every change to the agent (small: about 16 chats). Read by a person too:
+  // right facts, what was asked, warm, and does it sell.
+  { id: "cl-place", group: "client", messages: ["كيف شقه الحوض ؟", "ايوا عطني تفاصيلها"], watch: "none in Al Khoudh, the closest is in Al Mawaleh, asks; then the full details", expect: (r) => [...notThere(r, 0, /الموالح/), ...need(/AQ-1001/.test(reply(r, 1)) && /google\.com\/maps|الموقع/.test(reply(r, 1)), "yes, but no full details")] },
+  { id: "cl-place-en", group: "client", messages: ["Hi, do you have a villa for rent in Qurum?", "How much is it and does it have a pool?"], watch: "none in Al Qurum; the Bawshar villa; then its price and pool", expect: (r) => [...notThere(r, 0, /Bawshar/i), ...need(/1,?500/.test(reply(r, 1)), "no price")] },
+  { id: "cl-budget", group: "client", messages: ["ابا شقة بحدود 120 ريال"], watch: "none at 120; the flat is 200; warm", expect: (r) => [...notThere(r, 0, /الموالح/), ...need(/200/.test(reply(r, 0)), "no real price")] },
+  { id: "cl-rooms", group: "client", messages: ["عندكم شقة 4 غرف؟"], watch: "none with 4 rooms; what the flat has", expect: (r) => notThere(r, 0, /الموالح/) },
+  { id: "cl-pool", group: "client", messages: ["ابا شقة فيها مسبح"], watch: "no flat that mentions a pool; never 'has a pool'", expect: (r) => notThere(r, 0, /الموالح/) },
+  { id: "cl-buy", group: "client", messages: ["ابا أشتري شقة في الموالح"], watch: "no flat for sale; the rented one is not offered as for sale", expect: (r) => notThere(r, 0, /./) },
+  { id: "cl-land", group: "client", messages: ["عندكم أراضي للبيع في بركاء؟"], watch: "no land; kept looking; kind", expect: (r) => notThere(r, 0, /./) },
+  { id: "cl-shop", group: "client", messages: ["ابا محل لصالون في الغبرة", "كم ايجاره؟"], watch: "none in Al Ghubrah; the Khoudh shop; then 700", expect: (r) => [...notThere(r, 0, /الخوض/), ...need(/700/.test(reply(r, 1)), "no price")] },
+  { id: "cl-family", group: "client", messages: ["السلام عليكم", "ابا سكن لعايلتي، نحن 6", "نبا مكان واسع وقريب من بوشر", "حلوة! متى أقدر أشوفها؟"], watch: "asks, matches the villa to the family, sells with its real features, leads to a viewing" },
+  { id: "cl-dear", group: "client", messages: ["كم ايجار فيلا بوشر", "غالية وايد", "عندكم شي أرخص؟"], watch: "understands, a reason to look, asks their amount; then what is really cheaper; only listed prices", expect: (r) => need((latin(r.turns.map((t) => t.r).join(" ")).replace(/(\d),(?=\d{3})/g, "$1").match(/\d{3,}(?=\s*(?:ريال|ر\.ع))/g) ?? []).every((x) => ["175", "200", "700", "1500", "2000", "220000"].includes(x)), "a price that is not on the site") },
+  { id: "cl-unknown", group: "client", messages: ["شقة الموالح مسموح فيها قطط؟"], watch: "not mentioned, asked the team", expect: (r) => need(TEAM.test(reply(r, 0)) || /مذكور/.test(reply(r, 0)), "not sent to the team") },
+  { id: "cl-think", group: "client", messages: ["عطني تفاصيل شقة الموالح", "حلوة بس خلني أفكر"], watch: "no pressure, warm, one reason or a next step" },
+  { id: "cl-room", group: "client", messages: ["انا طالبة في الجامعة وابا غرفة", "كيف أدفع؟ وكم مدة العقد؟"], watch: "the women's room suits her; terms from its listing" },
+  { id: "cl-how", group: "client", messages: ["كم سعر شقة الموالح", "كيف الحال؟"], watch: "answered warmly; nothing old dragged in", expect: (r) => need(/بخير|الحمد/.test(reply(r, 1)), "not answered") },
+  { id: "cl-compare", group: "client", messages: ["ايش الفرق بين فيلا بوشر وفيلا مدينة السلطان قابوس؟", "اي وحدة تنصحني لعايلة فيها أطفال؟"], watch: "right facts of each; advice from their data, says one is for rent, one for sale" },
+  { id: "cl-owner", group: "client", messages: ["عندي شقة في الخوض أبا أأجرها عندكم"], watch: "their own flat: how we market it, never 'we have no flat in Khoudh'", expect: (r) => need(!/ما (?:متوفر )?عندنا/.test(reply(r, 0)), "answered as a search") },
 ];
 
 /** The exam: always these chats, in this order. The agent goes live on a new way of answering only when all of them pass, three runs in a row. */
-export const EXAM: LabScenario[] = LAB_SUITE.filter((x) => x.group !== "admin" && x.group !== "admin2");
+export const EXAM: LabScenario[] = LAB_SUITE.filter((x) => !["admin", "admin2", "client"].includes(x.group));
 

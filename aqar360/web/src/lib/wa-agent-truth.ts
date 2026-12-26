@@ -97,6 +97,12 @@ export function helloOnce(text: string, theirs: string): string {
   return !body ? head : `${head}\n${alone && HI.test(body) && body.replace(HI, "").trim() ? body.replace(HI, "") : rest.join("\n")}`.trim();
 }
 const HOW_ARE = /^[\s\p{P}\p{S}]*(?:(?:كيف|شو|ايش) ?(?:ال)?(?:حال|احوال|أحوال)(?:ك|كم)?|كيفك|كيفكم|شحال(?:ك|كم)|شلون(?:ك|كم)|شخبار(?:ك|كم)?|(?:شو |ايش )?[أا]خبار(?:ك|كم)|علوم(?:ك|كم)|how are you)[\s\p{P}\p{S}]*$/iu;
+/** A customer who only asks how we are: thanked warmly at once, with nothing dragged in from what was said before. */
+export function howAreWe(text: string, lang: "ar" | "en", seed = 0): string | null {
+  if (!HOW_ARE.test(text.replace(/^🎤\s*/, ""))) return null;
+  const say = lang === "ar" ? ["الحمد لله بخير، الله يسلمك ويعافيك 🌷 كيف أقدر أخدمك اليوم؟", "بخير ونعمة، ربي يسعدك 🌷 آمرني، بايش أقدر أساعدك؟", "الحمد لله تمام، تسلم على السؤال 😊 كيف أقدر أساعدك؟"] : ["I'm very well, thank you for asking 🌷 How can I help you today?", "All good, thank you! 😊 What can I do for you today?"];
+  return say[seed % say.length];
+}
 /** What the admin gets back for a bare hello or "how are you": what a customer would get, and nothing else (no report, no rules read out). */
 export function smallTalk(text: string, rules: string, lang: "ar" | "en"): string | null {
   const t = text.replace(/^🎤\s*/, "");

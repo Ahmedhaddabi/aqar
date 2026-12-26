@@ -32,13 +32,14 @@ import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
 import { aboutPlans, availabilityReply, declinesMarketing, greets, justTalks, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
 import { repeatsReply } from "./wa-agent-repeat";
-import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, dropServices, hello, helloOnce, gather, ignoreThat, MANNER_RULES, moreComes, noManner, nonAnswer, photosAsLinks, photosOnPage, replyFrom, saidSoFar, spokenRule, talkStart } from "./wa-agent-truth";
+import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, dropServices, hello, howAreWe, helloOnce, gather, ignoreThat, MANNER_RULES, moreComes, noManner, nonAnswer, photosAsLinks, photosOnPage, replyFrom, saidSoFar, spokenRule, talkStart } from "./wa-agent-truth";
 import { type Listing, sourcedReply, spokenMoney } from "./wa-sourced";
 import { plansText, publicPlans } from "./plans";
 import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords, chattyAr } from "./text";
 import { fullMessage, hasTerms, linkList, mapLink, rulesFor, shortCards, termsShown, viewingSay } from "./listing-message";
 import { feedbackLines, openFeedback, readFeedback, saveFeedback } from "./viewing-feedback";
 import { asksAll, cardFor, cardsSent, oneQuestion, polished, withCard, withoutNotes } from "./wa-card";
+import { askedAs, fitOf, gapNote, gapped, offeredIn, readAsk, type FitListing, type Gap } from "./wa-ask-fit";
 import { bookForChat, cancelOnline, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
 import { adminPhones, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, type WaAdmin, parseAdmins, waReady, windowOpen } from "./whatsapp";
 
@@ -1244,7 +1245,7 @@ Supported means stated there, in any language or wording, or a direct consequenc
 Always fine (never list them): greetings, thanks, good wishes, questions to the customer, words of taste or feeling and what a feature the listing HAS means for this customer ("the pool and garden will make your children happy", "it's a lovely villa", "seeing it is different from photos", "plenty of room for the six of you" when its rooms or size are given), as long as no new fact stands in them (quiet, safe, near, view, ready to move into, cheap, best price, rare, in demand are facts), offers (photos, viewing, registering a request), saying we will ask the team or get back, saying the listing or data does not mention something, repeating what the customer said, listing links.
 Same meaning counts as supported: other wording, another language, synonyms (land = plot, AC = air conditioning, flat = apartment, pool = بركة/مسبح), rounding, and a list line that repeats a fact of the listing being discussed.
 Mark a sentence unsupported only when you searched the sources and that fact is absent or contradicted. A likely or common-sense guess is unsupported. So is a reason nobody gave: why a price is what it is or why it is fixed ("because of the pool", "because the owner set it", "that's what pushes the rent up"), why the owner decided something, why nobody answered the phone or came ("the line was busy"); and "it suits you / them" when the listing does not say who it is for (when it does, and the customer said they are that, "it suits you" is supported: a room for students and a customer who is a student). A policy in the RULES may be given as the reason ("we keep owners' details private, everything goes through us"): that is supported. A denial needs a source too: "there is no deposit / no lift / no fees" is unsupported when the data only does not mention it (saying that it is not mentioned is fine; "we have no such listing" is fine when the listings show none). Example: the listing says nothing about electricity, the reply says "electricity is not included" -> unsupported.
-Second, decide "answers": does the reply as a whole deal with the customer's LATEST MESSAGE? true when it answers it, does what was asked, honestly says we don't have it / it isn't mentioned / the team was asked, or asks back one sensible question needed for it. false only when it ignores what they wrote, answers an older question, talks about a property they did not mean, or leaves out most of what they asked. When unsure, true.
+Second, decide "answers": does the reply as a whole deal with the customer's LATEST MESSAGE? true when it answers it, does what was asked, honestly says we don't have it / it isn't mentioned / the team was asked, or asks back one sensible question needed for it. false only when it ignores what they wrote, answers an older question, talks about a property they did not mean, gives another property (place, kind, size, price) than the one they asked for without first saying that we do not have that one, or leaves out most of what they asked. When unsure, true.
 Answer with JSON only: {"unsupported":[{"n":<sentence number>,"topic":"<2 to 5 words naming what was claimed, in the reply's language>"}],"answers":true} and an empty list when every fact is supported.`;
 
 /**
@@ -2374,13 +2375,20 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     if (about) written = oneQuestion(written);
     const asks = since.map((m) => m.body.replace(/^🎤\s*/, "")).join("\n") || (ctx.lastAsk ?? "");
     const code = about && !ctx.handedOver && !ctx.booked && !ctx.saved && !ctx.timesInCode && !URDU.test(asks) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(asks) && (written.match(/(?<!\d)\d{1,2}:\d{2}/g) ?? []).length < 2
-      ? cardFor({ asks, reply: written, ours: catalog.list.map((l) => String(l.code)).filter((c) => !ctx.notFor?.[c]), sent: haveCards, named: namedOne(asks), focus: ctx.chatFocus }) : null; // (Not the one they just told us about.)
+      ? cardFor({ asks, reply: written, ours: catalog.list.map((l) => String(l.code)).filter((c) => !ctx.notFor?.[c]), sent: haveCards, named: namedOne(asks), focus: ctx.chatFocus, gap: !!gap, yes: saidYes ? offered : null }) : null; // (Not the one they just told us about.)
     // (Nothing fits and the search is kept: another kind of property, or one far over their budget, is named with its link and not laid out in full.)
-    const card = code && (!kept || asks.toUpperCase().includes(code)) ? catalog.card(code) : null;
+    const card = code && (saidYes || !kept || asks.toUpperCase().includes(code)) ? catalog.card(code) : null;
     if (about && kept && !ctx.handedOver) {
       // (Our own words about it stand once: the AI's offer to register or to write back goes.)
       written = written.split("\n").map((l) => l.split(/(?<=[.!؟?])\s+/).filter((x) => /https?:/.test(x) || !(OFFERED_SAVE.test(x) || CLAIMS_SAVED.test(x) || /(?:نبلغ|[أا]بلغ|نخبر|[أا]خبر|نتواصل|[أا]تواصل)ك|let you know|notify you|get back to you/iu.test(x))).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
       if (!written.replace(/https?:\S+/g, "").trim()) written = lang === "ar" ? "السموحة منك، ما عندنا الحين شي بهذي المواصفات." : "I'm sorry, we don't have one like that right now.";
+    }
+    // Not among ours: the reply says so first, names only the closest one, and asks. Checked here, after every other rule.
+    if (about && gap && !ctx.handedOver && !ctx.booked && !ctx.saved) {
+      const told = gapped(helloOnce(noManner(written.replaceAll(ANSWERED, "")).trim(), asks), gap, lang, catalog.list.map((l) => ({ ...l, code: String(l.code) })) as FitListing[], asks);
+      if (told.own) (ctx.guard ??= []).push(`said plainly in our words ← ${written.slice(0, 200)}`);
+      written = told.text;
+      ctx.photos = [];
     }
     if (card) {
       written = withCard(helloOnce(noManner(written.replaceAll(ANSWERED, "")).trim(), asks), card, asks, lang);
@@ -2389,7 +2397,11 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     }
     if (about && kept && !ctx.handedOver) {
       const note = lang === "ar" ? `سجلت طلبك عندنا (${kept.what})، وبنستمر نبحث لك ونتواصل معك هني أول ما يتوفر شي يناسبك إن شاء الله 🌷` : `I've kept your request (${kept.what}). We'll keep looking and message you here as soon as something suitable comes up 🌷`;
-      if (!rows.some((m) => m.direction === "out" && m.body.includes(note))) written = `${written}\n\n${note}${socialSay()}`;
+      if (!rows.some((m) => m.direction === "out" && m.body.includes(note))) {
+        // (The question stays last.)
+        const paras = written.split(/\n\s*\n/), asksLast = gap && paras.length > 1 && /[؟?]\s*$/.test(paras.at(-1)!) ? paras.pop() : null;
+        written = [...paras, `${note}${socialSay()}`, ...(asksLast ? [asksLast] : [])].join("\n\n");
+      }
       (ctx.guard ??= []).push(`search kept: ${kept.what}`);
     }
     // Photos go as the link when management said so: the images stay here, whichever part of the code picked them.
@@ -2424,6 +2436,8 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // Nothing but a hello, and management dictated the reply to it: their sentence, as they wrote it.
   const greetAs = since.length && since.every((m) => hello(m.body)) ? dictatedGreeting(s.adminRules) : null;
   if (greetAs && /[\u0600-\u06FF]/.test(greetAs) === (lang === "ar")) return finish(greetAs);
+  const asksHow = since.length && since.every((m) => hello(m.body) || howAreWe(m.body, lang)) ? since.map((m) => howAreWe(m.body, lang, lastIn.id)).find(Boolean) : null;
+  if (asksHow) return finish(since.some((m) => /سلام/.test(m.body)) && lang === "ar" ? `وعليكم السلام ورحمة الله\n${asksHow}` : asksHow);
   // A file, or "can you answer a file of questions?": said plainly, whatever the chat was about before.
   const toldFiles = /(ما أقدر أفتح الملفات|can't open files)/i.test(String(rows.filter((m) => m.direction === "out" && m.status !== "draft" && m.status !== "discarded").at(-1)?.body ?? ""));
   if (since.length && (since.every((m) => /^\[file\]/.test(m.body)) || (!toldFiles && FILE_TALK.test(lastIn.body) && !PROPERTY_TALK.test(lastIn.body)))) {
@@ -2610,9 +2624,12 @@ If the message asks several things, answer each one briefly.`;
   ctx.pickInCode = v2 && !!pickOrd && (pickOrd.idx != null || pickOrd.hour != null);
   const saved = ctx.kept = deps.saved ?? await savedAnswers();
   const catalog = v2 ? await catalogFor(lang, 30, saved) : { list: [] as Awaited<ReturnType<typeof catalogFor>>["list"], texts: {} as Record<string, string>, own: {} as Record<string, string>, card: () => null, more: false };
+  /** What they ask for that we don't have, with the closest one; the listing we offered in place of it last time; did they say yes to that? */
+  let gap: Gap | null = null, offered: string | null = null, saidYes = false;
   /** The one listing these words name (its code, or its kind and area when only one fits); with nothing named, the one the chat is about. */
   const namedOne = (words: string) => {
     const flat = (x: string) => x.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة(?![\p{L}])/gu, "ه"), t = flat(words), kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])(ال)?${w}(?![\\p{L}])`, "iu").test(t))).map(([k]) => k);
+    if (gap) return null; // (What they name is not there: no other one stands in for it.)
     const placed = catalog.list.filter((l) => t.includes(String(l.code).toLowerCase()) || [l.area, ...(l.areaNames ?? [])].some((n) => !!n && hasPlace(t, flat(String(n).replace(/\s*\(.*\)/, "")))));
     const fit = (placed.length ? placed : catalog.list).filter((l) => !kinds.length || kinds.some((k) => typeIs(l.type, k)));
     return placed.length || kinds.length ? (fit.length === 1 ? String(fit[0].code) : null) : ctx.chatFocus && catalog.list.some((l) => String(l.code).toUpperCase() === ctx.chatFocus) ? ctx.chatFocus : null;
@@ -2629,6 +2646,23 @@ If the message asks several things, answer each one briefly.`;
     const who = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" ");
     for (const l of catalog.list) { const why = excludes(who, String(l.about ?? ""), l.type); if (why) (ctx.notFor ??= {})[String(l.code)] = why; }
   }
+  // What they ask for, held against what we have, before anything is written (wa-ask-fit.ts): no other property ever stands in for it.
+  if (v2 && !catalog.more && catalog.list.length) {
+    const mine = turns.filter((x) => x.role === "user").slice(-5).map((x) => String(x.content ?? "").replace(/^🎤\s*/, "")), newest = since.map((m) => m.body.replace(/^🎤\s*/, "")).join("\n") || (ctx.lastAsk ?? "");
+    const list = catalog.list.map((l) => ({ ...l, code: String(l.code) })) as FitListing[];
+    offered = offeredIn(ctx.weSaid, list);
+    if (offered) ctx.focus = ctx.chatFocus = offered;
+    // ("ايوا", "عطني تفاصيلها" after "the closest is … want its details?")
+    saidYes = !!offered && !okThenAsks && !onlyThanks && !yesToOther && (YES_WORD.test(newest) || asksAll(newest) || /^[^\n؟?]{0,24}(?:تفاصيل|معلومات|details|more info)[^\n]{0,14}$/iu.test(newest));
+    if (!saidYes && !SELLER.test(newest) && !SHOOT.test(newest) && !URDU.test(newest) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(newest) && !(plans.length && declinesMarketing(newest))) {
+      const rowsOf = await db.select({ nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas);
+      const asked = readAsk([...mine.slice(0, -1).filter((x) => x !== newest), newest], rowsOf, { money: searchSaid, bareMoney: bareBudget, purpose: wishes }, { focus: !!ctx.chatFocus && !offered, code: /\b[A-Z]{2,}-[A-Z]?\d+\b/i.test(newest) || !!ordinal });
+      gap = asked ? fitOf(asked, list.filter((l) => !ctx.notFor?.[l.code]), rowsOf, catalog.texts).gap : null;
+      // (There is one, only not for them: the reason is said by the check on who a listing is for.)
+      if (gap && asked && Object.keys(ctx.notFor ?? {}).length) { const every = fitOf(asked, list, rowsOf, catalog.texts).gap; if (!every || (!gap.near && every.near)) gap = null; }
+      if (gap) (ctx.guard ??= []).push(`not among ours: ${askedAs(gap, "en")} (${gap.misses.join(", ")}), closest ${gap.near?.code ?? "none"}`);
+    }
+  }
   const catalogText = !v2 ? "" : `OUR LISTINGS RIGHT NOW (the only properties that exist; use only these facts, word for word${catalog.more ? "; there are more: use search_properties to find others" : ""}):
 ${catalog.list.map((l) => JSON.stringify(l)).join("\n") || "(none available right now)"}
 When the customer asks what we have ("ويش عندكم", "الموجود", "what do you have"), welcome them in a few words, list the matching listings with their links straight away (one short line each with what stands out in it), and close with the one question that helps you choose for them, such as who it is for. Shops and commercial spaces are no homes: call a list with both "عقارات" / "properties", never "بيوت" / "homes". The same when they name a kind or a place we have ("ابا محل في الخوض"): show ours with their links in this very message, and the question after them. When they ask about one listing, answer about that one only; do not repeat the whole list. Each listing's type, area, price, rooms and size belong to that listing only: never move a fact from one listing to another.
@@ -2640,7 +2674,7 @@ Every listing here is available now: rented and sold ones are taken off. "Is it 
 Sums from the listing's own numbers are fine when they ask ("how many years until the rent pays it back": price ÷ yearly income, say it is before costs); rent income is not a bank loan.
 Who a home suits: only what its "about" says. When it says nothing about bachelors, pets or companies, say it isn't mentioned and ask_team; never "it could suit you". A thing its data does give, and that fits what they told you, is yours to say.
 They ask about one property: answer about that one; do not add another listing unless they ask for more or this one does not fit them.
-They ask for photos or details of "the flat / the kitchen" and no property was named in the chat: ask which one, do not pick one.${onlyOnes ? ` But we have only one of these kinds, so "the apartment / الشقة" and the like is that one, no need to ask which: ${onlyOnes}.` : ""}
+They ask for photos or details of "the flat / the kitchen" and no property was named in the chat: ask which one, do not pick one.${onlyOnes && !gap ? ` But we have only one of these kinds, so "the apartment / الشقة" and the like is that one, no need to ask which: ${onlyOnes}.` : ""}
 They want the property itself held or reserved for them ("احجزها لي لين آخر الشهر", "keep it for me"): that is not a viewing, so no viewing times as the answer. You cannot hold a property: say the team decides that, ask_team, and offer a viewing in one line.
 You need to know which property they mean before the team can answer (two villas fit "the villa"): ask that alone, in one line; ask_team once they have said it, never both at once.
 Not mentioned is not "none": never "there is no deposit / no lift" when the data only does not say; say it isn't mentioned and ask_team, once, not both.
@@ -2648,8 +2682,7 @@ They drop the matter ("ok forget it", "خلاص مو لازم"): accept it in on
 A price below the listed one: ask which price suits them ("كم السعر اللي يناسبك؟", never "عطني رقمك": that asks for a phone number, and you have theirs already) and say you pass that price to the team; never "من راسي" or other talk about what you may promise.
 An advert they saw somewhere else (Dubizzle, Instagram, a friend): you cannot see it, so never say it is ours or not. Say which of our listings fits what they describe, with its link, and ask if that is the one.
 Never guess why something went wrong (nobody answered, someone did not come): say sorry, and pass it on.
-Nothing within their budget: say that first in one line, then give the closest listing with its price and link.
-Nothing in the area they asked for: say so in one line, then list the closest of these listings with their links straight away; call an area "near" only if a tool or a DISTANCES line gave the distance and it is under about 5 km; else give the distance alone.
+What they ask for is not among these (another place, kind, size or price, or a thing its listing does not mention): say first that we don't have it now, then name the closest one in one line with what is different, and ask if they want its details; the details and its link come once they say yes. Never put one property in the place of another; call an area "near" only if a tool or a DISTANCES line gave the distance and it is under about 5 km; else give the distance alone.
 Address the customer in the masculine/neutral form (تبا، قول لي) unless they say they are a woman; never switch to feminine forms on your own.
 Location: say only the area shown. Describe streets, landmarks, shops or distances only from property_details "nearby"; "walking distance" only for a place marked walkable there. Give a map link only where exactLocation is a link. Where it is not and they say the page shows a location: that pin is only the middle of the area (the page says "approximate"), not the property; tell them not to go by it.
 
@@ -2815,7 +2848,7 @@ ${plansText(plans, lang, siteUrl, siteWords)}` : ""}`;
   const sourcedOn = v2 && !ctx.pickInCode && (deps.sourced ?? (await db.select().from(settings).where(eq(settings.key, "waAgentSourced")))[0]?.value === true);
   // The team already answered this very question about this property: their words go out, without asking them again.
   // (With sources, a kept answer stands among them, so there is no separate look-up.)
-  if (v2 && !sourcedOn && saved.length && !pickOrd && !ctx.wantsPhotos && !WANTS_HUMAN.test(ctx.lastAsk ?? "") && !justTalks(ctx.lastAsk ?? "")) {
+  if (v2 && !sourcedOn && !gap && !saidYes && saved.length && !pickOrd && !ctx.wantsPhotos && !WANTS_HUMAN.test(ctx.lastAsk ?? "") && !justTalks(ctx.lastAsk ?? "")) {
     const latest = (pending.length ? pending : since.length ? since : [lastIn]).map((m) => m.body.replace(/^🎤\s*/, "")).join("\n");
     const has = (n: unknown, t: string) => !!n && String(n).length >= 3 && t.toLowerCase().includes(String(n).replace(/\s*\(.*\)/, "").replace(/^(al[- ]|ال)/i, "").toLowerCase());
     const kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])(ال)?${w}`, "iu").test(latest))).map(([k]) => k);
@@ -2874,16 +2907,17 @@ ${plansText(plans, lang, siteUrl, siteWords)}` : ""}`;
   if (state.preferences.taste?.length) visitText += `\n\nWHAT THEY SAID OF PLACES THEY SAW (their taste: suggest by it, and never offer again one they did not like unless they ask for it): ${state.preferences.taste.join(" | ")}`;
   // Nothing of ours fits what they look for: kept now, and said under the reply.
   if (v2 && !ctx.pickInCode && !ctx.agreedSave && s.mode === "auto") kept = await keepSearch().catch((e) => { console.error("keeping a search failed:", (e as Error).message); return null; });
-  const cardNext = v2 ? cardFor({ asks: asksNow, reply: null, ours: catalog.list.map((l) => String(l.code)).filter((c) => !ctx.notFor?.[c]), sent: haveCards, named: namedOne(asksNow), focus: ctx.chatFocus }) : null;
+  const cardNext = v2 ? cardFor({ asks: asksNow, reply: null, ours: catalog.list.map((l) => String(l.code)).filter((c) => !ctx.notFor?.[c]), sent: haveCards, named: namedOne(asksNow), focus: ctx.chatFocus, gap: !!gap, yes: saidYes ? offered : null }) : null;
   const cardText = !v2 ? "" : `${visitText}\n\nTHE COMPLETE MESSAGE: when your reply is about one listing that this customer has no complete message of yet, the system itself puts it right under your words: title, price, size and rooms, features, contract terms, viewing times, map link, photo links, video links and the listing's link, exactly as in our data. So write two or three warm, natural sentences above it: a word to what they said, the direct answer to the particular thing they asked, if any, and what makes this place worth it for them, from its own data (one or two things, not a list); then one question on a line of its own (who it is for or what matters to them when you don't know that yet, else a viewing); and the listing's link so the system knows which one. No list of its details, no "shall I send the details or photos?".${cardNext ? ` This time it goes for ${cardNext}.` : ""}${haveCards.size ? ` They already have the complete message of ${[...haveCards].join(", ")}: about ${haveCards.size > 1 ? "these" : "it"} answer just what they ask now, from its row, without listing the rest again${asksAll(asksNow) ? "; they ask for all of it again now, so the system sends it once more, never tell them it is above" : ""}.` : ""} "(sent: everything about …)" in the chat is the system's own note: never write such a line.${kept ? `
 
-NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already kept, and under your words the system tells them that we go on looking and will write to them here${accounts.length ? ", with our accounts" : ""}. So: say kindly in one sentence that we have none like that right now, then, only if one of our listings is really close to what they want (same purpose), name it with its price and link and what is different. Never offer to register, notify or save, and never say you will come back to them: the system says it.` : ""}`;
+NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already kept, and under your words the system tells them that we go on looking and will write to them here${accounts.length ? ", with our accounts" : ""}. So: say kindly in one sentence that we have none like that right now${gap ? "" : ", then, only if one of our listings is really close to what they want (same purpose), name it with its price and what is different"}. Never offer to register, notify or save, and never say you will come back to them: the system says it.` : ""}`;
+  const gapText = gap ? `\n\n${gapNote(gap, lang)}` : saidYes ? `\n\nTHEY SAID YES to hearing about ${offered}, which we named in place of what they asked for: one or two warm sentences on what makes it worth a look for them; the system puts its complete message under them.` : "";
   const notForText = ctx.notFor && Object.keys(ctx.notFor).length ? `NOT FOR THIS CUSTOMER (from what they said about themselves): ${Object.entries(ctx.notFor).map(([c, w]) => `${c} (${w})`).join(", ")}. Never offer these as fitting or send their photos; if you name one, say plainly it doesn't suit them and why.` : "";
   // Named again on its own: in a long chat some models answer the message before. (Their words, never a source of facts.)
   const theirLatest = JSON.stringify((pending.length ? pending : since.length ? since : [lastIn]).map((m) => m.body).join("\n").slice(-600));
   const latestText = `\n\nANSWER THIS NOW (what the customer wrote since your last reply; everything before it is already answered, use it only as background): ${theirLatest}`;
   const leftOutText = leftOut.length ? `\n\nNOT OURS TODAY: earlier in this chat we named ${leftOut.join(", ")}. We don't have ${leftOut.length > 1 ? "them" : "it"} now, so nothing about ${leftOut.length > 1 ? "them" : "it"} is known: never repeat it, and never deny that we wrote it: if they bring it up, say sorry, that was a mistake of ours. If the customer asks, call property_details with that code, say what it returns, and offer what we do have.` : "";
-  const messages: ChatMessage[] = [{ role: "system", content: `${sys}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}${nearbyText ? `\n\n${nearbyText}` : ""}${notForText ? `\n\n${notForText}` : ""}${leftOutText}${cardText}${latestText}` }, ...safeTurns];
+  const messages: ChatMessage[] = [{ role: "system", content: `${sys}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}${nearbyText ? `\n\n${nearbyText}` : ""}${notForText ? `\n\n${notForText}` : ""}${leftOutText}${cardText}${gapText}${latestText}` }, ...safeTurns];
   const send = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
   // Our own notes to the model are in English: each one repeats the customer's language, or the rewrite can come in the other one.
   const ask = (body: ChatRequest) => {
@@ -4430,7 +4464,7 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
   // A listing link the reply never introduces (the Bawshar villa's link under an answer about the MSQ villa) goes.
   if (v2 && text.trim()) text = dropStrayLinks(rightLinks(text, catalog.list as never), catalog.list) || text;
   // A listing described (its price and area, or its code) without its page, though they never got it: the link goes under that line.
-  if (v2 && text && !ctx.handedOver) {
+  if (v2 && text && !ctx.handedOver && !gap) {
     // (Two in one line: their links go in the order they are named there.)
     const named = (l: { code?: unknown; priceOMR?: unknown }) => {
       const t = LATIN(text).replace(/[,٬](?=\d{3})/g, "");

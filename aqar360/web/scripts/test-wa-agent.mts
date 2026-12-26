@@ -869,7 +869,7 @@ try {
     () => ({ tools: [{ name: "search_properties", input: { purpose: "rent", property_type: "Apartment", area_ids: [qurum.id] } }] }),
     () => ({ text: "لا توجد شقق في القرم حاليًا، يمكنك البحث في الغبرة أو مدينة السلطان قابوس." }),
     (req) => (JSON.stringify(req.messages.at(-1)).includes("nearestElsewhere") ? { text: `لا يوجد حاليًا في القرم، لكن لدينا شقة ${tag}-A1 في الخوض على بعد 30 كم تقريبًا.` } : { text: "no nudge" })]) });
-  check("nothing in the area: reply that skips the nearest listings is asked again to offer them", rnq.status === "sent" && rnq.text?.includes(`${tag}-A1`) === true, JSON.stringify(rnq));
+  check("nothing in the area: reply that skips the nearest listings is asked again to offer them", rnq.status === "sent" && /^[^\n]*(ما عندنا|ما متوفر عندنا|لا يوجد)[^\n]*القرم/.test(rnq.text ?? "") && /شقة في/.test(rnq.text ?? "") && /تفاصيل[^\n]*؟\s*$/.test(rnq.text ?? "") && !/properties\//.test(rnq.text ?? ""), JSON.stringify(rnq));
   const sr = await runTool("save_request", { purpose: "Rent", property_type: "Apartment", notes: "rent or buy, Qurum", customer_agreed: true }, vctx) as { ok: boolean; request_number?: string; error?: string };
   check("save request: works without a budget or areas", sr.ok && !!sr.request_number, JSON.stringify(sr));
   {
@@ -1020,7 +1020,7 @@ try {
   const ro9 = await agentReply(o9.contactId, o9.messageId, { waitMs: 0, chat: fakeAi([
     () => ({ text: `ما عندنا شي في السيب تجربة الحين، بس عندنا هذي:\n\n1. شقة في الخوض تجربة، ${tag}-A1` })]) });
   check("'nothing in X, but we have…' is not a wrong-area claim", ro9.text?.includes(`${tag}-A1`) === true, JSON.stringify(ro9));
-  const o2 = await customerSays(phone4, "علومك؟", "Omani Customer");
+  const o2 = await customerSays(phone4, "علومك وعلوم الأهل؟", "Omani Customer");
   const ro2 = await agentReply(o2.contactId, o2.messageId, { waitMs: 0, chat: fakeAi([
     () => ({ text: "الحمدلله بخير! كيف يمكنني مساعدتك اليوم؟ هل لديك استفسار؟" }),
     () => ({ text: "بخير الحمدلله، شحالك انت؟ ايش تبا اليوم؟" })]) });
@@ -1061,7 +1061,7 @@ try {
   const srOut = await agentReply(rentSale.contactId, rentSale.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "ما عندنا فلل للإيجار في القرم تجربة الحين." })]) });
   made.contacts.push(rentSale.contactId);
   const srText = (await db.select().from(waMessages).where(and(eq(waMessages.contactId, rentSale.contactId), eq(waMessages.direction, "out")))).map((m) => m.body).join("\n");
-  check("rent asked for a sale-only villa: says it is for sale with the price", /للبيع مو للإيجار/.test(srText) && /180,000/.test(srText) && srText.includes(`${tag}-V1`), srText || JSON.stringify(srOut));
+  check("rent asked for a sale-only villa: says it is for sale with the price", /(ما عندنا|ما متوفر)[^\n]*للإيجار/.test(srText) && /للبيع/.test(srText) && /180,000/.test(srText), srText || JSON.stringify(srOut));
   // Commission questions: never a figure from the model; the team is asked.
   const commAsk = await customerSays(phone5, "كم عمولتكم على الايجار؟");
   const cmOut = await agentReply(commAsk.contactId, commAsk.messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "العمولة عندنا نص شهر من الإيجار." })]) });
@@ -1321,7 +1321,7 @@ try {
     const sis = await customerSays("+96890000178", "ابا غرفة لأختي، هي موظفة");
     made.contacts.push(sis.contactId);
     const sisOut = await agentReply(sis.contactId, sis.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `عندنا شقة للإيجار في الخوض بـ 380 ريال. http://localhost:3000/ar/properties/${tag}-A1` })]) });
-    check("'a room for my sister, she's an employee' is not a request for a staff member", sisOut.status !== "handover" && /properties\//.test(sisOut.text ?? ""), `${sisOut.status} ${sisOut.text}`);
+    check("'a room for my sister, she's an employee' is not a request for a staff member", sisOut.status !== "handover" && /ما (عندنا|متوفر)[^\n]*غرفة/.test(sisOut.text ?? "") && /شقة/.test(sisOut.text ?? ""), `${sisOut.status} ${sisOut.text}`);
     const fl = await customerSays("+96890000179", "عندكم شقق للايجار؟");
     made.contacts.push(fl.contactId);
     const flOut = await agentReply(fl.contactId, fl.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `هلا والله، ايش تبا؟ عندنا شقة للإيجار في الخوض بـ 380 ريال. http://localhost:3000/ar/properties/${tag}-A1` })]) });
@@ -1385,13 +1385,13 @@ try {
     const b5 = await customerSays("+96890000184", "ابا شقة 5 غرف ايجار الخوض تجربة");
     made.contacts.push(b5.contactId);
     const b5Out = await agentReply(b5.contactId, b5.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `شقة للإيجار في الخوض تجربة\nالسعر: 450 ر.ع شهريًا\n3 غرف نوم\nhttp://localhost:3000/ar/properties/${tag}-A2\n\nتبا تشوف صورها؟` })]) });
-    check("'5 rooms' answered with a 3-bedroom one that states its rooms: the difference is said first", /ما عندنا شي بـ 5 غرف نوم/.test(b5Out.text ?? ""), b5Out.text);
+    check("'5 rooms' answered with a 3-bedroom one that states its rooms: the difference is said first", /^[^\n]*ما (عندنا|متوفر عندنا)[^\n]*بـ 5 غرف/.test(b5Out.text ?? ""), b5Out.text);
   }
   {
     const b6 = await customerSays("+96890000185", "ابا شقة 5 غرف ايجار الخوض تجربة");
     made.contacts.push(b6.contactId);
     const b6Out = await agentReply(b6.contactId, b6.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent", min_bedrooms: 5 } }] }), () => ({ text: `ما عندنا شقق بـ 5 غرف في الخوض تجربة الحين.\n\nلكن عندنا شقة في الخوض تجربة:\n- 3 غرف نوم\nhttp://localhost:3000/ar/properties/${tag}-A2` })]) });
-    check("'no 5-room flats in Khoudh' + a 3-room one there: the true opening stays, nothing opens with 'لكن'", /^ما عندنا شقق بـ 5 غرف/.test(b6Out.text ?? "") && !/^\s*لكن/.test(b6Out.text ?? ""), b6Out.text);
+    check("'no 5-room flats in Khoudh' + a 3-room one there: the true opening stays, nothing opens with 'لكن'", /^[^\n]*ما (عندنا|متوفر عندنا)[^\n]*بـ 5 غرف/.test(b6Out.text ?? "") && !/^\s*لكن/.test(b6Out.text ?? ""), b6Out.text);
   }
   for (const [ph, said] of [["+96890000186", "ابا اسوق عقاري عندكم، كيف خدمة التصوير؟"], ["+96890000187", "تقدرون تصورون بدرون باجر؟"]] as const) {
     const sh = await customerSays(ph, said);
@@ -1469,7 +1469,7 @@ try {
     const br = await customerSays("+96890000107", "ابا شقة 4 غرف نوم للايجار");
     made.contacts.push(br.contactId);
     const brOut = await agentReply(br.contactId, br.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { purpose: "rent" } }] }), () => ({ text: `السعر 380 ر.ع بالشهر. http://localhost:3000/ar/properties/${tag}-A1` })]) });
-    check("'3-bedroom flat' answered with a 2-bedroom one: the difference is said", /ما عندنا شي بـ 4 غرف نوم/.test(brOut.text ?? ""), brOut.text);
+    check("'3-bedroom flat' answered with a 2-bedroom one: the difference is said", /ما (عندنا|متوفر عندنا)[^\n]*بـ 4 غرف نوم/.test(brOut.text ?? ""), brOut.text);
     const us = await customerSays("+96890000108", `${tag}-A1 can i open restaurant there? how much`);
     made.contacts.push(us.contactId);
     const usOut = await agentReply(us.contactId, us.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "ask_team", input: { question: "restaurant?" } }] }), () => ({ text: "Thank you for your patience! I'm checking with the team." })]) });
@@ -1712,7 +1712,7 @@ try {
     made.contacts.push(fu.contactId);
     await db.update(properties).set({ furnished: "Unfurnished" }).where(eq(properties.code, `${tag}-A1`));
     const fuOut = await agentReply(fu.contactId, fu.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `عندنا شقة في الخوض 380 ر.ع بالشهر. http://localhost:3000/ar/properties/${tag}-A1` })]) });
-    check("furnished asked, only an unfurnished one shown: said plainly", /ما عندنا شي مفروش/.test(fuOut.text ?? ""), fuOut.text);
+    check("furnished asked, only an unfurnished one shown: said plainly", /ما (عندنا|متوفر عندنا)[^\n]*مفروش/.test(fuOut.text ?? ""), fuOut.text);
     await db.update(properties).set({ furnished: null }).where(eq(properties.code, `${tag}-A1`));
     const of2 = await customerSays("+96890000120", "what time do you open? can I visit your office?");
     made.contacts.push(of2.contactId);
@@ -1886,7 +1886,7 @@ try {
     check("'is the Qurum villa rented?' is answered about that villa, in English", /180,000/.test(rentedQ.t) && !/[\u0600-\u06FF]/.test(rentedQ.t) && !/-A\d/.test(rentedQ.t), JSON.stringify({ t: rentedQ.t, g: rentedQ.guard }));
     check("our own notes to the model name the reply's language", heard.slice(1).every((h) => !h.includes("(system)") || /in English/.test(h)), JSON.stringify(heard));
     const wantsRent = await chat([], "I want to rent a villa in Qurum Test", [() => ({ text: saleVilla }), () => ({ text: "We have no villa for rent in Qurum Test right now." })]);
-    check("someone who wants to rent is told the villa is for sale, not rent", /not rent|no villa/i.test(wantsRent.t), JSON.stringify({ t: wantsRent.t, g: wantsRent.guard }));
+    check("someone who wants to rent is told the villa is for sale, not rent", /not (for )?rent|no villa|don't have a villa for rent/i.test(wantsRent.t) && /180,000/.test(wantsRent.t), JSON.stringify({ t: wantsRent.t, g: wantsRent.guard }));
     // A question about paying, answered with viewing times and a viewing request nobody made.
     const payIn = [`Villa for rent, OMR 380 per month.\n${url("A1", "en")}\nWould you like to see it? Tell me which time suits you and I'll book it.`];
     const cheques = "First month in advance, then rent cheques. If you transfer the rent first, the owner's team returns the cheque once receipt is confirmed.";
