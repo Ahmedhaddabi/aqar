@@ -8,14 +8,14 @@ import { contact as envContact, type Locale } from "./config";
 import { governorateOf } from "./governorates";
 import { hasTerms, termLines } from "./listing-message";
 import { mediaEmbeds, type MediaEmbed } from "./media";
-import { htmlToText } from "./text";
+import { htmlToText, latinDigits } from "./text";
 import type {
   Area, ContentPage, Job, MapArea, MapData, MapListing, PageCard, Point, ProjectCard, ProjectPage, ProjectUnit, Service,
 } from "./content";
 
 const OPEN = ["active", "limited"] as const;
 const pick = (lang: Locale, ar: string | null | undefined, en: string | null | undefined) =>
-  (lang === "ar" ? ar || en : en || ar) || "";
+  latinDigits((lang === "ar" ? ar || en : en || ar) || "");
 const point = (lat: number | null, lng: number | null): Point | null => (lat || lng ? [lng ?? 0, lat ?? 0] : null);
 const excerpt = (html: string, limit = 400) => {
   const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
@@ -26,7 +26,7 @@ const facts = (text: string) => text.split("\n").map((line) => line.split(/:(.*)
 
 async function areaRows() {
   return db.select({ area: areas, wilayat: wilayats }).from(areas).leftJoin(wilayats, eq(areas.wilayatId, wilayats.id))
-    .where(eq(areas.active, true)).orderBy(asc(areas.nameEn));
+    .where(eq(areas.active, true)).orderBy(asc(eq(areas.slug, "other")), asc(areas.nameEn));
 }
 
 async function guideSlugs() {
@@ -209,7 +209,7 @@ export type PropertyCard = {
   bedrooms: number | null; bathrooms: number | null; size_sqm: number | null; furnished: string | null; image: string | null;
   /** Up to 6 photos for the card's swipe strip (cover first); empty until photos are added. */
   images: string[];
-  area: string | null; wilayat: string | null; wilayat_en: string | null; governorate: string | null; updated: string;
+  /** its area in the agreed list, for the search */ area_id: string | null; area: string | null; wilayat: string | null; wilayat_en: string | null; governorate: string | null; updated: string;
   /** Exact only with the owner's permission (exact = true); otherwise the area's centre. */
   point: Point | null; exact: boolean;
 };
@@ -229,7 +229,7 @@ function propertyCard(lang: Locale, { p, area, wilayat }: Awaited<ReturnType<typ
   return {
     code: p.code, kind: p.kind, name: pick(lang, p.titleAr, p.titleEn) || null, purpose: p.purpose, sale_price: p.salePrice, rent_price: p.rentPrice, bedrooms: p.bedrooms,
     bathrooms: p.bathrooms, size_sqm: p.sizeSqm, furnished: p.furnished, image: p.coverImage, images: p.coverImage ? [p.coverImage] : [],
-    area: area ? pick(lang, area.nameAr, area.nameEn) : null, wilayat: wilayat ? pick(lang, wilayat.nameAr, wilayat.nameEn) : null,
+    area_id: area ? String(area.id) : null, area: area ? pick(lang, area.nameAr, area.nameEn) : null, wilayat: wilayat ? pick(lang, wilayat.nameAr, wilayat.nameEn) : null,
     wilayat_en: wilayat?.nameEn ?? null, governorate: governorateOf(wilayat?.governorateEn)?.slug ?? null, updated: p.updatedAt.toISOString(),
     point: exact ? point(p.lat, p.lng) : area ? point(area.lat, area.lng) : null, exact,
   };

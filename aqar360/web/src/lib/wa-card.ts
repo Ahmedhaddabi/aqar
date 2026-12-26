@@ -2,6 +2,7 @@
 // is answered with everything at once, in one tidy message: the facts are written by listing-message.ts from the listing's own
 // fields, the AI only writes the warm line above them. Decided here: when it goes, for which listing, and what stands around it.
 import { fullIn } from "./listing-message";
+import { withoutKnown } from "./once";
 
 type Lang = "ar" | "en";
 const w = (body: string) => new RegExp(`(?<![\\p{L}])(?:${body})(?![\\p{L}])`, "iu");
@@ -91,7 +92,7 @@ const ONLY_FOR = /^(?:ال|the\b)[^\n.،,]{3,70}(?:للعوائل|للطالبا
 const saysWho = (card: string, x: string) => (/عوائل|famil/iu.test(x) ? /(?:للعوائل|للعائلات|families)\s*(?:فقط|بس|only)/iu : /(?:للطالبات|للموظفات|للنساء|women|female)[^\n)]{0,40}(?:فقط|بس|only)/iu).test(card);
 /** "متوفرة؟", "is it available?" (not on a certain day or hour): only what is available has a message here, so the answer is yes. */
 const STILL_THERE = /(?<![\p{L}])(?:متوفر|متاح|موجود)[ةه]?(?![\p{L}])|\b(?:still )?available\b/iu, AT_A_TIME = /\d|day\b|tomorrow|tonight|week|month|(?<![\p{L}])(?:اليوم|باكر|بكر[ةه]|ساع[ةه]|الساع[ةه]|موعد|معاين[ةه]|شهر|[اأ]سبوع|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|الجمع[ةه]|السبت)(?![\p{L}])/iu;
-/** "How much is it?" gets its price in words, also when the message below has it. */
+/** "How much is it?": the line above the message says that its price is right below. */
 const HOW_MUCH = /(?<![\p{L}])(?:كم|بكم|سعر\S*|[إا]يجار\S*)(?![\p{L}])|\b(?:how much|price|rent is|cost)\b/iu;
 const MEASURE = /ر\.?\s?ع|ريال|م²|متر|شيك|OMR|sqm|m²|rial|cheque/iu;
 /** The reply with the complete message in it: our warm line and direct answer above, one question below. */
@@ -106,6 +107,8 @@ export function withCard(reply: string, card: string, asks: string, lang: Lang):
     return bare.split(/(?<!\bno\.)(?<=[.!؟?🌷🌹🙏😊👋🌟👇])\s+(?=\S)/iu).map((x) => x.replace(LINK_BELOW, "").trim()).filter((x) => /\p{L}/u.test(x));
   });
   const asked = sentences.filter((x) => /[؟?]\s*[\p{Extended_Pictographic}\s]*$/u.test(x)), said = sentences.filter((x) => !asked.includes(x) && !ABOVE.test(x) && !OFFERS.test(x) && !(ONLY_FOR.test(x) && saysWho(card, x) && !WHO.test(asks))), told = [...said].sort((a, b) => Number(/👇$/u.test(a)) - Number(/👇$/u.test(b)));
+  // (What the message gives a line below is not said above it too: the price, the furnishing, the rooms, a feature word for word.)
+  told.splice(0, told.length, ...told.map((x) => (DIFFERS.test(x) ? x : withoutKnown(x, card, asks, true))).filter(Boolean));
   const inTheCard = new Set(card.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []), inCard = (x: string) => { const n = x.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []; return n.length > 0 && x.length < 75 && (n.length > 1 || MEASURE.test(x)) && !DIFFERS.test(x) && n.every((d) => inTheCard.has(d)); };
   // (Asked in general, a short sentence that only gives the price or the size says the message twice; one that says why it is worth it stays.)
   let lead: string[] = [];
@@ -121,7 +124,7 @@ export function withCard(reply: string, card: string, asks: string, lang: Lang):
   lead = lead.filter(Boolean);
   if (hello && !(lead[0] && HELLO.test(lead[0]))) lead.unshift(hello.replace(/[\s،,!.]+$/, "") + (ar ? "،" : "!"));
   if (STILL_THERE.test(asks) && !AT_A_TIME.test(asks) && !lead.some((x) => STILL_THERE.test(x) || DIFFERS.test(x))) lead.splice(lead.findIndex((x) => HELLO.test(x)) + 1, 0, ar ? "إي نعم، متوفر عندنا حالياً." : "Yes, it's available.");
-  const top = lead.join(" ").trim(), here = pick(ar ? ["تفضل، هذي كل التفاصيل 👇", "وهنا كل اللي تحتاج تعرفه 👇", "وجمعت لك كل شي في رسالة وحدة 👇"] : ["Here is everything about it 👇", "I've put it all in one message for you 👇", "All the details are right here 👇"]);
+  const top = lead.join(" ").trim(), here = pick(HOW_MUCH.test(asks) ? (ar ? ["السعر وكل التفاصيل هني 👇", "هذا السعر ومعه كل التفاصيل 👇"] : ["Here is the price with all the details 👇", "The price and everything else are right here 👇"]) : ar ? ["تفضل، هذي كل التفاصيل 👇", "وهنا كل اللي تحتاج تعرفه 👇", "وجمعت لك كل شي في رسالة وحدة 👇"] : ["Here is everything about it 👇", "I've put it all in one message for you 👇", "All the details are right here 👇"]);
   return [!top ? (ar ? `حيّاك الله، ${here}` : `With pleasure! ${here}`) : POINTS_DOWN.test(top) || /👇/u.test(top) ? top : `${top}${/^\S+(?: \S+){0,2}[،!]$/u.test(top) ? " " : "\n"}${here}`, card, closing].join("\n\n");
 }
 

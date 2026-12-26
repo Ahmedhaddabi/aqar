@@ -82,7 +82,7 @@ export default async function PlanOrderPage({ params, searchParams }: { params: 
           <li key={k.id}><span>{k.doneAt ? "✓ " : ""}<strong>{lang === "ar" ? k.titleAr : k.titleEn}</strong>{k.doneAt && k.ref && <span dir="ltr"> · {k.ref}</span>}{k.doneAt && k.note && <span dir="auto"> · {k.note}</span>}{k.doneAt && <span className="a-muted"> · {k.doneBy} · <span dir="ltr">{when(k.doneAt)}</span></span>}</span>
             <form action={taskAction} className="a-inline">{id_}<input type="hidden" name="task" value={k.id} />
               {!k.doneAt && k.kind !== "produce" && <input name="ref" defaultValue={k.ref ?? ""} placeholder={t.ref} aria-label={t.ref} dir="ltr" style={{ width: 150 }} />}
-              {!k.doneAt && k.kind === "stop" && <><input name="note" defaultValue={k.note ?? ""} placeholder={t.taskNote} aria-label={t.taskNote} dir="auto" /><label className="a-inline">{t.checkOn} <input type="date" name="check_on" defaultValue={k.checkOn ?? ""} /></label><button className="a-btn small" name="done" value="0">{t.save}</button></>}
+              {!k.doneAt && k.kind === "stop" && <><input name="note" defaultValue={k.note ?? ""} placeholder={t.taskNote} aria-label={t.taskNote} dir="auto" /><label className="a-inline">{t.checkOn} <input type="date" lang="en" name="check_on" defaultValue={k.checkOn ?? ""} /></label><button className="a-btn small" name="done" value="0">{t.save}</button></>}
               <button className="a-btn small" name="done" value={k.doneAt ? "0" : "1"}>{k.doneAt ? t.untick : t.tick}</button></form></li>))}</ul></section>
       )}
 
@@ -107,7 +107,7 @@ export default async function PlanOrderPage({ params, searchParams }: { params: 
 
       {o.liveAt && (
         <form action={reportAction} className="a-panel a-form">{id_}<h2>{t.report}</h2><p className="a-muted">{t.reportHelp}</p>
-          <div className="a-grid-fields"><Field label={t.from}><input type="date" name="from" defaultValue={from.toISOString().slice(0, 10)} required /></Field><Field label={t.to}><input type="date" name="to" defaultValue={to.toISOString().slice(0, 10)} required /></Field></div>
+          <div className="a-grid-fields"><Field label={t.from}><input type="date" lang="en" name="from" defaultValue={from.toISOString().slice(0, 10)} required /></Field><Field label={t.to}><input type="date" lang="en" name="to" defaultValue={to.toISOString().slice(0, 10)} required /></Field></div>
           {counts && <p className="a-muted">{t.counted} {counts.enquiries} {t.enquiries} · {counts.qualified} {t.qualified} · {counts.viewings} {t.viewings}</p>}
           <div style={{ overflowX: "auto" }}><table className="a-table"><thead><tr><th>{t.channel}</th><th>{t.reach}</th><th>{t.views}</th><th>{t.clicks}</th><th>{t.messages}</th></tr></thead><tbody>
             {mine.map((c) => <tr key={c.key}><td>{lang === "ar" ? c.nameAr : c.nameEn}</td>{["reach", "views", "clicks", "messages"].map((m) => <td key={m}><input name={`${c.key}_${m}`} inputMode="numeric" dir="ltr" style={{ width: 90 }} aria-label={`${c.nameEn} ${m}`} /></td>)}</tr>)}</tbody></table></div>
@@ -128,7 +128,7 @@ export default async function PlanOrderPage({ params, searchParams }: { params: 
           {money.spent.length > 0 && <ul className="a-list">{money.spent.map((x) => <li key={x.id}><span dir="ltr">{x.spentOn} · {x.amount.toFixed(3)} OMR</span> · <span dir="auto">{x.description}</span></li>)}</ul>}
           <p className="a-muted">{t.costHelp}</p>
           <div className="a-grid-fields"><Field label={t.costFor}><input name="description" dir="auto" required /></Field><Field label={t.amount}><input name="amount" inputMode="decimal" dir="ltr" required /></Field>
-            <Field label={t.spentOn}><input type="date" name="spent_on" defaultValue={new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 10)} required /></Field>
+            <Field label={t.spentOn}><input type="date" lang="en" name="spent_on" defaultValue={new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 10)} required /></Field>
             <Field label={t.plan}><select name="category">{(["marketing", "photography", "other"] as const).map((x) => <option key={x} value={x}>{t.cat[x]}</option>)}</select></Field>
             <Field label={t.from}><select name="paid_from">{(["bank", "card", "petty_cash"] as const).map((x) => <option key={x} value={x}>{t.from2[x]}</option>)}</select></Field></div>
           <div><button className="a-btn">{t.addCost}</button></div></form>

@@ -1,13 +1,17 @@
 // Staff type plain text; the website receives safe HTML paragraphs (nothing typed can inject markup).
 const escape = (value: string) => value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
+const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
+/** Every number is shown as 0-9, in Arabic too (the client's wish of 26 December): "٥٠٠" and the Persian "۵۰۰" become "500". */
+export const latinDigits = (t: string) => t.replace(/[٠-٩]/g, (d) => String(AR_DIGITS.indexOf(d))).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0)).replace(/(?<=\d)٫(?=\d)/g, ".").replace(/(?<=\d)٬(?=\d{3})/g, ",");
+
 export function textToHtml(text: string) {
-  return text.trim().split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
+  return latinDigits(text).trim().split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
     .map((p) => `<p>${escape(p).replace(/\n/g, "<br>")}</p>`).join("");
 }
 
 export function htmlToText(html: string) {
-  return html.replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>\s*<p>/gi, "\n\n").replace(/<[^>]+>/g, "")
+  return latinDigits(html).replace(/<br\s*\/?>/gi, "\n").replace(/<\/p>\s*<p>/gi, "\n\n").replace(/<[^>]+>/g, "")
     .replace(/&quot;/g, "\"").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").trim();
 }
 
@@ -17,8 +21,7 @@ export const slugify = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/
 export function coordsFromLink(url: string): [number, number] | null {
   // (The place's own pin first; "@…" is only where the view is centred.)
   const patterns = [/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/, /\/(?:search|place)\/(-?\d+\.\d+)(?:,|%2C)[+\s]*(-?\d+\.\d+)/,
-    /@(-?\d+\.\d+),(-?\d+\.\d+)/,
-    /[?&](?:q|query|ll|destination)=(-?\d+\.\d+)(?:,|%2C)[+\s]*(-?\d+\.\d+)/];
+    /[?&](?:q|query|ll|destination|daddr)=(-?\d+\.\d+)(?:,|%2C)[+\s]*(-?\d+\.\d+)/, /@(-?\d+\.\d+),(-?\d+\.\d+)/];
   for (const pattern of patterns) {
     const m = pattern.exec(url);
     if (m) {
@@ -30,7 +33,6 @@ export function coordsFromLink(url: string): [number, number] | null {
   return null;
 }
 
-const AR_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 const DAYS_AR = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
 const DAYS_EN = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];

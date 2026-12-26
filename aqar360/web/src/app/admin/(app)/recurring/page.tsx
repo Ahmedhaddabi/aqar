@@ -70,12 +70,12 @@ export default async function RecurringPage() {
           <label className="a-field"><span>{t.name}</span><input name="title" required minLength={2} dir="auto" /></label>
           <label className="a-field"><span>{T.money.category}</span>
             <select name="category">{EXPENSE_CATEGORIES.map((c) => <option key={c} value={c}>{T.money.categories[c]}</option>)}</select></label>
-          <label className="a-field"><span>{T.money.amount}</span><input type="number" name="amount" min={0.001} step="0.001" required /></label>
+          <label className="a-field"><span>{T.money.amount}</span><input type="number" lang="en" name="amount" min={0.001} step="0.001" required /></label>
           <label className="a-field"><span>{T.money.paidFrom}</span>
             <select name="paidFrom">{Object.entries(T.money.paidFromValues).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
           <label className="a-field"><span>{t.every}</span>
             <select name="everyMonths" defaultValue="1">{Object.entries(t.everyValues).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-          <label className="a-field"><span>{t.nextDue}</span><input type="date" name="nextDue" defaultValue={today} required /></label>
+          <label className="a-field"><span>{t.nextDue}</span><input type="date" lang="en" name="nextDue" defaultValue={today} required /></label>
           <div><button className="a-btn primary">+ {t.add}</button></div>
         </form>
       </section>

@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import { siteUrl } from "./config";
 import { integrationConfig } from "./integrations";
+import { listNames } from "./plan-locations";
 
 export type FoundListing = { url: string; title: string; kind: string | null; purpose: "sale" | "rent" | null; areaText: string; price: number | null;
   bedrooms: number | null; sizeSqm: number | null };
@@ -39,8 +40,8 @@ export const guessPurpose = (text: string): "sale" | "rent" | null =>
 
 /** The area named in an ad, longest name first, so "Al Khoud 6" style text still lands on one of our areas. */
 export function guessArea<T extends { id: number; nameEn: string; nameAr: string }>(text: string, areas: T[]) {
-  const low = text.toLowerCase();
-  return [...areas].sort((a, b) => b.nameEn.length - a.nameEn.length).find((a) => low.includes(a.nameEn.toLowerCase()) || text.includes(a.nameAr)) ?? null;
+  const low = listNames(text).toLowerCase();
+  return [...areas].sort((a, b) => b.nameEn.length - a.nameEn.length).find((a) => low.includes(listNames(a.nameEn).toLowerCase()) || text.includes(a.nameAr)) ?? null;
 }
 
 // ---- robots.txt ----------------------------------------------------------------------------------------------------

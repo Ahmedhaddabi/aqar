@@ -11,8 +11,8 @@ export type ListingText = {
 };
 
 const BULLET = /^\s*[•\-*·▪●]\s*/;
-const CONTRACT = /^(contract|payment|terms|العقد|الدفع|طريقة الدفع|شروط)\b|cheque|شيك/i;
-const VIEWING = /^(viewings?|المعاينة)\b|viewings? by|بموعد مسبق/i;
+const CONTRACT = /^(?:contract|payment|terms|العقد|الدفع|طريقة الدفع|شروط)(?![\p{L}])|cheque|شيك/iu;
+const VIEWING = /^(?:viewings?|المعاينة)(?![\p{L}])|viewings? by|بموعد مسبق/iu;
 const LOCATION = /^(location|الموقع)\s*[:：]/i;
 
 export function splitListingText(text: string): ListingText {
@@ -22,8 +22,19 @@ export function splitListingText(text: string): ListingText {
     const lines = para.split("\n").map((l) => l.trim()).filter(Boolean);
     const bullets = lines.filter((l) => BULLET.test(l));
     if (bullets.length) {
-      const head = lines[0] && !BULLET.test(lines[0]) ? lines[0].replace(/[:：]\s*$/, "") : null;
-      out.offers.push({ heading: head, items: bullets.map((l) => l.replace(BULLET, "")) });
+      // Sentences and lists in one paragraph: the line right above a list is its heading, unless it is a sentence; every other line stays text.
+      let items: string[] | null = null, said: string[] = [];
+      const tell = () => { if (said.length) (n === 0 && !out.offers.length ? out.intro : out.more).push(said.join("\n")); said = []; };
+      for (const l of lines) {
+        if (!BULLET.test(l)) { items = null; said.push(l); continue; }
+        if (!items) {
+          const last = said.at(-1), head = last && (/[:：]$/.test(last) || (last.length <= 60 && !/[.!؟?]$/.test(last))) ? said.pop()!.replace(/[:：]\s*$/, "") : null;
+          tell();
+          out.offers.push({ heading: head, items: (items = []) });
+        }
+        items.push(l.replace(BULLET, ""));
+      }
+      tell();
       return;
     }
     // A heading paragraph ("The villa:") followed by a list joins that list.

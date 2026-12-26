@@ -47,7 +47,7 @@ export default async function KbEditPage({ params }: { params: Promise<{ id: str
         <label className="a-field"><span>{t.category}</span>
           <select name="category" defaultValue={a?.category ?? "procedure"}>{Object.entries(t.categories).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <label className="a-field"><span>{t.body}</span><textarea name="body" rows={14} defaultValue={a?.body} dir="auto" /></label>
-        <label className="a-field"><span>{t.effective}</span><input type="date" name="effectiveFrom" defaultValue={a?.effectiveFrom ?? ""} /></label>
+        <label className="a-field"><span>{t.effective}</span><input type="date" lang="en" name="effectiveFrom" defaultValue={a?.effectiveFrom ?? ""} /></label>
         <fieldset className="a-field a-apps-pick"><span>{t.roles}</span>
           {ROLES.map((r) => <label key={r} className="a-check"><input type="checkbox" name="roles" value={r} defaultChecked={!a || a.roles.includes(r)} /> {T.roles[r]}</label>)}
         </fieldset>

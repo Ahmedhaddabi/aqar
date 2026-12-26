@@ -7,6 +7,7 @@ import { Analytics } from "@/components/Analytics";
 import { ChatWidget } from "@/components/ChatWidget";
 import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
+import { LatinDigits } from "@/components/LatinDigits";
 import { WaLogo } from "@/components/site/art";
 import { WaDesktop } from "@/components/site/WaDesktop";
 import { chatAvailable } from "@/lib/chat";
@@ -57,6 +58,7 @@ export default async function LangLayout({ children, params }: { children: React
         </a>
         <WaDesktop />
         {chat && <ChatWidget lang={lang} t={dict.chat} />}
+        <LatinDigits />
         <Analytics gtmId={gtmId} dict={dict.consent} />
       </body>
     </html>

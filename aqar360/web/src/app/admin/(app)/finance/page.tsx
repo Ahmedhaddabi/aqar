@@ -26,8 +26,8 @@ export default async function FinancePage({ searchParams }: { searchParams: Prom
     <>
       <header className="a-head"><h1>{t.finance}</h1><p className="a-muted">{t.financeIntro}</p></header>
       <form className="a-inline a-toolbar" action="/admin/finance">
-        <label className="a-inline">{t.from_} <input type="date" name="from" defaultValue={from} /></label>
-        <label className="a-inline">{t.to} <input type="date" name="to" defaultValue={to} /></label>
+        <label className="a-inline">{t.from_} <input type="date" lang="en" name="from" defaultValue={from} /></label>
+        <label className="a-inline">{t.to} <input type="date" lang="en" name="to" defaultValue={to} /></label>
         <button className="a-btn">{t.show}</button>
         <a className="a-btn small" href={`/admin/finance?from=${today.slice(0, 4)}-01-01&to=${today}`}>{t.year}</a>
       </form>

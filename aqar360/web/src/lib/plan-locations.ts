@@ -11,3 +11,16 @@ export const PLAN_LOCATIONS = [
   ["yiti", "يتي", "Yiti"], ["other", "أخرى", "Other"],
 ] as const;
 export const locationName = (slug: string, lang: "ar" | "en") => PLAN_LOCATIONS.find((l) => l[0] === slug)?.[lang === "ar" ? 1 : 2] ?? slug;
+
+/** Other spellings people, ads and maps use for them, under the name in the list. */
+const ALSO: Record<string, string[]> = {
+  "Al Jifnain": ["al jufnain", "jufnain", "al jafnayn", "jafnain"], "Bar Al Jissah": ["barr al jissah", "barr jissah", "bandar jissah"],
+  "Bausher": ["bawshar", "bawsher", "bowsher", "boshar", "bousher"], "Madinat Sultan Qaboos": ["madinat al sultan qaboos", "madinat as sultan qaboos", "madinat qaboos", "sultan qaboos city", "msq"],
+  "Al Wadi Al Kabir": ["wadi al kabir", "wadi kabir", "wadi al kabeer", "wadi kabeer"], "Al Amerat": ["al amarat", "amarat"], "Ar Rusayl": ["al rusayl", "rusayl", "rusail"], "As Sifah": ["al sifah"],
+  "Muttrah": ["mutrah", "matrah"], "Al Azaiba": ["azaibah", "udhaybah"], "Al Mouj": ["the wave"], "As Seeb": ["al seeb"], "Al Khoudh": ["al khod", "al khoud"], "Al Maabilah": ["mabelah", "mabela", "maabela"],
+};
+const OTHER_NAMES = Object.entries(ALSO).flatMap(([name, others]) => others.map((o) => [new RegExp(`(?<![\\p{L}])${o.replace(/ /g, "[ -]+")}(?![\\p{L}])`, "giu"), name] as const));
+/** The same text with our areas by the one name each has in the list ("Bawshar" becomes "Bausher"). */
+export const listNames = (text: string) => OTHER_NAMES.reduce((t, [re, name]) => t.replace(re, name), text);
+/** The name of an area as it reads in a sentence: "Other" is a choice in a list, no place. */
+export const placeName = (n: string | null | undefined) => (!n || n === "أخرى" || n === "Other" ? "" : n);

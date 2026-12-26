@@ -40,8 +40,8 @@ export default async function PayrollRunPage({ params, searchParams }: {
                   <td colSpan={2}>
                     <form action={updatePayslip} className="a-inline">
                       <input type="hidden" name="id" value={slip.id} />
-                      <input type="number" name="allowances" min={0} step="0.001" defaultValue={slip.allowances} aria-label={t.allowances} />
-                      <input type="number" name="deductions" min={0} step="0.001" defaultValue={slip.deductions} aria-label={t.deductions} />
+                      <input type="number" lang="en" name="allowances" min={0} step="0.001" defaultValue={slip.allowances} aria-label={t.allowances} />
+                      <input type="number" lang="en" name="deductions" min={0} step="0.001" defaultValue={slip.deductions} aria-label={t.deductions} />
                       <input name="notes" defaultValue={slip.notes} placeholder={t.notes} aria-label={t.notes} dir="auto" />
                       <button className="a-btn small">{t.save}</button>
                     </form>
@@ -59,7 +59,7 @@ export default async function PayrollRunPage({ params, searchParams }: {
         <section className="a-panel">
           <form action={markRunPaid} className="a-inline">
             <input type="hidden" name="id" value={run.id} />
-            <input type="date" name="paidOn" defaultValue={omanToday()} required aria-label={t.markPaid} />
+            <input type="date" lang="en" name="paidOn" defaultValue={omanToday()} required aria-label={t.markPaid} />
             <button className="a-btn primary">✓ {t.markPaid}</button>
           </form>
         </section>

@@ -62,7 +62,7 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
     const d = new Date(Date.UTC(y, m - 1 + n, 1));
     return d.toISOString().slice(0, 7);
   };
-  const label = new Intl.DateTimeFormat(lang === "ar" ? "ar-OM" : "en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`));
+  const label = new Intl.DateTimeFormat(lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`));
   const omr = " OMR";
   const today = new Date(Date.now() + 4 * 3_600_000).toISOString().slice(0, 10);
   return (
@@ -93,8 +93,8 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
                       <details className="a-payout"><summary>{t.recordPayout}</summary>
                         <form action={recordPayout} className="a-inline">
                           <input type="hidden" name="userId" value={r.id} /><input type="hidden" name="month" value={month} />
-                          <input name="amount" type="number" step="0.001" min="0.001" defaultValue={r.due} aria-label={t.amount} />
-                          <input name="paidOn" type="date" defaultValue={today} aria-label={t.paidOn} />
+                          <input name="amount" type="number" lang="en" step="0.001" min="0.001" defaultValue={r.due} aria-label={t.amount} />
+                          <input name="paidOn" type="date" lang="en" defaultValue={today} aria-label={t.paidOn} />
                           <input name="note" placeholder={t.note} maxLength={300} />
                           <button className="a-btn small primary">{t.save}</button>
                         </form>
@@ -115,10 +115,10 @@ export default async function PerformancePage({ searchParams }: { searchParams: 
             <form key={r.id} action={saveGoals} className="a-inline a-goal-form">
               <input type="hidden" name="userId" value={r.id} /><input type="hidden" name="month" value={month} />
               <strong>{r.name}</strong>
-              <label>{t.won} <input name="won" type="number" min={0} defaultValue={r.target.won ?? ""} /></label>
-              <label>{t.viewings} <input name="viewings" type="number" min={0} defaultValue={r.target.viewings ?? ""} /></label>
-              <label>{t.income} <input name="income" type="number" min={0} step="any" defaultValue={r.target.income ?? ""} /></label>
-              <label>{t.pct} <input name="pct" type="number" min={0} max={100} step="any" defaultValue={r.pct} /></label>
+              <label>{t.won} <input name="won" type="number" lang="en" min={0} defaultValue={r.target.won ?? ""} /></label>
+              <label>{t.viewings} <input name="viewings" type="number" lang="en" min={0} defaultValue={r.target.viewings ?? ""} /></label>
+              <label>{t.income} <input name="income" type="number" lang="en" min={0} step="any" defaultValue={r.target.income ?? ""} /></label>
+              <label>{t.pct} <input name="pct" type="number" lang="en" min={0} max={100} step="any" defaultValue={r.pct} /></label>
               <button className="a-btn small">{t.save}</button>
             </form>
           ))}

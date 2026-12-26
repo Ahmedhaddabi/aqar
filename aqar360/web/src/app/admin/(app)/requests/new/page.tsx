@@ -46,7 +46,7 @@ export default async function NewEntryPage({ searchParams }: { searchParams: Pro
             <label className="a-field"><span>{t.type}</span>
               <select name="propertyType" defaultValue=""><option value="">{L("غير محدد", "Not set")}</option>
                 {opts.property_type.map((p) => <option key={p} value={p}>{optionLabel(site, p)}</option>)}</select></label>
-            <label className="a-field"><span>{t.budgetMax}</span><input name="budgetMax" type="number" min={0} dir="ltr" /></label>
+            <label className="a-field"><span>{t.budgetMax}</span><input name="budgetMax" type="number" lang="en" min={0} dir="ltr" /></label>
           </div>
           <fieldset className="a-field"><legend>{t.areas}</legend>
             <div className="a-chips">{areaRows.map((a) => <label key={a.id}><input type="checkbox" name="areas" value={a.id} /><span>{lang === "ar" ? a.nameAr : a.nameEn}</span></label>)}</div></fieldset>
@@ -60,8 +60,8 @@ export default async function NewEntryPage({ searchParams }: { searchParams: Pro
               {ai && <IdScan t={T.ai} />}
               <div className="a-grid-fields">
                 <label className="a-field"><span>{t.email}</span><input name="email" type="email" dir="ltr" /></label>
-                <label className="a-field"><span>{t.budgetMin}</span><input name="budgetMin" type="number" min={0} dir="ltr" /></label>
-                <label className="a-field"><span>{t.bedrooms}</span><input name="bedrooms" type="number" min={0} max={20} dir="ltr" /></label>
+                <label className="a-field"><span>{t.budgetMin}</span><input name="budgetMin" type="number" lang="en" min={0} dir="ltr" /></label>
+                <label className="a-field"><span>{t.bedrooms}</span><input name="bedrooms" type="number" lang="en" min={0} max={20} dir="ltr" /></label>
                 <label className="a-field"><span>{t.timing}</span>
                   <select name="timing" defaultValue=""><option value="">{L("غير محدد", "Not set")}</option>
                     {opts.timing.map((p) => <option key={p} value={p}>{optionLabel(site, p)}</option>)}</select></label>
@@ -70,7 +70,7 @@ export default async function NewEntryPage({ searchParams }: { searchParams: Pro
                 <label className="a-field"><span>{t.language}</span><select name="language" defaultValue="ar"><option value="ar">العربية</option><option value="en">English</option></select></label>
                 <label className="a-field"><span>{T.ai.idNumber}</span><input name="idNumber" dir="ltr" maxLength={40} /></label>
                 <label className="a-field"><span>{T.ai.nationality}</span><input name="nationality" dir="auto" maxLength={60} /></label>
-                <label className="a-field"><span>{T.ai.idExpiry}</span><input name="idExpiry" type="date" dir="ltr" /></label>
+                <label className="a-field"><span>{T.ai.idExpiry}</span><input name="idExpiry" type="date" lang="en" dir="ltr" /></label>
               </div>
               <div className="a-inline"><span className="a-muted">{t.consent}:</span>
                 <label className="a-check"><input type="checkbox" name="consent" value="phone" /> {T.crm.call}</label>

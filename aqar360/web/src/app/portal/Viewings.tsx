@@ -5,7 +5,7 @@ import { cancelViewingForm, toggleSavedForm } from "./actions";
 
 export type Portal = { c: number; e: number; s: string };
 const query = (p: Portal) => `c=${p.c}&e=${p.e}&s=${encodeURIComponent(p.s)}`;
-const when = (at: Date, lang: "ar" | "en") => new Intl.DateTimeFormat(lang === "ar" ? "ar-OM" : "en-GB",
+const when = (at: Date, lang: "ar" | "en") => new Intl.DateTimeFormat(lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB",
   { weekday: "long", day: "numeric", month: "long", hour: "numeric", minute: "2-digit", timeZone: "Asia/Muscat" }).format(at);
 const omr = (v: number) => new Intl.NumberFormat("en", { maximumFractionDigits: 0 }).format(v);
 

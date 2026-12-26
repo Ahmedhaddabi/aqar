@@ -101,7 +101,7 @@ export default async function NewInvoicePage({ searchParams }: {
             <LinesEditor t={t} services={choices} lang={lang} initial={start} discount={source?.discount ?? 0} vatRate={vatRate} chargeVat={chargeVat} />
             <div className="a-grid-fields" style={{ marginTop: 12 }}>
               {kind === "invoice" && (
-                <label className="a-field"><span>{t.due}</span><input type="date" name="dueDate" defaultValue={editing?.dueDate ?? ""} />
+                <label className="a-field"><span>{t.due}</span><input type="date" lang="en" name="dueDate" defaultValue={editing?.dueDate ?? ""} />
                   <small>{fill(t.dueHelp, { days: design.dueDays })}</small></label>
               )}
               <label className="a-field"><span>{t.forProperty}</span><input name="propertyCode" dir="ltr" maxLength={40} defaultValue={sourceProperty?.code ?? ""}

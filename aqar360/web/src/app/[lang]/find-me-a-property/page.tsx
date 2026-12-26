@@ -6,7 +6,7 @@ import { home, PageHead } from "@/components/PageHead";
 import { FindListings, type FindFilters } from "@/components/site/FindListings";
 import { Faq } from "@/components/site/PropertyCards";
 import { getFormConfig, getProperties, siteDictionary } from "@/lib/content";
-import { GOVERNORATES } from "@/lib/governorates";
+import { furnishingOf } from "@/lib/furnishing";
 import { type LangParams, langOf } from "@/lib/params";
 import { pageMetadata } from "@/lib/seo";
 
@@ -29,16 +29,15 @@ export default async function FindPropertyPage({ params, searchParams }: LangPar
   const q = await searchParams;
   const one = (k: string) => (Array.isArray(q[k]) ? q[k][0] : q[k]) || "";
   const purpose = one("purpose");
-  const gov = GOVERNORATES.some((g) => g.slug === one("gov")) ? one("gov") : "";
-  const initial: FindFilters = { purpose: purpose === "Buy" || purpose === "Rent" ? purpose : "",
-    type: one("type") || one("property_type"), gov, city: gov ? one("city") : "" };
   const [config, all] = await Promise.all([getFormConfig(lang), getProperties(lang)]);
+  const initial: FindFilters = { purpose: purpose === "Buy" || purpose === "Rent" ? purpose : "",
+    type: one("type") || one("property_type"), area: config?.areas.find((a) => a.id === (one("area") || one("areas")))?.id ?? "", furnished: furnishingOf(one("furnished")) ?? "" };
   return (
     <>
       <PageHead lang={lang} title={u.findTitle} summary={u.findSummary}
         crumbs={[home(lang, dict.nav.home), { name: dict.site.results.title, path: `/${lang}${PATH}` }]} />
       <div className="wrap">
-        <FindListings lang={lang} dict={dict} all={all} initial={initial}
+        <FindListings lang={lang} dict={dict} all={all} areas={config?.areas ?? []} initial={initial}
           types={config?.options["Aqar Search Request"]?.property_type ?? []} />
       </div>
       <section className="sec" id="request">

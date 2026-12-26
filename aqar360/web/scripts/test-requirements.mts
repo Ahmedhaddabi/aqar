@@ -135,7 +135,7 @@ try {
   const booked = await db.select().from(activities).where(and(eq(activities.contactId, r.id), eq(activities.type, "viewing")));
   check("23. no booking is claimed that is not in our calendar", booked.length > 0 || !/تم الحجز/.test(r.t), r);
   r = await chat("10", "كم سعر شقة الريحانية", `فيها غرفتين نوم.\nهلا والله، إيجارها 225 ريال بالشهر.\n${page(F)}`);
-  check("24. 'how much is it?' is answered in words first, after the greeting", /^هلا[^\n]*/.test(r.t) && /(?:إيجار|سعر)\S*[^\n•]*225/.test(r.t.split("\n").slice(0, 3).join(" ")), r);
+  check("24. 'how much is it?': the price is pointed at right after the greeting, and stands in the message once", /^هلا[^\n]*السعر/.test(r.t) && (r.t.match(/225/g) ?? []).length === 1, r);
   r = await chat("11", "عندكم أرض في الزهراوية؟", dump);
   const land = await db.select().from(requests).where(eq(requests.contactId, r.id));
   check("25. (point 7) a kind we have nothing of is kept too, never offered as something else", land.length === 1 && land[0].propertyType === "Land" && /^[^\n]*ما (متوفر )?عندنا[^\n]*أرض/.test(r.t) && /سجلت طلبك/.test(r.t), [r, land]);

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { remindCalls } from "@/lib/viewing-calls";
 import { askAfterViewings } from "@/lib/viewing-feedback";
 import { maybeSendReport } from "@/lib/wa-agent";
 
@@ -10,5 +11,5 @@ export async function GET(request: Request) {
   if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
     return NextResponse.json({ ok: false }, { status: 401 });
   }
-  return NextResponse.json({ ok: true, sent: await maybeSendReport(), visitsAsked: await askAfterViewings().catch(() => 0) });
+  return NextResponse.json({ ok: true, sent: await maybeSendReport(), visitsAsked: await askAfterViewings().catch(() => 0), calls: await remindCalls().catch(() => 0) });
 }

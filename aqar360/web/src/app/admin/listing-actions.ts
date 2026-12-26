@@ -9,10 +9,11 @@ import { z } from "zod";
 import { db } from "@/db";
 import { AVAILABILITY, images, projects, projectUnitTypes, properties, PROPERTY_STATUS, REST_PAYMENTS } from "@/db/schema";
 import { audit, auditChange, requireUser } from "@/lib/auth";
-import { showAreasOf, typedArea } from "@/lib/listing-area";
-import { daysOf } from "@/lib/listing-message";
+import { FURNISHING } from "@/lib/furnishing";
+import { breaksOf, daysOf } from "@/lib/listing-message";
 import { pointFromMapLink } from "@/lib/map-link";
 import { matchSupply } from "@/lib/matching";
+import { otherAfterSave } from "@/lib/offers";
 import { refreshWebsite } from "@/lib/refresh";
 import { uploadImage } from "@/lib/storage";
 import { slugify, textToHtml } from "@/lib/text";
@@ -43,16 +44,6 @@ const projectSchema = z.object({
   public: check, verified: check, unitTypes: z.preprocess((v) => JSON.parse(String(v || "[]")), z.array(unitTypeRow).max(40)),
 });
 
-/** "Not in the list?": the area typed in the form. Both names are needed (the website is in two languages). */
-async function newArea(form: FormData, userId: number): Promise<{ id: number | null } | { fields: Record<string, string> }> {
-  const [ar, en] = ["newAreaAr", "newAreaEn"].map((k) => String(form.get(k) ?? "").trim().slice(0, 80));
-  if (!ar && !en) return { id: null };
-  if (ar.length < 2 || en.length < 2 || !/[a-z]/i.test(en)) return { fields: { [ar.length < 2 ? "newAreaAr" : "newAreaEn"]: "invalid" } };
-  const got = await typedArea(ar, en);
-  if (got.created) await audit("area_created", "area", got.id, { after: { nameAr: ar, nameEn: en } }, userId);
-  return { id: got.id };
-}
-
 async function uniqueSlug(name: string, ownId?: number) {
   const base = slugify(name) || "project";
   for (let n = 1; ; n++) {
@@ -67,9 +58,6 @@ export async function saveProject(_prev: FormState, form: FormData): Promise<For
   const parsed = projectSchema.safeParse(Object.fromEntries(form));
   if (!parsed.success) return { error: "invalid", fields: Object.fromEntries(parsed.error.issues.map((i) => [String(i.path[0]), "invalid"])) };
   const { id, unitTypes, descriptionEn, descriptionAr, ...p } = parsed.data;
-  const typed = await newArea(form, user.id);
-  if ("fields" in typed) return { error: "invalid", fields: typed.fields };
-  if (typed.id) p.areaId = typed.id;
   // Price range follows the unit types unless typed in.
   const prices = unitTypes.flatMap((u) => [u.priceFrom, u.priceTo]).filter((v): v is number => !!v);
   const values = { ...p, descriptionEn: textToHtml(descriptionEn), descriptionAr: textToHtml(descriptionAr),
@@ -90,7 +78,6 @@ export async function saveProject(_prev: FormState, form: FormData): Promise<For
   const typeList = (rows: object[]) => rows.map((r) => Object.fromEntries(Object.keys(unitTypes[0] ?? r).filter((k) => !["id", "projectId", "sort"].includes(k)).map((k) => [k, (r as Record<string, unknown>)[k] ?? null])));
   if (id) await auditChange("project_updated", "project", id, { ...had, unitTypes: typeList(hadTypes) }, { ...values, unitTypes: typeList(unitTypes) }, user.id);
   else await audit("project_created", "project", projectId!, { public: p.public, verified: p.verified }, user.id);
-  await showAreasOf({ projectIds: [projectId!] });
   await matchSupply({ projectIds: [projectId!] });
   refreshWebsite();
   if (!id) redirect(`/admin/projects/${projectId}?saved=1`);
@@ -102,10 +89,11 @@ const propertySchema = z.object({
   id: z.coerce.number().int().positive().optional(), title: optText(120), titleAr: optText(120), titleEn: optText(120), floor: optInt,
   kind: z.string().trim().min(2).max(40),
   purpose: z.enum(["sale", "rent", "sale_or_rent"]), salePrice: optNum, rentPrice: optNum, lowestRent: optNum, lowestSale: optNum, bedrooms: optInt, bathrooms: optInt,
-  sizeSqm: optNum, furnished: z.preprocess((v) => (v ? v : null), z.enum(["Furnished", "Unfurnished"]).nullable()),
+  sizeSqm: optNum, furnished: z.preprocess((v) => (v ? v : null), z.enum(FURNISHING).nullable()),
   areaId: z.preprocess((v) => (v ? v : null), z.coerce.number().int().positive().nullable()), lat: coord(90), lng: coord(180),
   showExactLocation: check, status: z.enum(PROPERTY_STATUS), public: check, verified: check, ownerName: optText(120),
   ownerPhone: optText(30), descriptionEn: optText(5000), descriptionAr: optText(5000), mediaLinks: optText(3000), photoLinks: optText(3000), mapUrl: z.preprocess((v) => v || "", z.string().trim().max(1000).regex(/^(https?:\/\/\S+)?$/)),
+  negotiable: z.preprocess((v) => (v === "yes" ? true : v === "no" ? false : null), z.boolean().nullable()), internalNote: optText(2000), viewingBreaks: optText(200),
   viewingStart: optHour, viewingEnd: optHour, viewingByTeam: check, viewingNoteAr: optText(300), viewingNoteEn: optText(300),
   contractMinMonths: optMonths, advanceMonths: optMonths, restPayment: z.preprocess((v) => v ?? "", z.enum(["", ...REST_PAYMENTS])), termsAr: optText(1500), termsEn: optText(1500),
 });
@@ -125,13 +113,16 @@ export async function saveProperty(_prev: FormState, form: FormData): Promise<Fo
   if (!(LISTING_TYPES as readonly string[]).includes(p.kind) && !(id && (await db.select({ kind: properties.kind }).from(properties).where(eq(properties.id, id)))[0]?.kind === p.kind)) return { error: "invalid", fields: { kind: "invalid" } };
   // A last viewing at or before the first one is a slip: said, not saved.
   if (p.viewingStart != null && p.viewingEnd != null && p.viewingEnd <= p.viewingStart) return { error: "invalid", fields: { viewingEnd: "invalid" } };
-  const typed = await newArea(form, user.id);
-  if ("fields" in typed) return { error: "invalid", fields: typed.fields };
-  if (typed.id) p.areaId = typed.id;
+  // A break with one side missing, or that ends before it starts, is said too. (Two that touch become one.)
+  if (p.viewingBreaks && p.viewingBreaks.split(",").some((b) => !breaksOf(b).length)) return { error: "invalid", fields: { viewingBreaks: "invalid" } };
+  p.viewingBreaks = breaksOf(p.viewingBreaks).map((b) => b.join("-")).join(",");
   const viewingDays = daysOf(form.getAll("viewingDays").join(",")).join(",");
   const values = { ...p, viewingDays, descriptionEn: textToHtml(descriptionEn), descriptionAr: textToHtml(descriptionAr), updatedAt: new Date() };
   let propertyId = id;
   const [had] = id ? await db.select().from(properties).where(eq(properties.id, id)) : [];
+  // The form sends the boxes of its own offer only: what is known of the other one is put aside, a sale leaves the lease terms alone.
+  Object.assign(values, { otherOffer: otherAfterSave(had, p.purpose) });
+  if (p.purpose === "sale") for (const k of ["contractMinMonths", "advanceMonths", "restPayment"] as const) delete (values as Partial<typeof values>)[k];
   // A map link pasted without pressing "use link": its point goes on the map too, unless the pin was moved by hand.
   if (p.mapUrl && p.mapUrl !== had?.mapUrl && p.lat === (had?.lat ?? null) && p.lng === (had?.lng ?? null)) {
     const at = await pointFromMapLink(p.mapUrl);
@@ -146,7 +137,6 @@ export async function saveProperty(_prev: FormState, form: FormData): Promise<Fo
   }
   if (id) await auditChange("property_updated", "property", id, had, values, user.id);
   else await audit("property_created", "property", propertyId!, { after: { kind: p.kind, purpose: p.purpose, rentPrice: p.rentPrice, salePrice: p.salePrice, status: p.status, public: p.public } }, user.id);
-  await showAreasOf({ propertyIds: [propertyId!] });
   await matchSupply({ propertyIds: [propertyId!] });
   refreshWebsite();
   if (!id) redirect(`/admin/properties/${propertyId}?saved=1`);

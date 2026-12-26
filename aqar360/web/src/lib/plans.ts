@@ -453,12 +453,11 @@ export const PLANS_PATH = "/market-my-property";
 /** What the customer agent knows about the packages: exactly the public view, as short lines. Empty when no package is public. */
 /** What the "Market my property" form lets an owner choose, and what its page answers: true for the agent too. */
 function formText(lang: Lang, words: Dictionary) {
-  const ar = lang === "ar", mk = words.site, list = (x: string[]) => x.join(ar ? "، " : ", ");
+  const ar = lang === "ar", mk = words.site;
   return [
-    `${ar ? "المدة في النموذج يختارها المالك" : "In the form the owner chooses the period"}: ${list(mk.mk.durations.map((d) => d[1]))}. ${ar
-      ? "وأي مدة منها يختارها، يراجع الفريق طلبه ويرد عليه بالعرض والسعر" : "Whichever of them is chosen, the team looks at the request and comes back with the offer and price"}`,
-    `${ar ? "والمنصات يختارها المالك من النموذج، وحدة أو أكثر" : "In the form the owner ticks the platforms they want, one or more"}: ${list(mk.mk.platforms.map((p) => p[1]))}`,
-    `${ar ? "الباقة في النموذج اختيارية" : "Choosing a package in the form is optional"}`,
+    ar ? "في النموذج يختار المالك وحدة من الباقات، ومدة 30 أو 60 أو 90 يوم. المنصات تجي مع الباقة، ما يختارها المالك بنفسه"
+      : "In the form the owner chooses one of the packages and a period of 30, 60 or 90 days. The platforms come with the package; the owner does not pick them one by one",
+    ar ? "وفي النموذج خيار: صور وفيديو فقط بدون تسويق، والفريق يؤكد السعر والموعد" : "The form also has a choice for photos and video only, without marketing; the team confirms the price and the date",
     ...mk.faq.market.map((f) => `- ${f.q} ${f.a}`),
   ];
 }

@@ -1,5 +1,6 @@
 // "Add by photos": which facts can be read from a photo, for which kind of property, and how several photos are put
 // together. No AI and no database here, so the screen, the server and the tests share the same rules.
+import { furnishingOf } from "./furnishing";
 import { z } from "zod";
 
 export const SHOTS = ["croquis", "title_deed", "id_card", "floor_plan", "sign", "exterior", "living", "kitchen", "bedroom", "bathroom", "land", "other_room", "other"] as const;
@@ -24,7 +25,7 @@ export const INTAKE_KEYS: Record<string, Key> = {
   builtSqm: { about: "built-up area in square metres (مساحة البناء)", ar: "مساحة البناء (م²)", en: "Built area (m²)", num: true, types: ["Villa", "Building"] },
   building: { about: "name or number of the building", ar: "اسم البناية", en: "Building name", types: ["Apartment", "Office", "Shop"] },
   floor: { about: "which floor the unit is on (ground = 0)", ar: "الطابق", en: "Floor", num: true, types: ["Apartment", "Office"] },
-  furnished: { about: "Furnished or Unfurnished, only when written", ar: "الأثاث", en: "Furnishing", types: ["Villa", "Apartment", "Office"] },
+  furnished: { about: "Furnished, Semi-furnished or Unfurnished, only when written", ar: "الأثاث", en: "Furnishing", types: ["Villa", "Apartment", "Office"] },
   units: { about: "number of units in the building", ar: "عدد الوحدات", en: "Units", num: true, types: ["Building"] },
   frontage: { about: "width of the shop or plot front in metres", ar: "عرض الواجهة (م)", en: "Frontage (m)", num: true, types: ["Shop", "Land"] },
   street: { about: "street name or width as written", ar: "الشارع", en: "Street", types: ["Shop", "Land", "Villa"] },
@@ -44,7 +45,7 @@ export function cleanValue(key: string, raw: string) {
   const def = INTAKE_KEYS[key];
   const v = raw.trim().slice(0, 160);
   if (!def || !v || /^(null|none|n\/?a|unknown|-+|غير معروف|غير مذكور)$/i.test(v)) return "";
-  if (key === "furnished") return /^un|غير|بدون/i.test(v) ? "Unfurnished" : /furnish|مفروش/i.test(v) ? "Furnished" : "";
+  if (key === "furnished") return furnishingOf(v) ?? (/^un|غير|بدون/i.test(v) ? "Unfurnished" : "");
   if (!def.num) return v;
   const n = digits(v).match(/\d+(?:\.\d+)?/g);
   if (!n || n.length > 1 || (Number(n[0]) === 0 && key !== "floor")) return ""; // two numbers in one answer: we cannot tell which is right

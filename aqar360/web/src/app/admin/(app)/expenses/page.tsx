@@ -25,10 +25,10 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
       <section className="a-panel">
         <h2>{t.addExpense}</h2>
         <form action={addExpense} className="a-form a-grid">
-          <label className="a-field"><span>{t.date}</span><input type="date" name="spentOn" defaultValue={nowOman.slice(0, 10)} required /></label>
+          <label className="a-field"><span>{t.date}</span><input type="date" lang="en" name="spentOn" defaultValue={nowOman.slice(0, 10)} required /></label>
           <label className="a-field"><span>{t.category}</span>
             <select name="category">{EXPENSE_CATEGORIES.map((c) => <option key={c} value={c}>{t.categories[c]}</option>)}</select></label>
-          <label className="a-field"><span>{t.amount}</span><input type="number" name="amount" min={0.001} step="0.001" required /></label>
+          <label className="a-field"><span>{t.amount}</span><input type="number" lang="en" name="amount" min={0.001} step="0.001" required /></label>
           <label className="a-field"><span>{t.paidFrom}</span>
             <select name="paidFrom">{Object.entries(t.paidFromValues).map(([v, label]) => <option key={v} value={v}>{label}</option>)}</select></label>
           <label className="a-field"><span>{t.vendor}</span><input name="vendor" dir="auto" /></label>
@@ -39,7 +39,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
       </section>
       <section className="a-panel">
         <div className="a-panel-head">
-          <form className="a-inline" action="/admin/expenses"><input type="month" name="month" defaultValue={month} /><button className="a-btn small">{t.show}</button></form>
+          <form className="a-inline" action="/admin/expenses"><input type="month" lang="en" name="month" defaultValue={month} /><button className="a-btn small">{t.show}</button></form>
           <p>{t.total}: <strong>{money(total, lang)}</strong></p>
         </div>
         {rows.length === 0 ? <p className="a-muted">{t.none}</p> : (

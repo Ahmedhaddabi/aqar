@@ -26,8 +26,8 @@ export default async function LogPage({ searchParams }: { searchParams: Promise<
         <select name="who" defaultValue={q.who ?? ""} aria-label={t.who}><option value="">{t.everyone}</option>{people.map((p) => <option key={p.key} value={p.key}>{p.name}</option>)}</select>
         <select name="kind" defaultValue={kind ?? ""} aria-label={t.what}><option value="">{t.allChanges}</option>{LOG_KINDS.map((k) => <option key={k} value={k}>{t.kinds[k]}</option>)}</select>
         <select name="via" defaultValue={via ?? ""} aria-label={t.where}><option value="">{t.anywhere}</option>{LOG_VIAS.map((v) => <option key={v} value={v}>{t.vias[v]}</option>)}</select>
-        <label>{t.from} <input type="date" name="from" defaultValue={q.from} /></label>
-        <label>{t.to} <input type="date" name="to" defaultValue={q.to} /></label>
+        <label>{t.from} <input type="date" lang="en" name="from" defaultValue={q.from} /></label>
+        <label>{t.to} <input type="date" lang="en" name="to" defaultValue={q.to} /></label>
         <button className="a-btn small">{t.show}</button>
       </form>
       {rows.length === 0 ? <p className="a-panel a-muted">{t.none}</p> : (

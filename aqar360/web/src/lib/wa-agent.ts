@@ -8,7 +8,7 @@
 // A question it cannot answer goes to the admin (ask_team): in the admin page and on the admin's own WhatsApp. The admin's
 // answer is rewritten in the customer's language and sent to them, and kept for that property so the next customer who asks
 // gets it at once (lib/wa-agent-memory.ts). The admin may then say 2 (true for all properties) or 3 (do not keep it).
-import { and, asc, desc, eq, gt, gte, ilike, inArray, isNotNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, ilike, inArray, isNotNull, lt, lte, ne, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
@@ -27,6 +27,7 @@ import { FORM_OPTIONS, submitForm } from "./intake";
 import { matchRequest } from "./matching";
 import { nearbyPlaces } from "./nearby";
 import { placeFor } from "./oman-places";
+import { listNames } from "./plan-locations";
 import { notify } from "./notify";
 import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
@@ -36,8 +37,12 @@ import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, drop
 import { type Listing, sourcedReply, spokenMoney } from "./wa-sourced";
 import { plansText, publicPlans } from "./plans";
 import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords, chattyAr } from "./text";
-import { fullMessage, hasTerms, linkList, mapLink, rulesFor, shortCards, termsShown, viewingSay } from "./listing-message";
+import { fullMessage, hasTerms, linkList, mapLink, openHours, rulesFor, shortCards, termsShown, viewingSay } from "./listing-message";
 import { feedbackLines, openFeedback, readFeedback, saveFeedback } from "./viewing-feedback";
+import { bargains, fixedSays, onlyBargains, passedSays, SAYS_FIXED } from "./wa-bargain";
+import { FURNISHING, furnishingName, furnishingOf } from "./furnishing";
+import { areasSay, asksAreas, listedAreas } from "./listing-area";
+import { withoutKnown } from "./once";
 import { asksAll, cardFor, cardsSent, oneQuestion, polished, withCard, withoutNotes } from "./wa-card";
 import { askedAs, fitOf, gapNote, gapped, offeredIn, readAsk, withOman, type FitListing, type Gap } from "./wa-ask-fit";
 import { bookForChat, cancelOnline, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
@@ -176,7 +181,7 @@ const ppsmRound = (v: number) => v < 100 ? Math.round(v * 100) / 100 : Math.roun
 
 /** What the team answered about it before these had fields of their own: the listing's fields say it today. */
 const OWN_FIELD: [RegExp, (p: typeof properties.$inferSelect) => boolean][] = [
-  [/معاين|موعد|مواعيد|\bviewings?\b|\bvisits?\b/iu, (p) => !!p.viewingDays || p.viewingStart != null || p.viewingEnd != null || p.viewingByTeam || !!p.viewingNoteAr],
+  [/معاين|موعد|مواعيد|\bviewings?\b|\bvisits?\b/iu, (p) => !!p.viewingDays || p.viewingStart != null || p.viewingEnd != null || p.viewingByTeam || !!p.viewingBreaks || !!p.viewingNoteAr],
   [/عقد|شيك|مقدم|مد[ةه] ال[إا]يجار|\b(contract|cheques?|advance|lease)\b/iu, hasTerms], [/فيديو|ريلز|\b(videos?|reels?)\b/iu, (p) => !!p.mediaLinks.trim()], [/صور|\b(photos?|pictures?)\b/iu, (p) => !!p.photoLinks.trim()],
   [/لوكيشن|خريط|موقع|\b(location|map)\b/iu, (p) => !!mapLink(p)]];
 const answersFor = (saved: SavedAnswer[], p: typeof properties.$inferSelect) => forCode(saved, p.code).filter((k) => !OWN_FIELD.some(([re, has]) => re.test(k.question) && has(p)));
@@ -214,7 +219,9 @@ export async function catalogFor(lang: "ar" | "en", cap = 30, saved: SavedAnswer
   const card = (code: string, l: "ar" | "en" = lang) => { const r = rows.find((x) => x.p.code.toUpperCase() === code.toUpperCase()); return r ? fullMessage(r.p, { area: r.a, wilayat: r.w, photos: photosOf_(r.p) }, rules, l) : null; };
   // (The same without the complete message: each line once, for the sources of a reply.)
   const own: Record<string, string> = Object.fromEntries(Object.entries(texts).map(([c, t]) => [c, t.replace(card(c, "ar") ?? "", "").replace(card(c, "en") ?? "", "").trim()]));
-  return { list, texts, own, card, more: rows.length > cap };
+  /** Can its price be talked about? As the CRM says; null = nobody chose yet. Never part of what the AI reads. */
+  const negotiable: Record<string, boolean | null> = Object.fromEntries(rows.slice(0, cap).map(({ p }) => [p.code, p.negotiable]));
+  return { list, texts, own, card, negotiable, more: rows.length > cap };
 }
 
 
@@ -245,7 +252,7 @@ const TOOLS: ToolDef[] = [
     input_schema: { type: "object", additionalProperties: false, required: ["purpose"], properties: {
       purpose: SEARCH_PURPOSE, property_type: { type: "string", enum: [...S.property_type] }, area_ids: { type: "array", items: { type: "integer" } },
       min_price: { type: "number" }, max_price: { type: "number" }, min_bedrooms: { type: "integer" }, max_bedrooms: { type: "integer" },
-      furnished: { type: "boolean" }, sort: { type: "string", enum: ["price_low", "price_high", "newest", "biggest"] },
+      furnishing: { type: "string", enum: [...FURNISHING] }, sort: { type: "string", enum: ["price_low", "price_high", "newest", "biggest"] },
       limit: { type: "integer", minimum: 1, maximum: 8 }, skip: { type: "integer", minimum: 0, description: "for the next batch: how many were already shown" } } } },
   { name: "property_details", description: "Everything public about one listing: description, size, rooms, project, price per m² against its area, number of photos and nearby places (schools, hospitals, mosques, shops, beach).",
     input_schema: { type: "object", additionalProperties: false, required: ["code"], properties: { code: { type: "string" } } } },
@@ -306,6 +313,8 @@ type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; /** manageme
   theySaid?: string[]; weSaid?: string; /** every tool answer of this reply, the ones our code asked for too */ results?: string[]; bookingInCode?: boolean; /** free times written from the calendar for the part of day or hour they asked: nothing replaces them */ timesInCode?: boolean;
   /** The customer asked for photos in this message, or said yes to our offer of them. */
   wantsPhotos?: boolean;
+  /** Its price is fixed (the CRM says so) and they ask for less: the listing. */
+  fixedPrice?: string;
   /** The customer's own upcoming viewings in the calendar. */
   own?: { id?: number; code: string; at: Date; say: string }[];
   /** The one listing the chat is about now: the last one we opened or named alone. */
@@ -330,7 +339,7 @@ function namedInChat(convo: string, row: { p: { code: string }; a: { nameAr: str
 }
 /** The areas of ours with a point on the map that a text names, in the order people write them ("azaiba", "العذيبه"). */
 export function areasNamed<A extends { nameAr: string | null; nameEn: string | null; lat: number | null; lng: number | null }>(text: string, list: A[]): A[] {
-  const flat = (x: string) => x.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه"), t = flat(text);
+  const flat = (x: string) => x.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه"), t = flat(listNames(text));
   const forms = (n: string) => { const base = flat(n).replace(/\s*\(.*\)/, "").trim(), bare = base.replace(/^(al|as|ad)[- ]|^ال/, ""); return [base, ...(bare.length >= 4 ? [bare] : [])]; };
   return list.filter((a) => a.lat != null && a.lng != null && [a.nameAr, a.nameEn].some((n) => !!n
     // (صور is also "photos", غلا "dearness": a place only after "in", "from" or "near".)
@@ -348,7 +357,9 @@ export function placeWanted<A extends { nameAr: string | null; nameEn: string | 
   return { areas: more, wide: false, none: !more.length };
 }
 /** "Viewings are from 9 am to 6 pm" gives our general viewing hours, not a free time: that range is left out before times are looked for. */
-export function withoutHours(text: string, start: number, end: number): string {
+export function withoutHours(text: string, start: number, end: number, own: [number, number][] = []): string {
+  // (A listing's own hours too, one part after the other when there is a break between them.)
+  if (own.length) return own.reduce((t, [a, b]) => withoutHours(t, a, b), withoutHours(text, start, end));
   const h = (x: number) => `${x % 12 || 12}`, W = "(?:\\s*:\\s*00)?(?:\\s*(?:am|pm|a\\.m\\.?|p\\.m\\.?|ص(?!\\p{L})|م(?!\\p{L})|(?:في\\s+)?(?:ال)?(?:صباح|صبح|مسا|مغرب|عصر|ظهر|ليل)\\S*?(?=[\\s.،,)]|$)))?";
   return LATIN(text).replace(new RegExp(`(?<!\\d)(?:${h(start)}|${start})${W}\\s*(?:إلى|الى|لين|لـ?|و|حتى|to|and|until|till|-|–)\\s*(?:الساع[ةه]\\s*)?(?:${h(end)}|${end})(?!\\d)${W}`, "giu"), " ");
 }
@@ -573,7 +584,8 @@ async function runToolNow(name: string, input: Record<string, unknown>, ctx: Ctx
         ...(maxP !== undefined ? [lte(price, maxP)] : []),
         ...(num(input.min_bedrooms) !== undefined ? [gte(properties.bedrooms, num(input.min_bedrooms)!)] : []),
         ...(num(input.max_bedrooms) !== undefined ? [lte(properties.bedrooms, num(input.max_bedrooms)!)] : []),
-        ...(input.furnished === true ? [sql`lower(coalesce(${properties.furnished}, '')) in ('furnished', 'yes', 'fully furnished', 'semi furnished', 'semi-furnished')`] : [])))
+        ...(input.furnished === true || furnishingOf(String(input.furnishing ?? "")) === "Furnished" ? [sql`lower(coalesce(${properties.furnished}, '')) in ('furnished', 'yes', 'fully furnished')`]
+          : furnishingOf(String(input.furnishing ?? "")) === "Semi-furnished" ? [sql`lower(coalesce(${properties.furnished}, '')) in ('semi-furnished', 'semi furnished')`] : furnishingOf(String(input.furnishing ?? "")) === "Unfurnished" ? [sql`lower(coalesce(${properties.furnished}, '')) = 'unfurnished'`] : [])))
       .orderBy(order).limit(9).offset(Math.max(Math.floor(num(input.skip) ?? 0), 0));
     // Five at a time; eight or fewer in all come together, so nothing is left as "and one more".
     const upTo = Math.min(num(input.limit) ?? 5, 8);
@@ -1050,7 +1062,7 @@ English examples:
 
 async function areaList() {
   const areaRows = await db.select({ id: areas.id, en: areas.nameEn, ar: areas.nameAr, wilayat: wilayats.nameEn }).from(areas)
-    .leftJoin(wilayats, eq(areas.wilayatId, wilayats.id)).where(eq(areas.active, true)).orderBy(asc(areas.id));
+    .leftJoin(wilayats, eq(areas.wilayatId, wilayats.id)).where(and(eq(areas.active, true), ne(areas.slug, "other"))).orderBy(asc(areas.id));
   return areaRows.map((a) => `${a.id}: ${a.en} / ${a.ar}${a.wilayat ? `, ${a.wilayat}` : ""}`).join("; ");
 }
 
@@ -1519,7 +1531,7 @@ export function toolCallInText(text: string, step: number, names: string[] = TOO
         return { id: `text_${step}`, type: "function", function: { name: "property_details", arguments: JSON.stringify(j) } };
       if (names.includes("search_properties")) {
         const args: Record<string, unknown> = {};
-        for (const k of ["purpose", "property_type", "area_ids", "min_price", "max_price", "min_bedrooms", "max_bedrooms", "furnished"]) if (j[k] != null) args[k] = j[k];
+        for (const k of ["purpose", "property_type", "area_ids", "min_price", "max_price", "min_bedrooms", "max_bedrooms", "furnished", "furnishing"]) if (j[k] != null) args[k] = j[k];
         if (j.budget_max != null && args.max_price == null) args.max_price = j.budget_max;
         return { id: `text_${step}`, type: "function", function: { name: "search_properties", arguments: JSON.stringify(args) } };
       }
@@ -1963,10 +1975,10 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
       const rentW = /(إيجار|ايجار|rent)/i.test(m[2]), saleW = /(بيع|sale|buy)/i.test(m[2]);
       // "No furnished 2-bedroom flats": true or false for exactly what it says. A condition we can't check is left to the fact check.
       const what = LATIN(m[2]), beds = Number(what.match(/(\d+)[- ]?(bed|bd|غرف)/i)?.[1] ?? (/(غرفتين|two[- ]bed)/i.test(what) ? 2 : /(three[- ]bed|ثلاث غرف)/i.test(what) ? 3 : NaN));
-      const furn = /(un|غير )\s*(furnished|مؤثث)/i.test(what) ? false : /(furnished|مؤثث|مفروش)/i.test(what) ? true : null;
+      const furn = furnishingOf(what);
       if (/(عوائل|عائل|famil|عزاب|bachelor|pool|بركة|مسبح|cheap|أرخص|ارخص|sea|بحر|أكبر|اكبر|bigger|other|another|ثاني|غيرها|تناسب|مناسب|match|suit)/i.test(what)) continue;
       const has = (src.listings as { type?: string | null; purpose?: string; bedrooms?: number | null; furnished?: string | null }[]).some((l) => String(l.type ?? "").toLowerCase() === t[1]
-        && (Number.isNaN(beds) || l.bedrooms === beds) && (furn == null || /^(furnished|مؤثث)/i.test(String(l.furnished ?? "")) === furn)
+        && (Number.isNaN(beds) || l.bedrooms === beds) && (furn == null || furnishingOf(l.furnished) === furn)
         && (!rentW || String(l.purpose ?? "").startsWith("rent")) && (!saleW || !String(l.purpose ?? "").startsWith("rent")));
       // ("In Bawshar we have no flats now": the place stands before it. Judged with its place, below.)
       const before = text.slice(0, m.index).split(/[.\n،,؟?!]/).at(-1)!.toLowerCase();
@@ -2392,6 +2404,13 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
       written = told.text;
       ctx.photos = [];
     }
+    // (They have its complete message: an answer after it gives only what they ask for now, not the price and the rooms again.)
+    if (about && !card && !gap && !ctx.handedOver && !asksAll(asks) && ctx.chatFocus && haveCards.has(ctx.chatFocus) && !(written.match(/\/properties\/([\w-]+)/g) ?? []).some((u) => !u.toUpperCase().endsWith(ctx.chatFocus!))) {
+      const had = catalog.card(ctx.chatFocus), lines = had ? written.split("\n").map((l) => (/https?:/.test(l) ? l : /^\s*[-•]/.test(l) ? (withoutKnown(l, had, asks) === l ? l : null) : l.split(/(?<=[.!؟?])\s+/).map((x) => withoutKnown(x, had, asks)).filter(Boolean).join(" ") || (l.trim() ? null : ""))).filter((l): l is string => l !== null) : [];
+      const left = lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+      if (left && left !== written.trim() && (left.replace(/https?:\S+/g, "").trim().split(/\s+/).length >= 4 || /^\s*(?:نعم|[إا]ي نعم|لا|yes|no)(?![\p{L}])[\s،,]+\p{L}/iu.test(left))) { (ctx.guard ??= []).push(`said before, left out ← ${written.slice(0, 160)}`); written = left; }
+    }
+    if (about && ctx.fixedPrice && !SAYS_FIXED.test(written)) written = `${lang === "ar" ? "بخصوص السعر، هو ثابت وما عليه تفاوض 🌷" : "About the price: it is fixed and not negotiable 🌷"}\n${written}`;
     if (card) {
       written = withCard(helloOnce(noManner(written.replaceAll(ANSWERED, "")).trim(), asks), card, asks, lang);
       ctx.photos = [];
@@ -2624,7 +2643,9 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   // (lib/wa-agent-plans.ts). Everything below is about listings.
   const [plans, orders] = await Promise.all([publicPlans(lang).catch(() => []), ownOrders(contactId).catch(() => [])]);
   const now = deps.now ?? new Date();
-  const vr = await viewingRules(), clock = (h: number) => `${h % 12 || 12}${h < 12 || h === 24 ? " am" : " pm"}`;
+  const vr = await viewingRules(), ownHours = (await db.select({ viewingDays: properties.viewingDays, viewingStart: properties.viewingStart, viewingEnd: properties.viewingEnd, viewingBreaks: properties.viewingBreaks }).from(properties)
+    .where(and(...listed(), sql`(${properties.viewingStart} is not null or ${properties.viewingEnd} is not null or ${properties.viewingBreaks} is not null)`)).limit(60).catch(() => [])).flatMap((p) => { const r = rulesFor(vr, p); return openHours(r.start, r.end, r.breaks); });
+  const clock = (h: number) => `${h % 12 || 12}${h < 12 || h === 24 ? " am" : " pm"}`;
   const hoursSay = `by appointment, ${clock(vr.start)} to ${clock(vr.end)}, on ${vr.days.map((d) => ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][d]).join(", ")}`;
   const context = `This chat: customer "${contact.name}". ${languageAsked(latest) ? `They ask to chat in ${languageAsked(latest) === "en" ? "English" : "Arabic"}: say yes in one short line and go on in ${languageAsked(latest) === "en" ? "English" : "Omani Arabic"}.` : arabizi(latest) || (lang === "ar" && !/[\u0600-\u06FF]/.test(latest) && staysArabizi(latest, spokenBefore(withWords))) ? "Their latest message is Arabic typed in Latin letters: reply in Omani Arabic, in Arabic script, never in English, and don't mention the language." : "Reply in the language of their latest message (Arabic, English or any other language they use)."} Listing links use the ${lang === "ar" ? "Arabic" : "English"} site.
 Saved preferences: ${JSON.stringify(state.preferences)}.
@@ -2640,7 +2661,7 @@ If the message asks several things, answer each one briefly.`;
   ctx.v2 = v2;
   ctx.pickInCode = v2 && !!pickOrd && (pickOrd.idx != null || pickOrd.hour != null);
   const saved = ctx.kept = deps.saved ?? await savedAnswers();
-  const catalog = v2 ? await catalogFor(lang, 30, saved) : { list: [] as Awaited<ReturnType<typeof catalogFor>>["list"], texts: {} as Record<string, string>, own: {} as Record<string, string>, card: () => null, more: false };
+  const catalog = v2 ? await catalogFor(lang, 30, saved) : { list: [] as Awaited<ReturnType<typeof catalogFor>>["list"], texts: {} as Record<string, string>, own: {} as Record<string, string>, card: () => null, negotiable: {} as Record<string, boolean | null>, more: false };
   /** What they ask for that we don't have, with the closest one; the listing we offered in place of it last time; did they say yes to that? */
   let gap: Gap | null = null, /** we have one, only not for them (a women's room, a flat for families): kept as well */ unsuited: Gap | null = null, offered: string | null = null, saidYes = false;
   /** The one listing these words name (its code, or its kind and area when only one fits); with nothing named, the one the chat is about. */
@@ -2925,11 +2946,38 @@ ${plansText(plans, lang, siteUrl, siteWords)}` : ""}`;
       }
     }
   }
+  // They ask which areas there are in Muscat: the agreed list, from our data. ("Where in Muscat?" about a listing we speak of is that listing's place.)
+  if (v2 && !gap && asksAreas(asksNow) && !SELLER.test(asksNow) && !namedOne(asksNow) && !(ctx.chatFocus && /وين|where/iu.test(asksNow)) && !areasNamed(asksNow.toLowerCase(), await listedAreas()).length) {
+    (ctx.guard ??= []).push("the areas, from the list");
+    return finish(areasSay(await listedAreas(), catalog.list.map((l) => String(l.area ?? "")), lang));
+  }
+  // They ask for a lower price: what the listing says of it decides, in our own words (the client's wish of 26 December). A fixed one is
+  // said kindly here; one that can be talked about goes to management with the chat; not chosen yet in the CRM: to the team, as before.
+  let bargainText = "";
+  if (v2 && !gap && !SELLER.test(asksNow) && !URDU.test(asksNow) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(asksNow)) {
+    const code = namedOne(asksNow) ?? ctx.chatFocus, l = catalog.list.find((x) => String(x.code) === code), wants = l && catalog.negotiable[String(l.code)] != null ? bargains(asksNow, Number(l.priceOMR) || null) : null;
+    if (l && wants) {
+      const kindO = String(l.type ?? "").toLowerCase(), area = l.area ? (lang === "ar" ? ` في ${l.area}` : ` in ${l.area}`) : "", rent = l.purpose.startsWith("rent");
+      const priced = { what: lang === "ar" ? `ال${KIND_AR[kindO] ?? "عقار"}` : `the ${kindO === "commercial" ? "commercial space" : kindO || "property"}${area}`, price: Number(l.priceOMR) || null, rent };
+      if (catalog.negotiable[String(l.code)]) {
+        await runTool("ask_team", { question: asksNow.slice(0, 500), property_code: l.code, summary: `العميل يطلب التفاوض على سعر ${l.code}${wants.offer ? `، وعرضه ${wants.offer} ريال` : ""} (السعر المعلن ${l.priceOMR}). حُولت المحادثة لكم والوكيل متوقف فيها` }, ctx).catch((e) => console.error("bargain not passed on:", (e as Error).message));
+        ctx.handedOver = `wants to talk about the price of ${l.code}${wants.offer ? ` (offers OMR ${wants.offer})` : ""}`;
+        await setPaused(contactId, true, ctx.handedOver);
+        await tellStaff(ctx, "wa_handover", `${contact.name} needs a person: ${ctx.handedOver}`.slice(0, 200), `wa_hand:${lastIn.id}`);
+        (ctx.guard ??= []).push(`negotiable: ${l.code} passed to management`);
+        return finish(passedSays(lang, asksNow, wants.offer));
+      }
+      ctx.fixedPrice = String(l.code);
+      (ctx.guard ??= []).push(`fixed price: ${l.code}`);
+      if (onlyBargains(asksNow, Number(l.priceOMR) || null)) return finish(fixedSays(priced, lang, asksNow, rows.some((m) => m.direction === "out" && m.status !== "draft" && m.status !== "discarded" && now.getTime() - m.createdAt.getTime() < 86_400_000 && /السعر[^\n]{0,40}ثابت|سعر [^\n]{0,30}ثابت|price[^\n]{0,60}fixed/iu.test(m.body))));
+      bargainText = `\n\nTHE PRICE of ${l.code} is fixed (non-negotiable, السعر ثابت). They ask for less: say kindly in a few words that it is fixed, don't ask the team about it, promise nothing, and answer the rest of what they wrote.`;
+    }
+  }
   if (state.preferences.taste?.length) visitText += `\n\nWHAT THEY SAID OF PLACES THEY SAW (their taste: suggest by it, and never offer again one they did not like unless they ask for it): ${state.preferences.taste.join(" | ")}`;
   // Nothing of ours fits what they look for: kept now, and said under the reply.
   if (v2 && !ctx.pickInCode && !ctx.agreedSave && s.mode === "auto") kept = await keepSearch().catch((e) => { console.error("keeping a search failed:", (e as Error).message); return null; });
   const cardNext = v2 ? cardFor({ asks: asksNow, reply: null, ours: catalog.list.map((l) => String(l.code)).filter((c) => !ctx.notFor?.[c]), sent: haveCards, named: namedOne(asksNow), focus: ctx.chatFocus, gap: !!gap, yes: saidYes ? offered : null }) : null;
-  const cardText = !v2 ? "" : `${visitText}\n\nTHE COMPLETE MESSAGE: when your reply is about one listing that this customer has no complete message of yet, the system itself puts it right under your words: title, price, size and rooms, features, contract terms, viewing times, map link, photo links, video links and the listing's link, exactly as in our data. So write two or three warm, natural sentences above it: a word to what they said, the direct answer to the particular thing they asked, if any, and what makes this place worth it for them, from its own data (one or two things, not a list); then one question on a line of its own (who it is for or what matters to them when you don't know that yet, else a viewing); and the listing's link so the system knows which one. No list of its details, no "shall I send the details or photos?".${cardNext ? ` This time it goes for ${cardNext}.` : ""}${haveCards.size ? ` They already have the complete message of ${[...haveCards].join(", ")}: about ${haveCards.size > 1 ? "these" : "it"} answer just what they ask now, from its row, without listing the rest again${asksAll(asksNow) ? "; they ask for all of it again now, so the system sends it once more, never tell them it is above" : ""}.` : ""} "(sent: everything about …)" in the chat is the system's own note: never write such a line.${kept ? `
+  const cardText = !v2 ? "" : `${visitText}\n\nTHE COMPLETE MESSAGE: when your reply is about one listing that this customer has no complete message of yet, the system itself puts it right under your words: title, price, size and rooms, features, contract terms, viewing times, map link, photo links, video links and the listing's link, exactly as in our data. So write two or three warm, natural sentences above it: a word to what they said, the direct answer to the particular thing they asked, if any, and in your own words why this place could suit them (from its own data; the message below already gives the price, furnishing, rooms, size, finishes and place, so never say those again above it); then one question on a line of its own (who it is for or what matters to them when you don't know that yet, else a viewing); and the listing's link so the system knows which one. No list of its details, no "shall I send the details or photos?".${cardNext ? ` This time it goes for ${cardNext}.` : ""}${haveCards.size ? ` They already have the complete message of ${[...haveCards].join(", ")}: about ${haveCards.size > 1 ? "these" : "it"} answer just what they ask now, from its row, without listing the rest again${asksAll(asksNow) ? "; they ask for all of it again now, so the system sends it once more, never tell them it is above" : ""}.` : ""} "(sent: everything about …)" in the chat is the system's own note: never write such a line.${kept ? `
 
 NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already kept, and under your words the system tells them that we go on looking and will write to them here${accounts.length ? ", with our accounts" : ""}. So: say kindly in one sentence that we have none like that right now${gap ? "" : ", then, only if one of our listings is really close to what they want (same purpose), name it with its price and what is different"}. Never offer to register, notify or save, and never say you will come back to them: the system says it.` : ""}`;
   const gapText = gap ? `\n\n${gapNote(gap, lang)}` : saidYes ? `\n\nTHEY SAID YES to hearing about ${offered}, which we named in place of what they asked for: one or two warm sentences on what makes it worth a look for them; the system puts its complete message under them.` : "";
@@ -2938,7 +2986,7 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
   const theirLatest = JSON.stringify((pending.length ? pending : since.length ? since : [lastIn]).map((m) => m.body).join("\n").slice(-600));
   const latestText = `\n\nANSWER THIS NOW (what the customer wrote since your last reply; everything before it is already answered, use it only as background): ${theirLatest}`;
   const leftOutText = leftOut.length ? `\n\nNOT OURS TODAY: earlier in this chat we named ${leftOut.join(", ")}. We don't have ${leftOut.length > 1 ? "them" : "it"} now, so nothing about ${leftOut.length > 1 ? "them" : "it"} is known: never repeat it, and never deny that we wrote it: if they bring it up, say sorry, that was a mistake of ours. If the customer asks, call property_details with that code, say what it returns, and offer what we do have.` : "";
-  const messages: ChatMessage[] = [{ role: "system", content: `${sys}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}${nearbyText ? `\n\n${nearbyText}` : ""}${notForText ? `\n\n${notForText}` : ""}${leftOutText}${cardText}${gapText}${latestText}` }, ...safeTurns];
+  const messages: ChatMessage[] = [{ role: "system", content: `${sys}\n\n${context}${catalogText ? `\n\n${catalogText}` : ""}${nearbyText ? `\n\n${nearbyText}` : ""}${notForText ? `\n\n${notForText}` : ""}${leftOutText}${cardText}${gapText}${bargainText}${latestText}` }, ...safeTurns];
   const send = deps.chat ?? ((body: ChatRequest) => openRouterChat(ai!.apiKey, body));
   // Our own notes to the model are in English: each one repeats the customer's language, or the rewrite can come in the other one.
   const ask = (body: ChatRequest) => {
@@ -3192,7 +3240,7 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
         const viewingAsked = !!pickOrd || VIEWING_TALK.test(theirs) || VIEWING_ASK.test(theirs) || TIME_WORDS.test(theirs)
           || (theirs.length < 40 && VIEWING_TALK.test(ctx.weSaid ?? "") && !/[?؟]|^\s*(how|what|who|where|why|is|are|do|does|can|كم|كيف|وين|ليش|شو|ايش|أيش|ويش|هل|من)(?!\p{L})/iu.test(theirs));
         const fakeBooking = !ownTold && !passedOn && ((CLAIMS_BOOKING.test(text) && !ctx.booked)
-          || (NAMES_TIMES.test(withoutHours(text, vr.start, vr.end)) && VIEWING_TALK.test(text) && !ctx.used?.includes("viewing_times") && !ctx.booked));
+          || (NAMES_TIMES.test(withoutHours(text, vr.start, vr.end, ownHours)) && VIEWING_TALK.test(text) && !ctx.used?.includes("viewing_times") && !ctx.booked));
         // Every price and listing code in the reply must come from a tool result (this turn) or from what we already told
         // the customer earlier: anything else was made up.
         const loose = madeUpFact(text, factSrc());
@@ -3342,7 +3390,7 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
     const t0 = Date.now();
     let fc = await checkReply(text);
     const sound = (x: string) => !!x && !toolCallInText(x, 9) && !/^\(system\)|^\s*[{[]/i.test(x) && !madeUpFact(x, factSrc()) && !(CLAIMS_BOOKING.test(x) && !ctx.own!.some((v) => bookedAs(x, v.at) === "ok"))
-      && !(NAMES_TIMES.test(withoutHours(x, vr.start, vr.end)) && VIEWING_TALK.test(x) && !ctx.used?.includes("viewing_times")) && !(CLAIMS_SAVED.test(x) && !ctx.saved && !OFFERS_SAVE.test(x));
+      && !(NAMES_TIMES.test(withoutHours(x, vr.start, vr.end, ownHours)) && VIEWING_TALK.test(x) && !ctx.used?.includes("viewing_times")) && !(CLAIMS_SAVED.test(x) && !ctx.saved && !OFFERS_SAVE.test(x));
     // It does not answer what they wrote (an older question, another property): once more, on their message, and only if the
     // new one passes the same checks.
     if (fc?.answers === false && !pickOrd && !ctx.booked) {
@@ -3811,7 +3859,7 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
   const offerDone = good && ctx.used?.includes("ask_team") && /\d/.test(LATIN(text.replace(/https?:\S+/g, "")));
   // ("Can I see it Sunday at 11?" is an hour, not an offer.)
   const offerNum = (offerAt > 24 ? offerAt : 0) || (/(تنزل|ينزل|نزّل|نزل|تخلي|تخليه|تخليها|خصم|discount|lower|reduce|drop)/i.test(ctx.lastAsk ?? "") ? offerTo : 0);
-  if (v2 && text && !ctx.handedOver && !offerDone && (offerNum || !good && !/(متى|[اأ]نتظر|ال[اأ]سعار|السوق ب|prices|the market|\bwait\b)/i.test(ctx.lastAsk ?? "") && /(خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower the price|negotia)/i.test(ctx.lastAsk ?? ""))
+  if (v2 && text && !ctx.handedOver && !ctx.fixedPrice && !offerDone && (offerNum || !good && !/(متى|[اأ]نتظر|ال[اأ]سعار|السوق ب|prices|the market|\bwait\b)/i.test(ctx.lastAsk ?? "") && /(خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower the price|negotia)/i.test(ctx.lastAsk ?? ""))
     && /(دفعت|كاش|cash|اعطيك|أعطيك|اعطيكم|أعطيكم|بعطيك|ادفع|أدفع|بدفع|ندفع|كثير|غالي|وتم|pay|give you|too much|expensive|deal|can i|could i|would you|accept|offer|why|cheaper|ليش|ليه|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|تعطوني|تعطيني|نفس السعر|وسيط|مكتب ثاني|broker|another agent|same price|match|اقدر|أقدر|ممكن|تقبل|يقبل|خصم|تنزل|ينزل|نزّل|آخر سعر|اخر سعر|أقل سعر|اقل سعر|discount|best price|lower|negotia)/i.test(ctx.lastAsk ?? "")) {
     const recent = [...turns.slice(-4).map((x) => String(x.content ?? "")), ctx.lastAsk ?? ""].join(" ");
     const byCode = [...recent.matchAll(/\b(AQ-\d+)\b/gi)].map((m) => m[1].toUpperCase()).at(-1)
@@ -3825,7 +3873,7 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
     if (l && (!offerNum || !l.priceOMR || offerNum < Number(l.priceOMR))) {
       const rentL = l.purpose.startsWith("rent");
       const compare = !!offerNum && /(ليش|ليه|why|cheaper|ارخص|أرخص|السوق المفتوح|opensooq|موقع ثاني|شفت|saw|وسيط|مكتب ثاني|نفس السعر|broker|another agent|same price)/i.test(ctx.lastAsk ?? "");
-      const fixed = /(non-negotiable|غير قابل للتفاوض|نهائي)/i.test(String(l.about ?? ""));
+      const fixed = catalog.negotiable[String(l.code)] === false || /(non-negotiable|غير قابل للتفاوض|نهائي)/i.test(String(l.about ?? ""));
       priceTold = true;
       if (!fixed) await runTool("ask_team", { question: (ctx.lastAsk ?? "").slice(0, 500), property_code: l.code,
         summary: `عرض سعر من العميل على ${l.code}${offerNum ? `: ${offerNum} ريال` : ""} (السعر المعلن ${l.priceOMR}). أُرسل تلقائيًا.` }, ctx).catch(() => null);
@@ -4077,7 +4125,7 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
     const code = asked.length === 1 ? asked[0] : !asked.length && inText.length === 1 ? inText[0] : !asked.length && !inText.length && prev.length === 1 ? prev[0] : undefined;
     const l = catalog.list.find((x) => x.code === code);
     if (l) {
-      const about = `${await aboutOf(l)} ${(l as { furnished?: string | null }).furnished ? `furnished: ${(l as { furnished?: string | null }).furnished} مؤثث` : ""}`;
+      const about = `${await aboutOf(l)} ${(l as { furnished?: string | null }).furnished ? `furnished: ${(l as { furnished?: string | null }).furnished} ${furnishingName((l as { furnished?: string | null }).furnished, "ar")}` : ""}`;
       const missing = allAmen.filter(([, src]) => !src.test(about));
       const words: string[] = [];
       for (const [askRe, srcRe] of missing) {
@@ -4197,18 +4245,20 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
         : `We don't have anything with ${want} bedrooms right now. The closest we have (${has} bedrooms):\n\n${text}`;
     }
   }
-  // "A furnished flat" but everything we show is unfurnished: say so plainly first.
-  if (v2 && text && !ctx.handedOver && /(مفروش|مؤثث|furnished)/i.test(ctx.lastAsk ?? "") && !/(غير مفروش|غير مؤثث|unfurnished)/i.test(ctx.lastAsk ?? "")) {
+  // "A furnished flat" but everything we show is unfurnished (or only partly furnished): say so plainly first.
+  if (v2 && text && !ctx.handedOver && furnishingOf(ctx.lastAsk) === "Furnished") {
     const shownF = catalog.list.filter((l) => text.toUpperCase().includes(String(l.code).toUpperCase()));
-    const unf = (l: { furnished?: string | null; about?: string | null }) => /unfurnished|غير مؤثث|غير مفروش/i.test(`${l.furnished ?? ""} ${l.about ?? ""}`);
+    const unf = (l: { furnished?: string | null; about?: string | null }) => ["Unfurnished", "Semi-furnished"].includes(furnishingOf(l.furnished) ?? furnishingOf(l.about) ?? "");
+    const state = shownF.length && shownF.every((l) => (furnishingOf(l.furnished) ?? furnishingOf(l.about)) === "Semi-furnished") ? "Semi-furnished" : "Unfurnished";
+    const none = lang === "ar" ? `ما عندنا شي مؤثث من هالنوع الحين. هذا المتوفر وهو ${furnishingName(state, "ar")}:\n\n` : `We don't have a furnished one right now. This is what we have, and it's ${state.toLowerCase()}:\n\n`;
     if (shownF.length && shownF.every(unf)) {
       // "Here are some furnished flats:" over an unfurnished one: that line goes.
-      const claims = (x: string) => /(مفروش|مؤثث|furnished)/i.test(x.replace(/(غير (مفروش|مؤثث)\S*|unfurnished|(not|isn't|aren't) furnished|(ما عندنا|ما في|don't have|no)\b[^.\n]{0,40}(مفروش|مؤثث|furnished)\S*)/gi, "")) && !/[؟?]\s*$/.test(x.trim());
+      const claims = (x: string) => /(مفروش|مؤثث|furnished)/i.test(x.replace(/((غير|شبه) (مفروش|مؤثث)\S*|unfurnished|semi-furnished|(not|isn't|aren't) furnished|(ما عندنا|ما في|don't have|no)\b[^.\n]{0,40}(مفروش|مؤثث|furnished)\S*)/gi, "")) && !/[؟?]\s*$/.test(x.trim());
       const rest = text.split("\n").filter((ln) => !claims(ln) || /https?:/.test(ln)).join("\n").trim();
-      if (rest !== text.trim() && rest) text = (lang === "ar" ? "ما عندنا شي مفروش من هالنوع الحين. هذا المتوفر وهو غير مؤثث:\n\n" : "We don't have a furnished one right now. This is what we have, and it's unfurnished:\n\n") + rest;
+      if (rest !== text.trim() && rest) text = none + rest;
     }
-    if (shownF.length && shownF.every(unf) && !/(غير مؤثث|غير مفروش|unfurnished|not furnished)/i.test(text)) {
-      text = (lang === "ar" ? "ما عندنا شي مفروش من هالنوع الحين. هذا المتوفر وهو غير مؤثث:\n\n" : "We don't have a furnished one right now. This is what we have, and it's unfurnished:\n\n") + text;
+    if (shownF.length && shownF.every(unf) && !/((غير|شبه) (مؤثث|مفروش)|unfurnished|semi-furnished|not furnished)/i.test(text)) {
+      text = none + text;
     }
   }
   // "What time is your office open / can I visit you?": not in our data unless the rules say it; the team answers.

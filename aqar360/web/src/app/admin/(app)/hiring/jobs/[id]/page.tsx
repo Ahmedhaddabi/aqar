@@ -40,7 +40,7 @@ export default async function JobPostPage({ params, searchParams }: {
             <Field label={t.titleAr}><input name="titleAr" defaultValue={job?.titleAr} dir="rtl" /></Field>
             <Field label={t.location}><input name="location" defaultValue={job?.location ?? "Muscat"} dir="auto" /></Field>
             <Field label={t.employmentType}><input name="employmentType" defaultValue={job?.employmentType ?? "Full-time"} dir="auto" /></Field>
-            <Field label={t.closesOn}><input type="date" name="closesOn" defaultValue={job?.closesOn ?? ""} /></Field>
+            <Field label={t.closesOn}><input type="date" lang="en" name="closesOn" defaultValue={job?.closesOn ?? ""} /></Field>
             <Field label={t.descEn} help={T.site.bodyHelp} wide>
               <textarea name="descriptionEn" rows={8} defaultValue={htmlToText(job?.descriptionEn ?? "")} dir="ltr" /></Field>
             <Field label={t.descAr} help={T.site.bodyHelp} wide>

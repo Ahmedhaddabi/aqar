@@ -6,9 +6,9 @@ import { z } from "zod";
 import { db } from "@/db";
 import { areas, marketListings, properties, propertyIntakes } from "@/db/schema";
 import { guessArea } from "@/lib/agent-web";
+import { furnishingOf } from "@/lib/furnishing";
 import { aiReady, readPropertyPhoto, underLimit, writeListing } from "@/lib/ai";
 import { audit, requireApp } from "@/lib/auth";
-import { showAreasOf } from "@/lib/listing-area";
 import { matchSupply } from "@/lib/matching";
 import { INTAKE_KEYS, INTAKE_TYPES, keysFor, type PhotoRead, priceRange } from "@/lib/photo-intake";
 import { refreshWebsite } from "@/lib/refresh";
@@ -92,15 +92,13 @@ export async function saveIntake(input: z.input<typeof Save>): Promise<{ ok: tru
   const f = (k: string) => (keys.includes(k) ? v.fields[k]?.trim() || null : null);
   for (const k of keys) if (INTAKE_KEYS[k].num && f(k) != null && !/^\d+(\.\d+)?$/.test(f(k)!)) return { ok: false, field: k };
   const n = (k: string) => (f(k) == null ? null : Number(f(k))), whole = (k: string) => (n(k) == null ? null : Math.round(n(k)!));
-  const furnished = f("furnished");
   const [p] = await db.insert(properties).values({ code: sql`'AQ-' || lpad(nextval('property_code_seq')::text, 5, '0')`, kind: v.kind, purpose: v.purpose,
     ...(v.purpose === "rent" ? { rentPrice: v.price } : { salePrice: v.price }), areaId: v.areaId, sizeSqm: n("sizeSqm"), bedrooms: whole("bedrooms"), bathrooms: whole("bathrooms"), floor: whole("floor"),
-    furnished: furnished === "Furnished" || furnished === "Unfurnished" ? furnished : null, ownerName: f("ownerName"), ownerPhone: v.ownerPhone || null,
+    furnished: furnishingOf(f("furnished")), ownerName: f("ownerName"), ownerPhone: v.ownerPhone || null,
     descriptionAr: textToHtml(v.descriptionAr), descriptionEn: textToHtml(v.descriptionEn), verified: v.verified, public: v.public && v.verified }).returning();
   const details = Object.fromEntries(keys.filter((k) => f(k)).map((k) => [k, f(k)!]));
   await db.insert(propertyIntakes).values({ propertyId: p.id, photos: v.photos, fieldsRead: v.read.filter((k) => keys.includes(k)).length, fieldsTotal: keys.length, details, createdBy: user.id });
   await audit("property_created", "property", p.id, { by: "photos", after: { kind: p.kind, purpose: p.purpose, rentPrice: p.rentPrice, salePrice: p.salePrice, status: p.status, public: p.public } }, user.id);
-  await showAreasOf({ propertyIds: [p.id] });
   await matchSupply({ propertyIds: [p.id] });
   refreshWebsite();
   return { ok: true, id: p.id, code: p.code };

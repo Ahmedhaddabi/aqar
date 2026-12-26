@@ -3,6 +3,7 @@ import { IBM_Plex_Sans_Arabic, Inter } from "next/font/google";
 import type { ReactNode } from "react";
 
 import { adminDict, adminLang } from "@/admin/i18n";
+import { LatinDigits } from "@/components/LatinDigits";
 import { currentUser } from "@/lib/auth";
 
 import "./admin.css";
@@ -28,6 +29,7 @@ export default async function AdminRootLayout({ children }: { children: ReactNod
       <body>
         <title>{adminDict(lang).appName}</title>
         {children}
+        <LatinDigits />
       </body>
     </html>
   );

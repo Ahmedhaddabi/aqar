@@ -12,6 +12,7 @@ import { approvedTerms, internalPlans } from "@/lib/plans";
 
 import { acceptAction, askingPriceAction, availableAction, detailsAction, fileAction, priceAction, renewAction } from "../actions";
 import { EVENTS, FIELDS } from "@/admin/plan-labels";
+import { FURNISHING, furnishingName, furnishingOf } from "@/lib/furnishing";
 
 const T = {
   ar: { order: "طلب التسويق", sale: "بيع", rent: "تأجير", days: "يوم", ends: "تنتهي المدة", total: "الإجمالي", omr: "ر.ع", waiting: "سيؤكد لك فريقنا السعر والاتفاقية قريبا، وتجدهما هنا قبل أي دفع.",
@@ -61,7 +62,8 @@ export default async function PlanOrderPortal({ params, searchParams }: { params
   const hidden: ReactNode = <><input type="hidden" name="id" value={o.id} /><input type="hidden" name="s" value={s} /></>;
   const d = { asking_price: (o.brief as { asking_price?: number }).asking_price, ...(o.details ?? {}) } as Record<string, string | number | undefined>;
   const input = (k: string) => (
-    <label className="a-field" key={k}><span>{FIELDS[k][i]}</span><input name={k} defaultValue={d[k] ?? ""} required={REQUIRED.includes(k)} dir={k === "map_link" ? "ltr" : "auto"}
+    k === "furnished" ? <label className="a-field" key={k}><span>{FIELDS[k][i]}</span><select name={k} defaultValue={furnishingOf(String(d[k] ?? "")) ?? ""}><option value="">–</option>{FURNISHING.map((v) => <option key={v} value={v}>{furnishingName(v, lang)}</option>)}</select></label> :
+    <label className="a-field" key={k}><span>{FIELDS[k][i]}</span><input lang="en" name={k} defaultValue={d[k] ?? ""} required={REQUIRED.includes(k)} dir={k === "map_link" ? "ltr" : "auto"}
       type={NUMBERS.includes(k) ? "number" : k === "available_from" ? "date" : k === "map_link" ? "url" : "text"} {...(NUMBERS.includes(k) ? { min: 0, step: "any" } : {})} /></label>
   );
   const a = o.priceAdvice;
@@ -109,7 +111,7 @@ export default async function PlanOrderPortal({ params, searchParams }: { params
         <section className="a-panel"><h2>{t.advice}</h2><p className="a-muted">{t.adviceHelp}</p>
           <p>{t.range}: <strong dir="ltr">{a.low} – {a.high} {t.omr}</strong>{d.asking_price && <> · {t.your}: <span dir="ltr">{d.asking_price} {t.omr}</span></>}</p>{a.note && <p dir="auto">{a.note}</p>}
           {a.choice ? <p className="a-ok">{a.choice === "keep" ? t.kept : <>{t.chosen}: <span dir="ltr">{a.chosen} {t.omr}</span></>}</p> : (
-            <div className="a-inline"><form action={priceAction} className="a-inline">{hidden}<input type="hidden" name="choice" value="suggested" /><input name="price" type="number" step="any" min={a.low} max={a.high} defaultValue={a.high} required dir="ltr" /><button className="a-btn primary">{t.choose}</button></form>
+            <div className="a-inline"><form action={priceAction} className="a-inline">{hidden}<input type="hidden" name="choice" value="suggested" /><input name="price" type="number" lang="en" step="any" min={a.low} max={a.high} defaultValue={a.high} required dir="ltr" /><button className="a-btn primary">{t.choose}</button></form>
               <form action={priceAction}>{hidden}<input type="hidden" name="choice" value="keep" /><button className="a-btn">{t.keep}</button></form></div>)}</section>
       )}
 
@@ -120,7 +122,7 @@ export default async function PlanOrderPortal({ params, searchParams }: { params
       {["matching", "production", "live", "paused"].includes(o.stage) && (
         <section className="a-panel"><h2>{t.avail}</h2><div className="a-inline"><form action={availableAction}>{hidden}<input type="hidden" name="available" value="yes" /><button className="a-btn primary">{t.yes}</button></form>
           {([o.purpose === "sale" ? "sold" : "rented", "no"] as const).map((v) => <form action={availableAction} key={v}>{hidden}<input type="hidden" name="available" value={v} /><button className="a-btn">{t[v]}</button></form>)}</div>
-          <form action={askingPriceAction} className="a-inline" style={{ marginTop: 14 }}>{hidden}<label className="a-inline">{t.newPrice} <input name="price" type="number" min={1} step="any" defaultValue={d.asking_price ?? ""} required dir="ltr" style={{ width: 130 }} /></label><button className="a-btn">{t.savePrice}</button></form>
+          <form action={askingPriceAction} className="a-inline" style={{ marginTop: 14 }}>{hidden}<label className="a-inline">{t.newPrice} <input name="price" type="number" lang="en" min={1} step="any" defaultValue={d.asking_price ?? ""} required dir="ltr" style={{ width: 130 }} /></label><button className="a-btn">{t.savePrice}</button></form>
           <p className="a-muted">{t.newPriceHelp}</p></section>
       )}
 

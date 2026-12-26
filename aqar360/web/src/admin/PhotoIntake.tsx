@@ -6,6 +6,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { uploadDocument } from "@/app/admin/doc-actions";
 import { uploadPhoto } from "@/app/admin/listing-actions";
 import { intakePrices, readPhoto, saveIntake, writeIntakeText } from "@/app/admin/photo-actions";
+import { FURNISHING, furnishingName } from "@/lib/furnishing";
 import { INTAKE_KEYS, INTAKE_TYPES, type IntakeType, keysFor, mergePhotos, type PhotoRead, PRIVATE_SHOTS, type Shot, SHOTS, SURE } from "@/lib/photo-intake";
 
 import { Ic } from "./icons";
@@ -137,7 +138,7 @@ export function PhotoIntake({ lang, areas, ai, storage }: { lang: Lang; areas: {
             <div className="a-grid-fields">
               {field("area", INTAKE_KEYS.area[lang], <select value={area} onChange={(e) => { setArea(e.target.value); setTyped((x) => ({ ...x, area: areas.find((a) => String(a.id) === e.target.value)?.name ?? "" })); }}><option value="">–</option>{areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>)}
               {keys.map((k) => field(k, INTAKE_KEYS[k][lang], k === "furnished"
-                ? <select value={value(k)} onChange={(e) => setTyped((x) => ({ ...x, [k]: e.target.value }))}><option value="">–</option><option value="Furnished">{L("مفروش", "Furnished")}</option><option value="Unfurnished">{L("غير مفروش", "Unfurnished")}</option></select>
+                ? <select value={value(k)} onChange={(e) => setTyped((x) => ({ ...x, [k]: e.target.value }))}><option value="">–</option>{FURNISHING.map((v) => <option key={v} value={v}>{furnishingName(v, lang, true)}</option>)}</select>
                 : <input value={value(k)} maxLength={160} inputMode={INTAKE_KEYS[k].num ? "decimal" : undefined} dir={INTAKE_KEYS[k].num ? "ltr" : "auto"} onChange={(e) => setTyped((x) => ({ ...x, [k]: e.target.value }))} />))}
               <label className="a-field"><span>{L("رقم المالك", "Owner's phone")} <Ic name="lock" size={12} /></span><input value={phone} onChange={(e) => setPhone(e.target.value)} type="tel" dir="ltr" maxLength={30} /></label>
             </div>

@@ -1,6 +1,9 @@
 // What a customer asks for, held against what we have. Nothing here is left to the AI: the kind, place, rent or sale, budget,
 // rooms and wishes in their words are read in code and compared with our listings. When nothing matches, the reply says first
 // that we don't have it, names the closest one and how it differs, and asks whether they want its details, which go out only then.
+import { type Furnishing, furnishingName, furnishingOf } from "./furnishing";
+import { listNames } from "./plan-locations";
+
 type Lang = "ar" | "en";
 export type FitListing = { code: string; type?: string | null; area?: string | null; areaNames?: string[]; wilayatNames?: (string | null)[]; purpose: string; priceOMR: number | null; alsoForRentOMR?: number | null;
   bedrooms?: number | null; furnished?: string | null; /** its own point on the map, when shared */ at?: { lat: number; lng: number } };
@@ -62,7 +65,7 @@ function away(a: string, b: string): number {
 }
 /** The places of Oman these words name, where they look (not where they work); a misspelt one is read when nothing else is named. */
 export function placesIn(text: string, all: FitPlace[]): { places: FitPlace[]; guessed: boolean } {
-  const t = flat(text), hits: { p: FitPlace; i: number; n: number }[] = [];
+  const t = flat(listNames(text)), hits: { p: FitPlace; i: number; n: number }[] = [];
   for (const p of all) for (const n of spellings(p)) for (const i of at(t, n)) hits.push({ p, i, n: n.length });
   // ("Muscat Hills" is not "Muscat": the longest name at a spot counts.)
   const best = hits.filter((h) => !hits.some((o) => o !== h && o.n > h.n + 2 && o.i <= h.i + 3 && o.i + o.n >= h.i + h.n && bare(o.p.nameEn) !== bare(h.p.nameEn)));
@@ -89,9 +92,13 @@ const WISHES: { id: string; ar: string; en: string; re: RegExp }[] = [
   { id: "sea", ar: "إطلالة على البحر", en: "a sea view", re: /بحر|\bsea\b|beach/iu }, { id: "lift", ar: "مصعد", en: "a lift", re: /مصعد|اصانصير|اسانسير|\b(?:lift|elevator)\b/iu },
   { id: "balcony", ar: "بلكونة", en: "a balcony", re: /بلكون|شرفه|\bbalcon/iu }, { id: "parking", ar: "موقف سيارة", en: "parking", re: /موقف|مواقف|كراج|\b(?:parking|garage)\b/iu },
   { id: "maid", ar: "غرفة خدامة", en: "a maid's room", re: /خدام|شغال|عامله|\bmaid/iu }, { id: "gym", ar: "صالة رياضة", en: "a gym", re: /رياض|جيم|\bgym\b/iu },
-  { id: "furnished", ar: "أثاث", en: "furniture", re: /(?<!غير )مفروش|(?<!غير )مؤثث|(?<!un)\bfurnished\b/iu }];
+  // (Three kinds of furnishing, held against the listing's own field: "شبه مؤثثة" is not "مؤثثة".)
+  { id: "furnished", ar: "أثاث", en: "furniture", re: /(?<!(?:غير|شبه|نصف|نص|مو|بدون) )(?:مفروش|م[ؤو]?ثث)|(?<!un|un-|not |semi |semi-|partly |part )\bfurnished\b/iu },
+  { id: "semi", ar: "شبه أثاث", en: "some furniture", re: /(?:شبه|نصف|نص) (?:مفروش|م[ؤو]?ثث)|\b(?:semi[- ]?|part(?:ly|ially)?[- ])furnished\b/iu },
+  { id: "unfurnished", ar: "بدون أثاث", en: "no furniture", re: /(?:غير|مو|بدون) (?:مفروش|م[ؤو]?ثث)|(?:بدون|بلا|من غير) (?:ا?ثاث|فرش)|\bun-?furnished\b|\bnot furnished\b|\bno furniture\b/iu }];
+const FURNISHING_WISH: Record<string, Furnishing> = { furnished: "Furnished", semi: "Semi-furnished", unfurnished: "Unfurnished" };
 const wishAt = (id: string) => WISHES.find((w) => w.id === id)!;
-const WITH = /(?<![\p{L}])(?:فيه|فيها|مع|معه|معها|ب|وفيها|وفيه|يكون|تكون|لازم|عليها|مطله?|اطلال\S*|مفروش\S*|مؤثث\S*)(?![\p{L}])|(?<![\p{L}])ب(?=مسبح|حديق|بلكون|مصعد|موقف)|\b(?:with|has|having|furnished|must)\b/iu;
+const WITH = /(?<![\p{L}])(?:فيه|فيها|مع|معه|معها|ب|وفيها|وفيه|يكون|تكون|لازم|عليها|مطله?|اطلال\S*|مفروش\S*|م[ؤو]?ثث\S*|بدون|بلا)(?![\p{L}])|(?<![\p{L}])ب(?=مسبح|حديق|بلكون|مصعد|موقف)|\b(?:with|has|having|(?:un|semi)?-?furnished|furniture|must)\b/iu;
 
 // ---- Reading the request ----------------------------------------------------------------------------------------------------
 const LOOKS = /(?<![\p{L}])[وف]?(?:عندك(?:م|و)?|معكم|معاكم|اب(?:ا|ي|غي|غا)|نبا|نبي|تبا|اريد|نريد|ادو[ّ]?ر|ندو[ّ]?ر|ابحث|نبحث|محتاج\S*|[يت]توفر|متوفر[هة]?|يوجد|توجد|احصل|تحصل|حصل|مطلوب|في عندكم|فيه|شي|اشتري|استاجر|نستاجر|ناوي|حاب)(?![\p{L}])|\b(?:looking|need|want|do you have|have you|got|any|search|find|rent|buy|available)\b/iu;
@@ -155,7 +162,7 @@ const kmTo = (a: FitPlace, b: FitPlace) => { const R = Math.PI / 180, x = Math.s
 
 /** Does what they ask match one of our listings? "fits" when it does; else what is missing and the closest one we have. */
 export function fitOf(a: Asked, ours: FitListing[], all: FitPlace[], /** each listing's own text, in both languages */ texts: Record<string, string> = {}): { fits: string[]; gap: Gap | null } {
-  const has = (l: FitListing, id: string) => (id === "furnished" ? /^(?:semi|part|fully|yes|furnished)/i.test(String(l.furnished ?? "")) || wishAt(id).re.test(flat(texts[l.code] ?? "").replace(/غير مفروش\S*|unfurnished/gi, "")) : wishAt(id).re.test(flat(texts[l.code] ?? "")));
+  const has = (l: FitListing, id: string) => (FURNISHING_WISH[id] ? (furnishingOf(l.furnished) ? furnishingOf(l.furnished) === FURNISHING_WISH[id] : wishAt(id).re.test(flat(texts[l.code] ?? ""))) : wishAt(id).re.test(flat(texts[l.code] ?? "")));
   const missed = (l: FitListing): Miss[] => { const price = priceFor(l, a);
     return [...(a.kinds.length && !a.kinds.some((k) => kindFits(typeOf(l), k)) ? ["kind" as const] : []), ...(there(l, a) ? [] : ["place" as const]), ...((a.rent && !isRent(l)) || (a.sale && !isSale(l)) ? ["purpose" as const] : []),
       ...(a.budget && price != null && price > a.budget * (a.under ? 1 : 1.05) ? ["price" as const] : []), ...(a.beds && l.bedrooms != null && (l.bedrooms < a.beds || l.bedrooms > a.beds + 1) ? ["rooms" as const] : []), ...(a.wishes.some((w) => !has(l, w)) ? ["wish" as const] : [])]; };
@@ -191,7 +198,7 @@ const placeName = (p: FitPlace, lang: Lang) => String((lang === "ar" ? p.nameAr 
 export function askedAs(g: Gap, lang: Lang, /** for the request we keep: "a villa to rent", with every wish */ kept = false): string {
   const a = g.asked, ar = lang === "ar", kinds = a.kinds.map((k) => (ar ? NAME_AR[k] : enKind(k))).join(ar ? " أو " : " or ") || (ar ? "عقار" : "a property"), where = [...new Set(a.places.map((p) => placeName(p, lang)))].join(ar ? " أو " : " or ");
   const m = (x: Miss) => g.misses.includes(x);
-  return ar ? [kinds, a.sale ? (kept ? "للشراء" : "للبيع") : a.rent ? "للإيجار" : "", a.beds && (m("rooms") || !g.near) ? `بـ ${roomsAr(a.beds)}` : "", m("wish") && kept ? `مع ${a.wishes.map((w) => wishAt(w).ar).join(" و")}` : m("wish") ? [a.wishes.includes("furnished") ? "مفروشة" : "", ...[a.wishes.filter((w) => w !== "furnished").map((w) => wishAt(w).ar).join(" و")].filter(Boolean).map((x) => `مذكور فيها ${x}`)].filter(Boolean).join(" و") : "", where ? `في ${where}` : "", a.under ? `أرخص من ${num(a.under)} ريال` : a.budget && (m("price") || !g.near) ? `بحدود ${num(a.budget)} ريال` : ""].filter(Boolean).join(" ")
+  return ar ? [kinds, a.sale ? (kept ? "للشراء" : "للبيع") : a.rent ? "للإيجار" : "", a.beds && (m("rooms") || !g.near) ? `بـ ${roomsAr(a.beds)}` : "", m("wish") && kept ? `مع ${a.wishes.map((w) => wishAt(w).ar).join(" و")}` : m("wish") ? [...a.wishes.filter((w) => FURNISHING_WISH[w]).map((w) => furnishingName(FURNISHING_WISH[w], "ar", !/^(?:shop|office|warehouse|showroom|house|building)$/.test(a.kinds[0] ?? ""))), ...[a.wishes.filter((w) => !FURNISHING_WISH[w]).map((w) => wishAt(w).ar).join(" و")].filter(Boolean).map((x) => `مذكور فيها ${x}`)].filter(Boolean).join(" و") : "", where ? `في ${where}` : "", a.under ? `أرخص من ${num(a.under)} ريال` : a.budget && (m("price") || !g.near) ? `بحدود ${num(a.budget)} ريال` : ""].filter(Boolean).join(" ")
     : [kinds, a.sale ? (kept ? "to buy" : "for sale") : a.rent ? (kept ? "to rent" : "for rent") : "", a.beds && (m("rooms") || !g.near) ? `with ${a.beds} bedroom${a.beds > 1 ? "s" : ""}` : "", m("wish") ? `${kept ? "with" : "that mentions"} ${a.wishes.map((w) => wishAt(w).en).join(" and ")}` : "", where ? `in ${where}` : "", a.under ? `for less than OMR ${num(a.under)}` : a.budget && (m("price") || !g.near) ? `for around OMR ${num(a.budget)}` : ""].filter(Boolean).join(" ");
 }
 /** "شقة في الموالح، حوالي 6 كم عن الخوض، إيجارها 200 ريال بالشهر": the closest one in a line, with what is different. */
@@ -199,7 +206,7 @@ export function nearAs(g: Gap, lang: Lang): string {
   const l = g.near!, a = g.asked, ar = lang === "ar", k = typeOf(l), rent = l.purpose.startsWith("rent") || (a.rent && !!l.alsoForRentOMR), price = priceFor(l, a), area = String((ar ? l.areaNames?.[0] : l.areaNames?.[1]) ?? l.area ?? "").replace(/\s*\(.*\)/, "");
   const he = /^(?:shop|office|warehouse|showroom|commercial|studio|house|building)$/.test(k), its = he ? "ه" : "ها", from = a.places.length === 1 ? placeName(a.places[0], lang) : "";
   const other = g.misses.includes("purpose") ? (ar ? (rent ? "للإيجار مو للبيع" : "للبيع مو للإيجار") : rent ? "for rent, not for sale" : "for sale, not for rent") : "", rooms = l.bedrooms && !he && k !== "room" && (g.misses.includes("rooms") || !!a.beds) ? (ar ? `${he ? "فيه" : "فيها"} ${roomsAr(l.bedrooms)}` : `${l.bedrooms} bedroom${l.bedrooms > 1 ? "s" : ""}`) : "";
-  const lacks = g.misses.includes("wish") ? (ar ? `و${a.wishes.map((w) => (w === "furnished" ? `ه${he ? "و" : "ي"} غير مفروش${he ? "" : "ة"}` : `ما مذكور فيه${he ? "" : "ا"} ${wishAt(w).ar}`)).join(" و")}` : `though its listing doesn't mention ${a.wishes.map((w) => wishAt(w).en).join(" or ")}`) : "";
+  const lacks = g.misses.includes("wish") ? (ar ? `و${a.wishes.map((w) => (FURNISHING_WISH[w] ? (furnishingOf(l.furnished) ? `ه${he ? "و" : "ي"} ${furnishingName(l.furnished, "ar", !he)}` : `ما مذكور إذا ه${he ? "و" : "ي"} ${furnishingName(FURNISHING_WISH[w], "ar", !he)}`) : `ما مذكور فيه${he ? "" : "ا"} ${wishAt(w).ar}`)).join(" و")}` : [a.wishes.some((w) => FURNISHING_WISH[w]) && furnishingOf(l.furnished) ? `though it is ${furnishingName(l.furnished, "en").toLowerCase()}` : "", ...[a.wishes.filter((w) => !(FURNISHING_WISH[w] && furnishingOf(l.furnished)))].filter((x) => x.length).map((x) => `though its listing doesn't mention ${x.map((w) => wishAt(w).en).join(" or ")}`)].filter(Boolean).join(", ")) : "";
   return ar ? [`${NAME_AR[k] ?? "عقار"}${area ? ` في ${area}` : ""}`, g.km && from ? `حوالي ${g.km} كم عن ${from}` : "", other, rooms, price ? `${rent ? `إيجار${its}` : `سعر${its}`} ${num(price)} ريال${rent ? " بالشهر" : ""}` : "", lacks].filter(Boolean).join("، ")
     : [`${enKind(k)}${area ? ` in ${area}` : ""}`, g.km && from ? `about ${g.km} km from ${from}` : "", other, rooms, price ? `OMR ${num(price)}${rent ? " a month" : ""}` : "", lacks].filter(Boolean).join(", ");
 }

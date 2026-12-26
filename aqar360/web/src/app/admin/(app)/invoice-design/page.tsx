@@ -56,7 +56,7 @@ export default async function InvoiceDesignPage({ searchParams }: { searchParams
           <section className="a-panel">
             <h2>{t.tax}</h2>
             <Toggle name="vatEnabled" label={t.vatEnabled} help={t.vatHelp} checked={design.vatEnabled} />
-            <Field label={t.vatRate}><input type="number" name="vatRate" min={0} max={100} step="0.01" defaultValue={design.vatRate} required /></Field>
+            <Field label={t.vatRate}><input type="number" lang="en" name="vatRate" min={0} max={100} step="0.01" defaultValue={design.vatRate} required /></Field>
             <p className="a-muted"><Link href="/admin/settings">{t.vatNumber}</Link></p>
           </section>
           <section className="a-panel">
@@ -68,8 +68,8 @@ export default async function InvoiceDesignPage({ searchParams }: { searchParams
           </section>
           <section className="a-panel">
             <h2>{t.defaults}</h2>
-            <Field label={t.dueDays}><input type="number" name="invoiceDueDays" min={0} max={365} defaultValue={design.dueDays} required /></Field>
-            <Field label={t.quoteDays}><input type="number" name="quoteValidDays" min={1} max={365} defaultValue={design.quoteValidDays} required /></Field>
+            <Field label={t.dueDays}><input type="number" lang="en" name="invoiceDueDays" min={0} max={365} defaultValue={design.dueDays} required /></Field>
+            <Field label={t.quoteDays}><input type="number" lang="en" name="quoteValidDays" min={1} max={365} defaultValue={design.quoteValidDays} required /></Field>
             <Toggle name="invoiceShowQr" label={t.showQr} checked={design.showQr} />
             <Toggle name="invoiceShowWords" label={t.showWords} checked={design.showWords} />
           </section>

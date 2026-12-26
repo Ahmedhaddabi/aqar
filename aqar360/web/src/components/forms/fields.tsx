@@ -27,7 +27,7 @@ export function TextInput({ name, label, errors, hint, type = "text", required, 
 }) {
   return (
     <Field name={name} label={label} errors={errors} hint={hint}>
-      <input id={name} name={name} type={type} required={required} aria-invalid={!!errors?.[name]}
+      <input id={name} name={name} type={type} lang={/^(number|date|time|datetime-local|month)$/.test(type) ? "en" : undefined} required={required} aria-invalid={!!errors?.[name]}
         aria-describedby={describedBy(name, errors, hint)} {...rest} />
     </Field>
   );

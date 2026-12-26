@@ -34,7 +34,7 @@ export function Timeline({ rows, t, lang, contactId, requestId, showRequest, res
           <select name="type" defaultValue="call" aria-label={t.addNote}>
             {ADD_TYPES.map((type) => <option key={type} value={type}>{t.activityTypes[type]}</option>)}
           </select>
-          <label className="a-inline a-muted">{t.when} <input type="datetime-local" name="dueAt" /></label>
+          <label className="a-inline a-muted">{t.when} <input type="datetime-local" lang="en" name="dueAt" /></label>
         </div>
         <textarea name="body" rows={2} placeholder={t.noteText} aria-label={t.noteText} />
         <div><button className="a-btn primary">{t.addNote}</button></div>

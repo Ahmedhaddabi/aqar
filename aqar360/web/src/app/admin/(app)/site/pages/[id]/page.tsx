@@ -52,7 +52,7 @@ export default async function ContentPageEditor({ params, searchParams }: {
               </select>
             </Field>
             <Field label={t.slug} help={t.slugHelp}><input name="slug" defaultValue={page?.slug} dir="ltr" pattern="[a-z0-9\-]*" /></Field>
-            <Field label={t.lastReviewed}><input type="date" name="lastReviewed" defaultValue={page?.lastReviewed ?? ""} /></Field>
+            <Field label={t.lastReviewed}><input type="date" lang="en" name="lastReviewed" defaultValue={page?.lastReviewed ?? ""} /></Field>
             <Toggle name="published" label={t.published} checked={page?.published ?? false} />
           </div>
         </Section>

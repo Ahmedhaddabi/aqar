@@ -91,7 +91,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const today = muscatDay(new Date());
   const feed = calendarUrl(await calendarKey(user.id));
   const days = Array.from({ length: 7 }, (_, i) => iso(new Date(sunday.getTime() + i * DAY)));
-  const label = (day: string) => new Intl.DateTimeFormat(lang === "ar" ? "ar-OM" : "en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
+  const label = (day: string) => new Intl.DateTimeFormat(lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" })
     .format(new Date(`${day}T00:00:00Z`));
   const link = (week: Date) => `/admin/calendar?week=${iso(week)}${manager && agentId ? `&agent=${agentId}` : ""}`;
   const counts = { viewing: items.filter((i) => i.kind === "viewing" && !i.done).length, online: items.filter((i) => i.online && !i.done).length };
@@ -138,7 +138,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
                     <form action={changeViewing} className="a-cal-move">
                       <input type="hidden" name="id" value={i.id.slice(1)} />
                       <input type="hidden" name="week" value={iso(sunday)} />
-                      <input type="datetime-local" name="at" required step={900} aria-label={t.newTime}
+                      <input type="datetime-local" lang="en" name="at" required step={900} aria-label={t.newTime}
                         defaultValue={`${muscatDay(i.at)}T${muscatTime(i.at)}`} />
                       <button className="a-btn small primary">{t.move}</button>
                     </form>

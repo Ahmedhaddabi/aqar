@@ -65,8 +65,8 @@ export default async function ReportsPage({ searchParams }: { searchParams: Prom
       <header className="a-head"><h1>{t.title}</h1><p className="a-muted">{t.intro}</p>
         <p><Link className="a-btn small" href="/admin/reports/weekly">{adminDict(lang).weekly.link}</Link></p></header>
       <form className="a-inline a-toolbar" action="/admin/reports">
-        <label className="a-inline">{T.money.from_} <input type="date" name="from" defaultValue={from} /></label>
-        <label className="a-inline">{T.money.to} <input type="date" name="to" defaultValue={to} /></label>
+        <label className="a-inline">{T.money.from_} <input type="date" lang="en" name="from" defaultValue={from} /></label>
+        <label className="a-inline">{T.money.to} <input type="date" lang="en" name="to" defaultValue={to} /></label>
         <button className="a-btn">{T.money.show}</button>
       </form>
       <section className="a-cards">

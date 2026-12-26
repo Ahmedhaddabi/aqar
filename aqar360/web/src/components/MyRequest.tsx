@@ -3,13 +3,12 @@
 import { type FormEvent, useState } from "react";
 
 import { type Dictionary, optionLabel } from "@/i18n/dictionaries";
+import { TIMING } from "@/lib/timing";
 
 type View = {
   request_number: string; request_type: string; status: string; budget_max?: number; timing?: string;
   notes?: string; alerts_paused?: boolean; areas?: string[]; purpose?: string; property_type?: string;
 };
-
-const TIMINGS = ["Immediately", "Within 1 Month", "1-3 Months", "3-6 Months", "Not Urgent"];
 
 /** Status, edits, pause/resume/close and stop-alerts for one request, via its private link. */
 export function MyRequest({ token, initial, dict }: { token: string; initial: View; dict: Dictionary }) {
@@ -65,12 +64,12 @@ export function MyRequest({ token, initial, dict }: { token: string; initial: Vi
           <div className="fields">
             <div className="field">
               <label htmlFor="budget_max">{t.budgetMax}</label>
-              <input id="budget_max" name="budget_max" type="number" min={0} defaultValue={view.budget_max ?? ""} />
+              <input id="budget_max" name="budget_max" type="number" lang="en" min={0} defaultValue={view.budget_max ?? ""} />
             </div>
             <div className="field">
               <label htmlFor="timing">{t.timing}</label>
               <select id="timing" name="timing" defaultValue={view.timing || ""}>
-                {TIMINGS.map((v) => <option key={v} value={v}>{optionLabel(dict, v)}</option>)}
+                {TIMING.map((v) => <option key={v} value={v}>{optionLabel(dict, v)}</option>)}
               </select>
             </div>
           </div>

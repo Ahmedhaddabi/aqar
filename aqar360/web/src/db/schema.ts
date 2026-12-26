@@ -149,6 +149,8 @@ export const propertyCodes = pgSequence("property_code_seq", { startWith: 1 });
 
 export const REST_PAYMENTS = ["cheques", "transfer", "monthly", "cash", "agreed"] as const;
 /** A property for sale/rent, or a unit inside a project (projectId set). */
+/** What belongs to one offer of a listing (its rent or its sale). */
+export type OfferPart = { offer: "rent" | "sale"; price: number | null; lowest: number | null; negotiable: boolean | null; descriptionAr: string; descriptionEn: string; termsAr: string; termsEn: string; internalNote: string };
 export const properties = pgTable("properties", {
   id: serial("id").primaryKey(),
   code: text("code").notNull().unique(),
@@ -162,10 +164,14 @@ export const properties = pgTable("properties", {
   // Internal: the lowest the team may accept. Staff and the admins' WhatsApp only; never the website, never a customer.
   lowestRent: money("lowest_rent"),
   lowestSale: money("lowest_sale"),
+  // Is the price open to negotiation? false: the agent says kindly that it is fixed; true: the chat goes to management; null: not decided yet, management is asked.
+  negotiable: boolean("negotiable"),
+  internalNote: text("internal_note").notNull().default(""), // our own notes on this offer: staff only
+  otherOffer: jsonb("other_offer").$type<OfferPart | null>(), // price, texts and terms of the offer it does not have now (a rent that was for sale before)
   bedrooms: integer("bedrooms"),
   bathrooms: integer("bathrooms"),
   sizeSqm: doublePrecision("size_sqm"),
-  furnished: text("furnished"),
+  furnished: text("furnished"), // Furnished, Semi-furnished, Unfurnished
   areaId: integer("area_id").references(() => areas.id),
   projectId: integer("project_id").references(() => projects.id),
   unitNumber: text("unit_number"),
@@ -189,6 +195,7 @@ export const properties = pgTable("properties", {
   viewingDays: text("viewing_days").notNull().default(""), // "0,1,2,3,4", 0 = Sunday
   viewingStart: integer("viewing_start"),
   viewingEnd: integer("viewing_end"),
+  viewingBreaks: text("viewing_breaks").notNull().default(""), // hours inside them nobody may come: "13-16,19-20"
   viewingByTeam: boolean("viewing_by_team").notNull().default(false), // no free booking: our team agrees each time (e.g. with the tenant)
   viewingNoteAr: text("viewing_note_ar").notNull().default(""),
   viewingNoteEn: text("viewing_note_en").notNull().default(""),

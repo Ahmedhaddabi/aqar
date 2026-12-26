@@ -40,10 +40,10 @@ export default async function ClaimsPage({ searchParams }: { searchParams: Promi
         <section className="a-panel">
           <h2>{t.add}</h2>
           <form action={addClaim} className="a-form a-grid">
-            <label className="a-field"><span>{T.money.date}</span><input type="date" name="spentOn" defaultValue={today} max={today} required /></label>
+            <label className="a-field"><span>{T.money.date}</span><input type="date" lang="en" name="spentOn" defaultValue={today} max={today} required /></label>
             <label className="a-field"><span>{T.money.category}</span>
               <select name="category">{EXPENSE_CATEGORIES.map((c) => <option key={c} value={c}>{T.money.categories[c]}</option>)}</select></label>
-            <label className="a-field"><span>{T.money.amount}</span><input type="number" name="amount" min={0.001} step="0.001" required /></label>
+            <label className="a-field"><span>{T.money.amount}</span><input type="number" lang="en" name="amount" min={0.001} step="0.001" required /></label>
             <label className="a-field"><span>{T.money.description}</span><input name="description" required minLength={2} dir="auto" /></label>
             <ReceiptInput t={T.money} upload={uploadClaimReceipt} />
             <div><button className="a-btn primary">+ {t.add}</button></div>
@@ -76,7 +76,7 @@ export default async function ClaimsPage({ searchParams }: { searchParams: Promi
                     {tab === "approve" && c.status === "approved" && (
                       <form action={reimburseClaim} className="a-inline">
                         <input type="hidden" name="id" value={c.id} />
-                        <input type="date" name="reimbursedOn" defaultValue={today} required aria-label={t.reimburse} />
+                        <input type="date" lang="en" name="reimbursedOn" defaultValue={today} required aria-label={t.reimburse} />
                         <input name="reference" placeholder={t.reference} aria-label={t.reference} />
                         <button className="a-btn small primary">{t.reimburse}</button>
                       </form>

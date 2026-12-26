@@ -1253,7 +1253,7 @@ try {
     const qp = await customerSays("+96890000099", "عندكم فيلا في الحيل الشمالية؟");
     made.contacts.push(qp.contactId);
     const qpOut = await agentReply(qp.contactId, qp.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "search_properties", input: { property_type: "Villa" } }] }), () => ({ text: `عندنا فيلا للبيع بـ 180000: http://localhost:3000/ar/properties/${tag}-V1` })]) });
-    check("named place with nothing there: said plainly first", /ما عندنا شي في/.test(qpOut.text ?? "") || !/الحيل/.test(JSON.stringify(await db.select({ n: areas.nameAr }).from(areas))), qpOut.text);
+    check("named place with nothing there: said plainly first", /ما (?:عندنا شي في|متوفر عندنا [^\n]*الحيل)/.test(qpOut.text ?? "") || !/الحيل/.test(JSON.stringify(await db.select({ n: areas.nameAr }).from(areas))), qpOut.text);
   }
   {
     const ph = "+96890000100";
@@ -1714,7 +1714,7 @@ try {
     made.contacts.push(fu.contactId);
     await db.update(properties).set({ furnished: "Unfurnished" }).where(eq(properties.code, `${tag}-A1`));
     const fuOut = await agentReply(fu.contactId, fu.messageId, { waitMs: 0, chat: fakeAi([() => ({ tools: [{ name: "property_details", input: { code: `${tag}-A1` } }] }), () => ({ text: `عندنا شقة في الخوض 380 ر.ع بالشهر. http://localhost:3000/ar/properties/${tag}-A1` })]) });
-    check("furnished asked, only an unfurnished one shown: said plainly", /ما (عندنا|متوفر عندنا)[^\n]*مفروش/.test(fuOut.text ?? ""), fuOut.text);
+    check("furnished asked, only an unfurnished one shown: said plainly", /ما (عندنا|متوفر عندنا)[^\n]*(?:مفروش|مؤثث)/.test(fuOut.text ?? ""), fuOut.text);
     await db.update(properties).set({ furnished: null }).where(eq(properties.code, `${tag}-A1`));
     const of2 = await customerSays("+96890000120", "what time do you open? can I visit your office?");
     made.contacts.push(of2.contactId);

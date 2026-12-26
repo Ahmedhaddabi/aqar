@@ -3,12 +3,13 @@
 import { and, asc, eq } from "drizzle-orm";
 
 import { db } from "@/db";
-import { areas, images, projects, properties, REST_PAYMENTS } from "@/db/schema";
+import { images, projects, properties, REST_PAYMENTS } from "@/db/schema";
 
-import { guessArea } from "./agent-web";
 import { audit } from "./auth";
-import { areaForText } from "./oman-places";
+import { areaInList, notInList } from "./listing-area";
 import { refreshSite } from "./plans";
+import { breaksOf } from "./listing-message";
+import { changeOffer } from "./offers";
 import { notTheirs, valueFor } from "./records";
 import { saidNumbers } from "./wa-admin-plans";
 
@@ -31,6 +32,9 @@ export const LISTING_FIELDS = {
   rest_payment: { type: "string", enum: [...REST_PAYMENTS, "usual"], description: "how the rest of the contract is paid: cheques (the usual), transfer, monthly, cash, agreed" },
   terms_ar: { type: "string", description: "its other contract terms, one per line; replaces the ones there now; \"-\" takes them off" }, terms_en: { type: "string", description: "the same in English (translate)" },
   lowest_rent: { type: "number", description: "INTERNAL: the lowest monthly rent we accept ('ممكن ننزلها إلى 900', 'أقل سعر 900', 'we can go down to'). Only staff and admins see it; the price on the website and what customers are told stay as they are. -1 takes it off" }, lowest_sale: { type: "number", description: "the same for its sale price" },
+  negotiable: { type: "boolean", description: "is its price negotiable ('قابل للتفاوض', 'فيه مجال' = true; 'ثابت', 'نهائي', 'fixed' = false)? Fixed: the agent says so kindly to who asks for less. Negotiable: that chat is passed to the team. Not a price" },
+  internal_note: { type: "string", description: "a note about it for staff only (keys, the owner's wishes…), never shown to customers; replaces the one there now; \"-\" takes it off" },
+  viewing_breaks: { type: "array", items: { type: "object", properties: { from: { type: "integer" }, to: { type: "integer" } } }, description: "hours inside its viewing times when nobody can see it ('استراحة من 1 إلى 4' = from 13 to 16, 24-hour clock). ALL its breaks: give the ones it keeps too; [] = none any more" },
   owner_name: { type: "string" }, owner_phone: { type: "string" }, internal_title: { type: "string", description: "our own title in the CRM, never shown to customers" },
 };
 const linksOf = (t: string) => t.split(/\s+/).filter(Boolean);
@@ -57,15 +61,21 @@ export async function listingDetails(p: Listing, input: Record<string, unknown>,
   const purpose = text("purpose");
   if (purpose) {
     if (!["rent", "sale", "sale_or_rent"].includes(purpose)) return no("purpose is rent, sale or sale_or_rent.");
-    set.purpose = purpose as Listing["purpose"];
-    const missing = [purpose !== "sale" && !p.rentPrice ? "a monthly rent" : "", purpose !== "rent" && !p.salePrice ? "a sale price" : ""].filter(Boolean);
+    // (A rent and a sale have their own price, description and terms: the side it leaves is put aside and comes back with it.)
+    const turned = changeOffer(p, purpose as Listing["purpose"]), after = { ...p, ...turned };
+    if (Object.keys(turned).length && !turned.descriptionAr && !turned.descriptionEn) {
+      delete turned.descriptionAr; delete turned.descriptionEn;
+      if (p.descriptionAr || p.descriptionEn) notes.push(`Its description was written for the ${p.purpose} offer and is still the same: read it and ask whether it needs changing.`);
+    }
+    Object.assign(set, turned, { purpose });
+    const missing = [purpose !== "sale" && !after.rentPrice ? "a monthly rent" : "", purpose !== "rent" && !after.salePrice ? "a sale price" : ""].filter(Boolean);
     if (missing.length) notes.push(`It has no ${missing.join(" and no ").replace(/^a |and no a /g, "")} yet, so customers see "price on request": ask the admin for ${missing.join(" and ")}.`);
   }
   const area = text("area");
   if (area) {
-    const id = await areaForText(area, await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr }).from(areas), guessArea);
-    if (!id) return no(`the area "${area}" is not known. Ask for its exact name, or add it first (add_record kind area).`);
-    set.areaId = id;
+    const its = await areaInList(area);
+    if (!its) return no(notInList(area));
+    set.areaId = its.id;
     if (p.lat != null) notes.push("Its point on the map did not move: if the place was wrong too, ask for its Google Maps link.");
   }
   const project = text("project");
@@ -113,12 +123,13 @@ export async function listingDetails(p: Listing, input: Record<string, unknown>,
   }
   // When it can be seen, and its contract terms: the admin's own days and numbers, in digits or in words.
   const spoken = said === undefined ? null : saidNumbers(said), has = (...n: number[]) => !spoken || n.some((x) => spoken.includes(x));
+  const hourSaid = (v: number) => has(v, v > 12 ? v - 12 : v === 0 ? 12 : v) || (v === 12 && /ظهر|noon/i.test(said ?? "")) || (v === 24 && /منتصف|midnight/i.test(said ?? "")) || SPOKEN_HOUR(said ?? "", v);
   const hour = (k: string, name: "viewingStart" | "viewingEnd") => {
     const v = input[k];
     if (typeof v !== "number" || !Number.isInteger(v)) return null;
     if (v === -1) { set[name] = null; return null; }
     if (v < 0 || v > 24) return `${k} is an hour from 0 to 24.`;
-    if (!has(v, v > 12 ? v - 12 : v === 0 ? 12 : v) && !(v === 12 && /ظهر|noon/i.test(said ?? "")) && !(v === 24 && /منتصف|midnight/i.test(said ?? "")) && !SPOKEN_HOUR(said ?? "", v)) return `the admin did not say the hour ${v}. Ask from which hour to which hour.`;
+    if (!hourSaid(v)) return `the admin did not say the hour ${v}. Ask from which hour to which hour.`;
     set[name] = v;
     return null;
   };
@@ -140,6 +151,23 @@ export async function listingDetails(p: Listing, input: Record<string, unknown>,
     set[name] = v;
     notes.push(`${v} OMR is kept as the lowest price: internal, only in the CRM and here. Customers are still told ${listed ?? "the listed price"}.`);
   }
+  if (Array.isArray(input.viewing_breaks)) {
+    const wanted = input.viewing_breaks.map((b) => { const x = b as { from?: unknown; to?: unknown }; return [Number(x?.from), Number(x?.to)] as const; }), had = breaksOf(p.viewingBreaks).flat();
+    for (const [a, b] of wanted) {
+      if (!Number.isInteger(a) || !Number.isInteger(b) || a < 0 || b > 24 || b <= a) return no("a break has an hour it starts and a later hour it ends (24-hour clock). Ask from when to when.");
+      const unsaid = [a, b].find((h) => !had.includes(h) && !hourSaid(h));
+      if (unsaid !== undefined) return no(`the admin did not say the hour ${unsaid}. Ask from when to when the break is.`);
+    }
+    const start = "viewingStart" in set ? set.viewingStart : p.viewingStart, end = "viewingEnd" in set ? set.viewingEnd : p.viewingEnd;
+    if (start != null && end != null && wanted.some(([a, b]) => a <= start && b >= end)) return no("that break covers all its viewing hours. Ask for the break again, or whether nobody can see it at all.");
+    set.viewingBreaks = breaksOf(wanted.map((b) => b.join("-")).join(",")).map((b) => b.join("-")).join(",");
+    notes.push(set.viewingBreaks ? "The agent leaves these hours out of the times it offers and books, from now on. They are not shown on the website." : "No breaks any more: the agent offers all its viewing hours again.");
+  }
+  if (typeof input.negotiable === "boolean") {
+    if (said !== undefined && !/تفاوض|مفاوض|ثابت|نهائي|مجال|negotia|\bfixed\b|\bfinal\b|\bfirm\b/iu.test(said)) return no("the admin did not say whether the price is negotiable or fixed. Ask them.");
+    set.negotiable = input.negotiable;
+    notes.push(input.negotiable ? "From now on, a customer who asks for a lower price is passed to the team with the whole chat; the agent gives no discount itself." : "From now on, a customer who asks for a lower price is told kindly that it is fixed.");
+  }
   if (typeof input.viewing_by_team === "boolean") set.viewingByTeam = input.viewing_by_team;
   const months = (k: string, name: "contractMinMonths" | "advanceMonths", words: (n: number) => boolean) => {
     const v = input[k];
@@ -160,7 +188,7 @@ export async function listingDetails(p: Listing, input: Record<string, unknown>,
     if (said !== undefined && rest !== "usual" && !({ cheques: /شيك|cheque|check/i, transfer: /تحويل|حوال[ةه]|transfer|bank/i, monthly: /شهر|month/i, cash: /كاش|نقد|cash/i, agreed: /اتفاق|يتفق|agree/i } as Record<string, RegExp>)[rest].test(said)) return no("the admin did not say how the rest is paid. Ask them.");
     set.restPayment = rest === "usual" ? "" : (rest as Listing["restPayment"]);
   }
-  const pairs = [["terms_ar", "termsAr"], ["terms_en", "termsEn"], ["viewing_note_ar", "viewingNoteAr"], ["viewing_note_en", "viewingNoteEn"]] as const;
+  const pairs = [["terms_ar", "termsAr"], ["terms_en", "termsEn"], ["viewing_note_ar", "viewingNoteAr"], ["viewing_note_en", "viewingNoteEn"], ["internal_note", "internalNote"]] as const;
   const wrote = pairs.flatMap(([k, name]) => { const v = text(k); return v === undefined ? [] : [{ k, name, value: v === "-" ? "" : v.slice(0, 1500), x: { key: name, type: "long" as const, names: "" } }]; });
   for (const w of wrote) {
     const why = notTheirs(w.x, w.value, said, wrote.map((o) => ({ x: o.x, value: o.value })));

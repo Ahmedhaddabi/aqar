@@ -11,7 +11,7 @@ const ERRORS: Record<string, string> = {
   closed: "الحجز عبر الإنترنت متوقف حاليا، تواصل معنا · Online booking is paused, please contact us.",
   invalid: "لا يمكن حجز هذا العقار عبر الإنترنت · This property cannot be booked online.",
 };
-const dayLabel = (day: string, lang: "ar" | "en") => new Intl.DateTimeFormat(lang === "ar" ? "ar-OM" : "en-GB",
+const dayLabel = (day: string, lang: "ar" | "en") => new Intl.DateTimeFormat(lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB",
   { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(`${day}T00:00:00Z`));
 
 /** Pick a free time for one suggested property. Times shown and booked in Muscat time. */

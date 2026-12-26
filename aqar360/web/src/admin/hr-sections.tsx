@@ -57,8 +57,8 @@ export async function Leave({ people, lang, t, today }: { people: People; lang: 
               <select name="employeeId" required>{active.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}</select></label>
             <label className="a-field"><span>{t.leaveType}</span>
               <select name="type">{LEAVE_TYPES.map((k) => <option key={k} value={k}>{t.leaveTypes[k]}</option>)}</select></label>
-            <label className="a-field"><span>{t.from_}</span><input type="date" name="fromDate" defaultValue={today} required /></label>
-            <label className="a-field"><span>{t.to}</span><input type="date" name="toDate" defaultValue={today} required /></label>
+            <label className="a-field"><span>{t.from_}</span><input type="date" lang="en" name="fromDate" defaultValue={today} required /></label>
+            <label className="a-field"><span>{t.to}</span><input type="date" lang="en" name="toDate" defaultValue={today} required /></label>
             <label className="a-field"><span>{t.notes}</span><input name="notes" dir="auto" /></label>
             <div><button className="a-btn primary">+ {t.addLeave}</button></div>
           </form>
@@ -100,7 +100,7 @@ export async function Payroll({ lang, t, today }: { lang: "ar" | "en"; t: T; tod
     <>
       <section className="a-panel">
         <form action={prepareRun} className="a-inline">
-          <input type="month" name="month" defaultValue={today.slice(0, 7)} required aria-label={t.month} />
+          <input type="month" lang="en" name="month" defaultValue={today.slice(0, 7)} required aria-label={t.month} />
           <button className="a-btn primary">{t.prepare}</button>
         </form>
       </section>
@@ -134,7 +134,7 @@ export async function Renewals({ lang, t, today }: { lang: "ar" | "en"; t: T; to
           <label className="a-field"><span>{t.renewalTitle}</span><input name="title" required dir="auto" /></label>
           <label className="a-field"><span>{t.category}</span>
             <select name="category">{Object.entries(t.renewalCats).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-          <label className="a-field"><span>{t.expiresOn}</span><input type="date" name="expiresOn" required /></label>
+          <label className="a-field"><span>{t.expiresOn}</span><input type="date" lang="en" name="expiresOn" required /></label>
           <label className="a-field"><span>{t.notes}</span><input name="notes" dir="auto" /></label>
           <div><button className="a-btn primary">+ {t.addRenewal}</button></div>
         </form>
@@ -151,7 +151,7 @@ export async function Renewals({ lang, t, today }: { lang: "ar" | "en"; t: T; to
                   <td>
                     <div className="a-actions">
                       <form action={updateRenewal} className="a-inline"><input type="hidden" name="id" value={r.id} />
-                        <input type="date" name="expiresOn" min={today} required aria-label={t.expiresOn} />
+                        <input type="date" lang="en" name="expiresOn" min={today} required aria-label={t.expiresOn} />
                         <button className="a-btn small primary">{t.markDone}</button></form>
                       <form action={updateRenewal}><input type="hidden" name="id" value={r.id} /><input type="hidden" name="remove" value="1" />
                         <button className="a-btn small danger" aria-label={adminDict(lang).site.remove}>×</button></form>

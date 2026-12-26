@@ -14,6 +14,7 @@ import { activities, areas, auditLog, contacts, invoices, matches, OPEN_STATUSES
 import { canOpen, type CurrentUser } from "./auth";
 import { portalLink } from "./doc-link";
 import { integrationConfig, openRouterVisionModel } from "./integrations";
+import { TIMING } from "./timing";
 import { cleanPhoto, INTAKE_KEYS, type PhotoRead, SHOTS } from "./photo-intake";
 
 type Provider = { kind: "openrouter"; key: string; model: string; perHour: number } | { kind: "anthropic"; key: string; model: string; perHour: number };
@@ -122,7 +123,6 @@ export async function underLimit(userId: number, perHour?: number) {
 
 // ---- 1. A chat or WhatsApp message → request fields (strategy §16.2 natural-language request parsing) ------------
 const PROPERTY_TYPES = ["Apartment", "Villa", "Land", "Building", "Shop", "Office", "Warehouse", "Showroom", "Project", "Commercial", "Other"];
-const TIMING = ["Immediately", "Within 1 Month", "1-3 Months", "3-6 Months", "Not Urgent"];
 const SUBTYPES = ["Buy", "Rent", "Sell", "Let", "Content Only", "Market Project"];
 
 export const Extracted = z.object({

@@ -1,29 +1,31 @@
 // Admin listing queries: projects, stand-alone properties, units, photos, area choices.
-import { and, asc, count, desc, eq, ilike, isNull, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import { areas, images, projects, projectUnitTypes, properties, wilayats } from "@/db/schema";
 
+import { PLAN_LOCATIONS } from "@/lib/plan-locations";
+
 import type { AdminLang } from "./i18n";
 
-/** The areas shown on the website; `all`: every area, for a listing's own form. */
-export async function areaChoices(lang: AdminLang, all = false) {
-  const rows = await db.select().from(areas).where(all ? undefined : eq(areas.active, true)).orderBy(asc(lang === "ar" ? areas.nameAr : areas.nameEn));
+/** The agreed list of areas ("Other" last); `own`: the area a listing has already, also when it left the list. */
+export async function areaChoices(lang: AdminLang, own?: number | null) {
+  const rows = await db.select().from(areas).where(own ? or(eq(areas.active, true), eq(areas.id, own)) : eq(areas.active, true)).orderBy(asc(eq(areas.slug, "other")), asc(lang === "ar" ? areas.nameAr : areas.nameEn));
   return rows.map((a) => ({ id: a.id, name: lang === "ar" ? a.nameAr : a.nameEn }));
 }
 
 const areaHit = (term: string) => [ilike(areas.nameEn, `%${term}%`), ilike(areas.nameAr, `%${term}%`)];
 
 export async function listingCounts() {
-  const [[p], [o], [a]] = await Promise.all([db.select({ n: count() }).from(projects), db.select({ n: count() }).from(properties).where(isNull(properties.projectId)), db.select({ n: count() }).from(areas)]);
-  return { projects: p.n, properties: o.n, areas: a.n };
+  const [[p], [o], [a]] = await Promise.all([db.select({ n: count() }).from(projects), db.select({ n: count(), rent: count(sql`case when ${properties.purpose} <> 'sale' then 1 end`), sale: count(sql`case when ${properties.purpose} <> 'rent' then 1 end`) }).from(properties).where(isNull(properties.projectId)), db.select({ n: count() }).from(areas).where(eq(areas.active, true))]);
+  return { projects: p.n, properties: o.n, rent: o.rent, sale: o.sale, areas: a.n };
 }
 
-/** Every area with how many properties are in it: those with some first. */
+/** The agreed areas with how many properties are in each: those with some first. */
 export async function listAreas(q?: string) {
   const term = q?.trim(), n = count(properties.id);
   return db.select({ area: areas, wilayat: wilayats, n }).from(areas).leftJoin(wilayats, eq(areas.wilayatId, wilayats.id)).leftJoin(properties, eq(properties.areaId, areas.id))
-    .where(term ? or(...areaHit(term)) : undefined).groupBy(areas.id, wilayats.id).orderBy(desc(areas.active), desc(n), asc(areas.nameEn));
+    .where(and(or(eq(areas.active, true), inArray(areas.nameAr, PLAN_LOCATIONS.map((l) => l[1]))), term ? or(...areaHit(term)) : undefined)).groupBy(areas.id, wilayats.id).orderBy(desc(areas.active), desc(n), asc(areas.nameEn));
 }
 
 export async function listProjects(q?: string, areaId?: number) {
@@ -34,10 +36,12 @@ export async function listProjects(q?: string, areaId?: number) {
     .orderBy(desc(projects.updatedAt));
 }
 
-export async function listProperties(q?: string, areaId?: number) {
+export type Offer = "rent" | "sale";
+export async function listProperties(q?: string, areaId?: number, offer?: Offer) {
   const term = q?.trim();
   return db.select({ property: properties, area: areas }).from(properties).leftJoin(areas, eq(properties.areaId, areas.id))
     .where(and(isNull(properties.projectId), areaId ? eq(properties.areaId, areaId) : undefined,
+      offer ? inArray(properties.purpose, [offer, "sale_or_rent"]) : undefined,
       term ? or(ilike(properties.code, `%${term}%`), ilike(properties.title, `%${term}%`), ilike(properties.ownerName, `%${term}%`), ...areaHit(term)) : undefined))
     .orderBy(desc(properties.updatedAt));
 }

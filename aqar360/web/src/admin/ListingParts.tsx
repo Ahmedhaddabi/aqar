@@ -9,21 +9,12 @@ import { PhotoUploader } from "./listing-ui";
 
 type T = AdminDict["listings"];
 
-/** A listing's area: every area we have, or a new one typed right here. */
-export function AreaField({ label, areas, value, lang }: { label: string; areas: { id: number; name: string }[]; value: number | null | undefined; lang: "ar" | "en" }) {
-  const L = (ar: string, en: string) => (lang === "ar" ? ar : en);
+/** A listing's area, from the agreed list. */
+export function AreaField({ label, areas, value }: { label: string; areas: { id: number; name: string }[]; value: number | null | undefined }) {
   return (
-    <>
-      <Field label={label}>
-        <select name="areaId" defaultValue={value ?? ""}><option value="">—</option>{areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
-      </Field>
-      <details className="a-more wide"><summary>{L("المنطقة غير موجودة في القائمة؟ اكتبها هنا", "Area not in the list? Type it here")}</summary>
-        <div className="a-grid-fields">
-          <Field label={L("المنطقة (عربي)", "Area (Arabic)")}><input name="newAreaAr" maxLength={80} dir="rtl" /></Field>
-          <Field label={L("المنطقة (إنجليزي)", "Area (English)")}><input name="newAreaEn" maxLength={80} dir="ltr" /></Field>
-        </div>
-      </details>
-    </>
+    <Field label={label}>
+      <select name="areaId" defaultValue={value ?? ""}><option value="">—</option>{areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
+    </Field>
   );
 }
 

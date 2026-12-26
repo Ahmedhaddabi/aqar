@@ -63,7 +63,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
             </div>
             <form action={scheduleJob} className="a-inline" style={{ marginTop: 12 }}>
               <input type="hidden" name="id" value={job.id} />
-              <label className="a-inline">{t.schedule} <input type="datetime-local" name="scheduledAt" defaultValue={omanInput(job.scheduledAt)} required /></label>
+              <label className="a-inline">{t.schedule} <input type="datetime-local" lang="en" name="scheduledAt" defaultValue={omanInput(job.scheduledAt)} required /></label>
               <button className="a-btn small">{t.scheduleSave}</button>
             </form>
           </section>
@@ -149,7 +149,7 @@ export default async function JobPage({ params }: { params: Promise<{ id: string
                 <label className="a-field"><span>{t.supplier}</span>
                   <select name="supplierId" defaultValue={job.supplierId ?? ""}><option value="">—</option>
                     {suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}{(s.details as Record<string, string>).company ? ` · ${(s.details as Record<string, string>).company}` : ""}</option>)}</select></label>
-                <label className="a-field"><span>{t.supplierCost}</span><input type="number" name="supplierCost" min={0} step="0.001" defaultValue={job.supplierCost ?? ""} /></label>
+                <label className="a-field"><span>{t.supplierCost}</span><input type="number" lang="en" name="supplierCost" min={0} step="0.001" defaultValue={job.supplierCost ?? ""} /></label>
                 <label className="a-field"><span>{t.notes}</span><textarea name="notes" rows={3} defaultValue={job.notes} dir="auto" /></label>
                 <div><button className="a-btn">{T.hr.save}</button></div>
               </form>

@@ -100,10 +100,10 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           {inv.status !== "cancelled" && balance > 0.0005 && (
             <form action={addPayment} className="a-inline" style={{ marginTop: 12 }}>
               <input type="hidden" name="invoiceId" value={inv.id} />
-              <input type="number" name="amount" min={0.001} step="0.001" defaultValue={balance.toFixed(3)} required aria-label={t.amount} />
+              <input type="number" lang="en" name="amount" min={0.001} step="0.001" defaultValue={balance.toFixed(3)} required aria-label={t.amount} />
               <select name="method" aria-label={t.method}>{PAYMENT_METHODS.filter((m) => m !== "online" && m !== "refund").map((m) => <option key={m} value={m}>{t.methods[m]}</option>)}</select>
               <input name="reference" placeholder={t.reference} aria-label={t.reference} />
-              <input type="date" name="paidOn" defaultValue={today} required aria-label={t.paidOn} />
+              <input type="date" lang="en" name="paidOn" defaultValue={today} required aria-label={t.paidOn} />
               <button className="a-btn small primary">+ {t.addPayment}</button>
             </form>
           )}
@@ -120,7 +120,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           )}
           <form action={requestRefund} className="a-inline" style={{ marginTop: 10 }}>
             <input type="hidden" name="invoiceId" value={inv.id} />
-            <input type="number" name="amount" min={0.001} max={paid} step="0.001" required aria-label={A.refundAmount} placeholder={A.refundAmount} />
+            <input type="number" lang="en" name="amount" min={0.001} max={paid} step="0.001" required aria-label={A.refundAmount} placeholder={A.refundAmount} />
             <select name="method" aria-label={A.refundMethod}>{(["bank", "cash", "card", "cheque"] as const).map((m) => <option key={m} value={m}>{t.methods[m]}</option>)}</select>
             <input name="reason" required minLength={3} placeholder={A.refundReason} aria-label={A.refundReason} dir="auto" />
             <button className="a-btn small">{A.requestRefund}</button>

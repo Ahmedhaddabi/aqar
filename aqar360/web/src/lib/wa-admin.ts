@@ -13,7 +13,7 @@ import { guessArea } from "./agent-web";
 import { actor, asActor } from "./actor";
 import { audit, auditChange, settingsNow } from "./auth";
 import { siteUrl } from "./config";
-import { showAreasOf } from "./listing-area";
+import { areaInList, notInList } from "./listing-area";
 import { matchSupply } from "./matching";
 import { sendMessage } from "./messages";
 import { areaForText } from "./oman-places";
@@ -30,6 +30,7 @@ import { LISTING_FIELDS, listingDetails, listingType, photosNow, type PhotoUndo,
 import { hideIds, notTheirs, RECORD_TOOLS, RECORD_WRITES, runRecordTool, undoRecord } from "./records";
 import { ownerReport, reportText } from "./owner-report";
 import { fullMessage, linkList, mapLink, termsShown, viewingSay } from "./listing-message";
+import { FURNISHING, furnishingOf } from "./furnishing";
 import { mapLinksIn, pointFromMapLink } from "./map-link";
 import { fixWeekdays, htmlToText, omaniWords, textToHtml } from "./text";
 import { asksCustomerView, customerViewText, fullPriceOrder, isPlanTool, lastOther, numbersNotSaid, orderGiven, PLAN_TALK, planChangeAsked, PLAN_TOOLS, PLAN_WRITES, planWriteAsked, runPlanTool, undoAsked, saidNumbers } from "./wa-admin-plans";
@@ -153,8 +154,8 @@ const TOOLS: Tool[] = [
     parameters: obj({ code: { type: "string" }, rent_price: { type: "number" }, sale_price: { type: "number" }, change_by: { type: "number" }, change_pct: { type: "number" }, admin_confirmed: { type: "boolean", description: "true only after the admin confirmed an unusually big change" } }, ["code"]) },
   { name: "set_listing_location", description: "Put one of our listings at the right place on the map: its page's map, the map link customers get and the places nearby follow. The admin sends a Google Maps link (short ones from the phone are fine) or a location pin, in this message or one just before; the system reads the point from it itself. For a building (\"موقع بناية العلا\"), call it once for each of our listings in that building.",
     parameters: obj({ code: { type: "string" }, admin_confirmed: { type: "boolean", description: "true only after the admin confirmed a move of several kilometres" } }, ["code"]) },
-  { name: "edit_listing", description: "Change anything about one of our listings: its name on the website, type (villa, flat…), rent or sale, area, project and unit, bedrooms, bathrooms, size, floor, furnishing, description, photo links, video links, its own viewing days and hours (or that our team arranges its viewings), its contract terms (shortest contract, months in advance, how the rest is paid, other terms), owner, exact place shown or not, and whether it is on the website (publish). Give only what the admin asked to change, with their own words and numbers. Also the lowest price we accept ('ممكن ننزلها إلى', 'we can go down to'), which stays internal. Not for the price itself or sold/rented.",
-    parameters: obj({ code: { type: "string" }, publish: { type: "boolean" }, bedrooms: { type: "integer" }, bathrooms: { type: "integer" }, floor: { type: "integer" }, size_sqm: { type: "number" }, furnished: { type: "string" }, ...LISTING_FIELDS,
+  { name: "edit_listing", description: "Change anything about one of our listings: its name on the website, type (villa, flat…), rent or sale, area, project and unit, bedrooms, bathrooms, size, floor, furnishing, description, photo links, video links, its own viewing days and hours (or that our team arranges its viewings), its contract terms (shortest contract, months in advance, how the rest is paid, other terms), whether its price is negotiable or fixed, breaks inside its viewing hours, a note for staff, owner, exact place shown or not, and whether it is on the website (publish). Give only what the admin asked to change, with their own words and numbers. Also the lowest price we accept ('ممكن ننزلها إلى', 'we can go down to'), which stays internal. Not for the price itself or sold/rented.",
+    parameters: obj({ code: { type: "string" }, publish: { type: "boolean" }, bedrooms: { type: "integer" }, bathrooms: { type: "integer" }, floor: { type: "integer" }, size_sqm: { type: "number" }, furnished: { type: "string", enum: [...FURNISHING] }, ...LISTING_FIELDS,
       add_ar: { type: "string", description: "a line to ADD to the Arabic description, the rest stays ('write in the description that…', 'اكتب في الوصف إن…', 'ضيف')" }, add_en: { type: "string", description: "the same added line in English" },
       remove_line: { type: "string", description: "words of the line to take out of the description" },
       description_ar: { type: "string", description: "ONLY when the admin wrote a whole new description: it replaces everything there now" }, description_en: { type: "string" } }, ["code"]) },
@@ -166,7 +167,7 @@ const TOOLS: Tool[] = [
   { name: "create_listing", description: "Create a new listing as a DRAFT (not on the website until approved) from what the admin wrote, with the photos they sent in the last hour. Use only facts the admin gave; leave the rest out.",
     parameters: obj({ kind: { type: "string", description: "Apartment, Villa, Townhouse, Land, Shop, Office, Commercial, Room…" }, purpose: { type: "string", enum: ["rent", "sale"] },
       price: { type: "number", description: "OMR; monthly for rent" }, area: { type: "string", description: "neighbourhood or wilayat as the admin wrote it" },
-      bedrooms: { type: "integer" }, bathrooms: { type: "integer" }, size_sqm: { type: "number" }, furnished: { type: "string" }, name_ar: LISTING_FIELDS.name_ar, name_en: LISTING_FIELDS.name_en,
+      bedrooms: { type: "integer" }, bathrooms: { type: "integer" }, size_sqm: { type: "number" }, furnished: { type: "string", enum: [...FURNISHING] }, name_ar: LISTING_FIELDS.name_ar, name_en: LISTING_FIELDS.name_en,
       description_ar: { type: "string" }, description_en: { type: "string" } }, ["kind", "purpose", "price"]) },
   { name: "matching_customers", description: "Customers with open requests that fit one of our listings (by code). Use before send_listing.",
     parameters: obj({ code: { type: "string" } }, ["code"]) },
@@ -672,20 +673,20 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       const int = (v: unknown) => (Number.isInteger(v) && Number(v) >= 0 && Number(v) < 200 ? Number(v) : undefined);
       const text = listingDescription(p, input, ctx.said);
       if ("error" in text) return text;
+      if (typeof input.furnished === "string" && input.furnished.trim() && furnish(input.furnished) === undefined) return { error: `Nothing was changed: furnishing is one of ${FURNISHING.join(", ")} (مؤثثة، شبه مؤثثة، غير مؤثثة). Ask which one.` };
       const details = await listingDetails(p, input, ctx.said);
       if ("error" in details) return details;
       const all = { public: typeof input.publish === "boolean" ? input.publish : undefined,
         verified: input.publish === true ? true : undefined, // the website shows only checked listings: the admin telling us to publish is that check
         bedrooms: int(input.bedrooms), bathrooms: int(input.bathrooms), floor: int(input.floor),
         sizeSqm: typeof input.size_sqm === "number" && input.size_sqm > 0 && input.size_sqm < 10_000_000 ? input.size_sqm : undefined,
-        furnished: typeof input.furnished === "string" && input.furnished.trim() ? input.furnished.trim().slice(0, 40) : undefined, ...text, ...details.set };
+        furnished: furnish(input.furnished), ...details.set, ...text };
       const set = Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined)) as Partial<typeof p>;
       if (!Object.keys(set).length && (input.add_ar || input.add_en)) return { ok: true, already_there: true, code, note: "That line is already in the description, so nothing changed now. Don't report it as a new change." };
       if (!Object.keys(set).length) return { error: `say what to change: ${Object.keys(LISTING_FIELDS).join(", ")}, publish, description, bedrooms, bathrooms, floor, size_sqm or furnished` };
       if (Object.entries(set).every(([k, v]) => (p[k as keyof typeof p] ?? "") === (v ?? ""))) return { ok: true, already_there: true, code, note: "It is like that already, so nothing was changed." };
       if (set.public && !(p.purpose === "sale" ? p.salePrice : p.rentPrice ?? p.salePrice)) return { error: "it has no price yet: set the price first, then publish it" };
       await db.update(properties).set({ ...set, updatedAt: new Date() }).where(eq(properties.id, p.id));
-      await showAreasOf({ propertyIds: [p.id] });
       await matchSupply({ propertyIds: [p.id] });
       await refreshSite();
       const before = Object.fromEntries(Object.keys(set).map((k) => [k, p[k as keyof typeof p]]));
@@ -721,17 +722,16 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     if ("error" in names) return names;
     const price = typeof input.price === "number" && input.price > 0 && input.price < 100_000_000 ? Math.round(input.price * 1000) / 1000 : null;
     if (!kind || !price) return { error: "kind and price are needed" };
-    const areaRows = await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr }).from(areas);
-    const areaId = input.area ? await areaForText(String(input.area), areaRows, guessArea) : null;
+    const areaId = input.area ? (await areaInList(String(input.area)))?.id ?? null : null;
     const int = (v: unknown) => (Number.isInteger(v) && Number(v) >= 0 && Number(v) < 100 ? Number(v) : null);
     const [created] = await db.insert(properties).values({ code: sql`'AQ-' || lpad(nextval('property_code_seq')::text, 5, '0')`, kind, purpose, ...names.set,
       ...(purpose === "rent" ? { rentPrice: price } : { salePrice: price }), areaId, bedrooms: int(input.bedrooms), bathrooms: int(input.bathrooms),
-      sizeSqm: typeof input.size_sqm === "number" && input.size_sqm > 0 ? input.size_sqm : null, furnished: input.furnished ? String(input.furnished).slice(0, 40) : null,
+      sizeSqm: typeof input.size_sqm === "number" && input.size_sqm > 0 ? input.size_sqm : null, furnished: furnish(input.furnished) ?? null,
       descriptionAr: textToHtml(String(input.description_ar ?? "").slice(0, 4000)), descriptionEn: textToHtml(String(input.description_en ?? "").slice(0, 4000)),
       title: `${kind}${input.area ? ` in ${String(input.area).slice(0, 60)}` : ""}`, status: "available", public: false }).returning();
     const { photos, storage } = await attachPhotos(ctx, created.id);
     await audit("wa_admin_listing_created", "property", created.id, { photos, after: { kind, purpose, ...(purpose === "rent" ? { rentPrice: price } : { salePrice: price }) } });
-    return { ok: true, code: created.code, draft: true, photos, area_found: !!areaId, ...(storage ? {} : { photo_note: "photo storage is not set up, so no photos were saved" }),
+    return { ok: true, code: created.code, draft: true, photos, area_found: !!areaId, ...(input.area && !areaId ? { area_note: notInList(String(input.area)).replace("nothing was changed", "the draft has no area yet") } : {}), ...(storage ? {} : { photo_note: "photo storage is not set up, so no photos were saved" }),
       next: `Not on the website yet. Tell the admin they can write "publish ${created.code}" (انشر ${created.code}) here, or check it first: ${siteUrl}/admin/properties/${created.id}` };
   }
   if (name === "add_photos") {
@@ -800,7 +800,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const pics = await db.select({ id: images.ownerId, n: sql<number>`count(*)::int` }).from(images).where(eq(images.ownerType, "property")).groupBy(images.ownerId);
     // (A few listings: with their own text, where the rent a villa for sale brings in, the plot or the year stand.)
     const rules = await viewingRules();
-    const about = (p: typeof properties.$inferSelect) => (list.length <= 3 ? { about: htmlToText(p.descriptionAr || p.descriptionEn || "").slice(0, 1500), internal_title: p.title, bathrooms: p.bathrooms, floor: p.floor, furnished: p.furnished, video_links: linkList(p.mediaLinks), photo_links: linkList(p.photoLinks), viewings: viewingSay(p, rules, ctx.lang ?? "ar"), contract: termsShown(p, ctx.lang ?? "ar"), google_maps_link: mapLink(p) ?? "none yet", what_a_customer_gets: fullMessage(p, { area: list.find((x) => x.p.id === p.id)?.a, photos: pics.find((x) => x.id === p.id)?.n ?? 0 }, rules, ctx.lang ?? "ar"), exact_place_shown: p.showExactLocation, unit_number: p.unitNumber } : {});
+    const about = (p: typeof properties.$inferSelect) => (list.length <= 3 ? { about: htmlToText(p.descriptionAr || p.descriptionEn || "").slice(0, 1500), internal_title: p.title, bathrooms: p.bathrooms, floor: p.floor, furnished: p.furnished, video_links: linkList(p.mediaLinks), photo_links: linkList(p.photoLinks), viewings: viewingSay(p, rules, ctx.lang ?? "ar"), contract: termsShown(p, ctx.lang ?? "ar"), google_maps_link: mapLink(p) ?? "none yet", what_a_customer_gets: fullMessage(p, { area: list.find((x) => x.p.id === p.id)?.a, photos: pics.find((x) => x.id === p.id)?.n ?? 0 }, rules, ctx.lang ?? "ar"), price_negotiable: p.negotiable ?? "not chosen yet (customers who ask for less go to the team)", viewing_breaks: p.viewingBreaks || "none", internal_note: p.internalNote || undefined, exact_place_shown: p.showExactLocation, unit_number: p.unitNumber } : {});
     const sum = (k: "rentPrice" | "salePrice") => Math.round(list.reduce((t, { p }) => t + (Number(p[k]) || 0), 0) * 1000) / 1000;
     return { count: list.length, ...(list.length > 1 ? { all_rents_together_a_month: sum("rentPrice"), all_sale_prices_together: sum("salePrice") } : {}), ...(list.length > 3 ? { note: "Details such as plot size, what the rent includes or the income of a rented villa are in a listing's own text: ask again with its code to read it." } : {}), listings: list.slice(0, 40).map(({ p, a }) => ({ ...about(p), photos: pics.find((x) => x.id === p.id)?.n ?? 0, ...seen(p.id), code: p.code, ...(p.titleAr || p.titleEn ? { name: (ctx.lang === "en" ? p.titleEn || p.titleAr : p.titleAr || p.titleEn) } : {}), type: p.kind, area: (ctx.lang === "en" ? a?.nameEn ?? a?.nameAr : a?.nameAr ?? a?.nameEn) ?? "", purpose: p.purpose,
       rent: p.rentPrice ? Number(p.rentPrice) : null, sale: p.salePrice ? Number(p.salePrice) : null, ...(p.lowestRent ? { lowest_rent_internal: Number(p.lowestRent) } : {}), ...(p.lowestSale ? { lowest_sale_internal: Number(p.lowestSale) } : {}), bedrooms: p.bedrooms, sizeSqm: p.sizeSqm, status: p.status, public: p.public,
@@ -1109,6 +1109,8 @@ const SMALL_TALK = /^[\s\p{P}\p{Emoji}]*((السلام عليكم|سلام|وع�
 /** "ممكن ننزلها إلى 900", "أقل سعر", "for serious people": how low it may go, not a new price. An order on the price itself is not. */
 export const lowestTalk = (t: string) => /(?:ممكن|نقدر|[أا]قدر|يقدر|يقبل|يرضى|نرضى|نقبل)\s+(?:\S+\s+){0,2}?[نيتأا]?نز[ّ]?ل|(?<![\p{L}])(?:[أا]قل|[أا]دنى|[آأا]خر)\s+(?:حد|سعر|[إا]يجار)|للجادين|\b(?:can|could|may|might|willing to)\s+(?:\S+\s+){0,2}?(?:go|come|bring|drop|lower|reduce)|\blowest\b|\bminimum\b/iu.test(t)
   && !/(?<![\p{L}])(?:غي[ّ]?ر|خل[ّ]?ي?|حط|بد[ّ]?ل|عد[ّ]?ل|ثب[ّ]?ت)\s+(?:ال)?(?:سعر|[إا]يجار)|\b(?:change|set|make)\s+(?:the\s+)?(?:price|rent)/iu.test(t);
+/** What the admin said of the furnishing as one of the three; "-" = not said any more; undefined = none of them. */
+const furnish = (v: unknown) => (typeof v !== "string" ? undefined : v.trim() === "-" ? null : furnishingOf(v) ?? undefined);
 const latinDigits = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 const YES = /^(\s*)(اي|إي|ايه|إيه|ايو[هاةى]|أيو[هاةى]|نعم|اوكي|أوكي|تمام|يلا|اوك|ok|okay|yes|yep|sure|go ahead|صح|أكيد|اكيد|مؤكد)(?![\p{L}])/iu;
 /** "اي" to our own offer ("تبا أسكر الخميس؟"): what we offered is what they order. The offer is the line that asks. */

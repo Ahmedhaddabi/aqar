@@ -14,6 +14,7 @@ import { siteUrl } from "./config";
 import { normalizePhone } from "./intake";
 import { matchRequest, matchSupply } from "./matching";
 import { DEFAULT_TEMPLATES, TEMPLATE_KEYS } from "./messages";
+import { areaInList, notInList } from "./listing-area";
 import { areaForText } from "./oman-places";
 import { refreshSite } from "./plans";
 import { allTexts, SITE_TEXT_KEY, type SiteTexts, textAt } from "./site-texts";
@@ -128,10 +129,11 @@ export async function valueFor(x: Field, raw: unknown): Promise<{ value: unknown
   if (x.type === "date") return /^\d{4}-\d{2}-\d{2}$/.test(latin(t)) && !Number.isNaN(Date.parse(latin(t))) ? { value: latin(t) } : bad("a date as YYYY-MM-DD is needed");
   if (x.type === "time") return /^(off|متوقف|بدون)$/i.test(t) ? { value: "" } : /^([01]?\d|2[0-3]):[0-5]\d$/.test(latin(t)) ? { value: latin(t).padStart(5, "0") } : bad("a time as HH:MM (24 hours) is needed, or off");
   if (x.type === "choice") { const hit = Object.entries(x.choices!).find(([k, ar]) => norm(k) === n || norm(ar) === n) ?? Object.entries(x.choices!).find(([k, ar]) => n.length > 2 && (norm(ar).includes(n) || norm(k).includes(n))); return hit ? { value: hit[0] } : bad(`one of: ${Object.entries(x.choices!).map(([k, ar]) => (k === ar ? k : `${k} (${ar})`)).join(", ")}`); }
-  if (x.type === "area" || x.type === "areas") {
+  if (x.type === "area") { const its = await areaInList(t); return its ? { value: its.id } : bad(notInList(t)); }
+  if (x.type === "areas") {
     const ours = await db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr }).from(areas), ids: number[] = [];
-    for (const part of x.type === "areas" ? t.split(/[،,]|\s+و(?=ال)/) : [t]) { const id = await areaForText(part.trim(), ours, guessArea); if (!id) return bad(`the area "${part.trim()}" is not known; ask for its exact name`); ids.push(id); }
-    return { value: x.type === "areas" ? [...new Set(ids)] : ids[0] };
+    for (const part of t.split(/[،,]|\s+و(?=ال)/)) { const id = await areaForText(part.trim(), ours, guessArea); if (!id) return bad(`the area "${part.trim()}" is not known; ask for its exact name`); ids.push(id); }
+    return { value: [...new Set(ids)] };
   }
   if (x.type === "project") { const rows = await db.select().from(projects), hit = rows.filter((p) => String(p.id) === t || [p.nameAr, p.nameEn].some((a) => a && (norm(a).includes(n) || n.includes(norm(a))))); return hit.length === 1 ? { value: hit[0].id } : bad(hit.length ? `several projects fit: ${hit.map((p) => p.nameAr || p.nameEn).join(", ")}` : `no project called "${t}"`); }
   if (x.type === "phone") { const p = normalizePhone(latin(t)); return p ? { value: p } : bad("not a full phone number"); }

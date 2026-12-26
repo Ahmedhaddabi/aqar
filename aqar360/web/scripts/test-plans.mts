@@ -7,13 +7,12 @@ import { fullAnswer, learnFrom } from "@/lib/wa-agent-memory";
 import { and, eq, inArray, like, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
-import { activities, agentQuestions, chatUsage, consents, contacts, expenses, invoices, marketingPlans, notifications, outbox, payments, planChanges, planChannels, planOrderEvents, planOrders, planOrderTasks,
+import { activities, agentQuestions, areas, chatUsage, consents, contacts, expenses, invoices, marketingPlans, notifications, outbox, payments, planChanges, planChannels, planOrderEvents, planOrders, planOrderTasks,
   auditLog, planPrices, planReports, planTerms, properties, requests, settings, users, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { recalcInvoice } from "@/lib/invoices";
-import { contentOnly, submitMarketRequest } from "@/lib/market-request";
 import { acceptOffer, addOrderCost, changeAskingPrice, confirmAvailable, countsFor, createOrder, filesOpenUntil, moveOrder, orderById, orderCalc, orderMoney, ordersOverview, renewOrder, runPlanOrders, saveDetails, sendFiles, setOrderPrice, tickTask } from "@/lib/plan-orders";
-import { addTerms, approveTerms, belowCost, calcPrice, editChannel, editFeature, editPlan, internalPlans, plansText, priceTable, publicPlans, setMoney, setPrice, termsList, undoLast } from "@/lib/plans";
+import { addTerms, approvedTerms, approveTerms, belowCost, calcPrice, editChannel, editFeature, editPlan, internalPlans, plansText, priceTable, publicPlans, setMoney, setPrice, termsList, undoLast } from "@/lib/plans";
 import { runAdminTool } from "@/lib/wa-admin";
 import { adminAssistant } from "./sourced-adapter.mts";
 import { numbersNotSaid, planWriteAsked, fullPriceOrder, planChangeAsked, runPlanTool } from "@/lib/wa-admin-plans";
@@ -317,8 +316,8 @@ try {
   const now = await publicPlans("ar");
   check("guard: the right number on the wrong package", !!planReplyFault("الباقة المتقدمة للبيع 30 يوم 350 ريال", { ask: "", said: "", plans: now, orders: [] }) && !planReplyFault("الباقة الأساسية للبيع 30 يوم 350 ريال", { ask: "", said: "", plans: now, orders: [] }));
   const plain = { ask: "", said: "", plans: now, orders: [] }, offered = plansText(now, "ar", "https://x"), offeredEn = plansText(now, "en", "https://x");
-  check("agent knows the form's own choices: periods, platforms, content only", /أسبوعان/.test(offered) && /حتى البيع/.test(offered) && /واتساب/.test(offered) && /تصوير فقط/.test(offered) && /2 weeks/.test(offeredEn) && /content only/.test(offeredEn), offered.slice(-600));
-  check("guard: the form's two weeks and platforms are fine, another package's platform is not", !planReplyFault("تقدر تختار أسبوعين (14 يوم) في النموذج، وتختار تيك توك وواتساب بس", plain) && !planReplyFault("You can pick TikTok in the form.", plain) && !!planReplyFault("الباقة الأساسية تشمل جوجل", plain));
+  check("agent knows the form's own choices: periods, platforms, content only", /30 أو 60 أو 90 يوم/.test(offered) && /المنصات تجي مع الباقة/.test(offered) && /صور وفيديو فقط/.test(offered) && /30, 60 or 90 days/.test(offeredEn) && /photos and video only/i.test(offeredEn) && !/أسبوع|2 weeks/.test(offered + offeredEn), offered.slice(-600));
+  check("guard: a period or a platform we do not have is a fault", !!planReplyFault("تقدر تختار أسبوعين (14 يوم) في النموذج", plain) && !!planReplyFault("الباقة الأساسية تشمل جوجل", plain) && !planReplyFault("المدة 30 أو 60 أو 90 يوم", plain));
   // Comparing packages: what both have is never shown as a difference.
   const two = [{ ...now[0], name: "الأساسية", features: ["فيديو عمودي", "صور عمودية وأفقية"], paid: [], published_on: [] }, { ...now[1], name: "المتقدمة", features: ["فيديو عمودي", "صور عمودية وأفقية", "فيديو أفقي"], paid: [], published_on: [] }] as typeof now;
   check("compare: shared and extra parts come from the data", /The same in all of them: فيديو عمودي، صور عمودية وأفقية/.test(planDiff("وش الفرق بين الباقة الأساسية والمتقدمة", two, "ar")) && /المتقدمة, besides that: فيديو أفقي/.test(planDiff("وش الفرق بين الباقة الأساسية والمتقدمة", two, "ar"))
@@ -385,23 +384,19 @@ try {
   await tickTask(stops[0].id, true, "Tester");
   check("stop: done is done", (await later(7)).stops === 0);
 
-  // ---- "Market my property" on the website -----------------------------------------------------------------------------------
-  const web = { language: "ar", purpose: "sale", property_type: "Villa", governorate: "muscat", wilayat: "Bawshar", asking_price: 90000, duration: "1m", platforms: ["AQAR website", "Instagram"],
-    package: "basic", full_name: "Test Owner", phone: phones[0], accuracy_declaration: true };
-  const market = (more: Record<string, unknown>) => submitMarketRequest({ ...web, idempotency_key: crypto.randomUUID(), ...more });
-  const w1 = await market({});
-  const wo = w1.ok ? await byNumber(w1.data.request_number) : undefined;
-  check("website: a package and a month open a marketing order with its own page", w1.ok && /^http/.test(w1.data.order_url ?? "") && wo?.days === 30, w1);
-  check("website: the platforms and the confirmation are kept, nothing is accepted for the owner", !!wo && /إنستغرام/.test(JSON.stringify(wo)) && !wo.termsId && !/"(terms|ownership|privacy)":true/.test(JSON.stringify(wo.consents)), wo);
-  const reqOf = async (r: typeof w1) => r.ok ? (await db.select().from(requests).where(eq(requests.number, r.data.request_number)))[0] : undefined;
-  for (const [name, more, has] of [["two weeks", { duration: "2w" }, /أسبوع/], ["until it is done", { duration: "open" }, /حتى/], ["no package", { package: undefined }, /بدون/], ["photos only", { description: "تصوير فقط" }, /تصوير فقط/]] as const) {
-    const r = await market(more); const row = await reqOf(r);
-    check(`website: ${name} is a request with every choice in it`, r.ok && !r.data.order_url && !!row && has.test(JSON.stringify(row)) && /إنستغرام/.test(JSON.stringify(row)), { r, row });
+  // ---- "Market my property" on the website: one of our areas, "Other" with its name, and what the brief asks before an order --------------
+  const inForce = await approvedTerms("sale");
+  const web = { language: "ar", plan: "basic", purpose: "sale", days: 30, property_type: "Villa", location: "bausher", asking_price: 90000, full_name: "Test Owner", phone: phones[0], email: `${tag}@example.com`,
+    ownership_declaration: true, privacy_accepted: true, ...(inForce ? { terms_id: inForce.id } : {}) };
+  const market = (more: Record<string, unknown>) => createOrder({ ...web, idempotency_key: crypto.randomUUID(), ...more });
+  const reqOf = async (r: Awaited<ReturnType<typeof market>>) => r.ok ? (await db.select({ r: requests, a: areas }).from(requests).leftJoin(areas, sql`${areas.id} = any(${requests.areaIds})`).where(eq(requests.number, r.data.request_number)))[0] : undefined;
+  const w1 = await market({}), w2 = await market({ location: "other", location_other: "وادي عدي" });
+  check("website: an order with its own page, its area from the agreed list", w1.ok && /^http/.test(w1.data.order_url) && (await reqOf(w1))?.a?.nameAr === "بوشر", w1);
+  check("website: 'Other' keeps the name the owner wrote", w2.ok && (await reqOf(w2))?.a?.nameAr === "أخرى" && /وادي عدي/.test(JSON.stringify((await reqOf(w2))?.r)), await reqOf(w2));
+  for (const [what, more] of [["no package", { plan: undefined }], ["two weeks", { days: 14 }], ["no email", { email: "" }], ["no declaration", { ownership_declaration: false }], ["a place of its own making", { location: "sohar" }], ["Other without a name", { location: "other" }]] as const) {
+    const r = await market(more);
+    check(`website: ${what} is refused`, !r.ok && Object.keys(r.error.fields ?? {}).length > 0, r);
   }
-  const w6 = await market({ platforms: [] }), w7 = await market({ accuracy_declaration: false }), w8 = await market({ governorate: "" });
-  check("website: no platform, no confirmation or no governorate is refused", !w6.ok && !w7.ok && !w8.ok && !!w8.error.fields?.governorate, { w6, w7, w8 });
-  check("website: 'content only' in either language, and not in another sense", ["content only", "photos and video only", "تصوير فقط", "ابا تصوير وفيديو فقط"].every((t) => contentOnly(t))
-    && !["3 rooms only", "families only", "good content", "للعوائل فقط", "فيلا فيها تصوير حديث"].some((t) => contentOnly(t)));
 
   // ---- The admin edits a listing from WhatsApp ----
   const ctx = { contactId: admin.contactId };

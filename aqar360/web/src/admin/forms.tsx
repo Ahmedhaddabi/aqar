@@ -16,7 +16,7 @@ function Field({ name, label, type = "text", help, error, autoComplete, defaultV
   return (
     <label className={`a-field${error ? " invalid" : ""}`}>
       <span>{label}</span>
-      {children ?? <input name={name} type={type} autoComplete={autoComplete} defaultValue={defaultValue} required inputMode={inputMode}
+      {children ?? <input name={name} type={type} lang={/^(number|date|time|datetime-local|month)$/.test(type) ? "en" : undefined} autoComplete={autoComplete} defaultValue={defaultValue} required inputMode={inputMode}
         aria-invalid={!!error} dir={type === "email" || type === "password" || inputMode ? "ltr" : undefined} />}
       {help && !error && <small>{help}</small>}
       {error && <small className="a-error">{error}</small>}

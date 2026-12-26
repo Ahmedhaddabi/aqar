@@ -104,7 +104,7 @@ try {
   check("... and on its page", /الصيانة على المالك/.test(JSON.stringify(await getProperty("ar", code))));
   check("no rental terms on a sale", !/شيكات|مقدم/.test(await card("ar", villa)));
   const en = await card("en");
-  check("the same message in English, with no Arabic where English is given", /Price: OMR 200 a month/.test(en) && /Viewings:/.test(en) && /Location: Wadi Noor/.test(en), en);
+  check("the same message in English, with no Arabic where English is given", /Price: OMR 200 a month/.test(en) && /Viewings:/.test(en) && /in Wadi Noor/.test(en) && /Location: on the map\nhttps:/.test(en), en);
   check("fits one WhatsApp message however long the description", fullMessage({ ...(await row()), descriptionAr: "المميزات:\n" + Array.from({ length: 300 }, (_, i) => `• ميزة طويلة جداً رقم ${i} في هذي الشقة`).join("\n") }, { area: where, photos: 3 }, DEFAULT_RULES, "ar").length < 3_600);
 
   // ---- One complete message in the chat

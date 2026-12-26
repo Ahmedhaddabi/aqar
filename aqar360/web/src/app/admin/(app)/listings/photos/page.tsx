@@ -20,7 +20,7 @@ export default async function PhotoIntakePage() {
   const user = await requireApp("crm", ["admin", "manager"]);
   const lang = await adminLang(user.language);
   const T = adminDict(lang), t = T.listings, L = pick(lang), site = siteDict(lang);
-  const [choices, ai, recent] = await Promise.all([areaChoices(lang, true), aiReady(),
+  const [choices, ai, recent] = await Promise.all([areaChoices(lang), aiReady(),
     db.select({ intake: propertyIntakes, p: { id: properties.id, code: properties.code, kind: properties.kind, public: properties.public, verified: properties.verified }, ar: areas.nameAr, en: areas.nameEn, by: users.name })
       .from(propertyIntakes).innerJoin(properties, eq(propertyIntakes.propertyId, properties.id)).leftJoin(areas, eq(properties.areaId, areas.id)).leftJoin(users, eq(propertyIntakes.createdBy, users.id))
       .orderBy(desc(propertyIntakes.id)).limit(10)]);

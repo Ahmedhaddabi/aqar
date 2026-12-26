@@ -1,29 +1,25 @@
-// A listing's area: picked or typed in the listing's own form, and shown on the website by itself with its first listing.
-import { and, eq, inArray, or } from "drizzle-orm";
+// The area of a listing: one of the list agreed with the client (plan-locations.ts), the same in the CRM, on the website, in the search and for
+// the WhatsApp agent. A name that is not in it is never added on the way: the person is told, and picks one (or "Other").
+import { eq } from "drizzle-orm";
 
 import { db } from "@/db";
-import { areas, projects, properties } from "@/db/schema";
+import { areas } from "@/db/schema";
 
-import { ensureArea, placeFor } from "./oman-places";
-import { slugify } from "./text";
+import { guessArea } from "./agent-web";
 
-/** Areas switched on because a listing in them is on the website (public and checked). Nothing is ever switched off here. */
-export async function showAreasOf(ids: { propertyIds?: number[]; projectIds?: number[] }) {
-  const rows = [
-    ...(ids.propertyIds?.length ? await db.select({ id: properties.areaId }).from(properties).where(and(inArray(properties.id, ids.propertyIds), eq(properties.public, true), eq(properties.verified, true))) : []),
-    ...(ids.projectIds?.length ? await db.select({ id: projects.areaId }).from(projects).where(and(inArray(projects.id, ids.projectIds), eq(projects.public, true), eq(projects.verified, true))) : []),
-  ].map((x) => x.id).filter((x): x is number => x != null);
-  return rows.length ? (await db.update(areas).set({ active: true }).where(and(inArray(areas.id, rows), eq(areas.active, false))).returning({ id: areas.id })).map((x) => x.id) : [];
+export const listedAreas = () => db.select({ id: areas.id, nameEn: areas.nameEn, nameAr: areas.nameAr, lat: areas.lat, lng: areas.lng }).from(areas).where(eq(areas.active, true));
+/** The area of the list these words name, or null. */
+export async function areaInList(text: string): Promise<{ id: number; nameEn: string; nameAr: string } | null> {
+  const list = await listedAreas(), t = text.trim();
+  return list.find((a) => a.nameAr === t || a.nameEn.toLowerCase() === t.toLowerCase()) ?? guessArea(t, list.filter((a) => a.nameEn !== "Other"));
 }
-
-/** The area for a name typed in a listing's form: ours when we have it, a place we know, else a new one (hidden until a listing in it is shown). */
-export async function typedArea(nameAr: string, nameEn: string): Promise<{ id: number; created: boolean }> {
-  const slug = slugify(nameEn);
-  const [ours] = await db.select({ id: areas.id }).from(areas).where(or(eq(areas.nameAr, nameAr), eq(areas.nameEn, nameEn), eq(areas.slug, slug)));
-  if (ours) return { id: ours.id, created: false };
-  // Only when the whole name is that place ("Al Hail North" is not Al Hail).
-  const place = placeFor(nameEn), same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
-  if (place && (same(place.en, nameEn) || same(place.ar, nameAr))) return { id: await ensureArea(place), created: false };
-  const [row] = await db.insert(areas).values({ nameAr, nameEn, slug: slug || `area-${Date.now()}`, wilayatId: null, active: false }).returning({ id: areas.id });
-  return { id: row.id, created: true };
+/** "ايش المناطق اللي عندكم؟", "where in Muscat?": they ask for the areas themselves, not for a property in one. */
+export const asksAreas = (t: string) => t.length < 120 && /(?:[اأإ]يش|شو|وش|ما|[اأ]ي|كم|كل|وين)\s*(?:هي\s*|عندكم\s*)?(?:ال)?(?:مناطق|منطق[ةه]\s*(?:في مسقط|تغط|عندكم)|[اأ]ماكن)|(?:المناطق|مناطق|مناطقكم|مناطق مسقط)\s*(?:اللي|المتوفر|الموجود|عندكم|تغط|ايش|في مسقط)|تغطون\s*(?:كل|[اأ]ي|مسقط|وين)|وين\s*(?:بالضبط\s*)?(?:في|ب)\s*مسقط|\b(?:which|what|list of|all the) (?:areas?|locations?|places|parts of muscat)\b|\bareas? (?:do )?you (?:have|cover|serve)|\bwhere(?: exactly)? in muscat\b/iu.test(t);
+/** All of them by name, where we have something now, and one question. */
+export function areasSay(all: { nameEn: string; nameAr: string }[], have: string[], lang: "ar" | "en"): string {
+  const ar = lang === "ar", names = all.filter((a) => a.nameEn !== "Other").map((a) => (ar ? a.nameAr : a.nameEn)).sort((a, b) => a.localeCompare(b, lang)), now = [...new Set(have)].filter((n) => names.includes(n)), sep = ar ? "، " : ", ";
+  return ar ? `نغطي مسقط كلها 🌷 وهذي مناطقنا:\n${names.join(sep)}${now.length ? `\n\nوالحين عندنا عقارات متوفرة في: ${now.join(sep)}` : ""}\n\nأي منطقة تناسبك؟`
+    : `We cover all of Muscat 🌷 These are our areas:\n${names.join(sep)}${now.length ? `\n\nRight now we have properties in: ${now.join(sep)}` : ""}\n\nWhich area suits you?`;
 }
+/** What the admin is told when it is not. */
+export const notInList = (text: string) => `the area "${text}" is not in the agreed list of areas, so nothing was changed. Say so, and ask which area of the list it belongs to; if none, "أخرى" (Other).`;

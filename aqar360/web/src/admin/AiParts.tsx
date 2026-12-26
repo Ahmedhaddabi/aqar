@@ -12,7 +12,7 @@ const errorText = (t: T, e: string) => (e === "off" ? t.off : e === "limit" ? t.
 
 function setField(form: HTMLFormElement, name: string, value: string | number | null | undefined) {
   if (value == null || value === "") return;
-  const el = form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`[name="${name}"]`);
+  const el = form.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(`[name="${name}"]:enabled`);
   if (!el || el.type === "radio" || el.type === "checkbox") return;
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")?.set?.call(el, String(value));
   el.dispatchEvent(new Event("input", { bubbles: true }));

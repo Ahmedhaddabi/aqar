@@ -225,6 +225,13 @@
       "when": 1798272000000,
       "tag": "0031_lowest_price",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798318000000,
+      "tag": "0032_offer_forms_areas",
+      "breakpoints": true
     }
   ]
 }

@@ -150,7 +150,7 @@ export default async function CustomerPage({ params, searchParams }: { params: P
               <label className="a-field"><span>{t.vatNumber}</span><input name="vatNumber" dir="ltr" maxLength={40} defaultValue={c.vatNumber} /></label>
               <label className="a-field"><span>{T2.ai.idNumber}</span><input name="idNumber" dir="ltr" maxLength={40} defaultValue={c.idNumber ?? ""} /></label>
               <label className="a-field"><span>{T2.ai.nationality}</span><input name="nationality" dir="auto" maxLength={60} defaultValue={c.nationality ?? ""} /></label>
-              <label className="a-field"><span>{T2.ai.idExpiry}</span><input name="idExpiry" type="date" dir="ltr" defaultValue={c.idExpiry ?? ""} /></label>
+              <label className="a-field"><span>{T2.ai.idExpiry}</span><input name="idExpiry" type="date" lang="en" dir="ltr" defaultValue={c.idExpiry ?? ""} /></label>
               {aiOn && <IdScan t={T2.ai} />}
               <label className="a-field"><span>{t.internalNotes}</span><textarea name="notes" rows={3} defaultValue={c.notes} /></label>
               <div><button className="a-btn primary">{t.save}</button></div>

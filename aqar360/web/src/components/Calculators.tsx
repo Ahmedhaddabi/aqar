@@ -30,7 +30,7 @@ const num = (v: string) => (Number.isFinite(Number(v)) ? Math.max(0, Number(v)) 
 function Field({ label, value, onChange, step = "any", suffix }: { label: string; value: string; onChange: (v: string) => void; step?: string; suffix: React.ReactNode }) {
   return (
     <label className="lbl">{label}
-      <div className="u"><input className="in" type="number" inputMode="decimal" min={0} step={step} value={value} dir="ltr"
+      <div className="u"><input className="in" type="number" lang="en" inputMode="decimal" min={0} step={step} value={value} dir="ltr"
         onChange={(e) => onChange(e.target.value)} /><em>{suffix}</em></div>
     </label>
   );

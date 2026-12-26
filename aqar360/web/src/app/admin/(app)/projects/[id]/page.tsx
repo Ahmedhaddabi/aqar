@@ -29,7 +29,7 @@ export default async function ProjectEditor({ params, searchParams }: {
   const data = isNew ? null : await getProjectForEdit(Number(rawId));
   if (!isNew && !data) notFound();
   const p = data?.project;
-  const areas = await areaChoices(lang, true);
+  const areas = await areaChoices(lang, data?.project.areaId);
   const title = p ? (lang === "ar" ? p.nameAr || p.nameEn : p.nameEn) : t.newProject;
   return (
     <>
@@ -50,14 +50,14 @@ export default async function ProjectEditor({ params, searchParams }: {
               {["Residential", "Commercial", "Mixed-Use", "Land Plots"].map((c) => <option key={c} value={c}>{site.pages.projects.categories[c] ?? c}</option>)}
             </select>
           </Field>
-          <AreaField key={p?.areaId ?? 0} label={t.area} areas={areas} value={p?.areaId} lang={lang} />
+          <AreaField key={p?.areaId ?? 0} label={t.area} areas={areas} value={p?.areaId} />
           <Field label={t.constructionStatus}>
             <select name="constructionStatus" defaultValue={p?.constructionStatus ?? ""}>
               <option value="">—</option>
               {Object.entries(t.constructionValues).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
             </select>
           </Field>
-          <Field label={t.handover}><input type="date" name="handover" defaultValue={p?.handover ?? ""} /></Field>
+          <Field label={t.handover}><input type="date" lang="en" name="handover" defaultValue={p?.handover ?? ""} /></Field>
         </Section>
         <Section title={t.sections.location}>
           <div className="wide"><MapPicker lat={p?.lat ?? null} lng={p?.lng ?? null} t={t} /></div>
@@ -69,8 +69,8 @@ export default async function ProjectEditor({ params, searchParams }: {
           </div>
         </Section>
         <Section title={t.sections.prices}>
-          <Field label={t.priceFrom} help={t.priceHelp}><input type="number" min={0} name="priceFrom" defaultValue={s(p?.priceFrom)} /></Field>
-          <Field label={t.priceTo}><input type="number" min={0} name="priceTo" defaultValue={s(p?.priceTo)} /></Field>
+          <Field label={t.priceFrom} help={t.priceHelp}><input type="number" lang="en" min={0} name="priceFrom" defaultValue={s(p?.priceFrom)} /></Field>
+          <Field label={t.priceTo}><input type="number" lang="en" min={0} name="priceTo" defaultValue={s(p?.priceTo)} /></Field>
           <Field label={t.availability}>
             <select name="availability" defaultValue={p?.availability ?? "active"}>
               {AVAILABILITY.map((a) => <option key={a} value={a}>{t.availabilityValues[a]}</option>)}
@@ -124,12 +124,12 @@ export default async function ProjectEditor({ params, searchParams }: {
             <form action={addUnit} className="a-form a-grid a-add-unit">
               <input type="hidden" name="projectId" value={p.id} />
               <label className="a-field"><span>{t.unitNumber}</span><input name="unitNumber" required dir="ltr" /></label>
-              <label className="a-field"><span>{t.floor}</span><input name="floor" type="number" min={0} /></label>
+              <label className="a-field"><span>{t.floor}</span><input name="floor" type="number" lang="en" min={0} /></label>
               <label className="a-field"><span>{t.unitType}</span>
                 <select name="unitType"><option value="">—</option>{data.types.map((u) => <option key={u.id} value={u.type}>{u.type}</option>)}</select></label>
-              <label className="a-field"><span>{t.bedrooms}</span><input name="bedrooms" type="number" min={0} /></label>
-              <label className="a-field"><span>{t.size}</span><input name="sizeSqm" type="number" min={0} /></label>
-              <label className="a-field"><span>{t.salePrice}</span><input name="salePrice" type="number" min={0} /></label>
+              <label className="a-field"><span>{t.bedrooms}</span><input name="bedrooms" type="number" lang="en" min={0} /></label>
+              <label className="a-field"><span>{t.size}</span><input name="sizeSqm" type="number" lang="en" min={0} /></label>
+              <label className="a-field"><span>{t.salePrice}</span><input name="salePrice" type="number" lang="en" min={0} /></label>
               <label className="a-field"><span>{t.status}</span>
                 <select name="status" defaultValue="available">{PROPERTY_STATUS.map((st) => <option key={st} value={st}>{t.statuses[st]}</option>)}</select></label>
               <div><button className="a-btn primary">+ {t.addUnit}</button></div>

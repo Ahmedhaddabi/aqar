@@ -75,7 +75,7 @@ export function Suggestions({ rows, t, lang, requestId, customer, saved }: {
                     <form action={bookViewing} className="a-inline">
                       <input type="hidden" name="requestId" value={requestId} />
                       <input type="hidden" name="propertyId" value={m.property.id} />
-                      <input type="datetime-local" name="dueAt" required aria-label={t.viewingAt} />
+                      <input type="datetime-local" lang="en" name="dueAt" required aria-label={t.viewingAt} />
                       <button className="a-btn small"><Ic name="cal" size={14} /> {t.bookViewing}</button>
                     </form>
                   )}
@@ -107,7 +107,7 @@ export function Offers({ rows, t, lang, requestId, choices }: {
                 <select name="status" defaultValue={o.status} aria-label={t.offers}>
                   {OFFER_STATUSES.map((s) => <option key={s} value={s}>{t.offerStatuses[s]}</option>)}
                 </select>
-                <input type="number" name="counterAmount" min={0} placeholder={t.counter} aria-label={t.counter} />
+                <input type="number" lang="en" name="counterAmount" min={0} placeholder={t.counter} aria-label={t.counter} />
                 <button className="a-btn small">✓</button>
               </form>
             </li>
@@ -122,7 +122,7 @@ export function Offers({ rows, t, lang, requestId, choices }: {
             {choices.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
           </select>
         )}
-        <input type="number" name="amount" min={1} required placeholder={t.amount} aria-label={t.amount} />
+        <input type="number" lang="en" name="amount" min={1} required placeholder={t.amount} aria-label={t.amount} />
         <input name="notes" placeholder="…" aria-label="notes" />
         <button className="a-btn small primary">+ {t.addOffer}</button>
       </form>

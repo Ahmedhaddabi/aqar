@@ -17,13 +17,14 @@ import { autoAssign } from "./assign";
 import { creditReferral } from "./reviews";
 import { notify } from "./notify";
 import { matchRequest } from "./matching";
+import { FURNISHING } from "./furnishing";
+import { TIMING } from "./timing";
 import { GOVERNORATES, governorateOf } from "./governorates";
 import { afterRequestReceived } from "./messages";
 
 // Option lists offered by the website forms (labels live in i18n/dictionaries.ts → options).
 const PROPERTY_TYPES = ["Apartment", "Villa", "Land", "Building", "Shop", "Office", "Warehouse", "Showroom", "Room", "Project",
   "Commercial", "Other"] as const;
-const TIMING = ["Immediately", "Within 1 Month", "1-3 Months", "3-6 Months", "Not Urgent"] as const;
 export const FORM_OPTIONS = {
   "Aqar Search Request": {
     purpose: ["Buy", "Rent"], property_type: [...PROPERTY_TYPES], timing: [...TIMING],
@@ -47,7 +48,7 @@ export const captchaRequired = () => !!process.env.TURNSTILE_SECRET_KEY;
 
 export async function formConfig(lang: Locale): Promise<FormConfig> {
   const rows = await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn, wAr: wilayats.nameAr, wEn: wilayats.nameEn })
-    .from(areas).leftJoin(wilayats, eq(areas.wilayatId, wilayats.id)).where(eq(areas.active, true)).orderBy(asc(areas.nameEn));
+    .from(areas).leftJoin(wilayats, eq(areas.wilayatId, wilayats.id)).where(eq(areas.active, true)).orderBy(asc(eq(areas.slug, "other")), asc(lang === "ar" ? areas.nameAr : areas.nameEn));
   return {
     areas: rows.map((a) => ({ id: String(a.id), name: lang === "ar" ? a.nameAr : a.nameEn, wilayat: (lang === "ar" ? a.wAr : a.wEn) ?? "" })),
     options: FORM_OPTIONS as unknown as FormConfig["options"],
@@ -97,10 +98,10 @@ const C = FORM_OPTIONS["Aqar Consultation Request"];
 const SCHEMAS = {
   search: z.object({
     ...common, purpose: oneOf(S.purpose), property_type: oneOf(S.property_type), areas: z.array(z.string()).max(20).default([]),
-    // The website asks for a governorate (approved design 2026-12-09); older clients still send areas.
+    // The website asks for an area of the agreed list; pages opened before that still send a governorate.
     governorate: z.enum(GOVERNORATES.map((g) => g.slug) as [string, ...string[]]).optional(),
     budget_min: num.optional(), budget_max: num.positive().optional(), strict_budget: z.boolean().optional(),
-    bedrooms_min: z.coerce.number().int().min(0).max(20).optional(), timing: oneOf(S.timing).optional(), notes: optionalText(1000),
+    bedrooms_min: z.coerce.number().int().min(0).max(20).optional(), furnishing: z.preprocess((v) => v || undefined, z.enum(FURNISHING).optional()), timing: oneOf(S.timing).optional(), notes: optionalText(1000),
     preferred_channel: oneOf(S.preferred_channel).optional(), match_alerts: z.boolean().optional(),
     request_kind: oneOf(S.request_kind).optional(), company_name: optionalText(140),
     units_needed: z.coerce.number().int().min(1).max(500).optional(), investment_goal: oneOf(S.investment_goal).optional(),
@@ -204,7 +205,7 @@ export async function submitForm(kind: FormKind, payload: unknown, ip?: string, 
   }
   const data = parsed.data as z.infer<(typeof SCHEMAS)["search"]> & z.infer<(typeof SCHEMAS)["property"]> & z.infer<(typeof SCHEMAS)["consultation"]>;
   if (kind === "property" && !data.area && !data.governorate) {
-    return { ok: false, error: { status: 400, code: "validation_error", message: msg.invalid, fields: { governorate: msg.required } } };
+    return { ok: false, error: { status: 400, code: "validation_error", message: msg.invalid, fields: { area: msg.required } } };
   }
   if (kind === "search" && data.budget_min && data.budget_max && data.budget_min > data.budget_max) {
     return { ok: false, error: { status: 400, code: "validation_error", message: msg.invalid, fields: { budget_min: msg.budget } } };

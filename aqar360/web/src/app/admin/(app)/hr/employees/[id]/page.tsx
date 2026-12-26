@@ -36,22 +36,22 @@ export default async function EmployeePage({ params, searchParams }: {
             <Field label={t.phone}><input name="phone" type="tel" defaultValue={e?.phone ?? ""} dir="ltr" /></Field>
             <Field label={t.email}><input name="email" type="email" defaultValue={e?.email ?? ""} dir="ltr" /></Field>
             <Field label={t.nationality}><input name="nationality" defaultValue={e?.nationality} dir="auto" /></Field>
-            <Field label={t.joinDate}><input name="joinDate" type="date" defaultValue={e?.joinDate ?? ""} /></Field>
+            <Field label={t.joinDate}><input name="joinDate" type="date" lang="en" defaultValue={e?.joinDate ?? ""} /></Field>
           </div>
         </Section>
         <Section title={t.docs}>
           <div className="a-grid-fields">
             <Field label={t.idNumber}><input name="idNumber" defaultValue={e?.idNumber} dir="ltr" /></Field>
-            <Field label={t.idExpiry}><input name="idExpiry" type="date" defaultValue={e?.idExpiry ?? ""} /></Field>
-            <Field label={t.passportExpiry}><input name="passportExpiry" type="date" defaultValue={e?.passportExpiry ?? ""} /></Field>
-            <Field label={t.visaExpiry}><input name="visaExpiry" type="date" defaultValue={e?.visaExpiry ?? ""} /></Field>
+            <Field label={t.idExpiry}><input name="idExpiry" type="date" lang="en" defaultValue={e?.idExpiry ?? ""} /></Field>
+            <Field label={t.passportExpiry}><input name="passportExpiry" type="date" lang="en" defaultValue={e?.passportExpiry ?? ""} /></Field>
+            <Field label={t.visaExpiry}><input name="visaExpiry" type="date" lang="en" defaultValue={e?.visaExpiry ?? ""} /></Field>
           </div>
         </Section>
         <Section title={t.salary}>
           <div className="a-grid-fields">
-            <Field label={t.basicSalary}><input name="basicSalary" type="number" min={0} step="0.001" defaultValue={e?.basicSalary ?? 0} required /></Field>
-            <Field label={t.allowances}><input name="allowances" type="number" min={0} step="0.001" defaultValue={e?.allowances ?? 0} /></Field>
-            <Field label={t.annualLeaveDays}><input name="annualLeaveDays" type="number" min={0} max={90} defaultValue={e?.annualLeaveDays ?? 30} /></Field>
+            <Field label={t.basicSalary}><input name="basicSalary" type="number" lang="en" min={0} step="0.001" defaultValue={e?.basicSalary ?? 0} required /></Field>
+            <Field label={t.allowances}><input name="allowances" type="number" lang="en" min={0} step="0.001" defaultValue={e?.allowances ?? 0} /></Field>
+            <Field label={t.annualLeaveDays}><input name="annualLeaveDays" type="number" lang="en" min={0} max={90} defaultValue={e?.annualLeaveDays ?? 30} /></Field>
             <Field label={t.notes} wide><textarea name="notes" rows={3} defaultValue={e?.notes} dir="auto" /></Field>
             <Toggle name="active" label={t.active} checked={e?.active ?? true} />
           </div>

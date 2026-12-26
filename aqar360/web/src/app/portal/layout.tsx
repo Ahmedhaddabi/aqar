@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Instrument_Sans, Tajawal } from "next/font/google";
 import type { ReactNode } from "react";
 
+import { LatinDigits } from "@/components/LatinDigits";
+
 import "../globals.css";
 import "../design.css";
 import "../customer.css";
@@ -22,6 +24,7 @@ export default function PortalLayout({ children }: { children: ReactNode }) {
           <header className="p-top"><strong>عقار · AQAR</strong><a className="a-btn small" href="/ar/account">حسابي · My account</a></header>
           <main className="p-main">{children}</main>
         </div>
+        <LatinDigits />
       </body>
     </html>
   );

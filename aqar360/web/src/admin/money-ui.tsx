@@ -48,9 +48,9 @@ export function LinesEditor({ t, services, lang, initial, discount: startDiscoun
           <label className="a-field"><span>{t.description}</span>
             <input value={l.description} onChange={(e) => set(i, { description: e.target.value })} required dir="auto" maxLength={300} /></label>
           <label className="a-field"><span>{t.qty}</span>
-            <input type="number" min={0.001} step="any" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} required /></label>
+            <input type="number" lang="en" min={0.001} step="any" value={l.qty} onChange={(e) => set(i, { qty: e.target.value })} required /></label>
           <label className="a-field"><span>{t.unitPrice}</span>
-            <input type="number" min={0} step="0.001" value={l.unitPrice} onChange={(e) => set(i, { unitPrice: e.target.value })} required /></label>
+            <input type="number" lang="en" min={0} step="0.001" value={l.unitPrice} onChange={(e) => set(i, { unitPrice: e.target.value })} required /></label>
           <span className="a-line-total">{fmt.format((Number(l.qty) || 0) * (Number(l.unitPrice) || 0))}</span>
           <label className="a-check"><input type="checkbox" checked={l.passThrough} onChange={(e) => set(i, { passThrough: e.target.checked })} /> {t.passThrough}</label>
           {lines.length > 1 && <button type="button" className="a-btn small danger" aria-label="×" onClick={() => setLines((r) => r.filter((_, j) => j !== i))}>×</button>}
@@ -58,7 +58,7 @@ export function LinesEditor({ t, services, lang, initial, discount: startDiscoun
       ))}
       <div className="a-sumbox">
         <label className="a-field"><span>{t.discount}</span>
-          <input type="number" name="discount" min={0} step="0.001" value={discount} onChange={(e) => setDiscount(e.target.value)} /></label>
+          <input type="number" lang="en" name="discount" min={0} step="0.001" value={discount} onChange={(e) => setDiscount(e.target.value)} /></label>
         <label className="a-check"><input type="checkbox" name="chargeVat" checked={chargeVat} onChange={(e) => setChargeVat(e.target.checked)} /> {t.chargeVat} ({vatRate}%)</label>
         <input type="hidden" name="vatRate" value={vatRate} />
         <dl className="a-sumlist">

@@ -23,7 +23,7 @@ export function ListingForm({ kind, t, checkText, children }: { kind: "project" 
     const form = ref.current;
     if (!form) return;
     form.querySelectorAll(".a-field.invalid").forEach((el) => el.classList.remove("invalid"));
-    for (const name of Object.keys(state.fields ?? {})) form.querySelector(`[name="${name}"]`)?.closest(".a-field")?.classList.add("invalid");
+    for (const name of Object.keys(state.fields ?? {})) [...form.querySelectorAll(`[name="${name}"]`)].find((el) => el.matches(":enabled"))?.closest(".a-field")?.classList.add("invalid");
   }, [state]);
   return (
     // (Sent by hand: a form's own action empties every field afterwards, also when one of them only has to be corrected.)
@@ -123,7 +123,7 @@ export function UnitTypesEditor({ initial, t }: { initial: UnitTypeRow[]; t: T }
               <input list="unit-types" value={row.type} onChange={(e) => set(i, "type", e.target.value)} required dir="auto" /></label>
             {columns.map(([key, label, type]) => (
               <label className="a-field" key={key}><span>{label}</span>
-                <input type={type} min={0} value={row[key]} onChange={(e) => set(i, key, e.target.value)} /></label>
+                <input type={type} lang="en" min={0} value={row[key]} onChange={(e) => set(i, key, e.target.value)} /></label>
             ))}
             <button type="button" className="a-btn small danger" onClick={() => setRows((r) => r.filter((_, j) => j !== i))}>{t.removeRow}</button>
           </div>

@@ -9,7 +9,7 @@ import { JsonLd } from "./JsonLd";
 export function ContentArticle({ lang, dict, page, path }: { lang: Locale; dict: Dictionary; page: ContentPage; path: string }) {
   const t = dict.pages.insights;
   const reviewed = page.last_reviewed
-    ? new Intl.DateTimeFormat(lang === "ar" ? "ar-OM" : "en-GB", { dateStyle: "long" }).format(new Date(page.last_reviewed))
+    ? new Intl.DateTimeFormat(lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB", { dateStyle: "long" }).format(new Date(page.last_reviewed))
     : null;
   return (
     <article className="container section article">

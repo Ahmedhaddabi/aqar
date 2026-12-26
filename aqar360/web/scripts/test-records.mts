@@ -9,7 +9,9 @@ import { areas, auditLog, contacts, images, jobs, messageTemplates, pages, proje
 import { asActor } from "@/lib/actor";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { changeLog } from "@/lib/change-log";
-import { showAreasOf, typedArea } from "@/lib/listing-area";
+import { findAreas } from "@/components/forms/Place";
+import { areaInList, listedAreas } from "@/lib/listing-area";
+import { PLAN_LOCATIONS } from "@/lib/plan-locations";
 import { getTemplate } from "@/lib/messages";
 import { getPage, getProperty, listServices } from "@/lib/public-data";
 import { hideIds, KINDS, RECORD_KINDS, sound } from "@/lib/records";
@@ -166,19 +168,13 @@ try {
   check("a customer saved in English is found in Arabic", JSON.stringify((await say("غير اسم مرزوق", "find_record", { kind: "customer", search: "مرزوق" })).records ?? "").includes(`${latin.id}`));
   check("ids and paths are taken out of a reply, the rest stays", hideIds('تم، غيرتها في رابط القائمة (nav.about) (رقمه 4080) وعنوان الصفحة (pages.about.title) (صفحة رقم 1)، (AQ-1005) (رقمه +96890000123، رقم العميل 4080) (45 ريال) https://a.om/x(nav.about)')
     === 'تم، غيرتها في رابط القائمة وعنوان الصفحة، (AQ-1005) (رقمه +96890000123) (45 ريال) https://a.om/x(nav.about)', hideIds("(nav.about) (صفحة رقم 1) (رقمه +96890000123، رقم العميل 4080)"));
-  // One place for a property and its area (user, 26 December): picked or typed in the form, shown with its first live listing.
-  const areaRow = async (id: number) => (await db.select().from(areas).where(eq(areas.id, id)))[0];
-  const typed = await typedArea("حي التجربة", "Tajriba Quarter"), twice = await typedArea("حي التجربة", "Tajriba Quarter");
-  const [khoudh] = await db.select().from(areas).where(eq(areas.slug, "al-khoudh"));
-  check("an area typed in the form is added once, hidden", typed.created && !twice.created && twice.id === typed.id && !(await areaRow(typed.id)).active, [typed, twice]);
-  check("... and one we have already is not added again", !khoudh || (await typedArea("الخوض", "Al-Khoudh")).id === khoudh.id);
-  await db.update(properties).set({ areaId: typed.id, public: false }).where(eq(properties.id, p.id));
-  await showAreasOf({ propertyIds: [p.id] }); const hiddenYet = !(await areaRow(typed.id)).active;
-  await db.update(properties).set({ public: true, verified: true }).where(eq(properties.id, p.id));
-  await showAreasOf({ propertyIds: [p.id] });
-  check("a hidden area shows on the website with its first live listing, not before", hiddenYet && (await areaRow(typed.id)).active);
-  await db.update(properties).set({ areaId: null }).where(eq(properties.id, p.id));
-  await db.delete(areas).where(eq(areas.id, typed.id));
+  // One place for a property and its area, and only the list agreed with the client (feedback V2, point 16): all of it in Muscat.
+  const list = await listedAreas(), named = (k: "nameAr" | "nameEn") => list.map((a) => ({ id: a.id, name: a[k] }));
+  check("the areas are the agreed list and nothing else", list.length === PLAN_LOCATIONS.length && PLAN_LOCATIONS.every(([, ar]) => list.some((a) => a.nameAr === ar)), [list.length, PLAN_LOCATIONS.length]);
+  check("an area is found by its name in Arabic, in English and as people write it", (await areaInList("الخوض"))?.nameAr === "الخوض" && !!(await areaInList("al khoudh")) && !!(await areaInList("الموالح")));
+  const areasBefore = (await db.select().from(areas)).length;
+  check("a place outside the list is not taken, and nothing is added", !(await areaInList("صحار")) && !(await areaInList("حي التجربة")) && (await db.select().from(areas)).length === areasBefore);
+  check("typing finds the area in both languages, also misspelt a little", ["خوض", "الخوض"].every((q) => findAreas(named("nameAr"), q)[0]?.name === "الخوض") && ["khou", "Al Khoudh", "al khoud"].every((q) => findAreas(named("nameEn"), q)[0]?.name === "Al Khoudh"), findAreas(named("nameEn"), "khou").slice(0, 2));
 } finally {
   await removeIntegration("openrouter").catch(() => null);
   for (const row of had) await db.update(settings).set({ value: row.value }).where(eq(settings.key, row.key));

@@ -7,6 +7,7 @@ import { db } from "@/db";
 import { areas, wilayats } from "@/db/schema";
 
 import { GOVERNORATES, WILAYATS } from "./governorates";
+import { listNames } from "./plan-locations";
 
 type Hood = { en: string; ar: string; wilayat: string; also?: string[] };
 /** Neighbourhoods people write in ads, with the wilayat they belong to (as our own areas list files them). */
@@ -48,7 +49,7 @@ const HOODS: Hood[] = [
   { en: "Lizugh", ar: "لزغ", wilayat: "Samail" },
 ];
 
-const norm = (s: string) => ` ${s.toLowerCase().normalize("NFKD").replace(/[ً-ٟ]/g, "").replace(/[إأآ]/g, "ا").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+const norm = (s: string) => ` ${listNames(s).toLowerCase().normalize("NFKD").replace(/[ً-ٟ]/g, "").replace(/[إأآ]/g, "ا").replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 /** Spellings ads use for the wilayats themselves. */
 const WILAYAT_ALSO: Record<string, string[]> = { "Bawshar": ["bausher", "bawsher", "boshar"], "As Seeb": ["seeb", "al seeb"], "Al Amerat": ["amerat", "al amarat", "amarat"],
   "Muttrah": ["matrah", "mutrah"], "Rustaq": ["rustaq", "al rustaq"], "Sur": ["sur ash sharqiyah", "sur"], "Ad Duqm": ["duqm"], "Barka": ["barka", "barkah"], "Sohar": ["suhar"] };

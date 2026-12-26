@@ -34,7 +34,7 @@ async function General({ t, p }: { t: T; p: ReturnType<typeof adminDict>["pay"] 
   const [rows, rules, assign, chat] = await Promise.all([db.select().from(settings), viewingRules(), assignRules(), chatSettings()]);
   const v = (key: string, fallback = "") => String(rows.find((r) => r.key === key)?.value ?? fallback);
   const text = (key: string, label: string, dir: "ltr" | "rtl" | "auto" = "auto", fallback = "", type = "text") => (
-    <Field label={label}><input name={key} type={type} defaultValue={v(key, fallback)} dir={dir} maxLength={300} /></Field>
+    <Field label={label}><input name={key} type={type} lang={type === "number" ? "en" : undefined} defaultValue={v(key, fallback)} dir={dir} maxLength={300} /></Field>
   );
   return (
     <form action={saveSettings} className="a-form a-listing-form">
@@ -62,23 +62,23 @@ async function General({ t, p }: { t: T; p: ReturnType<typeof adminDict>["pay"] 
       </Section>
       <Section title={t.work}>
         <div className="a-grid-fields">
-          <Field label={t.firstResponseHours}><input type="number" name="firstResponseHours" min={1} max={72} defaultValue={v("firstResponseHours", "2")} required /></Field>
-          <Field label={t.followUpDays}><input type="number" name="followUpDays" min={1} max={90} defaultValue={v("followUpDays", "14")} required /></Field>
-          <Field label={t.requestValidDays}><input type="number" name="requestValidDays" min={7} max={365} defaultValue={v("requestValidDays", "90")} required /></Field>
+          <Field label={t.firstResponseHours}><input type="number" lang="en" name="firstResponseHours" min={1} max={72} defaultValue={v("firstResponseHours", "2")} required /></Field>
+          <Field label={t.followUpDays}><input type="number" lang="en" name="followUpDays" min={1} max={90} defaultValue={v("followUpDays", "14")} required /></Field>
+          <Field label={t.requestValidDays}><input type="number" lang="en" name="requestValidDays" min={7} max={365} defaultValue={v("requestValidDays", "90")} required /></Field>
         </div>
       </Section>
       <Section title={`${t.chat.title}`}>
         <p className="a-muted wide">{t.chat.intro} <a href="/admin/integrations#anthropic">{t.chat.aiLink}</a></p>
         <Toggle name="chatEnabled" label={t.chat.enabled} help={t.chat.enabledHelp} checked={chat.enabled} />
         <Field label={t.chat.cap} help={t.chat.capHelp}>
-          <input type="number" name="chatDailyCap" min={10} max={5000} defaultValue={chat.dailyCap} required />
+          <input type="number" lang="en" name="chatDailyCap" min={10} max={5000} defaultValue={chat.dailyCap} required />
         </Field>
       </Section>
       <Section title={`${t.assign.title}`}>
         <p className="a-muted wide">{t.assign.intro} <a href="/admin/users">{t.assign.staffLink}</a></p>
         <Toggle name="assignAuto" label={t.assign.auto} help={t.assign.autoHelp} checked={assign.auto} />
         <Field label={t.assign.reassign} help={t.assign.reassignHelp}>
-          <input type="number" name="reassignHours" min={0} max={72} defaultValue={assign.reassignHours} required />
+          <input type="number" lang="en" name="reassignHours" min={0} max={72} defaultValue={assign.reassignHours} required />
         </Field>
       </Section>
       <Section title={`${t.viewing.title}`}>
@@ -93,13 +93,13 @@ async function General({ t, p }: { t: T; p: ReturnType<typeof adminDict>["pay"] 
           </div>
         </fieldset>
         <div className="a-grid-fields">
-          <Field label={t.viewing.start}><input type="number" name="viewingStart" min={0} max={23} defaultValue={rules.start} required /></Field>
-          <Field label={t.viewing.end}><input type="number" name="viewingEnd" min={1} max={24} defaultValue={rules.end} required /></Field>
+          <Field label={t.viewing.start}><input type="number" lang="en" name="viewingStart" min={0} max={23} defaultValue={rules.start} required /></Field>
+          <Field label={t.viewing.end}><input type="number" lang="en" name="viewingEnd" min={1} max={24} defaultValue={rules.end} required /></Field>
           <Field label={t.viewing.slot}>
             <select name="viewingSlotMinutes" defaultValue={rules.slotMinutes}>{[30, 45, 60, 90, 120].map((m) => <option key={m} value={m}>{m}</option>)}</select>
           </Field>
-          <Field label={t.viewing.notice}><input type="number" name="viewingNoticeHours" min={0} max={168} defaultValue={rules.noticeHours} required /></Field>
-          <Field label={t.viewing.ahead}><input type="number" name="viewingDaysAhead" min={1} max={60} defaultValue={rules.daysAhead} required /></Field>
+          <Field label={t.viewing.notice}><input type="number" lang="en" name="viewingNoticeHours" min={0} max={168} defaultValue={rules.noticeHours} required /></Field>
+          <Field label={t.viewing.ahead}><input type="number" lang="en" name="viewingDaysAhead" min={1} max={60} defaultValue={rules.daysAhead} required /></Field>
         </div>
       </Section>
       <p className="a-muted"><a href="/admin/payment-methods">{p.title}</a></p>
