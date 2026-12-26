@@ -119,6 +119,11 @@ try {
   check("two listings named: a list to choose from, no complete message", cardFor({ asks: "ايش عندكم؟", reply: `${code}\n${villa}`, ours, sent: new Set() }) === null);
   check("their own property, a chat about nothing, a viewing alone: none", ["ابا اسوق شقتي", "بس اسولف معك", "ابا موعد معاينة"].every((asks) => cardFor({ asks, reply: "تمام", ours, sent: new Set(), focus: code }) === null));
   check("sent before: not again unless they ask", cardFor({ asks: "كم سعرها؟", reply: code, ours, sent: cardsSent([a.t]) }) === null && asksAll("عطني كل المعلومات في رسالة واحدة") && cardFor({ asks: "عطني كل المعلومات في رسالة واحدة", reply: "تفضل", ours, sent: cardsSent([a.t]), focus: code }) === code);
+  const tidy = withCard("الشقة في الموالح للعوائل بس.\nهلا والله، هذي شقة الموالح الجنوبية للإيجار، وهذا رابط الإعلان 👇\nhttps://x.y/ar/properties/AQ-1001\n\nإذا حاب ترتب معاينة أو عندك أي سؤال ثاني، خبرني.", `(للعوائل فقط)\n${full}`, "ابا تفاصيل الشقة اللي في الموالح", "ar").split("\n\n")[0];
+  check("above it: our hello and one line, no link talk and no second offer", /^هلا والله، هذي شقة الموالح/.test(tidy) && !/رابط|خبرني|للعوائل بس/.test(tidy), tidy);
+  const kept2 = withCard("Hi! Yes, it's still available. Here's the link: https://x.y\nLet me know if you'd like a viewing.", full, "is the flat available", "en").split("\n\n")[0];
+  check("the direct answer beside a link stays", /Yes, it's still available/.test(kept2) && !/link|let me know/i.test(kept2), kept2);
+  check("a half English word never goes out", polished("هذا تقرير شهر ديسمبر لفيلا بوشر:\n📊 تقرير\nما أقدر أرسله للمالك بنفسي، إنت تforwardه أو تضغط الزر.", "ar") === "هذا تقرير شهر ديسمبر لفيلا بوشر:\n📊 تقرير\nما أقدر أرسله للمالك بنفسي" && /الـWhatsApp/.test(polished("تواصل معنا على الـWhatsApp أو على AQAR في أي وقت", "ar")));
   check("what differs from what they asked is never left out", /ما عندنا شي بـ 5 غرف نوم/.test(withCard("ما عندنا شي بـ 5 غرف نوم، بس الأقرب:\n- غرفتين", full, "ابا شقة 5 غرف", "ar")));
 
   // ---- 5. Manner

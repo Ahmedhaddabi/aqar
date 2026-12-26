@@ -58,31 +58,46 @@ const HELLO = /^\s*(?:و?عليكم السلام(?: ورحم[ةه] الله)?(?:
 /** Says what is not as they asked ("ما عندنا بـ 5 غرف، الأقرب…", "for sale, not rent"): never left out. */
 const DIFFERS = /(?<![\p{L}])[وف]?(?:ما|مو|مب|مش|لا|بس|لكن|غير|[أا]قرب|بدل)(?![\p{L}])|\b(?:no|not|the only|but|closest|nearest|instead|\w+n[’']t)\b/iu;
 const POINTS_DOWN = /(?:هذ[يه]|هذه|تفضل|[إا]ليك|here (?:is|are)|below)[^\n]{0,40}(?:تفاصيل|معلومات|details|everything|information)/iu;
+/** "وهذا رابط الإعلان 👇", at the end of a sentence: the links stand in the message below. */
+const LINK_BELOW = /[،,]?\s*و?(?:(?:هذا|هذي|هذه|هذيل|تفضل)\s+(?:هو\s+)?(?:ال)?(?:رابط|روابط)|(?:and )?here(?:'s|’s| is| are) (?:the|its|their) (?:\w+ )?links?)[^\n.،,!؟?:：]{0,60}[:：]?\s*👇?\s*$/iu;
+/** "إذا حاب ترتب معاينة، خبرني": the question under the message already offers it. */
+const OFFERS = /^(?:و?(?:إذا|اذا|لو)(?![\p{L}])[^\n]*(?:خبر|قول|كلم|راسل|حاضر|موجود|اكتب)|(?:if you|let me know|feel free)\b)/iu;
+/** Who it is for and nothing else ("الشقة في الموالح للعوائل بس."). */
+const ONLY_FOR = /^(?:ال|the\b)[^\n.،,]{3,70}(?:للعوائل|للطالبات والموظفات|for families|for women)[^\n.،,]{0,30}\.?$/iu, WHO = /عوائل|عائل|عايل|عزاب|طالب|موظف|بنات|رجال|شباب|famil|bachelor|single|women|girls|student|men\b/iu;
+/** Does the message below say itself that it is only for them? */
+const saysWho = (card: string, x: string) => (/عوائل|famil/iu.test(x) ? /(?:للعوائل|للعائلات|families)\s*(?:فقط|بس|only)/iu : /(?:للطالبات|للموظفات|للنساء|women|female)[^\n)]{0,40}(?:فقط|بس|only)/iu).test(card);
 /** The reply with the complete message in it: our warm line and direct answer above, one question below. */
 export function withCard(reply: string, card: string, asks: string, lang: Lang): string {
   const ar = lang === "ar", plain = !/[؟?]/.test(asks) || (DETAIL.test(asks) && asks.trim().split(/\s+/).length <= 6);
   const sentences = withoutNotes(reply).split("\n").flatMap((line) => {
     // A list, a heading, a link: all of that stands in the message below. (An opening that says what differs stays: "ما عندنا بـ 5 غرف، بس الأقرب:".)
-    const bare = line.replace(/https?:\S+/g, "").replace(/\((?:AQ-[\w-]+)\)|\bAQ-[A-Z]?\d+\b/gi, "").replace(/[:：]\s*$/, (c) => (DIFFERS.test(line) ? " 👇" : c)).trim();
+    const bare = line.replace(/https?:\S+/g, "").trim().replace(LINK_BELOW, "").replace(/\((?:AQ-[\w-]+)\)|\bAQ-[A-Z]?\d+\b/gi, "").replace(/[:：]\s*$/, (c) => (DIFFERS.test(line) ? " 👇" : c)).trim();
     if (!/\p{L}/u.test(bare) || /^\s*(?:[-•*▪✅✔]|\d{1,2}[.)]|[📍💰📐📝🗓📷🎥🔗✨🏡🏠🛏🛁📏💵])/u.test(line) || /[:：]\s*$/.test(bare)) return [];
-    return bare.split(/(?<!\bno\.)(?<=[.!؟?🌷🌹🙏😊👋])\s+(?=\S)/iu).map((x) => x.trim()).filter((x) => /\p{L}/u.test(x));
+    return bare.split(/(?<!\bno\.)(?<=[.!؟?🌷🌹🙏😊👋🌟👇])\s+(?=\S)/iu).map((x) => x.replace(LINK_BELOW, "").trim()).filter((x) => /\p{L}/u.test(x));
   });
-  const asked = sentences.filter((x) => /[؟?]\s*[\p{Extended_Pictographic}\s]*$/u.test(x)), told = sentences.filter((x) => !asked.includes(x) && !ABOVE.test(x)).sort((a, b) => Number(/👇$/u.test(a)) - Number(/👇$/u.test(b)));
+  const asked = sentences.filter((x) => /[؟?]\s*[\p{Extended_Pictographic}\s]*$/u.test(x)), said = sentences.filter((x) => !asked.includes(x) && !ABOVE.test(x) && !OFFERS.test(x) && !(ONLY_FOR.test(x) && saysWho(card, x) && !WHO.test(asks))), told = [...said].sort((a, b) => Number(/👇$/u.test(a)) - Number(/👇$/u.test(b)));
   const inTheCard = new Set(card.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []), inCard = (x: string) => { const n = x.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []; return n.length > 0 && !DIFFERS.test(x) && n.every((d) => inTheCard.has(d)); };
   // (Asked in general, a sentence that only gives the price or the size says the message twice.)
   let lead: string[] = [];
   for (const x of told.filter((x) => !(plain && inCard(x)))) { if (lead.length >= 3 || lead.join(" ").length + x.length > 340) break; lead = [...lead, x.replace(/\s+([.!،,])/g, "$1")]; }
   const closing = asked.filter((x) => x.length < 140 && !OFFERS_CARD.test(x)).at(-1) ?? (ar ? "تحب نرتب لك موعد معاينة؟" : "Would you like us to arrange a viewing for you?");
   // (Their hello is answered, also where the sentence it stood in was left out.)
-  const hello = HELLO.exec(told[0] ?? "")?.[0];
+  const hello = said.map((x) => HELLO.exec(x)?.[0]).find(Boolean);
   if (hello && !lead.some((x) => HELLO.test(x))) lead.unshift(hello.replace(/[\s،,!.]+$/, "") + (ar ? "،" : "!"));
   const top = lead.join(" ").trim(), here = ar ? "تفضل، هذي كل التفاصيل 👇" : "Here is everything about it 👇";
   return [!top ? (ar ? `حيّاك الله، ${here}` : `With pleasure! ${here}`) : POINTS_DOWN.test(top) || /👇/u.test(top) ? top : `${top}${/^\S+(?: \S+){0,2}[،!]$/u.test(top) ? " " : "\n"}${here}`, card, closing].join("\n\n");
 }
 
+/** (Not "الـWhatsApp" or "بـAQAR": a prefix before a name is right.) */
+const HALF_WORD = /(?<![\p{L}])[\u0621-\u064A]{1,3}[a-z]{3,}[\u0621-\u064A]+(?![\p{L}])/u;
 /** Words the client does not want from us ("مرحبا الساع" is not Omani; "تامر على شي ثاني؟" at the end of every message), and digits as they want them. */
 export function polished(text: string, lang: Lang): string {
   let t = text.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+  // (A word half English half Arabic, "تforwardه", is no word: its sentence goes when the reply stands without it.)
+  if (HALF_WORD.test(t)) {
+    const rest = t.split("\n").map((l) => (HALF_WORD.test(l) ? l.split(/(?<=[.!؟?،,])\s+/).filter((x) => !HALF_WORD.test(x)).join(" ").replace(/[،,]\s*$/, "") : l)).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+    if (rest.length >= 25) t = rest;
+  }
   if (lang !== "ar") return t;
   t = t.replace(/مرحبا\s*الساع[ةه]?/gu, "حيّاك الله").replace(/(حيّاك الله)([\s،,!.]*)(?:و?حي[ّ]?اك الله)/gu, "$1")
     .replace(/(?:إذا|اذا|لو)\s*(?:كنت|انت|أنت)?\s*جاد[^\n.،,!؟?]*[،,]?\s*/gu, "");
