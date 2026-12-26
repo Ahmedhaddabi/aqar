@@ -36,7 +36,13 @@ const definite = (text: string, k: string) => new RegExp(`(?<![\\p{L}])(?:[وف�
 // ---- Places -------------------------------------------------------------------------------------------------------------
 /** Said of a place that is not where they look: near it, their work, where they live now, not there. */
 const NOT_THERE = /(?:قريب\S*(?:\s*(?:من|على|ل|عن))?|جنب|بجنب|جمب|بعيد\S*\s*(?:عن|من)|[تي]بعد\S*\s*(?:عن|من)?|عن|من|الي|الى|الين|لين|غير|ما\s*(?:ابا|ابي|اريد|ابغي)|مو(?:\s*في)?|مب(?:\s*في)?|بدل|(?:ا?شتغل|شغل\S*|دوام\S*|عمل\S*|[تي]شتغل|[اتي]?داوم|[اتي]درس|دراست\S*|ساكن\S*|عايش\S*|سكنت|جامع\S*|مدرس\S*)(?:\s*(?:في|ب))?|\b(?:near|nearby|close to|far from|from|to|work(?:s|ing)? (?:in|at)|jobs? (?:in|at)|live(?:s)? in|living in|stud(?:y|ying|ies) (?:in|at)|not (?:in)?|except|other than))\s*(?:ال)?$/iu;
-const COMMON = new Set(["صور", "غلا", "روي", "الموج", "sur", "ruwi"].map(flat));
+/** The rest of Oman, and the cities next door: people ask for places we have no area for yet, and those are "not among ours" too. No point on the map, so no distance is given. */
+const OMAN = ("مطرح/Muttrah, مطرح/Mutrah, مطرح/Matrah, قريات/Qurayyat, شناص/Shinas, لوى/Liwa, صحم/Saham, الخابورة/Al Khaburah, السويق/As Suwaiq, الرستاق/Ar Rustaq, نخل/Nakhal, وادي المعاول/Wadi Al Maawil, المصنعة/Al Musannah, بهلاء/Bahla, منح/Manah, الحمراء/Al Hamra, أدم/Adam, "
+  + "إزكي/Izki, الجبل الأخضر/Jebel Akhdar, المضيبي/Al Mudhaibi, سناو/Sinaw, بدية/Bidiyah, جعلان/Jalan, مصيرة/Masirah, ينقل/Yanqul, ضنك/Dhank, البريمي/Al Buraimi, محضة/Mahdah, محوت/Mahout, هيماء/Haima, خصب/Khasab, مسندم/Musandam, دبا/Dibba, ثمريت/Thumrait, ظفار/Dhofar, الباطنة/Al Batinah, "
+  + "دارسيت/Darsait, الوطية/Al Wattayah, سداب/Sidab, قنتب/Qantab, الرسيل/Ar Rusayl, يتي/Yiti, السيفة/As Sifah, فنجاء/Fanja, دبي/Dubai, أبوظبي/Abu Dhabi, أبو ظبي/Abu Dhabi, الشارقة/Sharjah, العين/Al Ain").split(", ").map((x) => { const [nameAr, nameEn] = x.split("/"); return { nameAr, nameEn, lat: null, lng: null }; });
+/** Our areas, then every other place of Oman people may name. */
+export const withOman = (ours: FitPlace[]): FitPlace[] => { const had = new Set(ours.flatMap((p) => [bare(p.nameAr), bare(p.nameEn)])); return [...ours, ...OMAN.filter((p) => !had.has(bare(p.nameAr)) && !had.has(bare(p.nameEn)))]; };
+const COMMON = new Set(["صور", "غلا", "روي", "الموج", "sur", "ruwi", "منح", "أدم", "ادم", "نخل", "الحمراء", "حمراء", "ينقل", "ضنك", "لوى", "دبا", "طاقة", "العين", "عين", "بدية", "خصب", "adam", "ain", "al ain", "saham", "hamra", "الباطنة", "باطنة", "سيفة", "السيفة", "يتي", "وطية"].map(flat));
 const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const spellings = (p: FitPlace) => [p.nameAr, p.nameEn].filter(Boolean).flatMap((n) => { const b = bare(n), short = b.replace(/^(?:al|as|ad)[- ]|^ال/, ""); return b.length >= 3 ? [b, ...(short.length >= 4 && short !== b ? [short] : [])] : []; });
 function at(t: string, name: string): number[] {
@@ -62,7 +68,7 @@ export function placesIn(text: string, all: FitPlace[]): { places: FitPlace[]; g
   const best = hits.filter((h) => !hits.some((o) => o !== h && o.n > h.n + 2 && o.i <= h.i + 3 && o.i + o.n >= h.i + h.n && bare(o.p.nameEn) !== bare(h.p.nameEn)));
   if (best.length) {
     const kept = best.filter((h) => !NOT_THERE.test(t.slice(Math.max(0, h.i - 28), h.i)));
-    return { places: [...new Set(kept.map((h) => h.p))], guessed: false };
+    return { places: [...new Set(kept.map((h) => h.p))].filter((p, i, xs) => p.lat != null || xs.findIndex((x) => x.nameAr === p.nameAr) === i), guessed: false };
   }
   // The word that stands where a place stands: after "in", or right after the kind ("شقة الحوض").
   const kinds = Object.values(KINDS).join("|"), after = [...t.matchAll(new RegExp(`(?:(?<![\\p{L}])(?:في|ب|in|at)\\s+|(?<![\\p{L}])(?:${kinds})\\s+(?=ال))((?:al[- ])?[\\p{L}]{4,})`, "giu"))].map((m) => m[1].replace(/^al[- ]/, "")).filter((x) => !new RegExp(`^(?:ال|لل)?(?:${kinds})$`, "iu").test(x));
@@ -201,7 +207,7 @@ const pick = (xs: string[], seed: string) => xs[[...seed].reduce((n, c) => (n * 
 export function gapReply(g: Gap, lang: Lang, seed = ""): string {
   const ar = lang === "ar", what = askedAs(g, lang), he = !!g.near && /^(?:shop|office|warehouse|showroom|commercial|studio|house|building)$/.test(typeOf(g.near));
   const no = pick(ar ? [`السموحة منك، ما متوفر عندنا حالياً ${what}.`, `للأسف ما عندنا حالياً ${what}.`, `حالياً ما متوفر عندنا ${what}، السموحة منك 🌷`] : [`I'm sorry, we don't have ${what} right now.`, `Unfortunately we don't have ${what} at the moment.`], seed);
-  if (!g.near && g.asked.under) return `${no}\n${ar ? "اللي تكلمنا عنه هو الأقل سعراً عندنا من هالنوع. كم المبلغ اللي يريحك؟" : "The one we spoke about is our lowest price of that kind. What amount would suit you?"}`;
+  if (!g.near && g.asked.under) return `${no}\n${ar ? "اللي تكلمنا عنه هو الأقل سعراً عندنا من هالنوع.\nكم المبلغ اللي يريحك؟" : "The one we spoke about is our lowest price of that kind.\nWhat amount would suit you?"}`;
   if (!g.near) {
     const only = g.misses.includes("purpose") && g.otherWay ? (ar ? `\nاللي عندنا من هالنوع حالياً ${g.asked.sale ? "للإيجار" : "للبيع"} بس. يناسبك، ولا تدور ${g.asked.sale ? "للشراء" : "للإيجار"} فقط؟` : `\nWhat we have of that kind is only for ${g.asked.sale ? "rent" : "sale"}. Would that suit you, or are you only looking to ${g.asked.sale ? "buy" : "rent"}?`) : "";
     const where = only || (g.elsewhere.length && g.asked.places.length ? (ar ? `\nالمتوفر عندنا من هالنوع في ${g.elsewhere.join(" و")}. يناسبك هناك؟` : `\nWhat we have of that kind is in ${g.elsewhere.join(" and ")}. Would that suit you?`) : "");
@@ -226,7 +232,7 @@ export function saysGap(text: string, g: Gap, ours: FitListing[]): boolean {
     if (g.misses.includes("price") && g.near.priceOMR && !t.includes(String(priceFor(g.near, g.asked)))) return false;
   }
   // No price of another listing, and none that nobody gave.
-  const fine = new Set([g.near?.priceOMR, g.near?.alsoForRentOMR, g.asked.budget, g.asked.under].filter(Boolean).map(String));
+  const fine = new Set([...(g.near ? digits(JSON.stringify(g.near)).replace(/https?:[^\s"]+/g, " ").replace(/(\d)[,٬](?=\d{3})/g, "$1").match(/\d{3,}/g) ?? [] : []), g.near?.priceOMR, g.near?.alsoForRentOMR, g.asked.budget, g.asked.under].filter(Boolean).map(String));
   if ((t.match(/(?<![\d.])\d{3,}(?![\d.]*\d)/g) ?? []).some((n) => !fine.has(n))) return false;
   const others = ours.filter((l) => l.code !== g.near?.code && !names(l).some((n) => wanted.some((w) => w.includes(n)) || (g.near && names(g.near).includes(n))));
   return !others.some((l) => names(l).some((n) => t.includes(n)));

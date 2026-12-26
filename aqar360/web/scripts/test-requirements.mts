@@ -9,7 +9,7 @@ import { db } from "@/db";
 import { activities, agentKnowledge, agentQuestions, areas, chatUsage, contacts, notifications, outbox, properties, requests, settings, waBot, waMessages } from "@/db/schema";
 import { removeIntegration, saveIntegration } from "@/lib/integrations";
 import { agentReply, bareBudget, searchSaid, wishes } from "@/lib/wa-agent";
-import { askedAs, fitOf, gapReply, gapped, offeredIn, readAsk, saysGap, type FitListing } from "@/lib/wa-ask-fit";
+import { askedAs, fitOf, gapReply, gapped, offeredIn, readAsk, saysGap, withOman, type FitListing } from "@/lib/wa-ask-fit";
 import { handleWebhook } from "@/lib/whatsapp";
 
 let failures = 0;
@@ -18,8 +18,8 @@ const check = (name: string, ok: boolean, detail: unknown = "") => { console.log
 // ---- What they ask for against what we have (no AI, no database) --------------------------------------------------------------
 {
   const P = (nameAr: string, nameEn: string, lat: number | null = null, lng: number | null = null) => ({ nameAr, nameEn, lat, lng });
-  const all = [P("الخوض", "Al Khoudh", 23.61, 58.17), P("الموالح", "Al Mawaleh", 23.6, 58.23), P("المعبيلة", "Al Maabilah", 23.66, 58.12), P("الغبرة", "Al Ghubrah", 23.59, 58.4), P("القرم", "Al Qurum", 23.61, 58.47), P("بوشر (البيضاء)", "Bawshar (Al Bayda)", 23.55, 58.4), P("مدينة السلطان قابوس", "Madinat Al Sultan Qaboos", 23.6, 58.45),
-    P("العذيبة", "Al Azaiba", 23.6, 58.36), P("الموج", "Al Mouj", 23.63, 58.27), P("صلالة", "Salalah", 17, 54.1), P("السيب", "As Seeb", 23.67, 58.19), P("بوشر", "Bawshar", 23.57, 58.4), P("صور", "Sur", 22.5, 59.5), P("مسقط هيلز", "Muscat Hills", 23.58, 58.3)];
+  const all = withOman([P("الخوض", "Al Khoudh", 23.61, 58.17), P("الموالح", "Al Mawaleh", 23.6, 58.23), P("المعبيلة", "Al Maabilah", 23.66, 58.12), P("الغبرة", "Al Ghubrah", 23.59, 58.4), P("القرم", "Al Qurum", 23.61, 58.47), P("بوشر (البيضاء)", "Bawshar (Al Bayda)", 23.55, 58.4), P("مدينة السلطان قابوس", "Madinat Al Sultan Qaboos", 23.6, 58.45),
+    P("العذيبة", "Al Azaiba", 23.6, 58.36), P("الموج", "Al Mouj", 23.63, 58.27), P("صلالة", "Salalah", 17, 54.1), P("السيب", "As Seeb", 23.67, 58.19), P("بوشر", "Bawshar", 23.57, 58.4), P("صور", "Sur", 22.5, 59.5), P("مسقط هيلز", "Muscat Hills", 23.58, 58.3)]);
   const L = (code: string, type: string, area: string, en: string, wilayatNames: string[], purpose: string, priceOMR: number, bedrooms: number | null = null): FitListing => ({ code, type, area, areaNames: [area, en], wilayatNames, purpose, priceOMR, bedrooms, furnished: "Unfurnished" });
   const S = ["السيب", "As Seeb"], B = ["بوشر", "Bawshar"], rent = "rent (OMR per month)", sale = "sale (OMR)";
   const ours = [L("T-1", "Apartment", "الموالح", "Al Mawaleh", S, rent, 210, 2), L("T-2", "Shop", "الخوض", "Al Khoudh", S, rent, 640), L("T-3", "Room", "الخوض", "Al Khoudh", S, rent, 160, 1), L("T-5", "Villa", "بوشر (البيضاء)", "Bawshar (Al Bayda)", B, rent, 1400, 5), L("T-6", "Villa", "مدينة السلطان قابوس", "Madinat Al Sultan Qaboos", B, sale, 215000, 5)];
@@ -35,6 +35,8 @@ const check = (name: string, ok: boolean, detail: unknown = "") => { console.log
     [["ابا شقة", "الخوض"], "place>T-1"], [["ابا شقة في الخوض", "طيب في الموالح؟"], "T-1"], [["ابا شقة", "ميزانيتي 150"], "price>T-1"], [["ابا شقة في الخوض", "كم سعرها؟"], "-"],
     // Another kind, purpose, price, size, or a thing its listing does not mention
     ["عندكم أرض للبيع", "kind>none"], ["ابا استوديو في الخوض", "kind>T-3"], ["ابا شقة للبيع", "kind>T-6"], ["ابا شقة بـ 150 ريال", "price>T-1"], ["ابا محل في الخوض بـ 400", "price>T-2"], ["ابا شقة 5 غرف", "rooms>T-1"], ["ابا شقة فيها مسبح", "wish>T-1"], ["متوفر شقة مفروشة؟", "wish>T-1"],
+    // Anywhere in Oman, also where we have no area yet; "Muscat" is all of it
+    ["ابي بيت في مطرح 3 غرف", "place+rooms>T-5"], ["مزرعة في السويق", "kind>none"], ["شقة في دبي", "place>T-1"], ["villa in Muttrah for rent", "place>T-5"], ["ابا شقة في البريمي", "place>T-1"], ["ابا فيلا في مسقط", "T-5,T-6"], ["ابا شقة في مكان هادي", "T-1"], ["ابا شقة في عمارة جديدة", "T-1"],
     // There it is
     ["ابا شقة في الموالح", "T-1"], ["ابا شقة في السيب", "T-1"], ["شقة في الخوض أو الموالح", "T-1"], ["ابا فيلا فيها مسبح", "T-5"], ["عندكم فيلا للبيع في بوشر", "T-6"], ["ابا شقة", "T-1"], ["ابا غرفة في الخوض", "T-3"], ["كم ايجار الفيلا في بوشر؟", "T-5"], ["ابا شقة حق عائلة من 6 أشخاص", "T-1"],
     // A place that is not where they look
@@ -145,6 +147,11 @@ try {
   check("28. 'yes, give me its details': the complete message goes out, and no second welcome", r.t.includes(page(F)) && r.t.includes("google.com/maps") && !/^\s*هلا/.test(r.t), r);
   r = await chat("13", "عندكم شي أرخص؟", "تبا أسجل طلبك عشان يتواصل معك الفريق؟");
   check("29. 'anything cheaper?': said plainly when there is none, and kept", /^[^\n]*ما (متوفر )?عندنا[^\n]*أرخص من 225/.test(r.t) && /سجلت طلبك/.test(r.t), r);
+  r = await chat("14", "ابا شقة في مطرح", dump);
+  check("30. a place we have no area for (Muttrah): not there, said first, and kept", /^[^\n]*ما (متوفر )?عندنا[^\n]*مطرح/.test(r.t) && /سجلت طلبك[^\n]*مطرح/.test(r.t) && !/properties\//.test(r.t), r);
+  await db.update(properties).set({ descriptionAr: "شقة للعوائل فقط", descriptionEn: "For families only" }).where(eq(properties.code, F));
+  r = await chat("15", "ابا شقة لشباب عزاب في الريحانية", "السموحة منك، الشقة اللي عندنا هناك للعوائل فقط، فما تناسبكم. كم الميزانية اللي تريحكم؟");
+  check("31. the only one there is not for them (families only, single men ask): said, and their request kept", /للعوائل/.test(r.t) && /سجلت طلبك/.test(r.t) && (await db.select().from(requests).where(eq(requests.contactId, r.id))).length === 1, r);
 } finally {
   const ids = [...people];
   await db.delete(outbox).where(inArray(outbox.contactId, ids));

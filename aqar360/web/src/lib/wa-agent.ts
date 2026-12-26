@@ -39,7 +39,7 @@ import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainN
 import { fullMessage, hasTerms, linkList, mapLink, rulesFor, shortCards, termsShown, viewingSay } from "./listing-message";
 import { feedbackLines, openFeedback, readFeedback, saveFeedback } from "./viewing-feedback";
 import { asksAll, cardFor, cardsSent, oneQuestion, polished, withCard, withoutNotes } from "./wa-card";
-import { askedAs, fitOf, gapNote, gapped, offeredIn, readAsk, type FitListing, type Gap } from "./wa-ask-fit";
+import { askedAs, fitOf, gapNote, gapped, offeredIn, readAsk, withOman, type FitListing, type Gap } from "./wa-ask-fit";
 import { bookForChat, cancelOnline, freeSlots, muscatDay, upcomingViewings, viewingRules } from "./viewings";
 import { adminPhones, downloadMedia, recordOut, sendImage, sendText, showTyping, VOICE_BODY, VOICE_URL, type WaAdmin, parseAdmins, waReady, windowOpen } from "./whatsapp";
 
@@ -1749,10 +1749,10 @@ function purposeByPlace(text: string, listings: ListingFacts[], places: string[]
   return null;
 }
 
-export function crossCheck(reply: string, listings: ListingFacts[], places: string[], tools = ""): string | null {
+export function crossCheck(reply: string, listings: ListingFacts[], places: string[], tools = "", /** we do not have what they asked: saying so is right */ gap = false): string | null {
   // (A listing's link standing alone under its own paragraph belongs to that paragraph.)
   const text = LATIN(reply).replace(/\n\s*\n(?=[ \t]*https?:\/\/\S+[ \t]*(\n|$))/g, "\n");
-  { const wrong = purposeByPlace(text, listings, places); if (wrong) return wrong; }
+  if (!gap) { const wrong = purposeByPlace(text, listings, places); if (wrong) return wrong; }
   // Blocks: blank-line or numbered sections; a section naming several listings is split into its lines.
   const blocks = text.split(/\n\s*\n|\n(?=\s*(?:\d+[.)]|[٠-٩]+[.)])\s)/).flatMap((b) => {
     const n = listings.filter((l) => b.includes(l.code)).length;
@@ -1863,7 +1863,7 @@ export function withoutFault(reply: string, fault: (t: string) => string | null)
   const says = words.split(/\n+|(?<=[.!؟?])\s+/).filter((x) => /\p{L}{2}/u.test(x) && !/[؟?:：]\s*$/.test(x));
   return !fault(text) && says.join(" ").length >= 30 ? text : null;
 }
-export function madeUpFact(reply: string, src: { tools: string; said: string; customer: string; rules: string; places?: string[]; listings?: ListingFacts[]; placeNames?: string[][] }): string | null {
+export function madeUpFact(reply: string, src: { tools: string; said: string; customer: string; rules: string; places?: string[]; listings?: ListingFacts[]; gap?: boolean; placeNames?: string[][] }): string | null {
   const text = LATIN(reply);
   // Eleven rent cheques and the twelfth: any other number of cheques is a wrong sum, unless a listing or the customer says it.
   for (const m of text.matchAll(/(\d+)\s*(?:شيك|cheques?\b|checks\b)/gi)) if (!["1", "11", "12"].includes(m[1]) && !new RegExp(`(?<!\\d)${m[1]}\\s*(شيك|cheque|check)`, "i").test(LATIN(`${src.tools} ${src.customer} ${(src.listings ?? []).map((l) => l.about ?? "").join(" ")}`))) return `cheques ${m[1]} (it is 12 in all: 11 for the rent and the twelfth)`;
@@ -1971,7 +1971,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
       // ("In Bawshar we have no flats now": the place stands before it. Judged with its place, below.)
       const before = text.slice(0, m.index).split(/[.\n،,؟?!]/).at(-1)!.toLowerCase();
       if ((src.placeNames ?? []).flat().some((n) => n.length >= 3 && hasPlace(before, n.toLowerCase()))) continue;
-      if (has && plainNone(m[2], src.placeNames)) return `nothing-type ${t[1]}`;
+      if (!src.gap && has && plainNone(m[2], src.placeNames)) return `nothing-type ${t[1]}`;
     }
   }
   // "No shops in Khoudh" while there is one, and "yes, we have offices" while there is none (real chats of Nov 2026).
@@ -1990,7 +1990,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
       if (!plainNone(no![1], src.placeNames)) continue;
       const place = (src.placeNames ?? []).find((names) => names.some((n) => hasPlace(`${sent.slice(0, no!.index).split(/[،,]/).at(-1)} ${no![1]}`.toLowerCase(), n.toLowerCase())));
       if (place && src.listings.some((l) => isType(l, type[1]) && [l.area, ...(l.areaNames ?? [])].some((a) => !!a && place.includes(String(a).replace(/\s*\(.*\)/, "").trim()))
-        && (!rentW || String(l.purpose ?? "").startsWith("rent") || !!l.alsoForRentOMR) && (!saleW || !String(l.purpose ?? "").startsWith("rent")))) return `nothing-type ${type[1]} in ${place[0]}`;
+        && (!rentW || String(l.purpose ?? "").startsWith("rent") || !!l.alsoForRentOMR) && (!saleW || !String(l.purpose ?? "").startsWith("rent"))) && !src.gap) return `nothing-type ${type[1]} in ${place[0]}`;
     }
   }
   // A social handle (@name) is ours only if the rules or tools give it.
@@ -2002,7 +2002,7 @@ export function madeUpFact(reply: string, src: { tools: string; said: string; cu
   if (/(ما عندنا|ماعندنا|ليس لدينا|لا يوجد|ما في|we don't have|we do not have|no)\s[^.\n]{0,15}(حساب|انستقرام|إنستقرام|انستغرام|تيك ?توك|سناب|instagram|tiktok|snapchat|social)/i.test(text)) return "social claim";
   // Guessing ("probably has a pool", "احتمال كبير فيها مسبح") is not a fact either.
   if (GUESS.test(text)) return "guess";
-  if (src.listings?.length) { const mixed = crossCheck(reply, src.listings, src.places ?? [], src.tools); if (mixed) return mixed; }
+  if (src.listings?.length) { const mixed = crossCheck(reply, src.listings, src.places ?? [], src.tools, src.gap); if (mixed) return mixed; }
   // A reply about one listing giving rooms or a size that are not that listing's (the Bawshar villa's 4 rooms and 550 m²
   // under the MSQ villa): another listing's facts.
   if (src.listings?.length) {
@@ -2496,16 +2496,17 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
    */
   const keepSearch = async (): Promise<{ what: string } | null> => {
     // Not among ours, read by the comparison: always kept, whatever they left out (the client's point 7).
-    if (gap) {
+    const g = gap ?? unsuited;
+    if (g) {
       if (cancelsViewing(asksNow, ourLast, ctx.own ?? [])) return null;
-      const a = gap.asked, TYPE: Record<string, string> = { apartment: "Apartment", villa: "Villa", house: "Villa", shop: "Shop", land: "Land", office: "Office", room: "Room", commercial: "Commercial", building: "Building", warehouse: "Warehouse", showroom: "Showroom" };
-      const type = TYPE[a.kinds[0] ?? ""] ?? "Other", known = FORM_OPTIONS["Aqar Search Request"].property_type as readonly string[], buy = a.sale || (!a.rent && !!gap.near && !gap.near.purpose.startsWith("rent") && !gap.misses.includes("purpose"));
+      const a = g.asked, TYPE: Record<string, string> = { apartment: "Apartment", villa: "Villa", house: "Villa", shop: "Shop", land: "Land", office: "Office", room: "Room", commercial: "Commercial", building: "Building", warehouse: "Warehouse", showroom: "Showroom" };
+      const type = TYPE[a.kinds[0] ?? ""] ?? "Other", known = FORM_OPTIONS["Aqar Search Request"].property_type as readonly string[], buy = a.sale || (!a.rent && !!g.near && !g.near.purpose.startsWith("rent") && !g.misses.includes("purpose"));
       const ids = (await db.select({ id: areas.id, nameAr: areas.nameAr, nameEn: areas.nameEn }).from(areas)).filter((x) => a.places.some((p) => p.nameEn === x.nameEn || (!!p.nameAr && p.nameAr === x.nameAr))).map((x) => x.id);
       ctx.keepSearch = true;
       const r = await runTool("save_request", { ...(ids.length ? { area_ids: ids.slice(0, 4) } : {}), purpose: buy ? "Buy" : "Rent", property_type: known.includes(type) ? type : "Other", customer_agreed: true, notes: asksNow.slice(0, 500),
         ...(a.budget ? { budget_max: a.budget } : {}), ...(a.beds ? { bedrooms: a.beds } : {}) }, ctx).catch(() => null) as { ok?: boolean } | null;
       ctx.saved = false;
-      return r?.ok ? { what: askedAs({ ...gap, near: null, misses: ["rooms", "price", ...(a.wishes.length ? ["wish" as const] : [])] }, lang, true) } : null;
+      return r?.ok ? { what: askedAs({ ...g, near: null, misses: ["rooms", "price", ...(a.wishes.length ? ["wish" as const] : [])] }, lang, true) } : null;
     }
     // (They answer our "want its details?": that is about the one we offered, no new search.)
     if (offered) return null;
@@ -2641,7 +2642,7 @@ If the message asks several things, answer each one briefly.`;
   const saved = ctx.kept = deps.saved ?? await savedAnswers();
   const catalog = v2 ? await catalogFor(lang, 30, saved) : { list: [] as Awaited<ReturnType<typeof catalogFor>>["list"], texts: {} as Record<string, string>, own: {} as Record<string, string>, card: () => null, more: false };
   /** What they ask for that we don't have, with the closest one; the listing we offered in place of it last time; did they say yes to that? */
-  let gap: Gap | null = null, offered: string | null = null, saidYes = false;
+  let gap: Gap | null = null, /** we have one, only not for them (a women's room, a flat for families): kept as well */ unsuited: Gap | null = null, offered: string | null = null, saidYes = false;
   /** The one listing these words name (its code, or its kind and area when only one fits); with nothing named, the one the chat is about. */
   const namedOne = (words: string) => {
     const flat = (x: string) => x.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة(?![\p{L}])/gu, "ه"), t = flat(words), kinds = Object.entries(KIND_ASK).filter(([, ws]) => ws.some((w) => new RegExp(`(^|[^\\p{L}])(ال)?${w}(?![\\p{L}])`, "iu").test(t))).map(([k]) => k);
@@ -2671,14 +2672,14 @@ If the message asks several things, answer each one briefly.`;
     // ("ايوا", "عطني تفاصيلها" after "the closest is … want its details?")
     saidYes = !!offered && !okThenAsks && !onlyThanks && !yesToOther && (YES_WORD.test(newest) || asksAll(newest) || /^[^\n؟?]{0,24}(?:تفاصيل|معلومات|details|more info)[^\n]{0,14}$/iu.test(newest));
     if (!saidYes && !SELLER.test(newest) && !SHOOT.test(newest) && !URDU.test(newest) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(newest) && !(plans.length && declinesMarketing(newest))) {
-      const rowsOf = await db.select({ nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas);
+      const rowsOf = withOman(await db.select({ nameAr: areas.nameAr, nameEn: areas.nameEn, lat: areas.lat, lng: areas.lng }).from(areas));
       // (From the property itself where its exact place is shared: the distance the map gives.)
       const spots = await db.select({ code: properties.code, lat: properties.lat, lng: properties.lng, exact: properties.showExactLocation }).from(properties).where(inArray(properties.code, list.map((l) => l.code)));
       for (const l of list) { const s = spots.find((x) => x.code === l.code); if (s?.exact && s.lat != null && s.lng != null) l.at = { lat: s.lat, lng: s.lng }; }
       const asked = readAsk([...mine.slice(0, -1).filter((x) => x !== newest), newest], rowsOf, { money: searchSaid, bareMoney: bareBudget, purpose: wishes }, { focus: !!ctx.chatFocus && !offered, about: list.find((l) => l.code === ctx.chatFocus) ?? null, code: /\b[A-Z]{2,}-[A-Z]?\d+\b/i.test(newest) || !!ordinal });
       gap = asked ? fitOf(asked, list.filter((l) => !ctx.notFor?.[l.code]), rowsOf, catalog.texts).gap : null;
       // (There is one, only not for them: the reason is said by the check on who a listing is for.)
-      if (gap && asked && Object.keys(ctx.notFor ?? {}).length) { const every = fitOf(asked, list, rowsOf, catalog.texts).gap; if (!every || (!gap.near && every.near)) gap = null; }
+      if (gap && asked && Object.keys(ctx.notFor ?? {}).length) { const every = fitOf(asked, list, rowsOf, catalog.texts).gap; if (!every || (!gap.near && every.near)) { if (!every) unsuited = gap; gap = null; } }
       if (gap) (ctx.guard ??= []).push(`not among ours: ${askedAs(gap, "en")} (${gap.misses.join(", ")}), closest ${gap.near?.code ?? "none"}`);
     }
   }
@@ -2948,7 +2949,7 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
   const toolSays = () => [...new Set([...messages.filter((x) => x.role === "tool").map((x) => String(x.content ?? "")), ...(ctx.results ?? []).filter((x) => /"times"|"nearby"|"listings"|"times_free"/.test(x)).map((x) => x.slice(0, 8_000))])];
   /** Everything a reply may be based on, at this moment. */
   const factSrc = () => ({
-    tools: [catalogText, nearbyText, gapText, ...toolSays()].join(" "),
+    gap: !!gap, tools: [catalogText, nearbyText, gapText, ...toolSays()].join(" "),
     // (A misspelt place counts as the one they meant.)
     said: saidBefore, customer: gap ? `${customerWords} ${gap.asked.places.flatMap((p) => [p.nameAr, p.nameEn]).filter(Boolean).join(" ")}` : customerWords,
     rules: String(messages[0]?.content ?? "").replace(MANNER_RULES, "").replace(catalogText, "").replace(cardText, "").replace(latestText, ""), places, placeNames,
@@ -3212,7 +3213,7 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
           .map((ln) => ln.replace(/(قريب[ةه]?\s+(?:من|على)|بالقرب من|خلف|\bnear(?:by)?|close to|behind)\s+([^\n.،,؛;:(]+)/giu, (all, _w, place: string) => {
             const words = place.split(/[^\p{L}]+/u).map((w) => w.toLowerCase().replace(/^و?(ال)?/, "")).filter((w) => w.length >= 3 && !/^(and|the)$/.test(w));
             return words.length && abouts.some((a) => words.every((w) => a.toLowerCase().includes(w))) ? "" : all; })).join("\n");
-        const nearMadeUp = v2 && !SELLER.test(ctx.lastAsk ?? "") && !ctx.used?.includes("property_details") && !nearbyText && (ctx.nearest?.length ? LANDMARK_TALK : NEAR_TALK)
+        const nearMadeUp = v2 && !gap && !SELLER.test(ctx.lastAsk ?? "") && !ctx.used?.includes("property_details") && !nearbyText && (ctx.nearest?.length ? LANDMARK_TALK : NEAR_TALK)
           .test(ownLines.replace(/(nearby|close|near)\s+(areas?|options?|listings?|places)|(other\s+)?areas?\s+(nearby|close by)|(مناطق|خيارات|عقارات)\s+(ثانية\s+)?قريب\S*/gi, ""));
         // With the listings already in front of it, a property answer without a tool call is fine as long as every fact
         // checks out; only play-acting a search still counts.
