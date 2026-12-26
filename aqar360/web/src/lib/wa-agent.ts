@@ -2376,7 +2376,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
     // (Greeted a moment ago: the next reply goes straight to what they said.)
     if (about && rows.some((m) => m.direction === "out" && now.getTime() - m.createdAt.getTime() < 3 * 3_600_000)) written = noSecondHello(written, since.map((m) => m.body).join("\n"));
     const asks = since.map((m) => m.body.replace(/^🎤\s*/, "")).join("\n") || (ctx.lastAsk ?? "");
-    const code = about && !ctx.handedOver && !ctx.booked && (!ctx.saved || saidYes) && !ctx.timesInCode && !URDU.test(asks) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(asks) && (written.match(/(?<!\d)\d{1,2}:\d{2}/g) ?? []).length < 2
+    const code = about && !ctx.handedOver && !ctx.booked && (!ctx.saved || !!offered) && !ctx.timesInCode && !URDU.test(asks) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(asks) && (written.match(/(?<!\d)\d{1,2}:\d{2}/g) ?? []).length < 2
       ? cardFor({ asks, reply: written, ours: catalog.list.map((l) => String(l.code)).filter((c) => !ctx.notFor?.[c]), sent: haveCards, named: namedOne(asks), focus: ctx.chatFocus, gap: !!gap, yes: saidYes ? offered : null }) : null; // (Not the one they just told us about.)
     // (Nothing fits and the search is kept: another kind of property, or one far over their budget, is named with its link and not laid out in full.)
     const card = code && (saidYes || !kept || asks.toUpperCase().includes(code)) ? catalog.card(code) : null;

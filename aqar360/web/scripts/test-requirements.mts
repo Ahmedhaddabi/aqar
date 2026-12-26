@@ -34,7 +34,7 @@ const check = (name: string, ok: boolean, detail: unknown = "") => { console.log
     // Said over several messages
     [["ابا شقة", "الخوض"], "place>T-1"], [["ابا شقة في الخوض", "طيب في الموالح؟"], "T-1"], [["ابا شقة", "ميزانيتي 150"], "price>T-1"], [["ابا شقة في الخوض", "كم سعرها؟"], "-"],
     // Another kind, purpose, price, size, or a thing its listing does not mention
-    ["عندكم أرض للبيع", "kind>none"], ["ابا استوديو في الخوض", "kind>T-3"], ["ابا شقة للبيع", "kind>T-6"], ["ابا شقة بـ 150 ريال", "price>T-1"], ["ابا محل في الخوض بـ 400", "price>T-2"], ["ابا شقة 5 غرف", "rooms>T-1"], ["ابا شقة فيها مسبح", "wish>T-1"], ["متوفر شقة مفروشة؟", "wish>T-1"],
+    ["عندكم أرض للبيع", "kind>none"], ["ابا استوديو في الخوض", "kind>T-3"], ["ابا شقة للبيع", "kind>T-6"], ["ابا شقة بـ 150 ريال", "price>T-1"], ["ابا محل في الخوض بـ 400", "price>T-2"], ["ابا محل بـ 300 في الخوض", "price>T-2"], ["ابا شقة ب 100 في الموالح", "price>T-1"], ["ابا شقة 5 غرف", "rooms>T-1"], ["ابا شقة فيها مسبح", "wish>T-1"], ["متوفر شقة مفروشة؟", "wish>T-1"],
     // Anywhere in Oman, also where we have no area yet; "Muscat" is all of it
     ["ابي بيت في مطرح 3 غرف", "place+rooms>T-5"], ["مزرعة في السويق", "kind>none"], ["شقة في دبي", "place>T-1"], ["villa in Muttrah for rent", "place>T-5"], ["ابا شقة في البريمي", "place>T-1"], ["ابا فيلا في مسقط", "T-5,T-6"], ["ابا شقة في مكان هادي", "T-1"], ["ابا شقة في عمارة جديدة", "T-1"],
     // There it is
@@ -152,6 +152,10 @@ try {
   await db.update(properties).set({ descriptionAr: "شقة للعوائل فقط", descriptionEn: "For families only" }).where(eq(properties.code, F));
   r = await chat("15", "ابا شقة لشباب عزاب في الريحانية", "السموحة منك، الشقة اللي عندنا هناك للعوائل فقط، فما تناسبكم. كم الميزانية اللي تريحكم؟");
   check("31. the only one there is not for them (families only, single men ask): said, and their request kept", /للعوائل/.test(r.t) && /سجلت طلبك/.test(r.t) && (await db.select().from(requests).where(eq(requests.contactId, r.id))).length === 1, r);
+  r = await chat("16", "السلام عليكم ابا شقة في الزهراوية", "هلا والله. وعليكم السلام كيف ممكن أقدر أساعدك 🌷\n\nوحيّاك الله. السموحة منك، ما عندنا الحين شقة في الزهراوية.\nأقرب شي عندنا شقة في الريحانية، إيجارها 225 ريال بالشهر.\nتحبي أرسل لك تفاصيلها؟");
+  check("32. their salam and their question in one message: one greeting, then the answer, in Omani", /^\s*وعليكم السلام/.test(r.t) && !/هلا والله|أساعدك|تحبي /.test(r.t) && /ما عندنا/.test(r.t), r);
+  r = await chat("16", "كم ايجارها؟", "إيجارها 225 ريال بالشهر.");
+  check("33. the first question about the one we offered brings its complete message", /225/.test(r.t) && r.t.includes("google.com/maps") && r.t.includes(page(F)), r);
 } finally {
   const ids = [...people];
   await db.delete(outbox).where(inArray(outbox.contactId, ids));

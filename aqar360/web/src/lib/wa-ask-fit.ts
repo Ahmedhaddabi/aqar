@@ -102,6 +102,8 @@ const FILLER = /(?<![\p{L}])(?:في|ب|طيب|زين|اوك|اوكي|تمام|ي
 
 /** "What do you have there?": everything, whatever kind they spoke of before. */
 const WHAT_THERE = /(?<![\p{L}])(?:ما|ويش|وش|ايش|شو|شنو|كل ما|اللي)\s*(?:هي\s*)?(?:ال\S+\s*)?(?:عندك|معك|متوفر|موجود)|\bwhat (?:do you have|have you got|is available|else)\b/iu;
+/** "محل بـ 300 في الخوض": an amount in the middle of the sentence. */
+const AT_PRICE = (t: string): number | undefined => { const m = /(?<![\p{L}])بـ?\s*(\d{2,3}(?:[,٬]\d{3})+|\d{2,7})(?![\d.:])(?!\s*(?:غرف|غرفه|متر|م2|م²|دور|طابق|حمام|شخص|سنه|شهر|يوم|%))/u.exec(t); const n = m ? Number(m[1].replace(/[,٬]/g, "")) : 0; return n >= 50 ? n : undefined; };
 const CHEAPER = /(?<![\p{L}])(?:ارخص|اقل سعر\S*|سعر\S* اقل|ايجار\S* اقل)(?![\p{L}])|\b(?:cheaper|less expensive|lower price[ds]?)\b/iu;
 /** (Asking for less on the same one: an offer, not a search.) */
 const HAGGLES = /(?<![\p{L}])(?:ممكن|يصير|تصير|تنزل\S*|ينزل\S*|نزل\S*|خصم|تخفيض|ليش|ليه|سوي\S*|سعرها|سعره)(?![\p{L}])|\b(?:make it|can (?:you|it)|could (?:you|it)|discount|why|lower the)\b/iu;
@@ -118,7 +120,7 @@ export function readAsk(mine: string[], all: FitPlace[], read: { money: (t: stri
     return { kinds, places: spot.places, rent, sale: !rent, budget: l.priceOMR - 1, under: l.priceOMR, wishes: [] };
   }
   const from = now.length ? mine.length - 1 : Math.max(0, mine.findLastIndex((x) => kindsIn(x).length > 0)), kinds = now.length ? now : WHAT_THERE.test(t) ? [] : kindsIn(mine[from] ?? "");
-  const money = read.money(latest), budget = money.budget ?? read.bareMoney(latest), purpose = read.purpose(latest);
+  const money = read.money(latest), budget = money.budget ?? read.bareMoney(latest) ?? AT_PRICE(t), purpose = read.purpose(latest);
   const wishes = WISHES.filter((w) => w.re.test(t) && WITH.test(t)).map((w) => w.id);
   // A short answer or a change to what they said before: "الخوض", "طيب في القرم؟", "بحدود 200".
   let left = t.replace(/\d+/g, " ");

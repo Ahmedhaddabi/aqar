@@ -91,10 +91,12 @@ export function helloOnce(text: string, theirs: string): string {
   const [first, ...rest] = text.split("\n"), body = rest.join("\n").trim();
   const HELP = /[\s،,.!–-]*(?<![\p{L}])(?:كيف|شو|ايش)\s+(?:ممكن\s+)?(?:[أا]قدر\s+|نقدر\s+)?(?:[أا]|ن)?(?:ساعدك|خدمك)(?:\s+(?:اليوم|الحين))?\s*[؟?]?/u, PEACE = /^\s*و?عليكم السلام(?: ورحم[ةه] الله(?: وبركاته)?)?[\s،,.!]*/u, HI = /^\s*(?:هلا(?: والله)?|[أا]هلا(?: وسهلا)?|مرحبا|حي[ّ]?اك الله)(?:[\s،,]*حي[ّ]?اك(?: الله)?)?[\s،,.!🙏👋🌿🌟]*/u;
   let head = first;
-  if (body && (PEACE.test(first) || HI.test(first)) && first.replace(HELP, "").replace(PEACE, "").replace(HI, "").trim() === "") head = first.replace(HELP, "").trim();
+  // ("هلا والله. وعليكم السلام كيف ممكن أقدر أساعدك": their salam is answered first, once.)
+  { const after = first.replace(HI, ""); if (after !== first && PEACE.test(after)) head = body && !after.replace(PEACE, "").replace(HELP, "").replace(/[\s\p{P}\p{S}]/gu, "") ? "وعليكم السلام، حيّاك الله 🌷" : after; }
+  if (head === first && body && (PEACE.test(first) || HI.test(first)) && first.replace(HELP, "").replace(PEACE, "").replace(HI, "").trim() === "") head = first.replace(HELP, "").trim();
   if (PEACE.test(head) && !/سلام|\bsa?la+m/iu.test(theirs)) head = head.replace(PEACE, HI.test(head.replace(PEACE, "")) ? "" : "هلا والله، ").replace(/[\s،,]+$/u, "");
-  const alone = !head.replace(PEACE, "").replace(HI, "").trim();
-  return !body ? head : `${head}\n${alone && HI.test(body) && body.replace(HI, "").trim() ? body.replace(HI, "") : rest.join("\n")}`.trim();
+  const alone = !head.replace(PEACE, "").replace(HI, "").trim(), HI2 = /^\s*و(?=حي[ّ]?اك الله)/u;
+  return !body ? head : `${head}\n${alone && HI.test(body.replace(HI2, "")) && body.replace(HI2, "").replace(HI, "").trim() ? body.replace(HI2, "").replace(HI, "") : rest.join("\n")}`.trim();
 }
 /** In the middle of a chat no reply opens with a welcome again, unless they greeted just now. */
 export function noSecondHello(text: string, theirs: string): string {

@@ -137,7 +137,9 @@ export function polished(text: string, lang: Lang): string {
   }
   if (lang !== "ar") return t;
   t = t.replace(/مرحبا\s*الساع[ةه]?/gu, "حيّاك الله").replace(/(حيّاك الله)([\s،,!.]*)(?:و?حي[ّ]?اك الله)/gu, "$1")
-    .replace(/(?:إذا|اذا|لو)\s*(?:كنت|انت|أنت)?\s*جاد[^\n.،,!؟?]*[،,]?\s*/gu, "");
+    .replace(/(?:إذا|اذا|لو)\s*(?:كنت|انت|أنت)?\s*جاد[^\n.،,!؟?]*[،,]?\s*/gu, "")
+    // (Omani, not Levantine: "لمن", "تحبين", "تقدرين".)
+    .replace(/(?<![\p{L}])(?:للمين|لمين)(?![\p{L}])/gu, "لمن").replace(/(?<![\p{L}])(و?)(تحبي|تقدري|تريدي)(?![\p{L}])/gu, "$1$2ن");
   const CLOSES = /(?:^|(?<=[.!؟?\n]\s*|\n))\s*(?:و)?(?:تامر|ت[أا]مر|آمر|[أا]مر)(?:ني)?\s*(?:على|ب)?\s*(?:[أا]ي\s*)?شي\s*(?:ثاني|آخر|اخر|غيره)?\s*[؟?]?\s*[\p{Extended_Pictographic}\s]*$/gimu;
   const cut = t.replace(CLOSES, "").trim();
   if (cut !== t.trim()) t = cut.length >= 12 ? cut : `${cut}\nكيف أقدر أخدمك بعد؟`.trim();
