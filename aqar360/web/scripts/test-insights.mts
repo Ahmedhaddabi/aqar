@@ -188,6 +188,9 @@ try {
   check("one question in a message", Q1[0].endsWith("تدور سكن أو محل تجاري؟") && Q1[1] === "كم غرفة تبا بالضبط؟" && Q1[2] === "Rent or buy?" && Q1[3].endsWith("خبرني.") && Q1[4].endsWith("للفريق."), Q1);
   const dear = (asks: string) => cardFor({ asks, reply: `x http://a/en/properties/${code}`, ours: [code], sent: new Set() });
   check("'a bit expensive' is not answered with the whole message", !dear("That's a bit expensive") && !dear("غالية علي شوي") && !!dear("كم سعرها يا غالي؟"), [dear("غالية علي شوي"), dear("كم سعرها يا غالي؟")]);
+  const cardOf = `🏡 فيلا (${code})\n💰 السعر: 200 ر.ع\n📐 550 م² و6 دورات مياه\n🔗 رابط\nhttp://a/ar/properties/${code}`, sold = "الصراحة اختيار حلو: بيت على 550 م² و6 دورات مياه وبركة خاصة، يعني كل واحد يلقى له ركنه فيه ويرتاح";
+  const why = withCard(`هلا والله وحيّاك الله. ${sold}. السعر 200 ر.ع.`, cardOf, "ابا فيلا للإيجار", "ar");
+  check("why it is worth it stays above the message, the bare price does not", why.includes(sold) && !why.split("🏡")[0].includes("200"), why);
   check("another price is seen", [["نعم ممكن ننزل سعرها إلى 900 للجادين", 900], ["حاليًا نقدر نوفر لك الفيلا بسعر ٩٠٠ ريال شهريًا بدل السعر السابق 1,500 ريال.", 900], ["We can do 900 OMR a month", 900], ["السعر 1,500 ريال وغير قابل للتفاوض", null], ["مبلغ التأمين 300 ريال", null], ["المقدم شهرين يعني 3,000 ريال", null], ["المساحة 550 م² والإيجار 1500", null], ["العمولة 750 ريال", null], ["تواصل على 99535764", null]].every(([t, n]) => otherPrice(String(t), ["1500.000", null]) === n) && otherPrice("السعر 900 ريال", [null, null]) === null,
     [["نعم ممكن ننزل سعرها إلى 900 للجادين"], ["بسعر ٩٠٠ ريال"], ["المقدم شهرين يعني 3,000 ريال"]].map(([t]) => otherPrice(t, [1000])));
   const [k9] = await db.insert(agentKnowledge).values({ question: "هل السعر قابل للتفاوض؟", answer: "نعم ممكن ننزل سعرها إلى 180 للجادين", scope: "property", propertyCode: code, active: true } as never).returning();

@@ -101,8 +101,8 @@ export function withCard(reply: string, card: string, asks: string, lang: Lang):
     return bare.split(/(?<!\bno\.)(?<=[.!؟?🌷🌹🙏😊👋🌟👇])\s+(?=\S)/iu).map((x) => x.replace(LINK_BELOW, "").trim()).filter((x) => /\p{L}/u.test(x));
   });
   const asked = sentences.filter((x) => /[؟?]\s*[\p{Extended_Pictographic}\s]*$/u.test(x)), said = sentences.filter((x) => !asked.includes(x) && !ABOVE.test(x) && !OFFERS.test(x) && !(ONLY_FOR.test(x) && saysWho(card, x) && !WHO.test(asks))), told = [...said].sort((a, b) => Number(/👇$/u.test(a)) - Number(/👇$/u.test(b)));
-  const inTheCard = new Set(card.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []), inCard = (x: string) => { const n = x.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []; return n.length > 0 && (n.length > 1 || MEASURE.test(x)) && !DIFFERS.test(x) && n.every((d) => inTheCard.has(d)); };
-  // (Asked in general, a sentence that only gives the price or the size says the message twice.)
+  const inTheCard = new Set(card.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []), inCard = (x: string) => { const n = x.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []; return n.length > 0 && x.length < 75 && (n.length > 1 || MEASURE.test(x)) && !DIFFERS.test(x) && n.every((d) => inTheCard.has(d)); };
+  // (Asked in general, a short sentence that only gives the price or the size says the message twice; one that says why it is worth it stays.)
   let lead: string[] = [];
   for (const x of told.filter((x) => !(plain && inCard(x)))) { if (lead.length >= 4 || lead.join(" ").length + x.length > 420) break; lead = [...lead, x.replace(/\s+([.!،,])/g, "$1")]; }
   const closing = asked.filter((x) => x.length < 140 && !OFFERS_CARD.test(x)).at(-1) ?? pick(ar ? ["تحب نرتب لك موعد معاينة؟", "متى يناسبك تجي تشوف المكان على الطبيعة؟", "ايش أكثر شي يهمك في المكان؟"] : ["Would you like us to arrange a viewing for you?", "When would suit you to come and see it?", "What matters most to you in a place?"]);
