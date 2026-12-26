@@ -324,7 +324,7 @@ type Ctx = { contactId: number; lang: "ar" | "en"; photos: Photo[]; /** manageme
   /** The nearest listings found when the area asked for had none: code, area names and price, to see if the reply offers them. */
   nearest?: { code: string; names: string[]; price: number | null }[];
   /** The answers the team gave before and the agent may use again. */
-  kept?: SavedAnswer[]; savedShown?: boolean;
+  kept?: SavedAnswer[]; savedShown?: boolean; listingShown?: boolean;
   /** Listings that exclude this customer by who they said they are (women-only room for a man…): code → reason. */
   notFor?: Record<string, string> };
 
@@ -2087,6 +2087,8 @@ const AMENITY_SYN: [RegExp, RegExp][] = [[/مسبح|حمام سباحة|بركة
   [/تكييف|مكيف|(?<![a-z\d])a\/?c\b|air.?con/i, /تكييف|مكيف|air.?con/i], [/انترنت|إنترنت|واي\s?فاي|wifi|internet/i, /انترنت|إنترنت|internet|wifi/i], [/مصعد|lift|elevator/i, /مصعد|lift|elevator/i],
   [/مؤثث|فرش|furnish/i, /مؤثث|furnish/i], [/مطبخ|kitchen/i, /مطبخ|kitchen/i], [/مشترك|\bshared\b|\bsharing\b/i, /مشترك|shared|sharing|private (room|bath)|غرف[ةه] خاص|حمام خاص|دورة مياه خاص/i], [/بلكون|شرف[ةه]|balcony/i, /بلكون|شرف[ةه]|balcony/i], [/كهرب|electric/i, /كهرباء?(?!\p{L})|electricity|electric bill/iu], [/(?<!دور(?:ة|ات|تين|تي|ه) (?:ال)?)(?:مياه|الماء|الماي|water)/i, /(?<!دور(?:ة|ات|تين|تي|ه) (?:ال)?)(?:مياه|الماء|water)/i],
   [/كم عمر|عمر (ال)?(بنا|مبنى|المبنى|بيت|فيلا|فله|عمار|شق)|متى (انبن|بني|تبن)|how old|year built|when was it built|age of the/i, /عمر (ال)?(بنا|مبنى)|سنة البناء|بني عام|بناء جديد|جديد[ةه]? (البناء|بالكامل)|built in|year built|years? old|brand new|newly built|new build/i]];
+/** The lines of a listing's text about the feature they ask for. */
+export const saysOfIt = (ask: string, text: string): string[] => { const about = AMENITY_SYN.filter(([a]) => a.test(ask)); return about.length ? [...new Set(text.split(/[•\n.|]/).map((x) => x.trim()).filter((x) => x && about.some(([, has]) => has.test(x))))].slice(0, 8) : []; };
 /** Plain facts of a listing, and the words for them in a reply and in a listing's text. */
 const TOLD_TOPICS: RegExp[] = [/(?<![\p{L}])(ال)?(طوابق|طابق|[أا]دوار|دورين)(?![\p{L}])|\b(floors?|storeys?|stories)\b/iu, /غسيل|laundry/i, /(غرف[ةه]\s*)ملابس|dressing/i, /شرف[ةه]|شرفات|بلكون|balcon/i, /مسبح|برك[ةه](?!\S)|\bpool/i, /حديق|garden/i, /مصعد|\blift\b|elevator/i,
   /مواقف|موقف سيار|parking/i, /تكييف|مكيف|air.?con/i, /كاميرات|camera/i, /[إا]نتركم|intercom/i, /مخزن|مخازن|store ?room/i, /مساح[ةه] الأرض|land (area|size)/i];
@@ -3338,6 +3340,10 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
           // Asked before? What the team already answered is shown once more first; only a question none of it answers goes out.
           const known = call.function.name === "ask_team" && !ctx.savedShown ? [...forCode(saved, (await findListing(input.property_code, ctx).catch(() => null))?.p.code ?? ctx.focus), ...saved.filter((k) => k.scope === "all")].slice(0, 25) : [];
           if (known.length) ctx.savedShown = true;
+          // The same for what the listing says itself ("فيها مواقف؟" when its text has "مواقف أمامية واسعة"): shown once, before the team is troubled with it.
+          const toTeam = call.function.name === "ask_team" && v2 && !known.length && !ctx.listingShown ? catalog.list.find((l) => String(l.code).toUpperCase() === String(input.property_code || ctx.focus || ctx.chatFocus || "").toUpperCase()) : undefined;
+          const says = toTeam ? saysOfIt(`${ctx.lastAsk ?? ""}`, `${catalog.texts[String(toTeam.code)] ?? ""}\n${toTeam.about ?? ""}`) : [];
+          if (says.length) { ctx.listingShown = true; content = JSON.stringify({ ok: false, not_sent_yet: "The listing itself says something about this. If it answers the customer's question, answer from it now, plainly, and do not mention the team. If they ask for more than it says, call ask_team again.", the_listing_says: says }); messages.push({ role: "tool", tool_call_id: call.id, content }); continue; }
           content = JSON.stringify(known.length ? { ok: false, not_sent_yet: "The team already answered these. If one of them answers the customer's question, reply from it now and do not mention asking the team. If none does, call ask_team again.", team_answers: known.map((k) => ({ question: k.question, answer: k.answer })) }
             : await runTool(call.function.name, input, ctx));
         } catch (error) {
@@ -4066,7 +4072,9 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
     const hasForOne = bare.split(/\n|(?<=[.!؟?،,])\s+/).some((x) => amenity[1].test(x) && !MISSING.test(x));
     // ("How many parking places?": the listing has parking but gives no number, so "the number isn't mentioned" is right.)
     const noNumber = good && !!line && /(?<![\p{L}])كم(?![\p{L}])|\bhow many\b/iu.test(ctx.lastAsk ?? "") && !/\d/.test(LATIN(line));
-    const saysMissing = MISSING.test(bare) && !hasForOne && !noNumber;
+    // ("سألت الفريق عن المواقف", though the listing says there is parking: as good as saying that it is not mentioned.)
+    const teamForIt = !!line && !noNumber && bare.split(/\n|(?<=[.!؟?])\s+/).some((x) => amenity[1].test(x) && ASKS_TEAM(x)) && !bare.split(/\n|(?<=[.!؟?])\s+/).some((x) => amenity[1].test(x) && !ASKS_TEAM(x));
+    const saysMissing = (MISSING.test(bare) && !hasForOne && !noNumber) || teamForIt;
     // Their message was about more than the feature ("anything at 150 with water and electricity?") and the reply deals with it:
     // the feature is added under it, never put in its place.
     const claimsIt = amenity[1].test(bare);

@@ -14,7 +14,7 @@ import { FURNISHING, furnishingName, furnishingOf } from "@/lib/furnishing";
 import { saveIntegration, removeIntegration } from "@/lib/integrations";
 import { hourSay, openHours, rulesFor } from "@/lib/listing-message";
 import { linkList } from "@/lib/listing-message";
-import { pointFromMapLink } from "@/lib/map-link";
+import { pointFromMapLink, pointOfCode } from "@/lib/map-link";
 import { changeOffer } from "@/lib/offers";
 import { getMapData, getProperty, listProperties } from "@/lib/public-data";
 import { TIMING } from "@/lib/timing";
@@ -81,6 +81,7 @@ try {
   const A = `+968713${seq}`; await chat(A, `السلام عليكم، ابا تفاصيل ${code}`, { text: `هلا والله\n${link()}` });
   let c1 = await chat(A, "ممكن تنزلون السعر شوي؟", { text: "أكيد، بنزلها لك إلى 170 ريال." });
   check("8. fixed: said kindly, no discount, no hand-over", /ثابت/.test(c1.t) && !/170/.test(c1.t) && !(await paused(c1.id)), c1.t);
+  check("8. thousands are understood: 200 ألف, 200k, and 'بـ 200' for a villa at 220,000", ["طيب تقبلون بـ 200 ألف؟", "تقبلون بـ 200؟", "would you accept 200k?"].every((t) => bargains(t, 220000)?.offer === 200000) && !bargains("ابا فيلا بـ 200 ألف", 220000));
   c1 = await chat(A, "طيب تقبلون بـ 180؟", { text: "تمام 180 ريال." });
   check("8. fixed, asked again with an amount: still fixed, in other words", /ثابت|ما أقدر/.test(c1.t) && !/180|170/.test(c1.t) && !(await paused(c1.id)), c1.t);
   await set({ negotiable: true });
@@ -104,6 +105,12 @@ try {
   const straight = await pointFromMapLink(short, web({ [short]: [302, "https://www.google.com/maps/search/23.5921,+58.4471?entry=tts"] }));
   const away = await pointFromMapLink(short, web({ [short]: [302, "https://evil.example/maps"] }));
   check("11. the short link gives the point, by numbers or by a place's name; nothing but Google is opened", "point" in viaName && viaName.point.join() === "23.5921,58.4471" && "point" in straight && straight.point.join() === "23.5921,58.4471" && "error" in away, [viaName, straight, away]);
+
+  const ios = "https://maps.google.com/?q=Villa+Test,+HCRX%2B57+Muscat&ftid=0x3e8dffff:0x1a2b&entry=gps", noCode = "https://maps.google.com/?q=Villa+Test&ftid=0x3e8dffff:0x1a2b&entry=gps", byNo = "https://www.google.com/maps?cid=6699";
+  const coded = await pointFromMapLink(short, web({ [short]: [302, ios] })), numbered = await pointFromMapLink(short, web({ [short]: [302, noCode], [noCode]: [200, "<title>Google Maps</title>"], [byNo]: [200, "x;window.APP_INITIALIZATION_STATE=[[[3500.1,58.4471,23.5921],[0,0,0]"] }));
+  check("11. a link from an iPhone: by the code in its address, or by Google's number of the place", "point" in coded && Math.abs(coded.point[0] - 23.5904) < 0.001 && Math.abs(coded.point[1] - 58.4481) < 0.001 && "point" in numbered && numbered.point.join() === "23.5921,58.4471", [coded, numbered]);
+  const full = pointOfCode("7HQQCRX+57"), eiffel = pointOfCode("8FW4V75V+8Q");
+  check("11. (a full code too)", !full && !!eiffel && Math.abs(eiffel[0] - 48.8584) < 0.0005 && Math.abs(eiffel[1] - 2.2945) < 0.0005, eiffel);
 
   // ---- 12. Several video links, each on its own
   await set({ mediaLinks: "https://www.instagram.com/reel/One1/\nhttps://youtu.be/Two22222222" });
@@ -140,6 +147,12 @@ try {
   check("18. nor above it, whatever the AI wrote", once(first.t, /200/g) === 1 && once(first.t, /مؤثث/g) === 1 && once(first.t, /مصعد/g) === 1, first.t);
   const next = await chat(D, "فيها مواقف؟", { text: `نعم، فيها مواقف.\nالسعر: 200 ر.ع شهرياً، غرفتين نوم، شبه مؤثثة، المساحة 85 م².\n${link()}` });
   check("18. a question after it gets its answer, not everything again", /نعم/.test(next.t) && /مواقف/.test(next.t) && !/غرفتين|85/.test(next.t), next.t);
+
+  // ---- What the listing says is answered from it, never sent to the team (seen live after the push: "فيها مواقف؟")
+  const E = `+968718${seq}`; await chat(E, `ابا تفاصيل ${code}`, { text: `هلا والله\n${link()}` });
+  const team = { text: "سألت فريق عقار عن موضوع المواقف، وبرد عليك هني أول ما يوصلني الجواب 🙏" }, ask = { tools: [{ name: "ask_team", input: { question: "فيها مواقف؟", property_code: code } }] };
+  const parked = await chat(E, "فيها مواقف؟", ask, team);
+  check("the listing has the answer: said, and the team is not asked", /نعم/.test(parked.t) && /مواقف/.test(parked.t) && !/الفريق|فريق/.test(parked.t) && !(await db.select().from(agentQuestions).where(eq(agentQuestions.contactId, parked.id))).length, parked.t);
 
   // ---- What stays inside
   await set({ otherOffer: { ...changeOffer(had1, "sale").otherOffer!, internalNote: "سر العرض الثاني", price: 98765 } });

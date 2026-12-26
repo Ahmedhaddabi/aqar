@@ -11,6 +11,7 @@ import { db } from "@/db";
 import { areas, properties, settings, waMessages } from "@/db/schema";
 import { siteUrl } from "@/lib/config";
 import { integrationConfig } from "@/lib/integrations";
+import { pointFromMapLink } from "@/lib/map-link";
 import { nearbyPlaces } from "@/lib/nearby";
 import { botSettings, catalogFor, customerReply, listen, madeUpFact, openRouterChat } from "@/lib/wa-agent";
 import { everyChat, toldNobody, EXAM, LAB_SUITE } from "@/lib/wa-agent-lab-suite";
@@ -71,6 +72,11 @@ export async function GET(request: NextRequest) {
     const key = (await integrationConfig("openrouter"))?.apiKey ?? "", ask = async (path: string) => (await fetch(`https://openrouter.ai/api/v1/${path}`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) }).then((r) => r.json()).catch((e) => ({ error: String(e) }))) as { data?: Record<string, unknown>; error?: unknown };
     const [k, c] = await Promise.all([ask("key"), ask("credits")]), pick = (d?: Record<string, unknown>) => Object.fromEntries(Object.entries(d ?? {}).filter(([, v]) => typeof v === "number" || v === null));
     return NextResponse.json({ key: pick(k.data), credits: pick(c.data), creditsError: c.error ? "not readable with this key" : undefined });
+  }
+  // ?maplink=<a Google Maps link>: the point it gives and every address opened on the way.
+  if (q.get("maplink")) {
+    const trace: string[] = [], point = await pointFromMapLink(q.get("maplink")!.slice(0, 1000), fetch, trace);
+    return NextResponse.json({ point, trace });
   }
   if (q.get("models")) {
     const ai = await integrationConfig("openrouter");

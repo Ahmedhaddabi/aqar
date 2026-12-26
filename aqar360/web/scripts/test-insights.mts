@@ -144,7 +144,7 @@ try {
   // ---- 6. After a visit
   const noon = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate(), 8)), guest = `+968714${seq}`, g = await says(guest, "هلا", "خميس العامري");
   const [visit] = await db.insert(activities).values({ type: "viewing", contactId: g.contactId, propertyId: p.id, dueAt: new Date(noon.getTime() - 5 * 3_600_000), body: "test" }).returning();
-  await db.update(waMessages).set({ createdAt: new Date(Date.now() - 86_400_000 / 2) }).where(eq(waMessages.contactId, g.contactId));
+  await db.update(waMessages).set({ createdAt: new Date(Math.min(Date.now(), noon.getTime()) - 86_400_000 / 2) }).where(eq(waMessages.contactId, g.contactId));
   const asked: string[] = [], send = async (id: number, _ph: string, text: string) => { if (id === g.contactId) { asked.push(text); await db.insert(waMessages).values({ contactId: id, direction: "out", phone: guest, body: text, status: "sent", bot: true }); } return true; };
   await askAfterViewings(noon, send); await askAfterViewings(noon, send);
   check("asked once after the visit, by name of the property", asked.length === 1 && /الشقة في وادي النور/.test(asked[0]) && /عجب/.test(asked[0]), asked);
@@ -153,7 +153,7 @@ try {
   const [villaRow] = await db.select().from(properties).where(eq(properties.code, villa)), pair = await says(`+968729${seq}`, "هلا", "سالم"), heard: string[] = [];
   const old = new Date(noon.getTime() - 2 * 86_400_000), [flatVisit] = await db.insert(activities).values([{ type: "viewing", contactId: pair.contactId, propertyId: p.id, dueAt: old, body: "test" }, { type: "viewing", contactId: pair.contactId, propertyId: villaRow.id, dueAt: new Date(noon.getTime() - 7 * 3_600_000), body: "test" }] as never).returning();
   await db.insert(waMessages).values([`تم تسجيل موعد معاينة الفيلا\nhttp://a/ar/properties/${villa}`, `🏡 شقة (${code})\nhttp://a/ar/properties/${code}`, "رأيي بصراحة: شقة حلوة"].map((body) => ({ contactId: pair.contactId, direction: "out", phone: `+968729${seq}`, body, status: "sent", bot: true })) as never);
-  await db.update(waMessages).set({ createdAt: new Date(Date.now() - 86_400_000 / 2) }).where(eq(waMessages.contactId, pair.contactId));
+  await db.update(waMessages).set({ createdAt: new Date(Math.min(Date.now(), noon.getTime()) - 86_400_000 / 2) }).where(eq(waMessages.contactId, pair.contactId));
   const hear = async (id: number, _ph: string, text: string) => { if (id === pair.contactId) heard.push(text); return true; }, later = (h: number) => askAfterViewings(new Date(noon.getTime() + h * 3_600_000), hear);
   await later(0); await later(2); await later(24);
   check("two visits: asked about the place they last talked of, by its day", heard.length === 1 && /الشقة في وادي النور يوم /.test(heard[0]), heard);

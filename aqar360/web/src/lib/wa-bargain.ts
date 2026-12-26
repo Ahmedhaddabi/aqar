@@ -16,9 +16,10 @@ const OFFERS = /(?:^|[\s،,])(?:بـ?\s*|لـ?\s*|[إا]لى\s+|بس\s+|يصير
 
 /** Do they ask for less than the listed price? With the amount they name, when it is one. */
 export function bargains(ask: string, listed?: number | null): { offer?: number } | null {
-  const t = latinDigits(ask).replace(/https?:\S+|\b[A-Z]{2,}-[A-Z]?\d+\b/gi, " ");
+  // ("200 ألف", "200k"; and of a villa at 220,000, "بـ 200" means thousands too.)
+  const t = latinDigits(ask).replace(/https?:\S+|\b[A-Z]{2,}-[A-Z]?\d+\b/gi, " ").replace(/(\d[\d,]*(?:\.\d+)?)\s*(?:[أا]لف|آلاف|الاف|thousand\b|k\b)/giu, (_, x: string) => String(Math.round(Number(x.replace(/,/g, "")) * 1000)));
   if (NOT_IT.test(t) || (OTHERS.test(t) && !ASKS.test(t.replace(OTHERS, " ")))) return null;
-  const n = Number(OFFERS.exec(t)?.[1]?.replace(/,/g, "")), below = !!listed && n >= listed * 0.4 && n < listed;
+  const named = Number(OFFERS.exec(t)?.[1]?.replace(/,/g, "")), n = listed && listed >= 20_000 && named >= 20 && named < 1000 ? named * 1000 : named, below = !!listed && n >= listed * 0.4 && n < listed;
   if (ASKS.test(t)) return below ? { offer: n } : {};
   return below && !SEARCHES.test(t) && !/\d\s*(?:م²|متر|sqm|m2|كم|km|غرف|شخص|سن[ةه]|شهر|people|month|year)/iu.test(t) ? { offer: n } : null;
 }
