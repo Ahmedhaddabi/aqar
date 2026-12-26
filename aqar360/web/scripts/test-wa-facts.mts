@@ -3,7 +3,7 @@ import { kindInWords, noPetNames, plainNegation, askedNotChecked, fixWeekdays, m
 import { CLOCK_RULE, ONE_LISTING, listingDescription } from "@/lib/wa-admin";
 import { ASKED_TEAM, declinesMarketing, greets, linkOnce } from "@/lib/wa-agent-plans";
 import { gather, moreComes, saidSoFar, corrects, dictatedGreeting, endsTrial, hello, helloOnce, sameRule, smallTalk, startsTrial, takenOut, trialChat, ANSWERED, asksWhyAgent, GIVES_REASON, ignoreThat, noManner, photosAsLinks, photosOnPage, replyFrom, spokenRule, talkStart, teaches, ownWords, wantsToTrain, codesOf, addedToAnswer, bookedAs, cleanHistory, dropServices, nonAnswer, unbackedService } from "@/lib/wa-agent-truth";
-import { languageOf, strayLetters, WANTS_HUMAN, saidMissing, OFFERS_REGISTER, dayLines, forAWoman, hourPicked, meantOf, asksIfBot, cancelsViewing, KEEPS_TALKING, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
+import { languageOf, strayLetters, WANTS_HUMAN, saidMissing, OFFERS_REGISTER, dayLines, forAWoman, hourPicked, meantOf, asksIfBot, cancelsViewing, KEEPS_TALKING, rightHeading, beforeQuestion, noLinks, audienceOf, excludes, viewingWish, CLAIMS_BOOKING, openRouterChat, typeIs, madeUpFact, staysArabizi, areasNamed, crossCheck, landmarksNamed, salamBack, rightLinks, wishes, SELLER, dropsIt, languageAsked, withoutHours, inOneLanguage, spokenBefore, readVerdict, withoutFault, shopForHome, timesIn, toolCallInText, factCheck, sentencesOf, plainlyInSources, dropStrayLinks, greetingFirst, betterReply, sameReply } from "../src/lib/wa-agent";
 let failed = 0;
 const check = (name: string, ok: boolean, extra = "") => { console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : ` — ${extra}`}`); if (!ok) failed++; };
 const src = { tools: '{"code":"AQ-1003","type":"Room","priceOMR":175,"area":"الخوض"}', said: "", customer: "كم الإيجار وهل يشمل الكهرباء؟", rules: "" };
@@ -583,6 +583,9 @@ check("a reply that asks or says 'I'm here' keeps the agent in the chat, a plain
   && !["وصل طلبك للفريق وبيردون عليك هني قريب إن شاء الله.", "I've passed this to the team; they will reply here."].some((t) => KEEPS_TALKING.test(t)));
 {
   const link = "https://aqar360-demo.vercel.app/portal/home?c=1&e=2&s=ab", map = "https://www.google.com/maps?q=23.5,58.2";
+  const L2 = "1. فيلا للبيع\nhttps://x.om/ar/properties/A-1\n\n2. محل للإيجار\nhttps://x.om/ar/properties/A-2";
+  check("a list with a shop in it is not called homes", rightHeading(`وهذي البيوت المتوفرة عندنا الحين:\n\n${L2}`, ["villa", "shop"]) === `وهذي العقارات المتوفرة عندنا الحين:\n\n${L2}` && rightHeading(`Here are our homes:\n${L2}`, ["villa", "shop"]).startsWith("Here are our properties:")
+    && rightHeading(`عندنا شقق وفلل:\n${L2}`, ["villa", "apartment"]).startsWith("عندنا شقق وفلل"), rightHeading(`وهذي البيوت المتوفرة عندنا الحين:\n\n${L2}`, ["villa", "shop"]));
   const a = beforeQuestion(`تم تسجيل موعدك السبت.\n\n${link}\n\nنرجو الاتصال قبل الموعد.`, "- شقة", "هذا:"), b = beforeQuestion(`هذي الشقة\n${map}\nوقريبة من جامع. تبا معاينة؟`, "- شقة", "هذا:");
   check("lines put into a reply never cut a link in two; they go before the real question", a.includes(link) && a.endsWith("- شقة") && b.includes(map) && /- شقة\n\nتبا معاينة؟$/.test(b) && !/[?]/.test(noLinks(a)), JSON.stringify([a, b]));
 }

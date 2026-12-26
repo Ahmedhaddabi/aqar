@@ -68,9 +68,12 @@ const ONLY_FOR = /^(?:ال|the\b)[^\n.،,]{3,70}(?:للعوائل|للطالبا
 const saysWho = (card: string, x: string) => (/عوائل|famil/iu.test(x) ? /(?:للعوائل|للعائلات|families)\s*(?:فقط|بس|only)/iu : /(?:للطالبات|للموظفات|للنساء|women|female)[^\n)]{0,40}(?:فقط|بس|only)/iu).test(card);
 /** "متوفرة؟", "is it available?" (not on a certain day or hour): only what is available has a message here, so the answer is yes. */
 const STILL_THERE = /(?<![\p{L}])(?:متوفر|متاح|موجود)[ةه]?(?![\p{L}])|\b(?:still )?available\b/iu, AT_A_TIME = /\d|day\b|tomorrow|tonight|week|month|(?<![\p{L}])(?:اليوم|باكر|بكر[ةه]|ساع[ةه]|الساع[ةه]|موعد|معاين[ةه]|شهر|[اأ]سبوع|الأحد|الاثنين|الثلاثاء|الأربعاء|الخميس|الجمع[ةه]|السبت)(?![\p{L}])/iu;
+const MEASURE = /ر\.?\s?ع|ريال|م²|متر|شيك|OMR|sqm|m²|rial|cheque/iu;
 /** The reply with the complete message in it: our warm line and direct answer above, one question below. */
 export function withCard(reply: string, card: string, asks: string, lang: Lang): string {
   const ar = lang === "ar", plain = !/[؟?]/.test(asks) || (DETAIL.test(asks) && asks.trim().split(/\s+/).length <= 6);
+  // (Not the same words under every message: chosen by what they wrote and which one it is.)
+  const seed = [...`${asks}${/\(([A-Z][\w-]*\d)\)/.exec(card)?.[1] ?? ""}`].reduce((n, c) => (n * 31 + c.codePointAt(0)!) % 9973, 7), pick = (xs: string[]) => xs[seed % xs.length];
   const sentences = withoutNotes(reply).split("\n").flatMap((line) => {
     // A list, a heading, a link: all of that stands in the message below. (An opening that says what differs stays: "ما عندنا بـ 5 غرف، بس الأقرب:".)
     const bare = line.replace(/https?:\S+/g, "").trim().replace(LINK_BELOW, "").replace(/\((?:AQ-[\w-]+)\)|\bAQ-[A-Z]?\d+\b/gi, "").replace(/[:：]\s*$/, (c) => (DIFFERS.test(line) ? " 👇" : c)).trim();
@@ -78,16 +81,16 @@ export function withCard(reply: string, card: string, asks: string, lang: Lang):
     return bare.split(/(?<!\bno\.)(?<=[.!؟?🌷🌹🙏😊👋🌟👇])\s+(?=\S)/iu).map((x) => x.replace(LINK_BELOW, "").trim()).filter((x) => /\p{L}/u.test(x));
   });
   const asked = sentences.filter((x) => /[؟?]\s*[\p{Extended_Pictographic}\s]*$/u.test(x)), said = sentences.filter((x) => !asked.includes(x) && !ABOVE.test(x) && !OFFERS.test(x) && !(ONLY_FOR.test(x) && saysWho(card, x) && !WHO.test(asks))), told = [...said].sort((a, b) => Number(/👇$/u.test(a)) - Number(/👇$/u.test(b)));
-  const inTheCard = new Set(card.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []), inCard = (x: string) => { const n = x.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []; return n.length > 0 && !DIFFERS.test(x) && n.every((d) => inTheCard.has(d)); };
+  const inTheCard = new Set(card.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []), inCard = (x: string) => { const n = x.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []; return n.length > 0 && (n.length > 1 || MEASURE.test(x)) && !DIFFERS.test(x) && n.every((d) => inTheCard.has(d)); };
   // (Asked in general, a sentence that only gives the price or the size says the message twice.)
   let lead: string[] = [];
-  for (const x of told.filter((x) => !(plain && inCard(x)))) { if (lead.length >= 3 || lead.join(" ").length + x.length > 340) break; lead = [...lead, x.replace(/\s+([.!،,])/g, "$1")]; }
-  const closing = asked.filter((x) => x.length < 140 && !OFFERS_CARD.test(x)).at(-1) ?? (ar ? "تحب نرتب لك موعد معاينة؟" : "Would you like us to arrange a viewing for you?");
+  for (const x of told.filter((x) => !(plain && inCard(x)))) { if (lead.length >= 4 || lead.join(" ").length + x.length > 420) break; lead = [...lead, x.replace(/\s+([.!،,])/g, "$1")]; }
+  const closing = asked.filter((x) => x.length < 140 && !OFFERS_CARD.test(x)).at(-1) ?? pick(ar ? ["تحب نرتب لك موعد معاينة؟", "متى يناسبك تجي تشوف المكان على الطبيعة؟", "ايش أكثر شي يهمك في المكان؟"] : ["Would you like us to arrange a viewing for you?", "When would suit you to come and see it?", "What matters most to you in a place?"]);
   // (Their hello is answered, also where the sentence it stood in was left out.)
   const hello = said.map((x) => HELLO.exec(x)?.[0]).find(Boolean);
   if (hello && !lead.some((x) => HELLO.test(x))) lead.unshift(hello.replace(/[\s،,!.]+$/, "") + (ar ? "،" : "!"));
   if (STILL_THERE.test(asks) && !AT_A_TIME.test(asks) && !lead.some((x) => STILL_THERE.test(x) || DIFFERS.test(x))) lead.splice(lead.findIndex((x) => HELLO.test(x)) + 1, 0, ar ? "إي نعم، متوفر عندنا حالياً." : "Yes, it's available.");
-  const top = lead.join(" ").trim(), here = ar ? "تفضل، هذي كل التفاصيل 👇" : "Here is everything about it 👇";
+  const top = lead.join(" ").trim(), here = pick(ar ? ["تفضل، هذي كل التفاصيل 👇", "وهنا كل اللي تحتاج تعرفه 👇", "وجمعت لك كل شي في رسالة وحدة 👇"] : ["Here is everything about it 👇", "I've put it all in one message for you 👇", "All the details are right here 👇"]);
   return [!top ? (ar ? `حيّاك الله، ${here}` : `With pleasure! ${here}`) : POINTS_DOWN.test(top) || /👇/u.test(top) ? top : `${top}${/^\S+(?: \S+){0,2}[،!]$/u.test(top) ? " " : "\n"}${here}`, card, closing].join("\n\n");
 }
 
