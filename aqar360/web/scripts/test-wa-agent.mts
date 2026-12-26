@@ -938,7 +938,9 @@ try {
   const rbc = await agentReply(voiceIn.contactId, bc.inbound[0].messageId, { waitMs: 0, chat: fakeAi([() => ({ text: "Got it! One moment, please...\n(Booking confirmed!)\nYour viewing is now scheduled!" })]) });
   // (The hour they named after our list is free: the system may really book it, and then says so itself.)
   const really = (await db.select().from(activities).where(and(eq(activities.contactId, voiceIn.contactId), eq(activities.type, "viewing")))).some((x) => x.dueAt && new Date(x.dueAt.getTime() + 4 * 3_600_000).getUTCHours() === 15);
-  check("'(Booking confirmed!)' without booking: never sent; really booked, a team request or a person instead", ((really && /is booked for Sunday/.test(rbc.text ?? "")) || rbc.status === "handover" || /viewing request/.test(rbc.text ?? "")) && !rbc.text?.includes("confirmed"), JSON.stringify(rbc));
+  // (On a Saturday from three o'clock the coming Sunday at 15:00 is less than 24 hours away: the Sunday after is offered, not booked.)
+  const nowM = new Date(Date.now() + 4 * 3_600_000), tooSoon = nowM.getUTCDay() === 6 && nowM.getUTCHours() >= 15;
+  check("'(Booking confirmed!)' without booking: never sent; really booked, a team request or a person instead", ((really && /is booked for Sunday/.test(rbc.text ?? "")) || rbc.status === "handover" || /viewing request/.test(rbc.text ?? "") || (tooSoon && !really && /isn't available[\s\S]*free on Sunday/.test(rbc.text ?? ""))) && !rbc.text?.includes("confirmed"), JSON.stringify(rbc));
   await setPaused(voiceIn.contactId, false, null);
   const tc = toolCallInText('```json\n{"function": "search_properties", "parameters": {"purpose": "rent", "area_ids": [7]}}\n```', 0);
   check("tool call written as text: read as a real call", tc?.function.name === "search_properties" && JSON.parse(tc.function.arguments).area_ids[0] === 7);

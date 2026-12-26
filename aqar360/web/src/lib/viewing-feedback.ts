@@ -13,10 +13,16 @@ const HOUR = 3_600_000, DAY = 24 * HOUR;
 type Lang = "ar" | "en";
 type Feedback = typeof viewingFeedback.$inferSelect;
 
-/** Our question after a visit, in the customer's language. */
-export const visitQuestion = (what: string, lang: Lang) => (lang === "ar"
-  ? `هلا والله 🌷 نتمنى إن معاينة ${what} كانت موفقة، ونشكرك على وقتك.\nكيف شفتها؟ عجبتك، ولا في شي ما ناسبك؟\nوأي ملاحظة أو شي تتمنى يكون أحسن يسعدنا نسمعه، عشان نختار لك الأنسب.`
-  : `Hello 🌷 We hope your visit to ${what} went well, and thank you for your time.\nHow did you find it? Did you like it, or was something not right for you?\nWe'd be glad to hear any note or anything you wish were better, so we can find what suits you best.`);
+/** "today at 9:00 am", "yesterday at…", "on Thursday 24 December at…": the visit's own time, so they know which one we mean. */
+export function visitTime(at: Date, now: Date, lang: Lang): string {
+  const day = (d: Date) => Math.floor((d.getTime() + 4 * HOUR) / DAY), ago = day(now) - day(at), f = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB", { timeZone: "Asia/Muscat", ...o }).format(at);
+  const time = f({ hour: "numeric", minute: "2-digit", hour12: true }), date = f({ weekday: "long", day: "numeric", month: "long" });
+  return lang === "ar" ? `${ago === 0 ? "اليوم" : ago === 1 ? "أمس" : `يوم ${date}`} الساعة ${time}` : `${ago === 0 ? "today" : ago === 1 ? "yesterday" : `on ${date}`} at ${time}`;
+}
+/** Our question after a visit, in the customer's language: which visit first (they may be talking with us of another place by now), and never as if we knew they went. */
+export const visitQuestion = (what: string, when: string, lang: Lang) => (lang === "ar"
+  ? `هلا والله 🌷 كان عندك موعد معاينة ${what} ${when}، ونتمنى إنها كانت موفقة ونشكرك على وقتك.\nكيف شفتها؟ عجبتك، ولا في شي ما ناسبك؟ وأي ملاحظة يسعدنا نسمعها، عشان نختار لك الأنسب.\nوإذا ما قدرت تزورها، خبرني ونرتب لك موعد ثاني.`
+  : `Hello 🌷 You had a viewing of ${what} ${when}. We hope it went well, and thank you for your time.\nHow did you find it? Did you like it, or was something not right for you? We'd be glad to hear any note, so we can find what suits you best.\nIf you couldn't make it, tell me and we'll arrange another time.`);
 
 /** Asks everyone whose viewing is over (three hours to four days ago) and who was not asked yet, between 9 am and 9 pm. */
 export async function askAfterViewings(now = new Date(), send?: (contactId: number, phone: string, text: string) => Promise<boolean>): Promise<number> {
@@ -29,13 +35,19 @@ export async function askAfterViewings(now = new Date(), send?: (contactId: numb
       or(isNull(activities.result), notInArray(activities.result, ["cancelled", "no_show"])), or(isNull(viewingFeedback.id), and(isNull(viewingFeedback.askedAt), isNull(viewingFeedback.answeredAt)))))
     .orderBy(desc(activities.dueAt)).limit(40);
   let asked = 0;
-  const done = new Set<number>();
-  for (const { a, c, p, area, f, bot } of over) {
-    // One question at a time, and none while a colleague has the chat or the customer is writing with us right now.
-    if (done.has(c.id) || !c.phone || bot?.paused) continue;
-    done.add(c.id);
-    const [last] = await db.select({ at: waMessages.createdAt }).from(waMessages).where(eq(waMessages.contactId, c.id)).orderBy(desc(waMessages.id)).limit(1);
-    if (last && now.getTime() - last.at.getTime() < 10 * 60_000) continue;
+  for (const id of new Set(over.map((x) => x.c.id))) {
+    const visits = over.filter((x) => x.c.id === id);
+    // None while a colleague has the chat or the customer is writing with us right now.
+    if (!visits[0].c.phone || visits[0].bot?.paused) continue;
+    const talk = await db.select({ at: waMessages.createdAt, body: waMessages.body }).from(waMessages).where(eq(waMessages.contactId, id)).orderBy(desc(waMessages.id)).limit(60);
+    if (talk[0] && now.getTime() - talk[0].at.getTime() < 10 * 60_000) continue;
+    // One question at a time: not a second while they have not answered the first, nor on the same day.
+    const [before] = await db.select().from(viewingFeedback).where(and(eq(viewingFeedback.contactId, id), gte(viewingFeedback.askedAt, new Date(now.getTime() - 4 * DAY)))).orderBy(desc(viewingFeedback.askedAt)).limit(1);
+    if (before && (!before.answeredAt || now.getTime() - before.askedAt!.getTime() < DAY)) continue;
+    // Several visits: the place we last talked about, else the latest visit.
+    const spoken = (code: string) => { const i = talk.findIndex((m) => new RegExp(`${code}(?!\\d)`, "i").test(m.body)); return i < 0 ? talk.length : i; };
+    const { a, c, p, area, f, bot } = visits.reduce((x, y) => (spoken(y.p.code) < spoken(x.p.code) ? y : x));
+    if (!c.phone) continue;
     const lang: Lang = (bot?.language ?? c.language) === "en" ? "en" : "ar";
     const row = f ?? (await db.insert(viewingFeedback).values({ activityId: a.id, contactId: c.id, propertyId: p.id }).onConflictDoNothing().returning())[0];
     if (!row) continue;
@@ -44,7 +56,7 @@ export async function askAfterViewings(now = new Date(), send?: (contactId: numb
       // (Marked first: two checks at the same moment ask once.)
       const [mine] = await db.update(viewingFeedback).set({ askedAt: now }).where(and(eq(viewingFeedback.id, row.id), isNull(viewingFeedback.askedAt))).returning();
       if (!mine) continue;
-      const text = visitQuestion(what, lang);
+      const text = visitQuestion(what, visitTime(a.dueAt!, now, lang), lang);
       const ok = send ? await send(c.id, c.phone, text) : await sendText(c.phone, text).then(async (r) => { await recordOut(c.id, c.phone!, text, r, null, { bot: true }); return r.ok; });
       if (ok) asked++;
       else await db.update(viewingFeedback).set({ askedAt: null }).where(eq(viewingFeedback.id, row.id));

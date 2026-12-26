@@ -148,6 +148,18 @@ try {
   const asked: string[] = [], send = async (id: number, _ph: string, text: string) => { if (id === g.contactId) { asked.push(text); await db.insert(waMessages).values({ contactId: id, direction: "out", phone: guest, body: text, status: "sent", bot: true }); } return true; };
   await askAfterViewings(noon, send); await askAfterViewings(noon, send);
   check("asked once after the visit, by name of the property", asked.length === 1 && /الشقة في وادي النور/.test(asked[0]) && /عجب/.test(asked[0]), asked);
+  check("... saying which visit it was, and not as if we knew they went", /موعد معاينة .* اليوم الساعة 7:00/.test(asked[0]) && /ما قدرت تزورها/.test(asked[0]), asked);
+  // The user's own case, 26 December: pair visits, the later one of a villa, while the chat went on about the flat.
+  const [villaRow] = await db.select().from(properties).where(eq(properties.code, villa)), pair = await says(`+968729${seq}`, "هلا", "سالم"), heard: string[] = [];
+  const old = new Date(noon.getTime() - 2 * 86_400_000), [flatVisit] = await db.insert(activities).values([{ type: "viewing", contactId: pair.contactId, propertyId: p.id, dueAt: old, body: "test" }, { type: "viewing", contactId: pair.contactId, propertyId: villaRow.id, dueAt: new Date(noon.getTime() - 7 * 3_600_000), body: "test" }] as never).returning();
+  await db.insert(waMessages).values([`تم تسجيل موعد معاينة الفيلا\nhttp://a/ar/properties/${villa}`, `🏡 شقة (${code})\nhttp://a/ar/properties/${code}`, "رأيي بصراحة: شقة حلوة"].map((body) => ({ contactId: pair.contactId, direction: "out", phone: `+968729${seq}`, body, status: "sent", bot: true })) as never);
+  await db.update(waMessages).set({ createdAt: new Date(Date.now() - 86_400_000 / 2) }).where(eq(waMessages.contactId, pair.contactId));
+  const hear = async (id: number, _ph: string, text: string) => { if (id === pair.contactId) heard.push(text); return true; }, later = (h: number) => askAfterViewings(new Date(noon.getTime() + h * 3_600_000), hear);
+  await later(0); await later(2); await later(24);
+  check("two visits: asked about the place they last talked of, by its day", heard.length === 1 && /الشقة في وادي النور يوم /.test(heard[0]), heard);
+  await db.update(viewingFeedback).set({ answeredAt: noon }).where(eq(viewingFeedback.activityId, flatVisit.id));
+  await later(2); const soon = heard.length; await later(25);
+  check("... the other one only after they answered, and another day", soon === 1 && heard.length === 2 && /الفيلا/.test(heard[1]) && /أمس/.test(heard[1]), heard);
   visitSaid = JSON.stringify({ about: true, went: true, liked: "no", reasons: "الغرف صغيرة على خميس", notes: "المواقف زحمة", improve: "صبغ جديد", wants: "غرف أوسع" });
   const said = await chat(guest, "الصراحة الغرف صغيرة والمواقف زحمة، ابا غرف أوسع", { text: "مشكور على صراحتك، نقدرها كثير 🙏 بدور لك على غرف أوسع." });
   const [f] = await db.select().from(viewingFeedback).where(eq(viewingFeedback.activityId, visit.id)), [bot] = await db.select().from(waBot).where(eq(waBot.contactId, g.contactId)), [after] = await db.select().from(activities).where(eq(activities.id, visit.id));

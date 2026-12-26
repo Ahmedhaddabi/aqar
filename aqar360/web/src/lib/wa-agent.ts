@@ -3516,8 +3516,8 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
         const same = (r?.times ?? []).filter((t) => muscat(t.time).getUTCDay() === ord.day && new Date(t.time).getTime() < new Date(pick!.time).getTime() - 5 * 86_400_000).slice(0, 4);
         (ctx.guard ??= []).push(`that hour is only free a week later, asked ← ${text.slice(0, 100)}`);
         several = [pick]; const later = pick.say; pick = undefined;
-        text = lang === "ar" ? `السموحة منك، هالوقت محجوز في ${same.length ? mdy(same[0].time, { weekday: "long", day: "numeric", month: "long" }) : "هاليوم"}.${same.length ? `\nالفاضي بنفس اليوم: ${same.map((t) => mdy(t.time, { hour: "numeric", minute: "2-digit" })).join("، ")}` : ""}\nونفس الساعة فاضية يوم ${later}.\n\nأي وقت يناسبك أكثر؟`
-          : `I'm sorry, that time is taken${same.length ? ` on ${mdy(same[0].time, { weekday: "long", day: "numeric", month: "long" })}` : ""}.${same.length ? `\nStill free that day: ${same.map((t) => mdy(t.time, { hour: "numeric", minute: "2-digit" })).join(", ")}` : ""}\nThe same hour is free on ${later}.\n\nWhich suits you better?`;
+        text = lang === "ar" ? `السموحة منك، هالوقت ما متاح ${same.length ? mdy(same[0].time, { weekday: "long", day: "numeric", month: "long" }) : "في أقرب يوم"}.${same.length ? `\nالفاضي بنفس اليوم: ${same.map((t) => mdy(t.time, { hour: "numeric", minute: "2-digit" })).join("، ")}` : ""}\nونفس الساعة فاضية يوم ${later}.\n\nأي وقت يناسبك أكثر؟`
+          : `I'm sorry, that time isn't available${same.length ? ` on ${mdy(same[0].time, { weekday: "long", day: "numeric", month: "long" })}` : ""}.${same.length ? `\nStill free that day: ${same.map((t) => mdy(t.time, { hour: "numeric", minute: "2-digit" })).join(", ")}` : ""}\nThe same hour is free on ${later}.\n\nWhich suits you better?`;
       }
       if (code && several.length > 1) {
         (ctx.guard ??= []).push(`weekday picked, its times listed ← ${text.slice(0, 100)}`);
