@@ -32,7 +32,7 @@ import { portalLink } from "./doc-link";
 import { siteContact } from "./public-data";
 import { aboutPlans, availabilityReply, declinesMarketing, greets, justTalks, linkOnce, ownOrders, planAnswer } from "./wa-agent-plans";
 import { repeatsReply } from "./wa-agent-repeat";
-import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, dropServices, hello, howAreWe, helloOnce, gather, ignoreThat, MANNER_RULES, moreComes, noManner, nonAnswer, photosAsLinks, photosOnPage, replyFrom, saidSoFar, spokenRule, talkStart } from "./wa-agent-truth";
+import { addedToAnswer, ANSWERED, bookedAs, cleanHistory, dictatedGreeting, dropServices, hello, howAreWe, helloOnce, gather, ignoreThat, MANNER_RULES, moreComes, noManner, nonAnswer, noSecondHello, photosAsLinks, photosOnPage, replyFrom, saidSoFar, spokenRule, talkStart } from "./wa-agent-truth";
 import { type Listing, sourcedReply, spokenMoney } from "./wa-sourced";
 import { plansText, publicPlans } from "./plans";
 import { masculine, fixWeekdays, htmlToText, askedNotChecked, noPetNames, plainNegation, kindInWords, omaniWords, chattyAr } from "./text";
@@ -2373,15 +2373,17 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
   const finish = async (written: string, /** Is this the AI's answer about properties? Then the complete message about the one it is about goes in it. */ about = false): Promise<AgentResult> => {
     written = polished(withoutNotes(written), lang);
     if (about) written = oneQuestion(written);
+    // (Greeted a moment ago: the next reply goes straight to what they said.)
+    if (about && rows.some((m) => m.direction === "out" && now.getTime() - m.createdAt.getTime() < 3 * 3_600_000)) written = noSecondHello(written, since.map((m) => m.body).join("\n"));
     const asks = since.map((m) => m.body.replace(/^🎤\s*/, "")).join("\n") || (ctx.lastAsk ?? "");
-    const code = about && !ctx.handedOver && !ctx.booked && !ctx.saved && !ctx.timesInCode && !URDU.test(asks) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(asks) && (written.match(/(?<!\d)\d{1,2}:\d{2}/g) ?? []).length < 2
+    const code = about && !ctx.handedOver && !ctx.booked && (!ctx.saved || saidYes) && !ctx.timesInCode && !URDU.test(asks) && !/[\u0900-\u0DFF\u0400-\u04FF\u0E00-\u0E7F]/.test(asks) && (written.match(/(?<!\d)\d{1,2}:\d{2}/g) ?? []).length < 2
       ? cardFor({ asks, reply: written, ours: catalog.list.map((l) => String(l.code)).filter((c) => !ctx.notFor?.[c]), sent: haveCards, named: namedOne(asks), focus: ctx.chatFocus, gap: !!gap, yes: saidYes ? offered : null }) : null; // (Not the one they just told us about.)
     // (Nothing fits and the search is kept: another kind of property, or one far over their budget, is named with its link and not laid out in full.)
     const card = code && (saidYes || !kept || asks.toUpperCase().includes(code)) ? catalog.card(code) : null;
     if (about && kept && !ctx.handedOver) {
       // (Our own words about it stand once: the AI's offer to register or to write back goes.)
       written = written.split("\n").map((l) => l.split(/(?<=[.!؟?])\s+/).filter((x) => /https?:/.test(x) || !(OFFERED_SAVE.test(x) || CLAIMS_SAVED.test(x) || /(?:نبلغ|[أا]بلغ|نخبر|[أا]خبر|نتواصل|[أا]تواصل)ك|let you know|notify you|get back to you/iu.test(x))).join(" ")).join("\n").replace(/\n{3,}/g, "\n\n").trim();
-      if (!written.replace(/https?:\S+/g, "").trim()) written = lang === "ar" ? "السموحة منك، ما عندنا الحين شي بهذي المواصفات." : "I'm sorry, we don't have one like that right now.";
+      if (!gap && !written.replace(/https?:\S+/g, "").trim()) written = lang === "ar" ? "السموحة منك، ما عندنا الحين شي بهذي المواصفات." : "I'm sorry, we don't have one like that right now.";
     }
     // Not among ours: the reply says so first, names only the closest one, and asks. Checked here, after every other rule.
     if (about && gap && !ctx.handedOver && !ctx.booked && !ctx.saved) {
@@ -2399,7 +2401,7 @@ async function answer(contactId: number, triggerId: number | null, deps: AgentDe
       const note = lang === "ar" ? `سجلت طلبك عندنا (${kept.what})، وبنستمر نبحث لك ونتواصل معك هني أول ما يتوفر شي يناسبك إن شاء الله 🌷` : `I've kept your request (${kept.what}). We'll keep looking and message you here as soon as something suitable comes up 🌷`;
       if (!rows.some((m) => m.direction === "out" && m.body.includes(note))) {
         // (The question stays last.)
-        const paras = written.split(/\n\s*\n/), asksLast = gap && paras.length > 1 && /[؟?]\s*$/.test(paras.at(-1)!) ? paras.pop() : null;
+        const paras = (gap ? written.replace(/\n+(?=[^\n]*[؟?][^\p{L}\n]*$)/u, "\n\n") : written).split(/\n\s*\n/), asksLast = gap && paras.length > 1 && /[؟?]\s*$/.test(paras.at(-1)!) ? paras.pop() : null;
         written = [...paras, `${note}${socialSay()}`, ...(asksLast ? [asksLast] : [])].join("\n\n");
       }
       (ctx.guard ??= []).push(`search kept: ${kept.what}`);
@@ -2673,7 +2675,7 @@ If the message asks several things, answer each one briefly.`;
       // (From the property itself where its exact place is shared: the distance the map gives.)
       const spots = await db.select({ code: properties.code, lat: properties.lat, lng: properties.lng, exact: properties.showExactLocation }).from(properties).where(inArray(properties.code, list.map((l) => l.code)));
       for (const l of list) { const s = spots.find((x) => x.code === l.code); if (s?.exact && s.lat != null && s.lng != null) l.at = { lat: s.lat, lng: s.lng }; }
-      const asked = readAsk([...mine.slice(0, -1).filter((x) => x !== newest), newest], rowsOf, { money: searchSaid, bareMoney: bareBudget, purpose: wishes }, { focus: !!ctx.chatFocus && !offered, code: /\b[A-Z]{2,}-[A-Z]?\d+\b/i.test(newest) || !!ordinal });
+      const asked = readAsk([...mine.slice(0, -1).filter((x) => x !== newest), newest], rowsOf, { money: searchSaid, bareMoney: bareBudget, purpose: wishes }, { focus: !!ctx.chatFocus && !offered, about: list.find((l) => l.code === ctx.chatFocus) ?? null, code: /\b[A-Z]{2,}-[A-Z]?\d+\b/i.test(newest) || !!ordinal });
       gap = asked ? fitOf(asked, list.filter((l) => !ctx.notFor?.[l.code]), rowsOf, catalog.texts).gap : null;
       // (There is one, only not for them: the reason is said by the check on who a listing is for.)
       if (gap && asked && Object.keys(ctx.notFor ?? {}).length) { const every = fitOf(asked, list, rowsOf, catalog.texts).gap; if (!every || (!gap.near && every.near)) gap = null; }
@@ -2785,7 +2787,8 @@ ${plansText(plans, lang, siteUrl, siteWords)}` : ""}`;
 
   const ourLast = String(turns.filter((x) => x.role === "assistant").at(-1)?.content ?? "");
   // (Their yes may stand one message before the latest: "ايو", then "and I want to see the villa".)
-  if (v2) ctx.agreedSave = [...pending.map((m) => m.body), lastIn.body].map((x) => agreesToSave(x, ourLast)).find((x): x is string => !!x);
+  // (A yes to the details of the one we offered is no yes to anything else.)
+  if (v2 && !saidYes) ctx.agreedSave = [...pending.map((m) => m.body), lastIn.body].map((x) => agreesToSave(x, ourLast)).find((x): x is string => !!x);
   // "No, cancel it": their viewing is cancelled here, as their own page lets them; the team is told. Several: which one?
   /** Really cancels these viewings of theirs, and tells the team. */
   const dropViewings = async (which: number[]) => {
@@ -3052,12 +3055,12 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
       // Not every provider takes "required": then the same step runs again with "auto" (the checks below still apply).
       // ...and after it was caught answering without checking, the next step must call a tool too.
       // (All a reply needs is in the comparison above: no look-ups, so it goes out at once.)
-      const mustCheck = !gap && (step === 0 && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || forceTool;
+      const mustCheck = !gap && !saidYes && (step === 0 && NEEDS_DATA.test(lastIn.body.replace(/^🎤\s*/, ""))) || forceTool;
       forceTool = false;
       // A draft sent back for correction never reached the customer: "a bit more on the two…" would answer nothing they saw.
       const seen = messages.map((m, i) => (m.role === "user" && String(m.content ?? "").startsWith("(system) ") && messages[i - 1]?.role === "assistant" && !messages[i - 1].tool_calls?.length
         ? { ...m, content: `${m.content} (The customer has not seen that draft: write the whole reply to their message, not a follow-up to the draft, and never mention a correction.)` } : m));
-      const body = (choice: "auto" | "required" | "none"): ChatRequest => ({ model, messages: seen, tools: functionsFor(s.mode), tool_choice: gap ? "none" : choice, max_tokens: 2500, temperature: 0.5, provider: { require_parameters: true } });
+      const body = (choice: "auto" | "required" | "none"): ChatRequest => ({ model, messages: seen, tools: functionsFor(s.mode), tool_choice: gap || saidYes ? "none" : choice, max_tokens: 2500, temperature: 0.5, provider: { require_parameters: true } });
       const res = mustCheck ? await ask(body("required")).catch((error) => { console.error("tool_choice required refused:", (error as Error).message); return ask(body("auto")); })
         // The last step always answers in words (a tool refused again and again must not leave the customer without a reply).
         : step === 6 ? await ask(body("none")).catch(() => ask(body("auto"))) : await ask(body("auto"));
@@ -4380,7 +4383,7 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
     if (!HANDS_OVER.test(text) || lang === "ar") text = lang === "ar" ? "أكيد، حوّلت المحادثة لزميل من فريق عقار وبيرد عليك هني قريب إن شاء الله." : "Sure, I've passed the chat to a colleague from the AQAR team; they'll reply here shortly.";
   }
   // Said it would check with the team but never asked: ask now, so the admin always gets the question.
-  if (text && !ctx.handedOver && !ctx.used?.includes("ask_team") && PROMISES_TEAM.test(text)) {
+  if (text && !ctx.handedOver && !ctx.used?.includes("ask_team") && !(gap && kept) && PROMISES_TEAM.test(text)) {
     await runTool("ask_team", { question: lastIn.body.replace(/^🎤\s*/, "").slice(0, 1000),
       summary: `سؤال العميل (أُرسل تلقائيًا لأن المساعد وعد بالرجوع للفريق). رد المساعد: ${text.slice(0, 400)}` }, ctx).catch((e) => console.error("auto ask_team failed:", (e as Error).message));
   }

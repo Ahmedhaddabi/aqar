@@ -96,6 +96,12 @@ export function helloOnce(text: string, theirs: string): string {
   const alone = !head.replace(PEACE, "").replace(HI, "").trim();
   return !body ? head : `${head}\n${alone && HI.test(body) && body.replace(HI, "").trim() ? body.replace(HI, "") : rest.join("\n")}`.trim();
 }
+/** In the middle of a chat no reply opens with a welcome again, unless they greeted just now. */
+export function noSecondHello(text: string, theirs: string): string {
+  if (/سلام|مرحبا|(?<![\p{L}])هلا|صباح|مساء|حال|علوم|خبار|\b(?:hi|hello|hey|salam)\b/iu.test(theirs)) return text;
+  const rest = text.replace(/^\s*(?:(?:هلا(?: والله)?(?: وغلا)?|[أا]هلا(?: وسهلا)?|مرحبا|و?حي[ّ]?اك(?:م)? الله)(?![\p{L}])[\s،,.!🙏👋🌿🌟🌷]*)+(?:يسعدنا نخدمك[\s،,.!🙏👋🌿🌟🌷]*)?|^\s*(?:hello|hi)\b[\s,.!👋🌿🌷]*/iu, "");
+  return rest.replace(/https?:\S+/g, "").trim().length >= 15 ? rest : text;
+}
 const HOW_ARE = /^[\s\p{P}\p{S}]*(?:(?:كيف|شو|ايش) ?(?:ال)?(?:حال|احوال|أحوال)(?:ك|كم)?|كيفك|كيفكم|شحال(?:ك|كم)|شلون(?:ك|كم)|شخبار(?:ك|كم)?|(?:شو |ايش )?[أا]خبار(?:ك|كم)|علوم(?:ك|كم)|how are you)[\s\p{P}\p{S}]*$/iu;
 /** A customer who only asks how we are: thanked warmly at once, with nothing dragged in from what was said before. */
 export function howAreWe(text: string, lang: "ar" | "en", seed = 0): string | null {

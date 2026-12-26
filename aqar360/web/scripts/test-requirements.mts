@@ -139,6 +139,12 @@ try {
   check("25. (point 7) a kind we have nothing of is kept too, never offered as something else", land.length === 1 && land[0].propertyType === "Land" && /^[^\n]*ما (متوفر )?عندنا[^\n]*أرض/.test(r.t) && /سجلت طلبك/.test(r.t), [r, land]);
   r = await chat("12", "ابا شقة في الريحانية", dump); r = await chat("12", "كم ايجارها؟", "إيجارها 225 ريال بالشهر.");
   check("26. a question about one we have saves no search", !(await db.select().from(requests).where(eq(requests.contactId, r.id))).length && !/سجلت طلبك/.test(r.t) && /225/.test(r.t), r);
+  r = await chat("13", "شقة في الزهراوية؟", "هلا والله، شقة في الزهراوية ما شي عندنا الحين.\nبس أقرب شي لك شقة في الريحانية، إيجارها 225 ريال بالشهر.\nتحب أعطيك تفاصيلها؟");
+  check("27. the question stays last, under what we say about keeping their request", /سجلت طلبك[\s\S]*تفاصيلها؟\s*$/.test(r.t), r);
+  r = await chat("13", "ايوا عطني تفاصيلها", "هلا والله وحيّاك الله، يسعدنا نخدمك 🌷 شقة هادية فيها مصعد ومواقف.\nلمن البيت؟");
+  check("28. 'yes, give me its details': the complete message goes out, and no second welcome", r.t.includes(page(F)) && r.t.includes("google.com/maps") && !/^\s*هلا/.test(r.t), r);
+  r = await chat("13", "عندكم شي أرخص؟", "تبا أسجل طلبك عشان يتواصل معك الفريق؟");
+  check("29. 'anything cheaper?': said plainly when there is none, and kept", /^[^\n]*ما (متوفر )?عندنا[^\n]*أرخص من 225/.test(r.t) && /سجلت طلبك/.test(r.t), r);
 } finally {
   const ids = [...people];
   await db.delete(outbox).where(inArray(outbox.contactId, ids));

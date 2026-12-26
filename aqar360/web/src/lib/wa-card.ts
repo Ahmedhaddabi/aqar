@@ -109,6 +109,8 @@ export function withCard(reply: string, card: string, asks: string, lang: Lang):
   const inTheCard = new Set(card.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []), inCard = (x: string) => { const n = x.replace(/[,٬]/g, "").match(/\d+(?:\.\d+)?/g) ?? []; return n.length > 0 && x.length < 75 && (n.length > 1 || MEASURE.test(x)) && !DIFFERS.test(x) && n.every((d) => inTheCard.has(d)); };
   // (Asked in general, a short sentence that only gives the price or the size says the message twice; one that says why it is worth it stays.)
   let lead: string[] = [];
+  // ("عشان أعرف تناسبك ولا لا": the reason for a question that went below or was left out.)
+  for (let i = told.length - 1; i >= 0; i--) if (asked.length && /^(?:عشان|علشان)\s|^so (?:that )?i\b/iu.test(told[i]) && told[i].length < 80) told.splice(i, 1);
   for (const x of told.filter((x) => !(plain && inCard(x)))) { if (lead.length >= 4 || lead.join(" ").length + x.length > 420) break; lead = [...lead, x.replace(/\s+([.!،,])/g, "$1")]; }
   const closing = asked.filter((x) => x.length < 140 && !OFFERS_CARD.test(x)).at(-1) ?? pick(ar ? ["تحب نرتب لك موعد معاينة؟", "متى يناسبك تجي تشوف المكان على الطبيعة؟", "ايش أكثر شي يهمك في المكان؟"] : ["Would you like us to arrange a viewing for you?", "When would suit you to come and see it?", "What matters most to you in a place?"]);
   // (Their hello is answered, also where the sentence it stood in was left out.)

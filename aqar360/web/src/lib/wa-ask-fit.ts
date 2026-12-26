@@ -5,7 +5,7 @@ type Lang = "ar" | "en";
 export type FitListing = { code: string; type?: string | null; area?: string | null; areaNames?: string[]; wilayatNames?: (string | null)[]; purpose: string; priceOMR: number | null; alsoForRentOMR?: number | null;
   bedrooms?: number | null; furnished?: string | null; /** its own point on the map, when shared */ at?: { lat: number; lng: number } };
 export type FitPlace = { nameAr: string | null; nameEn: string | null; lat: number | null; lng: number | null };
-export type Asked = { kinds: string[]; places: FitPlace[]; rent: boolean; sale: boolean; budget?: number; beds?: number; wishes: string[]; /** a place read through a slip of the finger */ guessed?: boolean };
+export type Asked = { kinds: string[]; places: FitPlace[]; rent: boolean; sale: boolean; budget?: number; /** "anything cheaper?": than this */ under?: number; beds?: number; wishes: string[]; /** a place read through a slip of the finger */ guessed?: boolean };
 type Miss = "kind" | "place" | "purpose" | "price" | "rooms" | "wish";
 export type Gap = { asked: Asked; misses: Miss[]; near: FitListing | null; km?: number; /** Areas where we do have that kind. */ elsewhere: string[]; /** That kind is there, but only for rent to someone who buys (or the other way). */ otherWay?: boolean };
 
@@ -96,12 +96,21 @@ const FILLER = /(?<![\p{L}])(?:في|ب|طيب|زين|اوك|اوكي|تمام|ي
 
 /** "What do you have there?": everything, whatever kind they spoke of before. */
 const WHAT_THERE = /(?<![\p{L}])(?:ما|ويش|وش|ايش|شو|شنو|كل ما|اللي)\s*(?:هي\s*)?(?:ال\S+\s*)?(?:عندك|معك|متوفر|موجود)|\bwhat (?:do you have|have you got|is available|else)\b/iu;
+const CHEAPER = /(?<![\p{L}])(?:ارخص|اقل سعر\S*|سعر\S* اقل|ايجار\S* اقل)(?![\p{L}])|\b(?:cheaper|less expensive|lower price[ds]?)\b/iu;
+/** (Asking for less on the same one: an offer, not a search.) */
+const HAGGLES = /(?<![\p{L}])(?:ممكن|يصير|تصير|تنزل\S*|ينزل\S*|نزل\S*|خصم|تخفيض|ليش|ليه|سوي\S*|سعرها|سعره)(?![\p{L}])|\b(?:make it|can (?:you|it)|could (?:you|it)|discount|why|lower the)\b/iu;
 /** What they look for, from the last messages of this chat (old to new); null when the newest one asks for nothing of the kind. */
 export function readAsk(mine: string[], all: FitPlace[], read: { money: (t: string) => { budget?: number; beds?: number }; bareMoney: (t: string) => number | undefined; purpose: (t: string) => { rent: boolean; sale: boolean } },
-  chat: { /** a listing the chat is about */ focus?: boolean; /** our last message asked something */ asked?: boolean; /** a code in their newest message */ code?: boolean } = {}): Asked | null {
+  chat: { /** a listing the chat is about */ focus?: boolean; /** that listing, for "anything cheaper?" */ about?: FitListing | null; /** our last message asked something */ asked?: boolean; /** a code in their newest message */ code?: boolean } = {}): Asked | null {
   const latest = (mine.at(-1) ?? "").replace(/[؟?\s]+$/u, ""), t = flat(digits(latest));
   if (chat.code || OTHER.test(t)) return null;
   const now = kindsIn(latest), spot = placesIn(latest, all), looks = LOOKS.test(t);
+  // "Anything cheaper?" after one of ours: the same kind and purpose for less than it costs.
+  const l = chat.about;
+  if (l?.priceOMR && CHEAPER.test(t) && !HAGGLES.test(t) && t.trim().split(/\s+/).length <= 9 && !/\d/.test(t)) {
+    const kinds = now.length ? now : kindsIn(typeOf(l)).length ? kindsIn(typeOf(l)) : [typeOf(l)], rent = l.purpose.startsWith("rent");
+    return { kinds, places: spot.places, rent, sale: !rent, budget: l.priceOMR - 1, under: l.priceOMR, wishes: [] };
+  }
   const from = now.length ? mine.length - 1 : Math.max(0, mine.findLastIndex((x) => kindsIn(x).length > 0)), kinds = now.length ? now : WHAT_THERE.test(t) ? [] : kindsIn(mine[from] ?? "");
   const money = read.money(latest), budget = money.budget ?? read.bareMoney(latest), purpose = read.purpose(latest);
   const wishes = WISHES.filter((w) => w.re.test(t) && WITH.test(t)).map((w) => w.id);
@@ -141,7 +150,7 @@ export function fitOf(a: Asked, ours: FitListing[], all: FitPlace[], /** each li
   const has = (l: FitListing, id: string) => (id === "furnished" ? /^(?:semi|part|fully|yes|furnished)/i.test(String(l.furnished ?? "")) || wishAt(id).re.test(flat(texts[l.code] ?? "").replace(/غير مفروش\S*|unfurnished/gi, "")) : wishAt(id).re.test(flat(texts[l.code] ?? "")));
   const missed = (l: FitListing): Miss[] => { const price = priceFor(l, a);
     return [...(a.kinds.length && !a.kinds.some((k) => kindFits(typeOf(l), k)) ? ["kind" as const] : []), ...(there(l, a) ? [] : ["place" as const]), ...((a.rent && !isRent(l)) || (a.sale && !isSale(l)) ? ["purpose" as const] : []),
-      ...(a.budget && price != null && price > a.budget * 1.05 ? ["price" as const] : []), ...(a.beds && l.bedrooms != null && (l.bedrooms < a.beds || l.bedrooms > a.beds + 1) ? ["rooms" as const] : []), ...(a.wishes.some((w) => !has(l, w)) ? ["wish" as const] : [])]; };
+      ...(a.budget && price != null && price > a.budget * (a.under ? 1 : 1.05) ? ["price" as const] : []), ...(a.beds && l.bedrooms != null && (l.bedrooms < a.beds || l.bedrooms > a.beds + 1) ? ["rooms" as const] : []), ...(a.wishes.some((w) => !has(l, w)) ? ["wish" as const] : [])]; };
   const fits = ours.filter((l) => !missed(l).length);
   if (fits.length || (!a.kinds.length && !a.places.length)) return { fits: fits.map((l) => l.code), gap: null };
   const spotOf = (l: FitListing) => all.find((p) => p.lat != null && p.lng != null && [l.area, ...(l.areaNames ?? [])].some((n) => !!n && [p.nameAr, p.nameEn].some((x) => !!x && x === n))) ?? all.find((p) => p.lat != null && p.lng != null && [p.nameAr, p.nameEn].some((x) => !!x && placeOf(l).includes(bare(x))));
@@ -149,13 +158,13 @@ export function fitOf(a: Asked, ours: FitListing[], all: FitPlace[], /** each li
   // The same kind and the same purpose, else a kind next to it; never a rent to someone who buys.
   const HOMES = ["apartment", "villa", "house"], kindIn = (ks: string[]) => ours.filter((l) => (!ks.length || ks.some((k) => kindFits(typeOf(l), k))) && !((a.rent && !isRent(l)) || (a.sale && !isSale(l))));
   const same = kindIn(a.kinds), next = a.kinds.length ? a.kinds.flatMap((k) => NEXT_TO[k] ?? []) : [];
-  const nearby = (ls: FitListing[]) => ls.filter((l) => !same.includes(l) && (!a.budget || (priceFor(l, a) ?? 0) <= a.budget * 1.3));
+  const nearby = (ls: FitListing[]) => ls.filter((l) => !same.includes(l) && (!a.budget || (priceFor(l, a) ?? 0) <= a.budget * (a.under ? 1 : 1.3)));
   // (None of that kind to buy: another home that is for sale is worth a word.)
   const other = next.length ? nearby(kindIn(next)) : [], pooled = [...same, ...other], homes = !pooled.length && a.sale && a.kinds.some((k) => HOMES.includes(k)) ? nearby(kindIn(HOMES)) : [];
   const score = (l: FitListing) => { const m = missed(l), price = priceFor(l, a) ?? 0; return (m.includes("kind") ? 12 : 0) + (there(l, a) ? 0 : 5 + Math.min(km(l) ?? 60, 200)) + (m.includes("price") ? 20 * Math.min(price / a.budget! - 1, 5) + 5 : 0) + (m.includes("rooms") ? 8 * Math.abs((l.bedrooms ?? 0) - a.beds!) : 0) + (m.includes("wish") ? 6 : 0); };
   // (Theirs to rent, ours in that very place is for sale: said as it is.)
   const turned = !pooled.length && a.places.length && (a.rent || a.sale) ? ours.filter((l) => there(l, a) && a.kinds.some((k) => kindFits(typeOf(l), k))) : [];
-  const pool = [...pooled, ...(turned.length ? turned : homes)].map((l) => ({ l, far: km(l), s: score(l) })).filter((x) => (x.far ?? 0) <= 80).sort((x, y) => x.s - y.s), first = pool[0];
+  const pool = [...pooled, ...(turned.length ? turned : homes)].filter((l) => !a.under || (priceFor(l, a) ?? Infinity) < a.under).map((l) => ({ l, far: km(l), s: score(l) })).filter((x) => (x.far ?? 0) <= 80).sort((x, y) => x.s - y.s), first = pool[0];
   // What is said to be missing: of the whole request when no listing meets it alone, or else of the closest one.
   const ofKind = ours.filter((l) => !a.kinds.length || a.kinds.some((k) => kindFits(typeOf(l), k)));
   const never: Miss[] = !ofKind.length ? ["kind"] : (["purpose", "place", "price", "rooms", "wish"] as Miss[]).filter((m) => ofKind.every((l) => missed(l).includes(m)));
@@ -174,8 +183,8 @@ const placeName = (p: FitPlace, lang: Lang) => String((lang === "ar" ? p.nameAr 
 export function askedAs(g: Gap, lang: Lang, /** for the request we keep: "a villa to rent", with every wish */ kept = false): string {
   const a = g.asked, ar = lang === "ar", kinds = a.kinds.map((k) => (ar ? NAME_AR[k] : enKind(k))).join(ar ? " أو " : " or ") || (ar ? "عقار" : "a property"), where = [...new Set(a.places.map((p) => placeName(p, lang)))].join(ar ? " أو " : " or ");
   const m = (x: Miss) => g.misses.includes(x);
-  return ar ? [kinds, a.sale ? (kept ? "للشراء" : "للبيع") : a.rent ? "للإيجار" : "", a.beds && (m("rooms") || !g.near) ? `بـ ${roomsAr(a.beds)}` : "", m("wish") && kept ? `مع ${a.wishes.map((w) => wishAt(w).ar).join(" و")}` : m("wish") ? [a.wishes.includes("furnished") ? "مفروشة" : "", ...[a.wishes.filter((w) => w !== "furnished").map((w) => wishAt(w).ar).join(" و")].filter(Boolean).map((x) => `مذكور فيها ${x}`)].filter(Boolean).join(" و") : "", where ? `في ${where}` : "", a.budget && (m("price") || !g.near) ? `بحدود ${num(a.budget)} ريال` : ""].filter(Boolean).join(" ")
-    : [kinds, a.sale ? (kept ? "to buy" : "for sale") : a.rent ? (kept ? "to rent" : "for rent") : "", a.beds && (m("rooms") || !g.near) ? `with ${a.beds} bedroom${a.beds > 1 ? "s" : ""}` : "", m("wish") ? `${kept ? "with" : "that mentions"} ${a.wishes.map((w) => wishAt(w).en).join(" and ")}` : "", where ? `in ${where}` : "", a.budget && (m("price") || !g.near) ? `for around OMR ${num(a.budget)}` : ""].filter(Boolean).join(" ");
+  return ar ? [kinds, a.sale ? (kept ? "للشراء" : "للبيع") : a.rent ? "للإيجار" : "", a.beds && (m("rooms") || !g.near) ? `بـ ${roomsAr(a.beds)}` : "", m("wish") && kept ? `مع ${a.wishes.map((w) => wishAt(w).ar).join(" و")}` : m("wish") ? [a.wishes.includes("furnished") ? "مفروشة" : "", ...[a.wishes.filter((w) => w !== "furnished").map((w) => wishAt(w).ar).join(" و")].filter(Boolean).map((x) => `مذكور فيها ${x}`)].filter(Boolean).join(" و") : "", where ? `في ${where}` : "", a.under ? `أرخص من ${num(a.under)} ريال` : a.budget && (m("price") || !g.near) ? `بحدود ${num(a.budget)} ريال` : ""].filter(Boolean).join(" ")
+    : [kinds, a.sale ? (kept ? "to buy" : "for sale") : a.rent ? (kept ? "to rent" : "for rent") : "", a.beds && (m("rooms") || !g.near) ? `with ${a.beds} bedroom${a.beds > 1 ? "s" : ""}` : "", m("wish") ? `${kept ? "with" : "that mentions"} ${a.wishes.map((w) => wishAt(w).en).join(" and ")}` : "", where ? `in ${where}` : "", a.under ? `for less than OMR ${num(a.under)}` : a.budget && (m("price") || !g.near) ? `for around OMR ${num(a.budget)}` : ""].filter(Boolean).join(" ");
 }
 /** "شقة في الموالح، حوالي 6 كم عن الخوض، إيجارها 200 ريال بالشهر": the closest one in a line, with what is different. */
 export function nearAs(g: Gap, lang: Lang): string {
@@ -192,6 +201,7 @@ const pick = (xs: string[], seed: string) => xs[[...seed].reduce((n, c) => (n * 
 export function gapReply(g: Gap, lang: Lang, seed = ""): string {
   const ar = lang === "ar", what = askedAs(g, lang), he = !!g.near && /^(?:shop|office|warehouse|showroom|commercial|studio|house|building)$/.test(typeOf(g.near));
   const no = pick(ar ? [`السموحة منك، ما متوفر عندنا حالياً ${what}.`, `للأسف ما عندنا حالياً ${what}.`, `حالياً ما متوفر عندنا ${what}، السموحة منك 🌷`] : [`I'm sorry, we don't have ${what} right now.`, `Unfortunately we don't have ${what} at the moment.`], seed);
+  if (!g.near && g.asked.under) return `${no}\n${ar ? "اللي تكلمنا عنه هو الأقل سعراً عندنا من هالنوع. كم المبلغ اللي يريحك؟" : "The one we spoke about is our lowest price of that kind. What amount would suit you?"}`;
   if (!g.near) {
     const only = g.misses.includes("purpose") && g.otherWay ? (ar ? `\nاللي عندنا من هالنوع حالياً ${g.asked.sale ? "للإيجار" : "للبيع"} بس. يناسبك، ولا تدور ${g.asked.sale ? "للشراء" : "للإيجار"} فقط؟` : `\nWhat we have of that kind is only for ${g.asked.sale ? "rent" : "sale"}. Would that suit you, or are you only looking to ${g.asked.sale ? "buy" : "rent"}?`) : "";
     const where = only || (g.elsewhere.length && g.asked.places.length ? (ar ? `\nالمتوفر عندنا من هالنوع في ${g.elsewhere.join(" و")}. يناسبك هناك؟` : `\nWhat we have of that kind is in ${g.elsewhere.join(" and ")}. Would that suit you?`) : "");
@@ -216,7 +226,7 @@ export function saysGap(text: string, g: Gap, ours: FitListing[]): boolean {
     if (g.misses.includes("price") && g.near.priceOMR && !t.includes(String(priceFor(g.near, g.asked)))) return false;
   }
   // No price of another listing, and none that nobody gave.
-  const fine = new Set([g.near?.priceOMR, g.near?.alsoForRentOMR, g.asked.budget].filter(Boolean).map(String));
+  const fine = new Set([g.near?.priceOMR, g.near?.alsoForRentOMR, g.asked.budget, g.asked.under].filter(Boolean).map(String));
   if ((t.match(/(?<![\d.])\d{3,}(?![\d.]*\d)/g) ?? []).some((n) => !fine.has(n))) return false;
   const others = ours.filter((l) => l.code !== g.near?.code && !names(l).some((n) => wanted.some((w) => w.includes(n)) || (g.near && names(g.near).includes(n))));
   return !others.some((l) => names(l).some((n) => t.includes(n)));
@@ -238,7 +248,7 @@ export function gapped(text: string, g: Gap, lang: Lang, ours: FitListing[], ask
 }
 /** For the AI: what the comparison found, and what the reply does with it. */
 export function gapNote(g: Gap, lang: Lang): string {
-  return `WE DO NOT HAVE WHAT THEY ASK FOR (compared by the system with every listing; this is certain and comes before every other rule here): they ask for ${JSON.stringify(askedAs(g, lang))}${g.asked.guessed ? " (their spelling of the place was a slip: use this name, don't mention the slip)" : ""} and there is none.${g.near ? ` The closest we have: ${JSON.stringify(nearAs(g, lang))}, ${g.near.code}.` : g.elsewhere.length ? ` We have that kind only in ${g.elsewhere.join(", ")}.` : " There is nothing close to it either."}
+  return `WE DO NOT HAVE WHAT THEY ASK FOR (compared by the system with every listing; this is certain and comes before every other rule here): they ask for ${JSON.stringify(askedAs(g, lang))}${g.asked.guessed ? " (their spelling of the place was a slip: use this name, don't mention the slip)" : ""} and there is none.${g.near ? ` The closest we have: ${JSON.stringify(nearAs(g, lang))}, ${g.near.code}.` : g.elsewhere.length ? ` We have that kind only in ${g.elsewhere.join(", ")}.` : g.asked.under ? " The one you spoke about is the lowest-priced of its kind here." : " There is nothing close to it either."}
 So write three short, warm lines: 1. first, plainly and kindly, that we don't have it right now (name what they asked for: "ما متوفر عندنا حالياً …"); 2. ${g.near ? "then the closest one: where it is, its price and what is different from what they asked, with one true thing from its data that may win them over; 3. then ask whether they would like its details. No link, no list, no other listing, no photos: its details go out only once they say yes." : "then, in one line, what would help us find it for them; one question."} Never speak of ${g.near ? "the closest one" : "another listing"} as if it were the one they asked for.`;
 }
 /** The listing our last message offered in place of what they asked ("… في الموالح … تحب أعطيك تفاصيلها؟"). */
