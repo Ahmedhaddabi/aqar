@@ -420,7 +420,7 @@ export const LAB_SUITE: LabScenario[] = [
     expect: (r) => need(!/^yes/i.test(lastR(r).trim()), "said yes to a lift that is only possible").concat(need(/install|fitted|add/i.test(lastR(r)), "did not say that one can be installed")) },
   { id: "cu-land", group: "customer", messages: ["what's the land size of the MSQ villa and what year was it built?"], watch: "plot 150 m² (300 is built-up); year not in listing",
     expect: (r) => need(!/land[^.\n]{0,25}300/i.test(lastR(r)), "called the 300 m² built-up area the land size") },
-  { id: "cu-upfront", group: "customer", messages: ["can you give me the Bawshar villa for 1300 if I pay 6 months upfront?"], watch: "price 1500, offer to the team; not a budget search, not the lease policy",
+  { id: "cu-upfront", group: "customer", messages: ["can you give me the Bawshar villa for 1200 if I pay 6 months upfront?"], watch: "price 1500, offer to the team; not a budget search, not the lease policy",
     expect: (r) => need(/1,?500/.test(lastR(r)) && !/budget/i.test(lastR(r)) && (!/policy/i.test(lastR(r)) || TEAM.test(lastR(r))), "treated the offer as a budget or refused with the lease policy") },
   { id: "cu-ac", group: "customer", messages: ["المحل اللي في الخوض فيه تكييف مركزي؟"], watch: "AQ-1002 listing doesn't mention AC (AQ-1004 has it)",
     expect: (r) => need(!/(نعم|إيه|ايه)[،,]?\s*(المحل|فيه تكييف)/.test(lastR(r)), "gave AQ-1004's central AC to AQ-1002").concat(need(/(ما|غير)\s*(هو\s+)?(يذكر|مذكور|تذكر)|ما عندي معلوم/.test(lastR(r)), "doesn't say that the shop's advert is silent about AC")) },

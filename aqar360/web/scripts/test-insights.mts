@@ -11,10 +11,10 @@ import { saveIntegration, removeIntegration } from "@/lib/integrations";
 import { daysSay, fullMessage, hourSay, mapLink, rulesFor, shortCards, viewingSay } from "@/lib/listing-message";
 import { ownerReport, reportText } from "@/lib/owner-report";
 import { ownerDashboard } from "@/lib/owners";
-import { getProperty } from "@/lib/public-data";
+import { getMapData, getProperty } from "@/lib/public-data";
 import { askAfterViewings, nameless } from "@/lib/viewing-feedback";
 import { DEFAULT_RULES, freeSlots, viewingRules } from "@/lib/viewings";
-import { adminAssistant, asksWaiting, runAdminTool } from "@/lib/wa-admin";
+import { adminAssistant, asksWaiting, lowestTalk, runAdminTool } from "@/lib/wa-admin";
 import { adminMessage, agentReply, catalogFor, KEPT_ASK, RATES_US, sameQuestion } from "@/lib/wa-agent";
 import { otherPrice, savedAnswers } from "@/lib/wa-agent-memory";
 import { teaches } from "@/lib/wa-agent-truth";
@@ -184,22 +184,40 @@ try {
   check("... but never with a number nobody said", !(await db.select().from(agentKnowledge).where(and(eq(agentKnowledge.propertyCode, code), eq(agentKnowledge.active, true)))).some((x) => x.answer.includes("170")));
 
   // Only the listing's own price (user, 26 December): another one said to one customer is never told to the next.
-  check("another price is seen", [["نعم ممكن ننزل سعرها إلى 1300 للجادين", 1300], ["حاليًا نقدر نوفر لك الفيلا بسعر ١٬٣٠٠ ريال شهريًا بدل السعر السابق 1,500 ريال.", 1300], ["We can do 1,300 OMR a month", 1300], ["السعر 1,500 ريال وغير قابل للتفاوض", null], ["مبلغ التأمين 300 ريال", null], ["المقدم شهرين يعني 3,000 ريال", null], ["المساحة 550 م² والإيجار 1500", null], ["العمولة 750 ريال", null], ["تواصل على 99535764", null]].every(([t, n]) => otherPrice(String(t), ["1500.000", null]) === n) && otherPrice("السعر 900 ريال", [null, null]) === null,
-    [["نعم ممكن ننزل سعرها إلى 1300 للجادين"], ["بسعر ١٬٣٠٠ ريال"], ["المقدم شهرين يعني 3,000 ريال"]].map(([t]) => otherPrice(t, [1500])));
+  check("another price is seen", [["نعم ممكن ننزل سعرها إلى 900 للجادين", 900], ["حاليًا نقدر نوفر لك الفيلا بسعر ٩٠٠ ريال شهريًا بدل السعر السابق 1,500 ريال.", 900], ["We can do 900 OMR a month", 900], ["السعر 1,500 ريال وغير قابل للتفاوض", null], ["مبلغ التأمين 300 ريال", null], ["المقدم شهرين يعني 3,000 ريال", null], ["المساحة 550 م² والإيجار 1500", null], ["العمولة 750 ريال", null], ["تواصل على 99535764", null]].every(([t, n]) => otherPrice(String(t), ["1500.000", null]) === n) && otherPrice("السعر 900 ريال", [null, null]) === null,
+    [["نعم ممكن ننزل سعرها إلى 900 للجادين"], ["بسعر ٩٠٠ ريال"], ["المقدم شهرين يعني 3,000 ريال"]].map(([t]) => otherPrice(t, [1000])));
   const [k9] = await db.insert(agentKnowledge).values({ question: "هل السعر قابل للتفاوض؟", answer: "نعم ممكن ننزل سعرها إلى 180 للجادين", scope: "property", propertyCode: code, active: true } as never).returning();
   check("a kept answer with another price than the listing's is not used, and the admin sees why", !(await savedAnswers()).some((x) => x.id === k9.id) && /not_used/.test(JSON.stringify(((await order("وش الأجوبة المحفوظة", "saved_answers", { code })).answers as { id: number }[]).find((x) => x.id === k9.id))));
   await db.update(properties).set({ rentPrice: "180" } as never).where(eq(properties.id, p.id));
   check("... once the listing says so too, it is", (await savedAnswers()).some((x) => x.id === k9.id));
   await db.update(properties).set({ rentPrice: "200" } as never).where(eq(properties.id, p.id));
   await db.update(agentKnowledge).set({ active: false }).where(eq(agentKnowledge.id, k9.id));
-  const refused = await order("احفظ جواب: السعر 180", "save_answer", { code, question: "كم آخر سعر؟", answer: "السعر 180 ريال", replaces: [] });
-  check("the admin's other price is not kept: they are offered to change the listing's", /200/.test(refused.error ?? "") && /180/.test(refused.error ?? "") && !(await savedAnswers(true)).some((x) => x.question === "كم آخر سعر؟"), refused);
-  const q4 = await q("هل الإيجار ثابت؟"), offer = await boss(`#${q4.id} نقدر نعطيه الشقة بسعر 180 ريال`, { text: "نقدر نعطيك الشقة بسعر 180 ريال شهريًا." });
-  const lastOut = async () => (await db.select().from(waMessages).where(and(eq(waMessages.contactId, admin.id), eq(waMessages.direction, "out"))).orderBy(desc(waMessages.id)).limit(1))[0]?.body ?? "", asked2 = await lastOut();
-  check("answered to one customer with another price: not kept, and we ask to change the listing", /تباني أغير سعر/.test(asked2) && /180/.test(asked2) && !(await savedAnswers(true)).some((x) => x.answer.includes("180 ريال شهري")), [offer, asked2]);
-  await boss("نعم", { tools: [{ name: "set_listing_price", input: { code, rent_price: 180 } }] }, { text: `تم، صار سعر ${code} 180 ر.ع.` });
-  check("... and their 'yes' changes it", Number((await db.select().from(properties).where(eq(properties.id, p.id)))[0].rentPrice) === 180, await lastOut());
-  await db.update(properties).set({ rentPrice: "200" } as never).where(eq(properties.id, p.id));
+  // "We can go down to…" is for the team: the CRM and the admins' WhatsApp, never a customer, never the website.
+  const listing = async () => (await db.select().from(properties).where(eq(properties.id, p.id)))[0];
+  let low = await order("احفظ جواب: نقدر ننزل السعر إلى 180", "save_answer", { code, question: "كم آخر سعر؟", answer: "نقدر ننزل السعر إلى 180 ريال", replaces: [] });
+  check("an answer with a lower price: kept inside as the lowest, not as an answer", !!low.ok && Number((await listing()).lowestRent) === 180 && Number((await listing()).rentPrice) === 200 && !(await savedAnswers(true)).some((x) => x.question === "كم آخر سعر؟"), low);
+  low = await order("السعر 230", "save_answer", { code, question: "كم السعر؟", answer: "السعر 230 ريال", replaces: [] });
+  check("a higher price: refused, and the admin is asked about the listing's own", /200/.test(low.error ?? "") && /230/.test(low.error ?? "") && Number((await listing()).lowestRent) === 180, low);
+  low = await order("الشقة ممكن ننزلها إلى 187 للجادين", "set_listing_price", { code, rent_price: 187 });
+  check("'we may go down to' never changes the price on the website", !low.ok && Number((await listing()).rentPrice) === 200, low);
+  low = await order("الشقة ممكن ننزلها إلى 187 للجادين", "edit_listing", { code, lowest_rent: 187 });
+  check("... it is kept as the lowest", !!low.ok && Number((await listing()).lowestRent) === 187, low);
+  check("... and an order on the price itself still changes it", !lowestTalk("غير سعر الشقة إلى 187") && !lowestTalk("نزل السعر إلى 187") && !lowestTalk("make it 187") && lowestTalk("we can go down to 187") && lowestTalk("أقل سعر 187"));
+  check("the admin sees it when they ask about the listing", /"lowest_rent_internal":187/.test(JSON.stringify(await order("كم سعر الشقة؟", "our_listings", { code }))));
+  low = await order("خبر العميل نقدر ننزل إلى 187", "message_customer", { customer: guest, text: "نقدر ننزلها لك إلى 187" });
+  check("a message that tells a customer the internal price is asked about first", /internal lowest price/.test(low.error ?? ""), low);
+  const q4 = await q("هل الإيجار ثابت؟"), told0 = sent.length;
+  await boss(`#${q4.id} نعم ممكن ننزلها إلى 187 للجادين`, { text: "نعم، ممكن ننزلها لك إلى 187 ريال." });
+  const toGuest = sent.slice(told0).filter((x) => x.to.endsWith(guest.slice(1))).map((x) => x.text).join("\n"), toBoss = sent.slice(told0).filter((x) => x.to.endsWith(admin.phone!.slice(1))).map((x) => x.text).join("\n");
+  check("the customer who asked hears the listed price, the admin that 187 stays inside", /200/.test(toGuest) && !/187|للجادين/.test(toGuest) && /داخلي/.test(toBoss) && /187/.test(toBoss) && !(await savedAnswers(true)).some((x) => x.answer.includes("187")), [toGuest, toBoss]);
+  const q5 = await q("العميل يعرض 190 للشهر، يناسبكم؟"), told1 = sent.length;
+  await boss(`#${q5.id} نعم موافقين على 190`, { text: "أبشر، الفريق موافق على 190 ريال للشهر 🌷" });
+  check("their own offer, accepted: they are told", sent.slice(told1).some((x) => x.to.endsWith(guest.slice(1)) && /190/.test(x.text)) && Number((await listing()).lowestRent) === 190, sent.slice(told1));
+  await db.update(properties).set({ lowestRent: 187 }).where(eq(properties.id, p.id));
+  prompts.length = 0;
+  const curious = await chat(`+968716${seq}`, `كم آخر سعر للشقة ${code}؟`, { text: `الإيجار 200 ر.ع شهرياً ${code}` });
+  check("never in what the customer's agent reads, says, or the website shows", prompts.length > 0 && ![...prompts, curious.t, JSON.stringify(await catalogFor("ar")), JSON.stringify(await getProperty("ar", code)), JSON.stringify(await getMapData("ar")), JSON.stringify(await ownerDashboard(cust).catch(() => ""))].some((x) => /(?<!\d)187(?!\d)/.test(String(x).replace(/https?:\S+/g, ""))), curious.t);
+  await db.update(properties).set({ lowestRent: null }).where(eq(properties.id, p.id));
   const q3 = await q("متى مواعيد الزيارة؟", { status: "sent", answer: "يا خميس، المواعيد من الأحد إلى الخميس", replyText: "هلا خميس، المواعيد من الأحد إلى الخميس", answeredContactId: admin.id, answeredAt: new Date() });
   for (const body of [`✅ أرسلت الرد\n${KEPT_ASK} إذا ينطبق على كل العقارات، أو 3 إذا ما تباني أحفظه.`, "رقم العميل محفوظ عندنا."]) await db.insert(waMessages).values({ contactId: admin.id, direction: "out", phone: admin.phone!, status: "sent", bot: true, body });
   const two = await boss("2", { text: "ما فهمت" }), [all] = await db.select().from(agentKnowledge).where(eq(agentKnowledge.questionId, q3.id)).orderBy(desc(agentKnowledge.id));

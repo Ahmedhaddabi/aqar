@@ -30,6 +30,7 @@ export const LISTING_FIELDS = {
   contract_months: { type: "integer", description: "its shortest contract in months ('سنة' = 12); -1 = as usual (12)" }, advance_months: { type: "integer", description: "how many months' rent are paid in advance (0 = none); -1 = as usual (1)" },
   rest_payment: { type: "string", enum: [...REST_PAYMENTS, "usual"], description: "how the rest of the contract is paid: cheques (the usual), transfer, monthly, cash, agreed" },
   terms_ar: { type: "string", description: "its other contract terms, one per line; replaces the ones there now; \"-\" takes them off" }, terms_en: { type: "string", description: "the same in English (translate)" },
+  lowest_rent: { type: "number", description: "INTERNAL: the lowest monthly rent we accept ('ممكن ننزلها إلى 900', 'أقل سعر 900', 'we can go down to'). Only staff and admins see it; the price on the website and what customers are told stay as they are. -1 takes it off" }, lowest_sale: { type: "number", description: "the same for its sale price" },
   owner_name: { type: "string" }, owner_phone: { type: "string" }, internal_title: { type: "string", description: "our own title in the CRM, never shown to customers" },
 };
 const linksOf = (t: string) => t.split(/\s+/).filter(Boolean);
@@ -129,6 +130,15 @@ export async function listingDetails(p: Listing, input: Record<string, unknown>,
     const days = [...new Set(input.viewing_days.map(Number).filter((d) => d >= 0 && d <= 6))];
     if (days.length && said !== undefined && !/سبت|[أا]حد|[إا]ثنين|ثلاثاء|[أا]ربعاء|خميس|جمع[ةه]|يومي|كل يوم|كل (ال)?[أا]يام|[أا]يام|\b(sun|mon|tues|wednes|thurs|fri|satur)day|every ?day|week/iu.test(said)) return no("the admin did not say which days.");
     set.viewingDays = days.join(",");
+  }
+  for (const [k, name, listed] of [["lowest_rent", "lowestRent", p.rentPrice], ["lowest_sale", "lowestSale", p.salePrice]] as const) {
+    const v = input[k];
+    if (typeof v !== "number" || !Number.isFinite(v)) continue;
+    if (v === -1) { set[name] = null; continue; }
+    if (v <= 0 || !has(v)) return no(`the admin did not say ${v}. Ask what the lowest price is.`);
+    if (listed && v > Number(listed)) return no(`${v} is above the price on the website (${listed}). If the price itself changes, that is set_listing_price.`);
+    set[name] = v;
+    notes.push(`${v} OMR is kept as the lowest price: internal, only in the CRM and here. Customers are still told ${listed ?? "the listed price"}.`);
   }
   if (typeof input.viewing_by_team === "boolean") set.viewingByTeam = input.viewing_by_team;
   const months = (k: string, name: "contractMinMonths" | "advanceMonths", words: (n: number) => boolean) => {

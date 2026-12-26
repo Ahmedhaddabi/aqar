@@ -84,6 +84,8 @@ export default async function PropertyEditor({ params, searchParams }: {
         <Section title={t.sections.prices}>
           <Field label={t.salePrice}><input type="number" min={0} name="salePrice" defaultValue={s(p?.salePrice)} /></Field>
           <Field label={t.rentPrice}><input type="number" min={0} name="rentPrice" defaultValue={s(p?.rentPrice)} /></Field>
+          <Field label={t.lowestRent} help={t.lowestHelp}><input type="number" min={0} name="lowestRent" defaultValue={s(p?.lowestRent)} /></Field>
+          <Field label={t.lowestSale} help={t.lowestHelp}><input type="number" min={0} name="lowestSale" defaultValue={s(p?.lowestSale)} /></Field>
           <Field label={t.status}>
             <select name="status" defaultValue={p?.status ?? "available"}>{PROPERTY_STATUS.map((st) => <option key={st} value={st}>{t.statuses[st]}</option>)}</select>
           </Field>

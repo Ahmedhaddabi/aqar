@@ -8,7 +8,7 @@
 // A question it cannot answer goes to the admin (ask_team): in the admin page and on the admin's own WhatsApp. The admin's
 // answer is rewritten in the customer's language and sent to them, and kept for that property so the next customer who asks
 // gets it at once (lib/wa-agent-memory.ts). The admin may then say 2 (true for all properties) or 3 (do not keep it).
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, ilike, inArray, isNotNull, lt, lte, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "@/db";
 import {
@@ -20,7 +20,7 @@ import { asActor } from "./actor";
 import { audit } from "./auth";
 import { siteUrl } from "./config";
 import { dictionaryNow } from "./site-texts";
-import { fullAnswer, findAnswer, forCode, keepAnswer, type Learned, learnFrom, priceClash, savedAnswers, waitingLike, type SavedAnswer } from "./wa-agent-memory";
+import { fullAnswer, findAnswer, forCode, keepAnswer, keepLowest, type Learned, learnFrom, otherPrice, type PriceClash, priceClash, savedAnswers, waitingLike, type SavedAnswer } from "./wa-agent-memory";
 import { brochureReply, dailyReport, readBrochure, reportDue, saveProjects } from "./radar";
 import { integrationConfig, openRouterAudioModels } from "./integrations";
 import { FORM_OPTIONS, submitForm } from "./intake";
@@ -2691,9 +2691,10 @@ ${plansText(plans, lang, siteUrl, siteWords)}` : ""}`;
   let history = rows, leftOut: string[] = [];
   const customerWords = turns.filter((x) => x.role === "user").map((x) => String(x.content ?? "")).join(" ");
   const factListings = catalog.list.map((l) => ({ ...l, about: `${l.about ?? ""}\n${catalog.texts[String(l.code)] ?? ""}` }));
-  const confirmed = !v2 ? [] : (await db.select({ text: agentQuestions.replyText, answer: agentQuestions.answer, question: agentQuestions.question }).from(agentQuestions)
+  const priceOf = (c: string | null) => { const l = catalog.list.find((x) => c && String(x.code).toUpperCase() === c.toUpperCase()); return l ? [l.priceOMR, l.alsoForRentOMR].map((x) => Number(x) || null) : []; };
+  const confirmed = !v2 ? [] : (await db.select({ text: agentQuestions.replyText, answer: agentQuestions.answer, question: agentQuestions.question, code: agentQuestions.propertyCode }).from(agentQuestions)
     .where(and(eq(agentQuestions.contactId, contactId), inArray(agentQuestions.status, ["sent", "answered"]), isNotNull(agentQuestions.replyText))))
-    .filter((q) => q.answer && !nonAnswer(q.answer) && !addedToAnswer(q.text!, q.answer, q.question)).map((q) => q.text!.trim());
+    .filter((q) => q.answer && !nonAnswer(q.answer) && otherPrice(q.text!, priceOf(q.code)) === null && !addedToAnswer(q.text!, q.answer, q.question)).map((q) => q.text!.trim());
   if (v2) {
     // Listings talked about earlier that are still ours but beyond the ones shown to the model.
     const older = [...new Set(rows.filter((m) => m.direction === "out").flatMap((m) => [...m.body.matchAll(/\b[A-Z]{2,6}-[A-Z]?\d[\w-]*/gi)].map((x) => x[0].toUpperCase())))]
@@ -3439,6 +3440,15 @@ NOTHING OF OURS FITS what they look for (${kept.what}). Their request is already
         const pool = (listed.length ? listed.filter((x) => !!x).map(lineTime).filter((t): t is { time: string; say: string } => !!t) : near?.times ?? []);
         several = pool.filter((t) => muscat(t.time).getUTCDay() === ord.day);
         if (several.length === 1) { pick = several[0]; several = []; }
+      }
+      // "Sunday at 4" while the coming Sunday at 4 is taken: the Sunday after it is another day, never booked without a word.
+      const mdy = (iso: string, o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(lang === "ar" ? "ar-OM-u-nu-latn" : "en-GB", { ...o, timeZone: "Asia/Muscat" }).format(new Date(iso));
+      if (code && pick && ord.hour != null && weekLater(new Date(pick.time), viewingWish(ctx.lastAsk ?? ""), ctx.lastAsk ?? "") && !LATIN(lastOurs).includes(LATIN(mdy(pick.time, { day: "numeric", month: "long" })))) {
+        const same = (r?.times ?? []).filter((t) => muscat(t.time).getUTCDay() === ord.day && new Date(t.time).getTime() < new Date(pick!.time).getTime() - 5 * 86_400_000).slice(0, 4);
+        (ctx.guard ??= []).push(`that hour is only free a week later, asked ← ${text.slice(0, 100)}`);
+        several = [pick]; const later = pick.say; pick = undefined;
+        text = lang === "ar" ? `السموحة منك، هالوقت محجوز في ${same.length ? mdy(same[0].time, { weekday: "long", day: "numeric", month: "long" }) : "هاليوم"}.${same.length ? `\nالفاضي بنفس اليوم: ${same.map((t) => mdy(t.time, { hour: "numeric", minute: "2-digit" })).join("، ")}` : ""}\nونفس الساعة فاضية يوم ${later}.\n\nأي وقت يناسبك أكثر؟`
+          : `I'm sorry, that time is taken${same.length ? ` on ${mdy(same[0].time, { weekday: "long", day: "numeric", month: "long" })}` : ""}.${same.length ? `\nStill free that day: ${same.map((t) => mdy(t.time, { hour: "numeric", minute: "2-digit" })).join(", ")}` : ""}\nThe same hour is free on ${later}.\n\nWhich suits you better?`;
       }
       if (code && several.length > 1) {
         (ctx.guard ??= []).push(`weekday picked, its times listed ← ${text.slice(0, 100)}`);
@@ -4882,7 +4892,10 @@ export async function maybeSendReport(now = new Date(), send: (text: string) => 
 }
 
 async function pingAdmin(q: Question, contact: typeof contacts.$inferSelect, dryRun?: boolean) {
-  const ids = await tellAdmin(dryRun, `❓ سؤال #${q.id} من عميل\n${contact.name} (${contact.phone})${q.propertyCode ? `\nالعقار: ${q.propertyCode}` : ""}\nالسؤال: ${q.question}${q.summary ? `\n${q.summary}` : ""}\n\nرد على هذه الرسالة بالجواب، وسأرسله للعميل.`);
+  // (About the price: the lowest one the team keeps stands beside the question, for the admins only.)
+  const [p] = q.propertyCode && /سعر|[إا]يجار|عرض|خصم|تفاوض|نزل|price|rent|offer|discount|negotia/iu.test(`${q.question} ${q.summary ?? ""}`) ? await db.select().from(properties).where(eq(properties.code, q.propertyCode)) : [];
+  const low = p ? [p.lowestRent && `أقل إيجار عندنا: ${omr(Number(p.lowestRent))} ر.ع`, p.lowestSale && `أقل سعر بيع عندنا: ${omr(Number(p.lowestSale))} ر.ع`].filter(Boolean).map((x) => `\n🔒 ${x} (داخلي)`).join("") : "";
+  const ids = await tellAdmin(dryRun, `❓ سؤال #${q.id} من عميل\n${contact.name} (${contact.phone})${q.propertyCode ? `\nالعقار: ${q.propertyCode}` : ""}\nالسؤال: ${q.question}${q.summary ? `\n${q.summary}` : ""}${low}\n\nرد على هذه الرسالة بالجواب، وسأرسله للعميل.`);
   // Each admin got their own copy: a reply to any of them answers the question.
   if (ids) await db.update(agentQuestions).set({ adminWaId: ids.join(" ") }).where(eq(agentQuestions.id, q.id));
 }
@@ -4967,7 +4980,10 @@ export async function relayAnswer(questionId: number, answer: string, by: number
     // Too late for this customer, still an answer for the next one.
     return { ok: false as const, reason: "window_closed", question: q, ...(deps.keep === false ? {} : await learnAnswer(q, clean, null, by, deps)) };
   }
-  const text = deps.told ?? (insists ? clean : await customerReply(q, clean, deps)), owes = moreComes(clean);
+  // (A price the listing does not have is for the team: it is kept inside, and the customer hears the listed one.)
+  const clash = await clashOf(q, clean), hidden = !!clash && !theirOffer(q, clash.said);
+  if (clash?.lower) await keepLowest(clash, by);
+  const text = hidden ? await listedPriceReply(q, clash!, clean, deps) : deps.told ?? (insists ? clean : await customerReply(q, clean, deps)), owes = moreComes(clean);
   if (text === null) {
     // "Test", or words that do not answer the question: nothing goes to the customer, the question waits as before.
     await db.update(agentQuestions).set({ status: was.status, answer: was.status === "sent" ? was.answer : clean, answeredBy: was.answeredBy, answeredContactId: was.answeredContactId, answeredAt: was.answeredAt })
@@ -4982,8 +4998,36 @@ export async function relayAnswer(questionId: number, answer: string, by: number
     body: `➡ 🤖 (team answer #${q.id}) ${text}`.slice(0, 2000) });
   // The other admins were asked too: they hear it is done.
   if (result.ok && deps.fromContact) await tellAdmin(false, `✅ ${await adminName(deps.fromContact) || "أدمن ثاني"} جاوب على سؤال #${q.id} (${contact.name}):\n«${clean.slice(0, 300)}»`, deps.fromContact).catch(() => null);
-  const learned = deps.keep === false ? {} : owes ? { note: "أرسل لي الروابط هني وأوصلها له على طول." } : await learnAnswer(deps.told ? { ...q, answer: was?.answer ?? null } : q, clean, text, by, deps);
+  const learned = clash ? { note: clashNote(clash, !hidden) } : deps.keep === false ? {} : owes ? { note: "أرسل لي الروابط هني وأوصلها له على طول." } : await learnAnswer(deps.told ? { ...q, answer: was?.answer ?? null } : q, clean, text, by, deps);
   return result.ok ? { ok: true as const, text, question: q, contact, ...learned } : { ok: false as const, reason: result.error, question: q, ...learned };
+}
+
+const westDigits = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+const omr = (x: number) => x.toLocaleString("en-US");
+/** What the admin reads when their answer gave another price than the listing's. */
+const clashNote = (c: PriceClash, told = false) => c.lower
+  ? `🔒 حفظت ${omr(c.said)} ر.ع كأقل سعر داخلي لـ ${c.code}: تشوفونه في النظام وهني بس${told ? "" : `، والعميل وصله السعر المسجل ${omr(c.listed)} ر.ع`}.\nإذا تبا تغير السعر في الموقع نفسه، اكتب: غير سعر ${c.code} إلى ${omr(c.said)}`
+  : `سعر ${c.code} في الموقع ${omr(c.listed)} ر.ع، وهو اللي أعطيه العملاء، فما حفظت ${omr(c.said)}.\nتباني أغير سعر ${c.code} إلى ${omr(c.said)} ر.ع؟`;
+/** The price another answer gives than the listing's own: the listing is the question's, or the one this customer's chat is about. */
+async function clashOf(q: Question, answer: string) {
+  const said = q.propertyCode ?? /\b(?:AQ|IN|[A-Z]{2,6})-\w+/.exec(`${q.question} ${q.summary ?? ""}`)?.[0] ?? null;
+  if (said) return priceClash(said, answer);
+  const [m] = await db.select({ body: waMessages.body }).from(waMessages).where(and(eq(waMessages.contactId, q.contactId), eq(waMessages.direction, "out"), ilike(waMessages.body, "%/properties/%"))).orderBy(desc(waMessages.id)).limit(1);
+  return priceClash(/\/properties\/([\w-]+)/.exec(m?.body ?? "")?.[1], answer);
+}
+/** The amounts in the customer's own question: an offer of theirs that the team accepts is no secret to them. */
+const theirOffer = (q: Question, n: number) => westDigits(q.question).replace(/(?<=\d)[,٬](?=\d{3})/g, "").match(/\d+/g)?.map(Number).includes(n) ?? false;
+/** What the customer gets instead of an internal price: the listed one, and the way forward. */
+async function listedPriceReply(q: Question, c: PriceClash, answer: string, deps: Pick<AgentDeps, "chat" | "verify">) {
+  const recent = (await db.select({ body: waMessages.body }).from(waMessages).where(and(eq(waMessages.contactId, q.contactId), eq(waMessages.direction, "in"))).orderBy(desc(waMessages.id)).limit(3)).map((m) => m.body).join("\n");
+  const ar = languageOf(recent.trim() || q.question) === "ar", offered = /عرض|[أا]عطيك|offer|\bpay\b/iu.test(`${q.question} ${recent}`) && /\d{2,}/.test(westDigits(`${q.question} ${recent}`).replace(/https?:\S+|\bAQ-\w+/g, ""));
+  const price = ar ? `${omr(c.listed)} ر.ع${c.rent ? " شهرياً" : ""}` : `OMR ${omr(c.listed)}${c.rent ? " a month" : ""}`;
+  const line = ar ? (offered ? `شكراً على عرضك 🌷 السعر المسجل حالياً ${price}، وعرضك وصل فريقنا.` : `السعر المسجل ${price}. وإذا في بالك عرض معين، اكتبه لي هني وأوصله لفريقنا بكل سرور 🌷`)
+    : offered ? `Thank you for your offer 🌷 The listed price is ${price}, and our team has your offer.` : `The listed price is ${price}. If you have an offer in mind, tell me here and I'll gladly pass it to our team 🌷`;
+  // (Whatever else they answered still goes, without the sentence that gives the price away.)
+  const rest = answer.split(/(?<=[.!؟?\n؛])\s*/).filter((x) => otherPrice(x, [c.listed]) === null && !/سعر|تفاوض|نزل|خصم|للجادين|price|negotiab|discount|lower/iu.test(x)).join(" ").trim();
+  const other = rest.split(/\s+/).length >= 3 ? await customerReply(q, rest, deps) : null;
+  return other ? `${other}\n\n${line}` : `${ar ? "حيّاك الله،" : "Hello,"} ${line}`;
 }
 
 /** Keeps the answer for its property and sends it to the other customers who wait with the very same question. */
@@ -5005,8 +5049,7 @@ async function learnAnswer(q: Question, answer: string, told: string | null, by:
     // (Another price than the listing's stays between the team and this customer: the listing's price is changed, or nothing is.)
     const clash = learned.keep ? await priceClash(q.propertyCode, answer) : null;
     if (clash) {
-      const n = (x: number) => x.toLocaleString("en-US");
-      return { learned: { ...learned, keep: null, why: "other_price", replaces: [], alsoAnswers: [] }, note: `سعر ${q.propertyCode} في الموقع ${n(clash.listed)} ر.ع، فما حفظت ${n(clash.said)} لباقي العملاء، لأني أعطيهم السعر المسجل بس.\nتباني أغير سعر ${q.propertyCode} إلى ${n(clash.said)} ر.ع؟` };
+      return { learned: { ...learned, keep: null, why: "other_price", replaces: [], alsoAnswers: [] }, note: clashNote(clash) };
     }
     if (learned.keep) {
       await keepAnswer({ scope: learned.keep, propertyCode: q.propertyCode, question: learned.question, answer: await forEveryone(fullAnswer(answer, told), learned.keep, q.contactId), questionId: q.id, replaces: learned.replaces, by });

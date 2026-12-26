@@ -159,6 +159,9 @@ export const properties = pgTable("properties", {
   purpose: text("purpose").$type<"sale" | "rent" | "sale_or_rent">().notNull().default("sale"),
   salePrice: money("sale_price"),
   rentPrice: money("rent_price"),
+  // Internal: the lowest the team may accept. Staff and the admins' WhatsApp only; never the website, never a customer.
+  lowestRent: money("lowest_rent"),
+  lowestSale: money("lowest_sale"),
   bedrooms: integer("bedrooms"),
   bathrooms: integer("bathrooms"),
   sizeSqm: doublePrecision("size_sqm"),

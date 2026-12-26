@@ -1,24 +1,24 @@
 // What the admins told the WhatsApp agent once and it may use again: kept in the database only (never in a listing's public
 // text). A customer asks something a listing does not say → the admin is asked → the answer goes to that customer, is kept for
 // that property, and the next customer who asks the same thing about it gets the admin's words, without asking again.
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, or } from "drizzle-orm";
 
 import { db } from "@/db";
 import { agentKnowledge, agentQuestions, properties } from "@/db/schema";
 
-import { audit } from "./auth";
+import { audit, auditChange } from "./auth";
 import { moreComes, nonAnswer } from "./wa-agent-truth";
 
 export type SavedAnswer = { id: number; scope: "property" | "all"; propertyCode: string | null; question: string; answer: string; /** another price than the listing's: not told to customers */ otherPrice?: number };
 type AskAI = (system: string, user: string) => Promise<string>;
 
-const PRICE_WORD = /سعر|[إا]يجار|تأجير|بيع|نزل|تنزل|خصم|نوفر|\b(?:price|rent|rental|asking|sale|discount|lower|reduce)\w*/iu, MONEY = /^\s*(?:ر\.?\s?ع|ريال|rial|omr|ro\b)/iu;
+const PRICE_WORD = /سعر|موافق|(?<![\p{L}])(?:ن|ي|ت|[أا])قبل|عرض|\b(?:accept|agree|offer)|[إا]يجار|تأجير|بيع|نزل|تنزل|خصم|نوفر|\b(?:price|rent|rental|asking|sale|discount|lower|reduce)\w*/iu, MONEY = /^\s*(?:ر\.?\s?ع|ريال|rial|omr|ro\b)/iu;
 /** Money that is not the price: what is paid beside it, or what the place earns. */
 const BESIDE = /ت[أا]مين|ضمان|عمول|رسوم|كهرب|(?<![\p{L}])(?:ال)?ماء|انترنت|إنترنت|صيان|خدمات|تنظيف|بلدي|مصعد|مواقف|موقف|دخل|عائد|مستأجر|commission|deposit|\bfees?\b|electric|water|internet|maintenance|service|insurance|\blift\b|parking|income|yield|earns|tenant/iu;
 const OVER_TIME = /شهور|[أا]شهر|شهرين|سن[ةه]|سنوي|مقدم|شيك|months|year|annual|advance|cheque/iu;
 /**
  * A price in these words that is not the listing's own, or null. The price of a listing is the one in the CRM and nothing else
- * (user, 26 December): "we can do 1,300 instead of 1,500" said to one customer never becomes a second price for everyone.
+ * (user, 26 December): "we can do 900 instead of 1,000" said to one customer never becomes a second price for everyone.
  */
 export function otherPrice(text: string, listed: (string | number | null | undefined)[]): number | null {
   const own = listed.map(Number).filter((n) => n > 0);
@@ -83,11 +83,31 @@ export const fullAnswer = (answer: string, told: string | null | undefined) => {
   return told && told.trim() !== a && a.length < 30 ? `${a} (${told.trim()})`.slice(0, 2000) : a;
 };
 
+export type PriceClash = { code: string; listed: number; said: number; rent: boolean; lower: boolean };
 /** The listing's own price and the other one this answer gives, or null when it gives no other. */
-export async function priceClash(code: string | null | undefined, answer: string) {
+export async function priceClash(code: string | null | undefined, answer: string): Promise<PriceClash | null> {
   const [p] = code ? await db.select({ rent: properties.rentPrice, sale: properties.salePrice }).from(properties).where(eq(properties.code, code)) : [];
   const said = p ? otherPrice(answer, [p.rent, p.sale]) : null;
-  return said === null ? null : { listed: Number(p.rent ?? p.sale), said };
+  if (said === null) return null;
+  // (For sale and rent: the one it is nearer to.)
+  const far = (x: number | null) => (x ? Math.abs(Math.log(said / x)) : Infinity), rent = far(p.rent) <= far(p.sale), listed = Number(rent ? p.rent : p.sale);
+  return { code: code!, listed, said, rent, lower: said < listed };
+}
+
+/** "We can go down to 900": kept on the listing as the lowest price, for staff and admins only (user, 26 December). */
+export async function keepLowest(c: PriceClash, by?: number | null) {
+  const [p] = await db.select().from(properties).where(eq(properties.code, c.code)), set = c.rent ? { lowestRent: c.said } : { lowestSale: c.said };
+  if (!p || !c.lower || Number(c.rent ? p.lowestRent : p.lowestSale) === c.said) return;
+  await db.update(properties).set({ ...set, updatedAt: new Date() }).where(eq(properties.id, p.id));
+  await auditChange("wa_admin_listing_edited", "property", p.id, p, set, by ?? null, { undo: { listing: p.id, was: { [Object.keys(set)[0]]: c.rent ? p.lowestRent : p.lowestSale }, now: set } });
+}
+
+/** The listings whose internal lowest price stands in these words, which are meant for a customer. */
+export async function tellsLowest(text: string) {
+  const rows = await db.select({ code: properties.code, rent: properties.rentPrice, sale: properties.salePrice, lowRent: properties.lowestRent, lowSale: properties.lowestSale }).from(properties)
+    .where(or(isNotNull(properties.lowestRent), isNotNull(properties.lowestSale)));
+  const nums = (text.replace(/https?:\S+/g, " ").replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/(?<=\d)[,٬](?=\d{3})/g, "").match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+  return rows.filter((r) => [r.lowRent, r.lowSale].some((x) => x && nums.includes(Number(x)) && ![r.rent, r.sale].map(Number).includes(Number(x)))).map((r) => r.code);
 }
 
 /** Keeps an answer; what it replaces, or was kept from the same question before, is switched off. */

@@ -2154,7 +2154,12 @@ try {
     const book = await sourcedChat(ph, `احجز لي ${tag}-A2 يوم ${day} الساعة ${H > 12 ? H - 12 : H} ${H >= 12 ? "العصر" : "الصبح"}`, [() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A2`, time: free[3], customer_agreed: true } }] }), J({ t: "تم، حجزت لك المعاينة {BOOKED}", k: "done", s: ["BOOKED"] })]);
     const had = await visits(book.contactId);
     check("sourced: a booking is in the calendar and the reply gives its real time", had.length === 1 && book.t.includes(day) && !/[{}]/.test(book.t), JSON.stringify([book, had.map((x) => x.dueAt), free[3]]));
-    const ph2 = phone(), at4 = free.find((x) => { const d = new Date(new Date(x).getTime() + 4 * 3_600_000); return d.getUTCHours() === 16; })!, d4 = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"][new Date(new Date(at4).getTime() + 4 * 3_600_000).getUTCDay()];
+    // (The hour just booked is taken on the coming day: the same weekday a week later is asked about, never booked.)
+    const phTaken = phone(), H12 = H > 12 ? H - 12 : H;
+    await sourcedChat(phTaken, `ابا اشوف ${tag}-A2`, [() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), J({ t: `هذي أوقات فاضية لـ ${tag}-A2: {V1.1} أو {V1.2}، أي وقت يناسبك؟`, k: "fact", s: ["V1.1", "V1.2", `${tag}-A2.what`] })]);
+    const taken = await sourcedChat(phTaken, `${day} الساعة ${H12}`, [() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A2`, time: free[3], customer_agreed: true } }] }), J({ t: "تم، حجزت لك {BOOKED}", k: "done", s: ["BOOKED"] })]);
+    check("an hour taken on the coming day is not booked a week later without a word", !(await visits(taken.contactId)).length && !/حجزت/.test(taken.t), JSON.stringify([taken, free[3]]));
+    const ph2 = phone(), at4 = free.filter((x) => x !== free[3]).find((x) => { const d = new Date(new Date(x).getTime() + 4 * 3_600_000); return d.getUTCHours() === 16 && d.getUTCDay() !== mus.getUTCDay(); })!, d4 = ["الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"][new Date(new Date(at4).getTime() + 4 * 3_600_000).getUTCDay()];
     await sourcedChat(ph2, `ابا اشوف ${tag}-A2`, [() => ({ tools: [{ name: "viewing_times", input: { code: `${tag}-A2` } }] }), J({ t: `هذي أوقات فاضية لـ ${tag}-A2: {V1.1} أو {V1.2}، أي وقت يناسبك؟`, k: "fact", s: ["V1.1", "V1.2", `${tag}-A2.what`] })]);
     const four = await sourcedChat(ph2, `${d4} الساعة 4`, [() => ({ tools: [{ name: "book_viewing", input: { code: `${tag}-A2`, time: at4, customer_agreed: true } }] }), J({ t: "تم، حجزت لك {BOOKED}", k: "done", s: ["BOOKED"] })]);
     check("'Monday at 4' is four in the afternoon", (await visits(four.contactId))[0]?.dueAt?.toISOString() === at4, JSON.stringify([four, at4]));

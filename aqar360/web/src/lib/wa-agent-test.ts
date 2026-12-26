@@ -16,7 +16,7 @@ import { type AgentDeps, agentReply, botSettings } from "./wa-agent";
 import { priceTable } from "./plans";
 import { priceMistake } from "./wa-admin-plans";
 import { sameRule } from "./wa-agent-truth";
-import { ADMIN_READS, adminAssistant, contactValue, farMove, listingDescription, listingPrice, pauseEnd, pauseLater, placeSent, runAdminTool, sameSpot } from "./wa-admin";
+import { ADMIN_READS, adminAssistant, contactValue, farMove, listingDescription, listingPrice, lowestTalk, pauseEnd, pauseLater, placeSent, runAdminTool, sameSpot } from "./wa-admin";
 
 type Check = { name: string; ok: boolean };
 export type ScenarioResult = { id: string; title: string; turns: { customer: string; reply: string; tools: string[]; photos: number; status: string }[];
@@ -133,7 +133,8 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
   const phone = `+96800${String(Date.now()).slice(-5)}${Math.floor(Math.random() * 90 + 10)}`;
   const [c] = await db.insert(contacts).values({ name: opts.name ?? "Admin lab", phone, source: "Agent test" }).returning();
   const turns: { customer: string; reply: string; tools: string[]; calls: { name: string; input: Record<string, unknown> }[]; guard: string[]; status: string; ms: number }[] = [];
-  const tryPrice = async (input: Record<string, unknown>) => {
+  const tryPrice = async (input: Record<string, unknown>, said?: string) => {
+    if (said && lowestTalk(said) && !input.change_by && !input.change_pct) return { error: "Nothing was changed: the admin said how low the price MAY go, not that the price is now that. Keep it with edit_listing lowest_rent (or lowest_sale); the price on the website stays, and customers never see the lowest one." };
     const [p] = await db.select().from(properties).where(sql`upper(${properties.code}) = upper(${String(input.code)})`);
     const next = listingPrice(p, input);
     return "error" in next ? next : { ok: true, simulated: true, code: p.code, was: p.rentPrice ?? p.salePrice, rent: next.rentPrice ?? p.rentPrice, sale: next.salePrice ?? p.salePrice, customers_now_fitting: 0, list: [] };
@@ -199,7 +200,7 @@ export async function runAdminConversation(messages: string[], opts: { name?: st
     : typeof input.code === "string" && !(name === "save_answer" && /^all$/i.test(input.code)) && !(await db.select({ id: properties.id }).from(properties).where(sql`upper(${properties.code}) = upper(${input.code})`)).length
       ? { error: `No listing with code "${input.code}". Find the code with our_listings first.` }
       : name === "save_answer" ? keep(input)
-      : name === "set_listing_price" ? await tryPrice(input)
+      : name === "set_listing_price" ? await tryPrice(input, said)
       : name === "set_listing_location" ? await tryPlace(input, said)
       : name === "edit_listing" ? await tryText(input, said)
       : name === "create_listing" && (!input.kind || !(Number(input.price) > 0)) ? { error: "kind and price are needed" }

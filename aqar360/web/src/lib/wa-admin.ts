@@ -22,7 +22,7 @@ import { uploadImage } from "./storage";
 import { integrationConfig } from "./integrations";
 import { activeBlocks, BLOCKS_KEY, muscatDay, muscatTime, RULE_KEYS, type TimeBlock, viewingRules } from "./viewings";
 import { botSettings, type ChatMessage, type ChatRequest, type ChatResponse, forWhatsApp, leaveNote, madeUpFact, openRouterChat, relayAnswer, setPaused, toolCallInText, withoutFault } from "./wa-agent";
-import { forgetAnswer, fullAnswer, keepAnswer, priceClash, savedAnswers } from "./wa-agent-memory";
+import { forgetAnswer, fullAnswer, keepAnswer, keepLowest, priceClash, savedAnswers, tellsLowest } from "./wa-agent-memory";
 import { refreshSite } from "./plans";
 import { changeLog } from "./change-log";
 import { LISTING_FIELDS, listingDetails, listingType, photosNow, type PhotoUndo, savePhotos, undoPhotos } from "./wa-admin-listing";
@@ -136,7 +136,7 @@ const TOOLS: Tool[] = [
   { name: "book_viewing", description: "Book a new viewing for a customer (Muscat time). customer = their name as saved, or phone number. The customer is told on WhatsApp unless tell_customer is false.",
     parameters: obj({ customer: { type: "string" }, code: { type: "string" }, time: { type: "string", description: "YYYY-MM-DD HH:MM" }, tell_customer: { type: "boolean" } }, ["customer", "code", "time"]) },
   { name: "message_customer", description: "Send one customer a WhatsApp message the admin dictates ('tell Ahmed the flat is still available', 'خبر سالم …'). Not for a waiting question of theirs (answer_question), a booking (book_viewing, move_viewing) or a listing sent to all who match (send_listing).",
-    parameters: obj({ customer: { type: "string", description: "their name as saved, or phone number" }, text: { type: "string", description: "the message to the customer in the admin's meaning and nothing added, in the language the customer writes in" } }, ["customer", "text"]) },
+    parameters: obj({ customer: { type: "string", description: "their name as saved, or phone number" }, text: { type: "string", description: "the message to the customer in the admin's meaning and nothing added, in the language the customer writes in" }, admin_confirmed: { type: "boolean", description: "true only after the admin said yes to telling this customer an internal price" } }, ["customer", "text"]) },
   { name: "pause_customer", description: "Stop the customer agent in ONE customer's chat (a person of the team answers them), or start it again there. For 'stop answering Ahmed', 'خل محادثة سالم علي أنا'. All chats: set_agent.",
     parameters: obj({ customer: { type: "string", description: "their name as saved, or phone number" }, agent_answers: { type: "boolean", description: "false = stop in this chat, true = start again" } }, ["customer", "agent_answers"]) },
   { name: "close_times", description: "Stop anyone booking viewings between two times (Muscat, 'YYYY-MM-DD HH:MM'). Existing viewings in that time are listed, not cancelled. For one property only ('close the flat's viewings tomorrow') give its code; without code it is every property.",
@@ -152,7 +152,7 @@ const TOOLS: Tool[] = [
     parameters: obj({ code: { type: "string" }, rent_price: { type: "number" }, sale_price: { type: "number" }, change_by: { type: "number" }, change_pct: { type: "number" }, admin_confirmed: { type: "boolean", description: "true only after the admin confirmed an unusually big change" } }, ["code"]) },
   { name: "set_listing_location", description: "Put one of our listings at the right place on the map: its page's map, the map link customers get and the places nearby follow. The admin sends a Google Maps link (short ones from the phone are fine) or a location pin, in this message or one just before; the system reads the point from it itself. For a building (\"موقع بناية العلا\"), call it once for each of our listings in that building.",
     parameters: obj({ code: { type: "string" }, admin_confirmed: { type: "boolean", description: "true only after the admin confirmed a move of several kilometres" } }, ["code"]) },
-  { name: "edit_listing", description: "Change anything about one of our listings: its name on the website, type (villa, flat…), rent or sale, area, project and unit, bedrooms, bathrooms, size, floor, furnishing, description, photo links, video links, its own viewing days and hours (or that our team arranges its viewings), its contract terms (shortest contract, months in advance, how the rest is paid, other terms), owner, exact place shown or not, and whether it is on the website (publish). Give only what the admin asked to change, with their own words and numbers. Not for price or sold/rented.",
+  { name: "edit_listing", description: "Change anything about one of our listings: its name on the website, type (villa, flat…), rent or sale, area, project and unit, bedrooms, bathrooms, size, floor, furnishing, description, photo links, video links, its own viewing days and hours (or that our team arranges its viewings), its contract terms (shortest contract, months in advance, how the rest is paid, other terms), owner, exact place shown or not, and whether it is on the website (publish). Give only what the admin asked to change, with their own words and numbers. Also the lowest price we accept ('ممكن ننزلها إلى', 'we can go down to'), which stays internal. Not for the price itself or sold/rented.",
     parameters: obj({ code: { type: "string" }, publish: { type: "boolean" }, bedrooms: { type: "integer" }, bathrooms: { type: "integer" }, floor: { type: "integer" }, size_sqm: { type: "number" }, furnished: { type: "string" }, ...LISTING_FIELDS,
       add_ar: { type: "string", description: "a line to ADD to the Arabic description, the rest stays ('write in the description that…', 'اكتب في الوصف إن…', 'ضيف')" }, add_en: { type: "string", description: "the same added line in English" },
       remove_line: { type: "string", description: "words of the line to take out of the description" },
@@ -433,6 +433,8 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     // The agent always answers in the customer's own language: a rule can't force one language on everyone.
     if (/((بال)?(انجليزي|إنجليزي|انقليزي|عربي)[^.\n]{0,6}(بس|فقط))|(only|just) (in )?(english|arabic)|(english|arabic) only|(reply|respond|answer|talk)[^.\n]{0,20}in (english|arabic)\b/i.test(text))
       return { error: "refused: the agent always replies in the customer's own language (a fixed rule), so a rule can't force one language. Tell the admin that in their language; nothing was saved." };
+    const inside = await tellsLowest(text);
+    if (inside.length) return { error: `refused: that number is the internal lowest price of ${inside.join(", ")}, and customers are never told it. If the price itself should change, use set_listing_price.` };
     if (UNSAFE.test(text)) return { error: "refused: this would break the fixed rules (no invented listings, prices, bookings or promises; privacy). Tell the admin it cannot be changed from here." };
     const avoid = input.kind === "avoid";
     const key = avoid ? "waBotAvoid" : "waBotAdminRules";
@@ -511,6 +513,8 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     // Only what the admin said goes out in their name: no price, time or number they did not write.
     const own = latinDigits(ctx.said ?? ""), extra = ctx.said === undefined ? [] : (latinDigits(text).replace(/https?:\S+|\bAQ-\d+/gi, "").match(/\d+/g) ?? []).filter((n) => !new RegExp(`(?<!\\d)${n}(?!\\d)`).test(own));
     if (extra.length) return { error: `Not sent: the admin did not write ${extra.join(", ")}. Send only what they said, or ask them.` };
+    const inside = input.admin_confirmed === true ? [] : await tellsLowest(text);
+    if (inside.length) return { error: `Not sent yet: this message tells a customer the internal lowest price of ${inside.join(", ")}, which customers never see. Ask the admin if they really want this customer to know it; only after their yes call this again with admin_confirmed true.` };
     const people = await customersNamed(who);
     if (!people.length) return { error: `Not sent: no customer saved as "${who}". A name may be saved in other letters (احمد = Ahmed): try that once, else ask the admin for the customer's phone number.` };
     if (people.length > 1) return { error: "Not sent: several customers have that name. Ask the admin which one.", customers: people.map((c) => ({ name: c.name, phone: c.phone })) };
@@ -629,6 +633,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       return { ok: true, code, was: p.status, now: status };
     }
     if (name === "set_listing_price") {
+      if (ctx.said !== undefined && lowestTalk(ctx.said) && !input.change_by && !input.change_pct) return { error: "Nothing was changed: the admin said how low the price MAY go, not that the price is now that. Keep it with edit_listing lowest_rent (or lowest_sale); the price on the website stays, and customers never see the lowest one." };
       const next = listingPrice(p, input);
       if ("error" in next) return next;
       const { rentPrice, salePrice } = next;
@@ -796,7 +801,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const about = (p: typeof properties.$inferSelect) => (list.length <= 3 ? { about: htmlToText(p.descriptionAr || p.descriptionEn || "").slice(0, 1500), internal_title: p.title, bathrooms: p.bathrooms, floor: p.floor, furnished: p.furnished, video_links: linkList(p.mediaLinks), photo_links: linkList(p.photoLinks), viewings: viewingSay(p, rules, ctx.lang ?? "ar"), contract: termsShown(p, ctx.lang ?? "ar"), google_maps_link: mapLink(p) ?? "none yet", what_a_customer_gets: fullMessage(p, { area: list.find((x) => x.p.id === p.id)?.a, photos: pics.find((x) => x.id === p.id)?.n ?? 0 }, rules, ctx.lang ?? "ar"), exact_place_shown: p.showExactLocation, unit_number: p.unitNumber } : {});
     const sum = (k: "rentPrice" | "salePrice") => Math.round(list.reduce((t, { p }) => t + (Number(p[k]) || 0), 0) * 1000) / 1000;
     return { count: list.length, ...(list.length > 1 ? { all_rents_together_a_month: sum("rentPrice"), all_sale_prices_together: sum("salePrice") } : {}), ...(list.length > 3 ? { note: "Details such as plot size, what the rent includes or the income of a rented villa are in a listing's own text: ask again with its code to read it." } : {}), listings: list.slice(0, 40).map(({ p, a }) => ({ ...about(p), photos: pics.find((x) => x.id === p.id)?.n ?? 0, ...seen(p.id), code: p.code, ...(p.titleAr || p.titleEn ? { name: (ctx.lang === "en" ? p.titleEn || p.titleAr : p.titleAr || p.titleEn) } : {}), type: p.kind, area: (ctx.lang === "en" ? a?.nameEn ?? a?.nameAr : a?.nameAr ?? a?.nameEn) ?? "", purpose: p.purpose,
-      rent: p.rentPrice ? Number(p.rentPrice) : null, sale: p.salePrice ? Number(p.salePrice) : null, bedrooms: p.bedrooms, sizeSqm: p.sizeSqm, status: p.status, public: p.public,
+      rent: p.rentPrice ? Number(p.rentPrice) : null, sale: p.salePrice ? Number(p.salePrice) : null, ...(p.lowestRent ? { lowest_rent_internal: Number(p.lowestRent) } : {}), ...(p.lowestSale ? { lowest_sale_internal: Number(p.lowestSale) } : {}), bedrooms: p.bedrooms, sizeSqm: p.sizeSqm, status: p.status, public: p.public,
       link: `${siteUrl}/${ctx.lang ?? "ar"}/properties/${encodeURIComponent(p.code)}` })), ...(list.length > 40 ? { more: list.length - 40 } : {}) };
   }
   if (name === "owner_report") {
@@ -922,6 +927,10 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
     const [p] = everyone ? [] : await db.select({ code: properties.code }).from(properties).where(sql`upper(${properties.code}) = ${code}`);
     if (!everyone && !p) return { error: "No listing with that code. Find it with our_listings, or ask the admin which property it is about." };
     const clash = await priceClash(p?.code, answer);
+    if (clash?.lower) {
+      await keepLowest(clash);
+      return { ok: true, code: clash.code, kept_as_lowest_price: clash.said, customers_are_told: clash.listed, note: `Not kept as an answer for customers: ${clash.said} OMR is now the listing's lowest price, internal, seen only in the CRM and by the admins here. Customers hear ${clash.listed}. Say that in one or two short lines, and that the price on the website changes only if they ask for it.` };
+    }
     if (clash) return { error: `Not saved: the price of ${p!.code} is ${clash.listed} OMR in the CRM, and customers are only told that one. Tell the admin so, and ask if the listing's price should be changed to ${clash.said} OMR (set_listing_price after their yes).` };
     const flat = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
     const kept = (await savedAnswers(true)).filter((a) => (everyone ? a.scope === "all" : a.propertyCode === p.code));
@@ -1001,7 +1010,7 @@ const WRITE_INTENT: Record<string, RegExp> = {
   set_listing_status: /(محجوز|حجز|عربون|reserv|مؤجر|مأجر|تأجر|انأجر|استأجر|انباع|مباع|بيع|تباع|متاح|متوفر|رجع|اخف|أخف|وقف الإعلان|نشر|انشر|rented|sold|available|publish|hide|status)/i,
   set_listing_location: /(موقع|لوكيش|خريط|خارط|مكان|رابط|عنوان|location|\bmap\b|\bpin\b|place|address|link|goo\.gl|google\.[a-z.]+\/maps)/i,
   change_record: ANY_CHANGE, add_record: ANY_CHANGE, remove_record: /(احذف|حذف|شيل|[اأ]زل|امسح|الغ|ألغ|remove|delete)/i,
-  edit_listing: /(غي[ّ]?ر|سم[ّ]?[يه]|اسم|نوع|بد[ّ]?ل|انقل|نقل|rename|name|type|عد[ّ]?ل|حد[ّ]?ث|خل|حط|اكتب|ضيف|أضف|اضف|شيل|احذف|انشر|نشر|اعرض|أظهر|اظهر|اخف|أخف|نز[ّ]?ل|صار|\b(change|edit|update|set|make|add|remove|write|publish|show|hide|unpublish)\b)/i,
+  edit_listing: /([أا]قل|[آأا]خر سعر|داخلي|lowest|minimum|go down|غي[ّ]?ر|سم[ّ]?[يه]|اسم|نوع|بد[ّ]?ل|انقل|نقل|rename|name|type|عد[ّ]?ل|حد[ّ]?ث|خل|حط|اكتب|ضيف|أضف|اضف|شيل|احذف|انشر|نشر|اعرض|أظهر|اظهر|اخف|أخف|نز[ّ]?ل|صار|\b(change|edit|update|set|make|add|remove|write|publish|show|hide|unpublish)\b)/i,
   message_customer: /(قول|(?<![\p{L}])قل|خب[ّ]?ر|بل[ّ]?غ|[اأ]رسل|رس[ّ]?ل|[اأ]بعث|طر[ّ]?ش|(?<![\p{L}])رد|رسال[ةه]|[اأ]كتب|كل[ّ]?م|\b(tell|send|message|write|reply|inform|let|text|answer|say)\b)/iu,
   add_photos: /(صور|تصوير|photo|pic|image)/i,
   edit_photos: /(صور|غلاف|photo|pic|image|cover)/i,
@@ -1095,6 +1104,9 @@ export function adminLang(text: string, history: { role: string; content?: unkno
 }
 /** Needs no lookup: a greeting on its own, thanks, a yes or no. */
 const SMALL_TALK = /^[\s\p{P}\p{Emoji}]*((السلام عليكم|سلام|وعليكم السلام|هلا( والله)?|مرحبا|اهلا|أهلا|صباح (الخير|النور)|مساء (الخير|النور)|كيف (الحال|حالك)|شكرا|شكرًا|مشكور|تسلم|يعطيك العافية|الله يعافيك|اوكي|أوكي|تمام|زين|ممتاز|نعم|ايه|إيه|اي|لا|لأ|خلاص|hi|hello|hey|good (morning|evening|afternoon)|thanks?( you)?|ok(ay)?|great|perfect|yes|no|nope)[\s\p{P}\p{Emoji}]*)+$/iu;
+/** "ممكن ننزلها إلى 900", "أقل سعر", "for serious people": how low it may go, not a new price. An order on the price itself is not. */
+export const lowestTalk = (t: string) => /(?:ممكن|نقدر|[أا]قدر|يقدر|يقبل|يرضى|نرضى|نقبل)\s+(?:\S+\s+){0,2}?[نيتأا]?نز[ّ]?ل|(?<![\p{L}])(?:[أا]قل|[أا]دنى|[آأا]خر)\s+(?:حد|سعر|[إا]يجار)|للجادين|\b(?:can|could|may|might|willing to)\s+(?:\S+\s+){0,2}?(?:go|come|bring|drop|lower|reduce)|\blowest\b|\bminimum\b/iu.test(t)
+  && !/(?<![\p{L}])(?:غي[ّ]?ر|خل[ّ]?ي?|حط|بد[ّ]?ل|عد[ّ]?ل|ثب[ّ]?ت)\s+(?:ال)?(?:سعر|[إا]يجار)|\b(?:change|set|make)\s+(?:the\s+)?(?:price|rent)/iu.test(t);
 const latinDigits = (t: string) => t.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
 const YES = /^(\s*)(اي|إي|ايه|إيه|ايو[هاةى]|أيو[هاةى]|نعم|اوكي|أوكي|تمام|يلا|اوك|ok|okay|yes|yep|sure|go ahead|صح|أكيد|اكيد|مؤكد)(?![\p{L}])/iu;
 /** "اي" to our own offer ("تبا أسكر الخميس؟"): what we offered is what they order. The offer is the line that asks. */
