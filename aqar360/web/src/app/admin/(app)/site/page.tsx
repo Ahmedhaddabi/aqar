@@ -1,21 +1,22 @@
-import { asc, desc, eq } from "drizzle-orm";
+import { desc } from "drizzle-orm";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 
 import { saveText } from "@/app/admin/site-actions";
 import { dateOnly, siteDict } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { db } from "@/db";
-import { areas, pages, wilayats } from "@/db/schema";
+import { pages } from "@/db/schema";
 import { requireApp } from "@/lib/auth";
 import { allTexts } from "@/lib/site-texts";
-import { Ic } from "@/admin/icons";
 
 export default async function SitePage({ searchParams }: { searchParams: Promise<{ tab?: string; q?: string; saved?: string; error?: string }> }) {
   const user = await requireApp("crm", ["admin", "manager"]);
   const lang = await adminLang(user.language);
   const t = adminDict(lang).site;
   const { tab: rawTab, q = "", saved, error } = await searchParams;
-  const tab = rawTab === "pages" || rawTab === "texts" ? rawTab : "areas";
+  const tab = rawTab === "texts" ? "texts" : "pages";
+  if (rawTab === "areas") redirect("/admin/listings?tab=areas");
   const plain = (x: string) => x.toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").replace(/[\u064B-\u0652]/g, "");
   const texts = tab === "texts" ? (await allTexts()).filter((x) => (q.trim() ? plain(`${x.ar} ${x.en}`).includes(plain(q.trim())) : x.changed)) : [];
   const name = (ar: string | null | undefined, en: string | null | undefined) => (lang === "ar" ? ar || en : en || ar) ?? "";
@@ -23,11 +24,10 @@ export default async function SitePage({ searchParams }: { searchParams: Promise
     <>
       <header className="a-head a-request-head">
         <div><h1>{t.title}</h1><p className="a-muted">{t.intro}</p></div>
-        {tab !== "texts" && <Link className="a-btn primary" href={tab === "areas" ? "/admin/site/areas/new" : "/admin/site/pages/new"}>
-          + {tab === "areas" ? t.addArea : t.addPage}</Link>}
+        {tab !== "texts" && <Link className="a-btn primary" href="/admin/site/pages/new">+ {t.addPage}</Link>}
       </header>
       <nav className="a-tabs a-toolbar">
-        {(["areas", "pages", "texts"] as const).map((k) => <Link key={k} href={`/admin/site?tab=${k}`} aria-current={k === tab ? "page" : undefined}>{t.tabs[k]}</Link>)}
+        {(["pages", "texts"] as const).map((k) => <Link key={k} href={`/admin/site?tab=${k}`} aria-current={k === tab ? "page" : undefined}>{t.tabs[k]}</Link>)}
       </nav>
       {saved && <p className="a-ok">{t.saved}</p>}
       {error && <p className="a-alert">{error === "parts" ? t.keepParts : t.invalid}</p>}
@@ -51,20 +51,6 @@ export default async function SitePage({ searchParams }: { searchParams: Promise
               </form>
             ))}
           </>
-        ) : tab === "areas" ? (
-          <table className="a-table">
-            <tbody>
-              {(await db.select({ area: areas, wilayat: wilayats }).from(areas).leftJoin(wilayats, eq(areas.wilayatId, wilayats.id))
-                .orderBy(asc(areas.nameEn))).map(({ area, wilayat }) => (
-                <tr key={area.id} className={area.active ? "" : "muted"}>
-                  <td><Link className="a-row-link" href={`/admin/site/areas/${area.id}`}><strong>{name(area.nameAr, area.nameEn)}</strong></Link>
-                    <div className="a-muted">{name(wilayat?.nameAr, wilayat?.nameEn)}</div></td>
-                  <td>{area.lat != null && <Ic name="pin" size={16} />} {area.boundary && <Ic name="pen" size={16} />}</td>
-                  <td><span className={`a-state ${area.active ? "on" : "off"}`}>{area.active ? t.active : t.hidden}</span></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         ) : (
           <table className="a-table">
             <tbody>

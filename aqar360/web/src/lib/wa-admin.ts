@@ -13,6 +13,7 @@ import { guessArea } from "./agent-web";
 import { actor, asActor } from "./actor";
 import { audit, auditChange, settingsNow } from "./auth";
 import { siteUrl } from "./config";
+import { showAreasOf } from "./listing-area";
 import { matchSupply } from "./matching";
 import { sendMessage } from "./messages";
 import { areaForText } from "./oman-places";
@@ -684,6 +685,7 @@ async function adminTool(name: string, input: Record<string, unknown>, ctx: Admi
       if (Object.entries(set).every(([k, v]) => (p[k as keyof typeof p] ?? "") === (v ?? ""))) return { ok: true, already_there: true, code, note: "It is like that already, so nothing was changed." };
       if (set.public && !(p.purpose === "sale" ? p.salePrice : p.rentPrice ?? p.salePrice)) return { error: "it has no price yet: set the price first, then publish it" };
       await db.update(properties).set({ ...set, updatedAt: new Date() }).where(eq(properties.id, p.id));
+      await showAreasOf({ propertyIds: [p.id] });
       await matchSupply({ propertyIds: [p.id] });
       await refreshSite();
       const before = Object.fromEntries(Object.keys(set).map((k) => [k, p[k as keyof typeof p]]));

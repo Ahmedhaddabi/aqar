@@ -3,7 +3,7 @@ import Link from "next/link";
 import { money, siteDict } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
 import { Ic } from "@/admin/icons";
-import { areaChoices, listingCounts, listProjects, listProperties } from "@/admin/listings";
+import { areaChoices, listAreas, listingCounts, listProjects, listProperties } from "@/admin/listings";
 import { Empty, Head, pick } from "@/admin/ui";
 import { optionLabel } from "@/i18n/dictionaries";
 import { requireApp } from "@/lib/auth";
@@ -12,12 +12,12 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
   const user = await requireApp("crm", ["admin", "manager"]);
   const lang = await adminLang(user.language);
   const t = adminDict(lang).listings;
-  const L = pick(lang);
+  const L = pick(lang), S = adminDict(lang).site;
   const site = siteDict(lang);
   const { tab: rawTab, q, area: rawArea } = await searchParams;
   const areaId = Number(rawArea) || undefined;
   const [counts, areas] = await Promise.all([listingCounts(), areaChoices(lang)]);
-  const tab = rawTab === "projects" || rawTab === "properties" ? rawTab : counts.projects ? "projects" : "properties";
+  const tab = rawTab === "projects" || rawTab === "properties" || rawTab === "areas" ? rawTab : counts.projects ? "projects" : "properties";
   const name = (ar: string | null | undefined, en: string | null | undefined) => (lang === "ar" ? ar || en : en || ar) ?? "";
   const live = (p: { public: boolean; verified: boolean }) => (p.public && p.verified ? <span className="a-state on">{L("ظاهر", "Live")}</span>
     : p.public ? <span className="a-state warn">{L("ينتظر التحقق", "Needs checking")}</span> : <span className="a-state off">{L("غير ظاهر", "Not shown")}</span>);
@@ -26,7 +26,7 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
   return (
     <>
       <Head title={t.title} sub={t.intro}>
-        <Link className="a-btn" href={tab === "projects" ? "/admin/projects/new" : "/admin/properties/new"}><Ic name="plus" size={16} />{tab === "projects" ? t.newProject : t.newProperty}</Link>
+        <Link className="a-btn" href={tab === "projects" ? "/admin/projects/new" : tab === "areas" ? "/admin/site/areas/new" : "/admin/properties/new"}><Ic name="plus" size={16} />{tab === "projects" ? t.newProject : tab === "areas" ? S.addArea : t.newProperty}</Link>
         <Link className="a-btn primary" href="/admin/listings/photos"><Ic name="camera" size={16} />{L("إضافة بالصور", "Add by photos")}</Link>
       </Head>
       <section className="a-panel">
@@ -34,21 +34,42 @@ export default async function ListingsPage({ searchParams }: { searchParams: Pro
           <nav className="a-tabs">
             <Link href="/admin/listings?tab=projects" aria-current={tab === "projects" ? "page" : undefined}>{t.projects} <span className="n">{counts.projects}</span></Link>
             <Link href="/admin/listings?tab=properties" aria-current={tab === "properties" ? "page" : undefined}>{t.properties} <span className="n">{counts.properties}</span></Link>
+            <Link href="/admin/listings?tab=areas" aria-current={tab === "areas" ? "page" : undefined}>{S.tabs.areas} <span className="n">{counts.areas}</span></Link>
           </nav>
           <form className="a-inline" action="/admin/listings">
             <input type="hidden" name="tab" value={tab} />
-            <select name="area" defaultValue={areaId ?? ""} aria-label={t.area}>
+            {tab !== "areas" && <select name="area" defaultValue={areaId ?? ""} aria-label={t.area}>
               <option value="">{L("المنطقة: الكل", "Area: All")}</option>
               {areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select>
+            </select>}
             <input name="q" type="search" defaultValue={q} placeholder={L("ابحث بالاسم أو المنطقة", "Search by name or area")} aria-label={L("بحث", "Search")} />
             <button className="a-btn small">{L("بحث", "Search")}</button>
           </form>
         </div>
-        {tab === "projects" ? <ProjectsTable rows={await listProjects(q, areaId)} /> : <PropertiesTable rows={await listProperties(q, areaId)} />}
+        {tab === "areas" && <p className="a-muted">{L("المناطق التي تختار منها عند إضافة عقار. تظهر المنطقة في الموقع وحدها مع أول عقار ظاهر فيها.", "The places you choose from when you add a property. An area appears on the website by itself with its first live property.")}</p>}
+        {tab === "areas" ? <AreasTable rows={await listAreas(q)} /> : tab === "projects" ? <ProjectsTable rows={await listProjects(q, areaId)} /> : <PropertiesTable rows={await listProperties(q, areaId)} />}
       </section>
     </>
   );
+
+  function AreasTable({ rows }: { rows: Awaited<ReturnType<typeof listAreas>> }) {
+    if (!rows.length) return empty;
+    return (
+      <table className="a-table">
+        <thead><tr><th>{t.area}</th><th>{S.wilayat}</th><th>{t.properties}</th><th>{t.onWebsite}</th></tr></thead>
+        <tbody>
+          {rows.map(({ area, wilayat, n }) => (
+            <tr key={area.id}>
+              <td data-label={t.area}><Link className="a-row-link" href={`/admin/site/areas/${area.id}`}><strong>{name(area.nameAr, area.nameEn)}</strong></Link></td>
+              <td data-label={S.wilayat}>{name(wilayat?.nameAr, wilayat?.nameEn)}</td>
+              <td data-label={t.properties}>{n ? L(`العقارات: ${n}`, `${n} ${n === 1 ? "property" : "properties"}`) : <span className="a-muted">{L("لا عقارات بعد", "No properties yet")}</span>}</td>
+              <td data-label={t.onWebsite}><span className={`a-state ${area.active ? "on" : "off"}`}>{area.active ? L("ظاهرة", "Live") : L("غير ظاهرة", "Not shown")}</span></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
 
   function ProjectsTable({ rows }: { rows: Awaited<ReturnType<typeof listProjects>> }) {
     if (!rows.length) return empty;

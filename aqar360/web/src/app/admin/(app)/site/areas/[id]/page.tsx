@@ -25,7 +25,7 @@ export default async function AreaPage({ params, searchParams }: {
   const q = await searchParams;
   return (
     <>
-      <p><Back href="/admin/site?tab=areas">{t.tabs.areas}</Back></p>
+      <p><Back href="/admin/listings?tab=areas">{t.tabs.areas}</Back></p>
       <header className="a-head a-request-head">
         <h1>{area ? (lang === "ar" ? area.nameAr : area.nameEn) : t.addArea}</h1>
         {area?.active && <a className="a-btn" href={`/${lang}/map`} target="_blank" rel="noreferrer">{t.view} ↗</a>}

@@ -3,7 +3,7 @@
 import "maplibre-gl/dist/maplibre-gl.css";
 
 import { useRouter } from "next/navigation";
-import { type ReactNode, useActionState, useEffect, useRef, useState } from "react";
+import { type ReactNode, startTransition, useActionState, useEffect, useRef, useState } from "react";
 
 import type { FormState } from "@/app/admin/actions";
 import { pointOfLink, saveProject, saveProperty, uploadPhoto } from "@/app/admin/listing-actions";
@@ -26,7 +26,8 @@ export function ListingForm({ kind, t, checkText, children }: { kind: "project" 
     for (const name of Object.keys(state.fields ?? {})) form.querySelector(`[name="${name}"]`)?.closest(".a-field")?.classList.add("invalid");
   }, [state]);
   return (
-    <form ref={ref} action={action} className="a-form a-listing-form">
+    // (Sent by hand: a form's own action empties every field afterwards, also when one of them only has to be corrected.)
+    <form ref={ref} onSubmit={(e) => { e.preventDefault(); const data = new FormData(e.currentTarget); startTransition(() => action(data)); }} className="a-form a-listing-form">
       {children}
       <div className="a-savebar">
         {state.ok && <span className="a-ok-text" role="status">{t.saved}</span>}

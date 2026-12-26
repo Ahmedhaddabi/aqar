@@ -9,6 +9,7 @@ import { z } from "zod";
 import { db } from "@/db";
 import { AVAILABILITY, images, projects, projectUnitTypes, properties, PROPERTY_STATUS, REST_PAYMENTS } from "@/db/schema";
 import { audit, auditChange, requireUser } from "@/lib/auth";
+import { showAreasOf, typedArea } from "@/lib/listing-area";
 import { daysOf } from "@/lib/listing-message";
 import { pointFromMapLink } from "@/lib/map-link";
 import { matchSupply } from "@/lib/matching";
@@ -42,6 +43,16 @@ const projectSchema = z.object({
   public: check, verified: check, unitTypes: z.preprocess((v) => JSON.parse(String(v || "[]")), z.array(unitTypeRow).max(40)),
 });
 
+/** "Not in the list?": the area typed in the form. Both names are needed (the website is in two languages). */
+async function newArea(form: FormData, userId: number): Promise<{ id: number | null } | { fields: Record<string, string> }> {
+  const [ar, en] = ["newAreaAr", "newAreaEn"].map((k) => String(form.get(k) ?? "").trim().slice(0, 80));
+  if (!ar && !en) return { id: null };
+  if (ar.length < 2 || en.length < 2 || !/[a-z]/i.test(en)) return { fields: { [ar.length < 2 ? "newAreaAr" : "newAreaEn"]: "invalid" } };
+  const got = await typedArea(ar, en);
+  if (got.created) await audit("area_created", "area", got.id, { after: { nameAr: ar, nameEn: en } }, userId);
+  return { id: got.id };
+}
+
 async function uniqueSlug(name: string, ownId?: number) {
   const base = slugify(name) || "project";
   for (let n = 1; ; n++) {
@@ -56,6 +67,9 @@ export async function saveProject(_prev: FormState, form: FormData): Promise<For
   const parsed = projectSchema.safeParse(Object.fromEntries(form));
   if (!parsed.success) return { error: "invalid", fields: Object.fromEntries(parsed.error.issues.map((i) => [String(i.path[0]), "invalid"])) };
   const { id, unitTypes, descriptionEn, descriptionAr, ...p } = parsed.data;
+  const typed = await newArea(form, user.id);
+  if ("fields" in typed) return { error: "invalid", fields: typed.fields };
+  if (typed.id) p.areaId = typed.id;
   // Price range follows the unit types unless typed in.
   const prices = unitTypes.flatMap((u) => [u.priceFrom, u.priceTo]).filter((v): v is number => !!v);
   const values = { ...p, descriptionEn: textToHtml(descriptionEn), descriptionAr: textToHtml(descriptionAr),
@@ -76,6 +90,7 @@ export async function saveProject(_prev: FormState, form: FormData): Promise<For
   const typeList = (rows: object[]) => rows.map((r) => Object.fromEntries(Object.keys(unitTypes[0] ?? r).filter((k) => !["id", "projectId", "sort"].includes(k)).map((k) => [k, (r as Record<string, unknown>)[k] ?? null])));
   if (id) await auditChange("project_updated", "project", id, { ...had, unitTypes: typeList(hadTypes) }, { ...values, unitTypes: typeList(unitTypes) }, user.id);
   else await audit("project_created", "project", projectId!, { public: p.public, verified: p.verified }, user.id);
+  await showAreasOf({ projectIds: [projectId!] });
   await matchSupply({ projectIds: [projectId!] });
   refreshWebsite();
   if (!id) redirect(`/admin/projects/${projectId}?saved=1`);
@@ -110,6 +125,9 @@ export async function saveProperty(_prev: FormState, form: FormData): Promise<Fo
   if (!(LISTING_TYPES as readonly string[]).includes(p.kind) && !(id && (await db.select({ kind: properties.kind }).from(properties).where(eq(properties.id, id)))[0]?.kind === p.kind)) return { error: "invalid", fields: { kind: "invalid" } };
   // A last viewing at or before the first one is a slip: said, not saved.
   if (p.viewingStart != null && p.viewingEnd != null && p.viewingEnd <= p.viewingStart) return { error: "invalid", fields: { viewingEnd: "invalid" } };
+  const typed = await newArea(form, user.id);
+  if ("fields" in typed) return { error: "invalid", fields: typed.fields };
+  if (typed.id) p.areaId = typed.id;
   const viewingDays = daysOf(form.getAll("viewingDays").join(",")).join(",");
   const values = { ...p, viewingDays, descriptionEn: textToHtml(descriptionEn), descriptionAr: textToHtml(descriptionAr), updatedAt: new Date() };
   let propertyId = id;
@@ -128,6 +146,7 @@ export async function saveProperty(_prev: FormState, form: FormData): Promise<Fo
   }
   if (id) await auditChange("property_updated", "property", id, had, values, user.id);
   else await audit("property_created", "property", propertyId!, { after: { kind: p.kind, purpose: p.purpose, rentPrice: p.rentPrice, salePrice: p.salePrice, status: p.status, public: p.public } }, user.id);
+  await showAreasOf({ propertyIds: [propertyId!] });
   await matchSupply({ propertyIds: [propertyId!] });
   refreshWebsite();
   if (!id) redirect(`/admin/properties/${propertyId}?saved=1`);

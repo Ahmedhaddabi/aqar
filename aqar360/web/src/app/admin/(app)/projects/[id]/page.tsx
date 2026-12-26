@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { Back } from "@/admin/ui";
 import { money, siteDict } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
-import { Field, Photos, Section, Toggle } from "@/admin/ListingParts";
+import { AreaField, Field, Photos, Section, Toggle } from "@/admin/ListingParts";
 import { ListingForm, MapPicker, UnitTypesEditor } from "@/admin/listing-ui";
 import { areaChoices, getProjectForEdit } from "@/admin/listings";
 import { AVAILABILITY, PROPERTY_STATUS } from "@/db/schema";
@@ -29,7 +29,7 @@ export default async function ProjectEditor({ params, searchParams }: {
   const data = isNew ? null : await getProjectForEdit(Number(rawId));
   if (!isNew && !data) notFound();
   const p = data?.project;
-  const areas = await areaChoices(lang);
+  const areas = await areaChoices(lang, true);
   const title = p ? (lang === "ar" ? p.nameAr || p.nameEn : p.nameEn) : t.newProject;
   return (
     <>
@@ -50,12 +50,7 @@ export default async function ProjectEditor({ params, searchParams }: {
               {["Residential", "Commercial", "Mixed-Use", "Land Plots"].map((c) => <option key={c} value={c}>{site.pages.projects.categories[c] ?? c}</option>)}
             </select>
           </Field>
-          <Field label={t.area}>
-            <select name="areaId" defaultValue={p?.areaId ?? ""}>
-              <option value="">—</option>
-              {areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select>
-          </Field>
+          <AreaField key={p?.areaId ?? 0} label={t.area} areas={areas} value={p?.areaId} lang={lang} />
           <Field label={t.constructionStatus}>
             <select name="constructionStatus" defaultValue={p?.constructionStatus ?? ""}>
               <option value="">—</option>

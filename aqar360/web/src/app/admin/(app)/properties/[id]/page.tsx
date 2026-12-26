@@ -6,7 +6,7 @@ import { DescribeButton } from "@/admin/AiParts";
 import { Documents } from "@/admin/Documents";
 import { siteDict } from "@/admin/format";
 import { adminDict, adminLang } from "@/admin/i18n";
-import { Field, Photos, Section, Toggle } from "@/admin/ListingParts";
+import { AreaField, Field, Photos, Section, Toggle } from "@/admin/ListingParts";
 import { ListingForm, MapPicker } from "@/admin/listing-ui";
 import { OwnerReportPanel } from "@/admin/OwnerReportPanel";
 import { areaChoices, getPropertyForEdit } from "@/admin/listings";
@@ -45,7 +45,7 @@ export default async function PropertyEditor({ params, searchParams }: {
   const [ai, card, [plot], [intake]] = await Promise.all([aiReady(), p ? listingCard(p.id) : Promise.resolve(null),
     p ? db.select().from(plots).where(eq(plots.propertyId, p.id)) : Promise.resolve([]),
     p ? db.select().from(propertyIntakes).where(eq(propertyIntakes.propertyId, p.id)).orderBy(desc(propertyIntakes.id)).limit(1) : Promise.resolve([])]);
-  const [areas, rules] = await Promise.all([areaChoices(lang), viewingRules()]);
+  const [areas, rules] = await Promise.all([areaChoices(lang, true), viewingRules()]);
   return (
     <>
       <Head title={p ? <>{optionLabel(site, p.kind)} · <bdi>{p.code}</bdi></> : t.newProperty} back={<Back href="/admin/listings?tab=properties">{t.back}</Back>}>
@@ -64,9 +64,7 @@ export default async function PropertyEditor({ params, searchParams }: {
               {Object.entries(t.purposes).map(([v, label]) => <option key={v} value={v}>{label}</option>)}
             </select>
           </Field>
-          <Field label={t.area}>
-            <select name="areaId" defaultValue={p?.areaId ?? ""}><option value="">—</option>{areas.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
-          </Field>
+          <AreaField key={p?.areaId ?? 0} label={t.area} areas={areas} value={p?.areaId} lang={lang} />
           <Field label={t.nameAr} help={t.nameHelp}><input name="titleAr" maxLength={120} defaultValue={p?.titleAr} dir="rtl" /></Field>
           <Field label={t.nameEn}><input name="titleEn" maxLength={120} defaultValue={p?.titleEn} dir="ltr" /></Field>
           <Field label={t.internalTitle}><input name="title" defaultValue={p?.title} dir="auto" /></Field>

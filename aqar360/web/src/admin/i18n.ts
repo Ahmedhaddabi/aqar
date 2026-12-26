@@ -237,7 +237,7 @@ const en = {
       message: "Message", crNumber: "CR number" } as Record<string, string>,
   },
   site: {
-    title: "Website content", intro: "Areas, guides and pages shown on the website. Changes appear within a minute.",
+    title: "Website content", intro: "The website's articles and wording. Properties and their areas are in Properties.",
     tabs: { areas: "Areas", pages: "Guides & pages", texts: "Texts" } as Record<string, string>,
     nameEn: "Name (English)", nameAr: "Name (Arabic)", slug: "Web address", slugHelp: "Leave empty to create it from the English name.",
     wilayat: "Wilayat", centre: "Area centre on the map", boundary: "Area outline",
@@ -896,7 +896,7 @@ const ar: typeof en = {
       message: "الرسالة", crNumber: "رقم السجل التجاري" },
   },
   site: {
-    title: "محتوى الموقع", intro: "المناطق والأدلة والصفحات المعروضة في الموقع. تظهر التعديلات خلال دقيقة.",
+    title: "محتوى الموقع", intro: "مقالات الموقع ونصوصه. العقارات ومناطقها في قسم العقارات.",
     tabs: { areas: "المناطق", pages: "الأدلة والصفحات", texts: "النصوص" },
     nameEn: "الاسم (إنجليزي)", nameAr: "الاسم (عربي)", slug: "عنوان الصفحة", slugHelp: "اتركه فارغا ليُنشأ من الاسم الإنجليزي.",
     wilayat: "الولاية", centre: "مركز المنطقة على الخريطة", boundary: "حدود المنطقة",

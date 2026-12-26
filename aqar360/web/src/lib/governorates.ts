@@ -1,5 +1,5 @@
 // The 11 governorates of Oman. The website filters by governorate; each listing still shows its exact area.
-// A listing's governorate comes from its area's wilayat (Admin → Website content → Areas).
+// A listing's governorate comes from its area's wilayat (Admin → Properties → Areas).
 export const GOVERNORATES = [
   { slug: "muscat", en: "Muscat", ar: "مسقط" },
   { slug: "dhofar", en: "Dhofar", ar: "ظفار" },

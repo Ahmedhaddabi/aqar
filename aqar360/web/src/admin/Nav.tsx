@@ -15,7 +15,7 @@ export type NavGroup = { label: string; items: NavItem[] };
 
 const isActive = (href: string, pathname: string) => (href === "/admin" ? pathname === "/admin" : pathname === href || pathname.startsWith(`${href}/`));
 // Detail pages without a menu item of their own belong to one of these.
-const PARENT: [string, string][] = [["/admin/projects", "/admin/listings"], ["/admin/properties", "/admin/listings"], ["/admin/plans/orders", "/admin/plans"],
+const PARENT: [string, string][] = [["/admin/site/areas", "/admin/listings"], ["/admin/projects", "/admin/listings"], ["/admin/properties", "/admin/listings"], ["/admin/plans/orders", "/admin/plans"],
   ["/admin/invoice-design", "/admin/invoices"]];
 const OPEN_KEY = "aq-admin-groups";
 
