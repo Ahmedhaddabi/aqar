@@ -109,6 +109,10 @@ try {
   const ios = "https://maps.google.com/?q=Villa+Test,+HCRX%2B57+Muscat&ftid=0x3e8dffff:0x1a2b&entry=gps", noCode = "https://maps.google.com/?q=Villa+Test&ftid=0x3e8dffff:0x1a2b&entry=gps", byNo = "https://www.google.com/maps?cid=6699";
   const coded = await pointFromMapLink(short, web({ [short]: [302, ios] })), numbered = await pointFromMapLink(short, web({ [short]: [302, noCode], [noCode]: [200, "<title>Google Maps</title>"], [byNo]: [200, "x;window.APP_INITIALIZATION_STATE=[[[3500.1,58.4471,23.5921],[0,0,0]"] }));
   check("11. a link from an iPhone: by the code in its address, or by Google's number of the place", "point" in coded && Math.abs(coded.point[0] - 23.5904) < 0.001 && Math.abs(coded.point[1] - 58.4481) < 0.001 && "point" in numbered && numbered.point.join() === "23.5921,58.4471", [coded, numbered]);
+  // (As the client's own link answers: neither page knows the place, and the small map writes only where it looks from.)
+  const small = "https://www.google.com/maps?output=embed&q=Villa+Test&ftid=0x3e8dffff%3A0x1a2b", over = (m: string) => web({ [short]: [302, noCode], [noCode]: [200, "[[[40.4,-82.66950505,24.053043053]"], [small]: [200, `initEmbed([[[${m},58.4471,23.5921],[0,0,0],[1024,768],13.10000038146973]`], [byNo]: [200, "<title>Google Maps</title>"] });
+  const street = await pointFromMapLink(short, over("56.041436038207")), town = await pointFromMapLink(short, over("48211.5"));
+  check("11. the small map: close above one street is the place, a whole town is not", "point" in street && street.point.join() === "23.5921,58.4471" && "error" in town, [street, town]);
   const full = pointOfCode("7HQQCRX+57"), eiffel = pointOfCode("8FW4V75V+8Q");
   check("11. (a full code too)", !full && !!eiffel && Math.abs(eiffel[0] - 48.8584) < 0.0005 && Math.abs(eiffel[1] - 2.2945) < 0.0005, eiffel);
 

@@ -25,6 +25,9 @@ function pointInPage(html: string): [number, number] | null {
   for (const re of [/APP_INITIALIZATION_STATE\s*=\s*\[\[\[-?[\d.]+,(-?\d+\.\d+),(-?\d+\.\d+)\]/, /!2d(-?\d+\.\d+)!3d(-?\d+\.\d+)/]) {
     for (const m of text.matchAll(new RegExp(re.source, "g"))) { const at: [number, number] = [Number(m[2]), Number(m[1])]; if (inOman(at)) return at; }
   }
+  // Google's small map for other websites writes only where it looks from: [height in metres, east, north]. Close above one street that is the place;
+  // from high up it is a whole town, which is no answer.
+  for (const m of text.matchAll(/\[(\d+(?:\.\d+)?),\s*(-?\d+\.\d+),\s*(-?\d+\.\d+)\]/g)) { const at: [number, number] = [Number(m[3]), Number(m[2])]; if (Number(m[1]) <= 5_000 && inOman(at)) return at; }
   return null;
 }
 
@@ -76,7 +79,7 @@ export async function pointFromMapLink(link: string, doFetch: Fetcher = fetch, /
         continue;
       }
       const page = res.ok ? (await res.text()).slice(0, 3_000_000) : "", found = pointInPage(page);
-      trace?.push(`  page ${page.length}: ${/<title>([^<]*)/i.exec(page)?.[1] ?? ""} | ${[...new Set(page.match(/-?\d{2}\.\d{4,}/g) ?? [])].slice(0, 8).join(" ")}`);
+      trace?.push(`  page ${page.length}: ${/<title>([^<]*)/i.exec(page)?.[1] ?? ""} | ${[...new Set(page.match(/-?\d{2}\.\d{4,}/g) ?? [])].slice(0, 8).join(" ")}${page.length < 20_000 ? ` | ${/initEmbed\([\s\S]{0,300}/.exec(page)?.[0] ?? ""}` : ""}`);
       if (!found) { more ??= smallMap(at); const small = more.shift(); if (small) { at = new URL(small); continue; } }
       return found ? { point: found } : { error: outside ? "outside_oman" : "not_found" };
     }
